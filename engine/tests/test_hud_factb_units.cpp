@@ -206,12 +206,16 @@ struct Targets
 // one DamageNugget against one victim: its damage, what the armour and the nugget's scalars leave of it, and what the attacker's bonuses do to it
 struct NuggetHit
 {
-	float damage;
-	float factor;
+	float damage;  ///< its Damage times the DamageScalar that takes the victim
+	float armor;   ///< the armour's coefficient
 	bool takesAdd; ///< AcceptDamageAdd
 	bool magic;    ///< SPELL_DAMAGE instead of DAMAGE_MULT
+	bool innate;   ///< the weapon's UseInnateAttributes: DAMAGE_MULT counts the innate lists (SPELL_DAMAGE always does)
 	/// (damage + DAMAGE_ADD) x DAMAGE_MULT against the armour (FillDamageInfo's steps 4 and 5)
-	float with(float add, float mult, float spell) const { return (damage + (takesAdd && damage != 0.0f ? add : 0.0f)) * (magic ? spell : mult) * factor; }
+	float with(float add, float mult, float multWithoutInnate, float spell) const
+	{
+		return (damage + (takesAdd && damage != 0.0f ? add : 0.0f)) * (magic ? spell : (innate ? mult : multWithoutInnate)) * armor;
+	}
 };
 std::vector<float> expectedHits(const WeaponTemplate &w, const Object &victim, const Player *attackerPlayer, std::string &text, const Object *attacker = nullptr,
 								std::vector<NuggetHit> *nuggets = nullptr);
@@ -247,7 +251,7 @@ bool unarmedHorde(const Object &o)
 	for (Object *m : *const_cast<ContainModuleInterface *>(c)->getContainedItemsList())
 	{
 		ObjectWeapons *w = m->getWeapons();
-		for (int slot = 0; w && slot < 3; ++slot)
+		for (int slot = 0; w && slot < WEAPONSLOT_COUNT; ++slot)
 		{
 			if (w->weaponInSlot(slot))
 			{
@@ -270,6 +274,7 @@ struct HitTracker
 		float left; ///< the victim's health after it
 		float add;  ///< the caster's DAMAGE_ADD, DAMAGE_MULT and SPELL_DAMAGE in that frame (its level, the lists on it)
 		float mult;
+		float multWithoutInnate;
 		float spell;
 	};
 	std::set<ObjectID> casters;
@@ -328,11 +333,12 @@ struct HitTracker
 			auto it = health.find(o->getID());
 			if (it != health.end() && h < it->second && body->lastDamageFrame() == logic.getFrame() && casters.count(body->lastDamager()))
 			{
-				Hit hit{ logic.getFrame(), o->getID(), it->second - h, h, 0.0f, 1.0f, 1.0f };
+				Hit hit{ logic.getFrame(), o->getID(), it->second - h, h, 0.0f, 1.0f, 1.0f, 1.0f };
 				if (const Object *source = logic.findObjectByID(body->lastDamager()))
 				{
 					source->attributeModifierSum(ATTRIBUTE_MODIFIER_DAMAGE_ADD, nullptr, hit.add);
 					source->attributeModifierProduct(ATTRIBUTE_MODIFIER_DAMAGE_MULT, nullptr, true, hit.mult);
+					source->attributeModifierProduct(ATTRIBUTE_MODIFIER_DAMAGE_MULT, nullptr, false, hit.multWithoutInnate);
 					source->attributeModifierProduct(ATTRIBUTE_MODIFIER_SPELL_DAMAGE, nullptr, true, hit.spell);
 				}
 				hits.push_back(hit);
@@ -838,9 +844,7 @@ struct EffectProbe
 					for (const HitTracker::Hit &x : hits->hits)
 					{
 						// the caster's aura reaches the victim before the ability does (Karsh walks up to it): not the ability's hit
-						const float aura = levelled(auraHits, x).sum;
-						// tolerance: a drop is the difference of two healths; an immortal victim keeps 1
-						if (aura > 0.0f && (std::fabs(x.amount - aura) < 0.01f || (x.left <= 1.0f && x.amount <= aura)))
+						if (isAuraHit(x))
 						{
 							continue;
 						}
@@ -852,10 +856,11 @@ struct EffectProbe
 					}
 					for (const HitTracker::Hit &x : hits->hits)
 					{
-						const float nominal = levelled(abilityHits, x).biggest, sum = levelled(abilityHits, x).sum;
-						// at least its biggest nugget, at most all its nuggets at once (and the aura's shot in the same frame)
+						const Levelled ability = levelled(abilityHits, e.weapon, x);
+						const float nominal = ability.biggest, sum = ability.sum;
+						// at least its biggest nugget, at most all its nuggets at once (and the auras' shots in the same frame)
 						// tolerance: a drop is the difference of two healths
-						if (x.frame == first && nominal > 0.0f && x.amount >= nominal - 0.01f && x.amount <= sum + levelled(auraHits, x).sum + 0.01f)
+						if (x.frame == first && nominal > 0.0f && x.amount >= nominal - 0.01f && x.amount <= sum + aurasSum(x) + 0.01f)
 						{
 							got = str("its first hit after the cast (frame %u) %.0f, the weapon's %.0f (all nuggets %.0f) against the victim's armour; no hit before the cast",
 									  first - frame, (double)x.amount, (double)nominal, (double)sum);
@@ -1008,7 +1013,7 @@ struct EffectProbe
 						if (x.frame >= frame && x.amount > best)
 						{
 							best = x.amount;
-							nominal = levelled(abilityHits, x).biggest;
+							nominal = levelled(abilityHits, e.weapon, x).biggest;
 						}
 					}
 					detail = str(" (the caster's biggest hit after the cast %.0f, the weapon's against that victim %.0f; %d victims hit in a frame before the cast)", (double)best,
@@ -1055,40 +1060,71 @@ struct EffectProbe
 		}
 		return all;
 	}
-	// DAMAGE: the special weapon's nuggets against each object present before the cast (filled by nominals())
-	std::map<ObjectID, std::vector<NuggetHit>> abilityHits;
-	std::map<ObjectID, std::vector<NuggetHit>> auraHits; ///< one shot of the holders' aura weapon (auraWeapons)
+	// per weapon, its nuggets against each object present before the cast (filled by nominals())
+	using WeaponHits = std::map<const WeaponTemplate *, std::map<ObjectID, std::vector<NuggetHit>>>;
+	WeaponHits abilityHits; ///< DAMAGE: the special weapons
+	WeaponHits auraHits;    ///< the holders' aura weapons (auraWeapons)
 	struct Levelled
 	{
 		float biggest = 0.0f, sum = 0.0f;
 	};
 	/// the weapon's nuggets against the hit's victim with the bonuses its caster had in that frame
-	static Levelled levelled(const std::map<ObjectID, std::vector<NuggetHit>> &of, const HitTracker::Hit &x)
+	static Levelled levelled(const WeaponHits &of, const WeaponTemplate *weapon, const HitTracker::Hit &x)
 	{
 		Levelled out;
-		const auto it = of.find(x.victim);
-		for (size_t i = 0; it != of.end() && i < it->second.size(); ++i)
+		const auto victims = of.find(weapon);
+		if (victims == of.end() || !victims->second.count(x.victim))
 		{
-			const float h = it->second[i].with(x.add, x.mult, x.spell);
+			return out;
+		}
+		for (const NuggetHit &n : victims->second.at(x.victim))
+		{
+			const float h = n.with(x.add, x.mult, x.multWithoutInnate, x.spell);
 			out.biggest = std::max(out.biggest, h);
 			out.sum += h;
 		}
 		return out;
+	}
+	/// all the auras' shots at once against the hit's victim
+	float aurasSum(const HitTracker::Hit &x) const
+	{
+		float sum = 0.0f;
+		for (const auto &kv : auraHits)
+		{
+			sum += levelled(auraHits, kv.first, x).sum;
+		}
+		return sum;
+	}
+	/// the hit is one aura's shot, or that of several auras in the same frame
+	bool isAuraHit(const HitTracker::Hit &x) const
+	{
+		std::vector<float> sums{ 0.0f }; // of every choice of auras
+		for (const auto &kv : auraHits)
+		{
+			const float one = levelled(auraHits, kv.first, x).sum;
+			for (size_t i = 0, n = one > 0.0f ? sums.size() : 0; i < n; ++i)
+			{
+				sums.push_back(sums[i] + one);
+			}
+		}
+		for (size_t i = 1; i < sums.size(); ++i)
+		{
+			// tolerance: a drop is the difference of two healths; an immortal victim keeps 1
+			if (std::fabs(x.amount - sums[i]) < 0.01f || (x.left <= 1.0f && x.amount <= sums[i]))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 	void nominals(GameLogic &logic)
 	{
 		for (ObjectID id : holders)
 		{
 			const Object *holder = logic.findObjectByID(id);
-			const std::vector<const WeaponTemplate *> auras = holder ? auraWeapons(*holder) : std::vector<const WeaponTemplate *>();
-			for (Object *o = auras.empty() ? nullptr : logic.getFirstObject(); o; o = o->getNextObject())
+			for (const WeaponTemplate *aura : holder ? auraWeapons(*holder) : std::vector<const WeaponTemplate *>())
 			{
-				std::string text;
-				if (o->getControllingPlayer() != player && o->getBodyModule())
-				{
-					auraHits[o->getID()].clear();
-					expectedHits(*auras.front(), *o, player, text, nullptr, &auraHits[o->getID()]);
-				}
+				nuggetsOf(logic, *aura, auraHits);
 			}
 		}
 		for (const Expect &e : expects)
@@ -1097,18 +1133,23 @@ struct EffectProbe
 			{
 				continue;
 			}
-			for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+			nuggetsOf(logic, *e.weapon, abilityHits);
+		}
+	}
+	/// the weapon's nuggets against every other player's object, once per weapon
+	void nuggetsOf(GameLogic &logic, const WeaponTemplate &w, WeaponHits &of)
+	{
+		if (of.count(&w))
+		{
+			return;
+		}
+		std::map<ObjectID, std::vector<NuggetHit>> &victims = of[&w];
+		for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+		{
+			std::string text;
+			if (o->getControllingPlayer() != player && o->getBodyModule())
 			{
-				if (o->getControllingPlayer() == player || !o->getBodyModule())
-				{
-					continue;
-				}
-				std::string text;
-				std::vector<NuggetHit> &hits = abilityHits[o->getID()];
-				if (hits.empty())
-				{
-					expectedHits(*e.weapon, *o, player, text, nullptr, &hits);
-				}
+				expectedHits(w, *o, player, text, nullptr, &victims[o->getID()]);
 			}
 		}
 	}
@@ -2562,20 +2603,21 @@ std::vector<float> expectedHits(const WeaponTemplate &w, const Object &victim, c
 					continue; // lane FLY-1: a FireLogicNugget feeds fires, it hits no victim (RW 0x8F8014 answers false: Drogoth's WingBlast's INCREASE_FUEL_ON_EXISTING_FIRE)
 				}
 				const float coef = armor ? armor->getCoefficient(d->m_damageType) : 1.0f;
-				// the nugget's DamageScalar entries whose filter takes the victim (Weapon.ini `DamageScalar = 80% ANY +HERO`)
+				// the nugget's first DamageScalar whose filter takes the victim (FillDamageInfo's step 3; Weapon.ini `DamageScalar = 80% ANY +HERO`)
 				float scalar = 1.0f;
 				for (const DamageScalarEntry &e : d->m_damageScalar)
 				{
 					if (ObjectFilterMatch::allows(victim.logic(), e.filter, victim, attackerPlayer))
 					{
-						scalar *= e.scalar;
+						scalar = e.scalar;
+						break;
 					}
 				}
 				const float hit = d->m_damage * coef * scalar;
 				out.push_back(hit);
 				if (nuggets)
 				{
-					nuggets->push_back({ d->m_damage, coef * scalar, d->m_acceptDamageAdd, d->m_damageType == DAMAGE_MAGIC });
+					nuggets->push_back({ d->m_damage * scalar, coef, d->m_acceptDamageAdd, d->m_damageType == DAMAGE_MAGIC, wt->m_useInnateAttributes });
 				}
 				sum += hit;
 				text += str(" %g x %g%s (type %d)", (double)d->m_damage, (double)coef, scalar != 1.0f ? str(" x %g", (double)scalar).c_str() : "", d->m_damageType);
