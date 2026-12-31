@@ -2552,8 +2552,13 @@ void HeroModeSpecialAbilityUpdate::startUnpacking()
 	SpecialAbilityUpdate::startUnpacking();
 	if (ObjectWeapons *w = getObject()->getWeapons())
 	{
-		// RW 0x8958CA: RW 0x691014(0x1B) asks the template for a weapon set with WEAPONSET_HERO_MODE (RW 0x73F6B9) before setting the flag
-		if (w->hasWeaponSetFor(kWeaponSetHeroMode))
+		// RW 0x8958CD -> 0x691014 -> 0x73F6B9 -> 0x73EE52 -> 0x73D89F;
+		// BFME2 0x892241 -> 0x69091E -> 0x73DCD1 -> 0x73D46A -> 0x73BDF8.
+		// The single-bit query uses best match. A default set also enables
+		// the hero-mode model condition during unpacking, without swapping weapons.
+		WeaponSetFlags query{};
+		query[kWeaponSetHeroMode / 32] = 1u << (kWeaponSetHeroMode % 32);
+		if (FindWeaponTemplateSet(getObject()->getTemplate()->weaponTemplateSets(), query))
 		{
 			w->setWeaponSetFlag(kWeaponSetHeroMode, true);
 		}
