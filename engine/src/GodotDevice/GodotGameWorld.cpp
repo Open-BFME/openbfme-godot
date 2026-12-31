@@ -64,6 +64,7 @@
 #include "Common/SpecialPower.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/SpellBookPowers.h"
+#include "GameLogic/System/TaintManager.h"
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 
@@ -1510,6 +1511,8 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		Node3D *terrain = terrainBuilder->build_map(m_fs, map_name, terrainOptions);
 		const Dictionary trep = terrainBuilder->get_report();
 		m_terrainTaint = terrainBuilder->taintDisplay();
+		const auto &taint = m_game->logic().taint();
+		m_terrainTaint.prepare(taint.width(), taint.height(), m_game->visionSettings());
 		report["terrain_timings_ms"] = trep.get("timings_ms", Dictionary());
 		// the terrain builder's own report (the map viewer prints the same "texture not found: SkyEnv.tga": no such file in the archives, RENDER-1's): kept in the
 		// report under terrain_errors and not counted as a failure of the start unless no terrain was built
@@ -6986,7 +6989,7 @@ void GameWorld::refresh_shroud(bool force, double dtMs)
 	const std::shared_ptr<const LogicSnapshot> presented = m_game->presentedSnapshot();
 	if (presented)
 	{
-		m_terrainTaint.present(presented->taint, m_game->visionSettings());
+		m_terrainTaint.present(presented->taint, m_game->visionSettings(), dtMs, force);
 	}
 	const ShroudView *view = presented ? presented->shroud.get() : nullptr;
 	if (!view)

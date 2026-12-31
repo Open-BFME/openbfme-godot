@@ -273,43 +273,83 @@ void MapTerrainBuilder::_bind_methods()
 	ClassDB::bind_method(D_METHOD("build_test_patch", "spec"), &MapTerrainBuilder::build_test_patch);
 }
 
-void TerrainTaintDisplay::present(const std::shared_ptr<const TaintView> &view, const VisionSettings &settings)
+// Bind the final-size mask before the first terrain draw. The first cast can
+// update the existing texture, without rebinding all shared terrain chunks.
+void TerrainTaintDisplay::prepare(int nx, int ny, const VisionSettings &settings)
 {
-	if (material.is_null() || view == shown)
+	if (material.is_null() || nx <= 0 || ny <= 0) return;
+	const int width = nx + 2, height = ny + 2;
+	pixels.resize((int64_t)width * height * 4);
+	fade.prepare(nx, ny, settings.taintAlpha, pixels.ptrw());
+	mask = ImageTexture::create_from_image(Image::create_from_data(width, height, false, Image::FORMAT_RGBA8, pixels));
+	material->set_shader_parameter("taint_mask", mask);
+	material->set_shader_parameter("taint_enabled", false);
+}
+
+void TerrainTaintDisplay::present(const std::shared_ptr<const TaintView> &view, const VisionSettings &settings, double dtMs, bool snap)
+{
+	if (material.is_null() || (view == shown && !fade.active()))
 	{
-		return;
-	}
-	shown = view;
-	if (!view)
-	{
-		material->set_shader_parameter("taint_enabled", false);
 		return;
 	}
 
-	std::vector<std::uint32_t> texels;
-	int width, height;
-	W3DTaintMask::build(*view, FireSetting{}, settings.taintAlpha, texels, width, height);
-	PackedByteArray bytes;
-	bytes.resize((int64_t)texels.size() * 4);
-	auto *dst = bytes.ptrw();
-	for (int y = 0; y < height; ++y)
+	// Keep the old texture dimensions while the last area returns to neutral.
+	const int nx = view ? view->countX : mask->get_width() - 2;
+	const int ny = view ? view->countY : mask->get_height() - 2;
+	const int width = nx + 2, height = ny + 2;
+	const bool resize = mask.is_null() || mask->get_width() != width || mask->get_height() != height;
+	const bool changed = view != shown || snap;
+	// Neutral cells are already white on both tiers. A paint change only
+	// needs writes for fading cells, unless fire changed independently.
+	auto fireChanged = [&]() {
+		if (view && shown) return shown->fireTypes != view->fireTypes;
+		const auto &types = (view ? view : shown)->fireTypes;
+		return std::any_of(types.begin(), types.end(), [](auto type) { return type != 0; });
+	};
+	const bool refresh = changed && (snap || resize || fireChanged());
+	if (changed)
 	{
-		for (int x = 0; x < width; ++x)
+		fade.target((size_t)nx * ny, view ? view->values.data() : nullptr, resize, snap);
+		shown = view;
+		if (resize)
 		{
-			auto color = texels[(size_t)y * width + x];
-			if (low && x && y && x <= view->countX && y <= view->countY)
-			{
-				// Default_L uses RGB in place of the two textures. Shroud is applied separately.
-				color = W3DTaintMask::lowTexel(x - 1, y - 1, color >> 24, settings.taintColor, settings.elvenWoodColor);
-			}
-			*dst++ = (uint8_t)(color >> 16);
-			*dst++ = (uint8_t)(color >> 8);
-			*dst++ = (uint8_t)color;
-			*dst++ = (uint8_t)(color >> 24);
+			pixels.resize((int64_t)width * height * 4);
+			pixels.fill(settings.taintAlpha);
 		}
 	}
-	const Ref<Image> image = Image::create_from_data(width, height, false, Image::FORMAT_RGBA8, bytes);
-	if (mask.is_null() || mask->get_width() != width || mask->get_height() != height)
+	auto *dst = pixels.ptrw();
+	const FireSetting fire{};
+	auto write = [&](size_t i, uint8_t level) {
+		const int x = (int)(i % nx), y = (int)(i / nx);
+		const auto rgb = W3DTaintMask::fireColour(fire, view ? view->fireTypes[i] : 0);
+		const auto color = low ? W3DTaintMask::lowTexel(x, y, level, settings.taintColor, settings.elvenWoodColor, rgb)
+		                       : W3DTaintMask::texel(level, rgb);
+		auto *pixel = dst + ((size_t)(y + 1) * width + x + 1) * 4;
+		pixel[0] = (uint8_t)(color >> 16);
+		pixel[1] = (uint8_t)(color >> 8);
+		pixel[2] = (uint8_t)color;
+		pixel[3] = level;
+	};
+	if (refresh)
+	{
+		for (size_t i = 0; i < (size_t)nx * ny; ++i) write(i, fade.level(i));
+	}
+	if (changed && view)
+	{
+		// RW 0x4E2033 / 0x4E2096. Cell (0,0) begins at the corner of texel (1,1).
+		const float cell = view->cellSize;
+		material->set_shader_parameter("taint_offset", Vector2(cell - view->originX, cell - view->originY));
+		material->set_shader_parameter("taint_scale", Vector2(1.0f / (width * cell), 1.0f / (height * cell)));
+		material->set_shader_parameter("taint_enabled", true);
+	}
+	const bool moved = fade.advance(dtMs, write);
+	if (!view && !fade.active())
+	{
+		material->set_shader_parameter("taint_enabled", false);
+	}
+	if (!refresh && !moved) return;
+	const Ref<Image> image = Image::create_from_data(width, height, false, Image::FORMAT_RGBA8, pixels);
+	if (resize)
 	{
 		mask = ImageTexture::create_from_image(image);
 		material->set_shader_parameter("taint_mask", mask);
@@ -318,11 +358,6 @@ void TerrainTaintDisplay::present(const std::shared_ptr<const TaintView> &view, 
 	{
 		mask->update(image);
 	}
-	// RW 0x4E2033 / 0x4E2096. Cell (0,0) begins at the corner of texel (1,1).
-	const float cell = view->cellSize;
-	material->set_shader_parameter("taint_offset", Vector2(cell - view->originX, cell - view->originY));
-	material->set_shader_parameter("taint_scale", Vector2(1.0f / (width * cell), 1.0f / (height * cell)));
-	material->set_shader_parameter("taint_enabled", true);
 }
 
 Ref<Texture2D> MapTerrainBuilder::loadTexture(RetailFileSystem &fs, const std::string &name, Array &errors, bool mipmaps)

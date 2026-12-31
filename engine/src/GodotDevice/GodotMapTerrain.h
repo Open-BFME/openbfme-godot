@@ -11,7 +11,10 @@
 
 #pragma once
 
+#include "GameClient/TerrainTaintFade.h"
+
 #include <godot_cpp/classes/image_texture.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
@@ -35,9 +38,12 @@ struct TerrainTaintDisplay
 	Ref<ShaderMaterial> material;
 	Ref<ImageTexture> mask;
 	std::shared_ptr<const TaintView> shown;
+	TerrainTaintFade fade;
+	PackedByteArray pixels;
 	bool low = false;
 
-	void present(const std::shared_ptr<const TaintView> &view, const VisionSettings &settings);
+	void prepare(int nx, int ny, const VisionSettings &settings);
+	void present(const std::shared_ptr<const TaintView> &view, const VisionSettings &settings, double dtMs, bool snap);
 };
 
 class RetailFileSystem;
