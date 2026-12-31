@@ -362,6 +362,13 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	SpellPrewarm resources;
 	PackedStringArray missingDependencies;
 	std::map<std::string, ShaderWarmupModel> activations;
+	auto warmPass = [&](const std::string &model, const std::vector<TextureSwap> &swaps, const HouseColorParams &color, bool structure) {
+		auto &entry = activations[prewarmJobKey(model, swaps, color) + (structure ? "|mark" : "|color")];
+		entry.occluder = structure;
+		entry.name = model;
+		entry.swaps = swaps;
+		entry.colored = color.kind > 0;
+	};
 	std::map<std::string, std::set<std::string>> activationClips;
 	std::set<const ThingTemplate *> starting, firstBuild, localBuild, firstTroops;
 	const ::Player *localPlayer = m_game->players().getLocalPlayer();
@@ -390,6 +397,29 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		if (warmView && tt && o->getControllingPlayer())
 		{
 			const auto *owner = o->getControllingPlayer();
+			// The opening view covers intact keeps only. A collapse swaps the
+			// whole structure, including secondary draw modules such as gates.
+			if (o->isKindOfName("CASTLE_KEEP"))
+			{
+				const auto color = ownerColor(owner);
+				static const int rubble = ModelCondition::indexOf("RUBBLE");
+				ModelConditionFlags flags;
+				flags.set(rubble, true);
+				for (const auto &module : tt->getFinalOverride()->drawModules().nuggets())
+				{
+					const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(module.data.get());
+					const auto *state = draw ? draw->findBestInfo(flags) : nullptr;
+					if (!state || !state->conditions.test(rubble)) continue;
+					for (const auto &name : state->modelNames)
+					{
+						const auto model = AsciiStringUtil::lowered(name);
+						if (model.empty() || model == "none") continue;
+						const auto key = prewarmJobKey(model, state->textures, color);
+						spawns.emplace(key, PrewarmJob{ model, state->textures, color });
+						warmPass(model, state->textures, color, true);
+					}
+				}
+			}
 			// Read the local cast bar as InGameSpellBookModel does. Inherited
 			// spell books can contain modules that this faction never offers.
 			// Keep other players limited to the affordable opening choices.
@@ -444,11 +474,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 							if (activation)
 							{
 								// The opening camera never sees summoned models.
-								auto &entry = activations[prewarmJobKey(model, swaps, color) + (structure ? "|mark" : "|color")];
-								entry.occluder = structure;
-								entry.name = model;
-								entry.swaps = swaps;
-								entry.colored = color.kind > 0;
+								warmPass(model, swaps, color, structure);
 							}
 							attachments(&state);
 							const auto lighting = lightingFor(state);
@@ -880,8 +906,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	{
 		addWarm(name, {}, false); // the interface's own 3D models: the globe, the beacon, the spell book's screen
 	}
-	// The covered view already draws visible models. Only prepare local summon activations here.
-	if (warmView) warm = std::move(activations);
+	// Keep activation keys until the occlusion pass below. Opening views omit summons and destroyed keeps.
+	if (warmView) warm = activations;
 	for (auto &w : warm)
 	{
 		m_warmModels.push_back(std::move(w.second));
