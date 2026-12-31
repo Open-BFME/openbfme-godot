@@ -27,6 +27,7 @@
 #include "GameLogic/System/StealthRevealNotice.h"
 
 #include <algorithm>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
