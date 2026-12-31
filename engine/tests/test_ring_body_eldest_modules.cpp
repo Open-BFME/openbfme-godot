@@ -13,6 +13,7 @@
 #include "GameLogic/Module/InvisibilityModules.h"
 #include "GameLogic/Module/LogicModules.h"
 #include "GameLogic/Module/RingBodyEldestModules.h"
+#include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/RetailObjectWorld.h"
 #include "GameLogic/ObjectCreationList.h"
 
@@ -671,5 +672,91 @@ TEST_CASE("ring/body/eldest review regressions: BroadcastStealth TriggeredBy, Oa
 		smc->applySpawnerTrigger(spawner);
 		CHECK_FALSE(twoTrig->testModelCondition(ModelCondition::indexOf("USER_1")));
 		CHECK_FALSE(twoTrig->testModelCondition(ModelCondition::indexOf("USER_4")));
+
+		// 5. Pre-port v1 UnportedUpdateModule / UnportedBehaviorModule shell saves load cleanly into all 8 ported modules
+		UnportedBehaviorModule behaviorShellMod(nullptr, nullptr, 0);
+		XferSave behaviorSave;
+		behaviorShellMod.xfer(behaviorSave);
+		const std::vector<std::uint8_t> behaviorShell = behaviorSave.data();
+
+		UnportedUpdateModule updateShellMod(nullptr, nullptr, MODULEINTERFACE_UPDATE);
+		XferSave updateSave;
+		updateShellMod.xfer(updateSave);
+		const std::vector<std::uint8_t> updateShell = updateSave.data();
+
+		{
+			Object *ringOwner = w.make("RingBodyRingOwner", w.teamA());
+			auto *ring = dynamic_cast<OneRingPenaltyUpdate *>(ringOwner->findModule("OneRingPenaltyUpdate"));
+			REQUIRE(ring != nullptr);
+			XferLoad l(updateShell);
+			ring->xfer(l);
+			CHECK(l.atEnd());
+			CHECK(ring->specialObject() == INVALID_ID);
+			CHECK(ring->ringActiveFrame() == 0u);
+			CHECK(ring->penaltyStartFrame() == 0u);
+		}
+		{
+			Object *oathShell = w.make("RingBodyOathTarget", w.teamA());
+			auto *oathMod = dynamic_cast<OathbreakerBody *>(oathShell->findModule("OathbreakerBody"));
+			REQUIRE(oathMod != nullptr);
+			XferLoad l(behaviorShell);
+			oathMod->xfer(l);
+			CHECK(l.atEnd());
+			CHECK(oathMod->getHealth() == 100.0f);
+		}
+		{
+			Object *freeShell = w.make("RingBodyFreeLife", w.teamA());
+			auto *freeMod = dynamic_cast<FreeLifeBody *>(freeShell->findModule("FreeLifeBody"));
+			REQUIRE(freeMod != nullptr);
+			XferLoad l(behaviorShell);
+			freeMod->xfer(l);
+			CHECK(l.atEnd());
+			CHECK_FALSE(freeMod->hasUsedFreeLife());
+			CHECK(freeMod->lastFreeLifeFrame() == 0xFFFFFFFFu);
+			CHECK(freeMod->getHealth() == 100.0f);
+		}
+		{
+			Object *rainShell = w.make("RingBodyRain", w.teamA());
+			auto *rainMod = dynamic_cast<RainOfFireUpdate *>(rainShell->findModule("RainOfFireUpdate"));
+			REQUIRE(rainMod != nullptr);
+			rainMod->setScale(3.0f);
+			XferLoad l(updateShell);
+			rainMod->xfer(l);
+			CHECK(l.atEnd());
+			CHECK(rainMod->intensity() == 1.0f);
+			CHECK(rainMod->darkness() == 0.0f);
+			CHECK(rainMod->pendingDrops() == 0.0f);
+		}
+		{
+			XferLoad l(updateShell);
+			broadcast->xfer(l);
+			CHECK(l.atEnd());
+			CHECK_FALSE(broadcast->isAlreadyUpgraded());
+			CHECK(broadcast->stealthedObjects().empty());
+		}
+		{
+			XferLoad l(behaviorShell);
+			smc->xfer(l);
+			CHECK(l.atEnd());
+		}
+		{
+			Object *eldestShell = w.make("RingBodyEldest", w.teamA());
+			auto *dieMod = dynamic_cast<CreateObjectDieIfEldestKindof *>(eldestShell->findModule("CreateObjectDieIfEldestKindof"));
+			auto *statusMod = dynamic_cast<StatusBitsUpgradeIfEldestKindof *>(eldestShell->findModule("StatusBitsUpgradeIfEldestKindof"));
+			REQUIRE(dieMod != nullptr);
+			REQUIRE(statusMod != nullptr);
+			{
+				XferLoad l(behaviorShell);
+				dieMod->xfer(l);
+				CHECK(l.atEnd());
+				CHECK(dieMod->createdCount() == 0u);
+			}
+			{
+				XferLoad l(behaviorShell);
+				statusMod->xfer(l);
+				CHECK(l.atEnd());
+				CHECK_FALSE(statusMod->isAlreadyUpgraded());
+			}
+		}
 	}
 }

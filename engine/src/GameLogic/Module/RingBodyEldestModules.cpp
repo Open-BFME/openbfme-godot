@@ -486,11 +486,23 @@ void OneRingPenaltyUpdate::crc(StateHasher &hasher) const
 	hasher.addU32(m_penaltyStartFrame);
 }
 
-// Saves the update scheduler, tracked ring object, ring activation frame, roam angle and penalty start frame.
+// OpenBFME native snapshot (S-4190). Version 2: UpdateModule block, tracked ring object, ring activation frame, roam angle and penalty start frame.
+// Version 1 is the pre-port UnportedUpdateModule shell (UpdateModule block + dropped call count): resets ring penalty fields to constructor defaults.
 void OneRingPenaltyUpdate::xfer(Xfer &x)
 {
+	XferVersion version{ 1, 2 };
+	x.xferVersion(version);
 	xferUpdateModule(x);
-	SnapshotXfer::version(x, 1, 1);
+	if (version.current < 2)
+	{
+		std::uint32_t shellCalls = 0;
+		x.xferUnsignedInt(&shellCalls);
+		m_specialObject = INVALID_ID;
+		m_ringActiveFrame = 0;
+		m_roamAngle = 0.0f;
+		m_penaltyStartFrame = 0;
+		return;
+	}
 	x.xferObjectID(&m_specialObject);
 	x.xferUnsignedInt(&m_ringActiveFrame);
 	x.xferReal(&m_roamAngle);
@@ -523,9 +535,18 @@ void OathbreakerBody::attemptDamage(DamageInfo &info)
 	ActiveBody::attemptDamage(info);
 }
 
-// Saves ActiveBody's health, damage and body state.
+// OpenBFME native snapshot (S-4190). Version 2: ActiveBody's health, damage and body state.
+// Version 1 is the pre-port UnportedBehaviorModule shell (BehaviorModule block only): resets ActiveBody state to defaults.
 void OathbreakerBody::xfer(Xfer &x)
 {
+	XferVersion version{ 1, 2 };
+	x.xferVersion(version);
+	if (version.current < 2)
+	{
+		xferBehaviorModule(x);
+		resetActiveBody();
+		return;
+	}
 	ActiveBody::xfer(x);
 }
 
@@ -598,16 +619,29 @@ void FreeLifeBody::crc(StateHasher &hasher) const
 	hasher.addU32(m_freeLifeCooldownFrames);
 }
 
-// Saves the free-life gate and cooldown before RespawnBody's state.
+// OpenBFME native snapshot (S-4190). Version 2: RespawnBody's state and free-life gate/cooldown.
+// Version 1 is the pre-port UnportedBehaviorModule shell (BehaviorModule block only): resets body and free-life state to constructor defaults.
 void FreeLifeBody::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion version{ 1, 2 };
+	x.xferVersion(version);
+	if (version.current < 2)
+	{
+		xferBehaviorModule(x);
+		resetActiveBody();
+		m_ignoreDamageWithModelCondition = m_data->m_freeLifeInvincible;
+		m_freeLifeHealthRatio = m_data->m_freeLifeHealthPercent;
+		m_hasUsedFreeLife = false;
+		m_lastFreeLifeFrame = 0xFFFFFFFFu;
+		m_freeLifeCooldownFrames = m_data->m_freeLifeTime;
+		return;
+	}
+	RespawnBody::xfer(x);
 	x.xferBool(&m_ignoreDamageWithModelCondition);
 	x.xferReal(&m_freeLifeHealthRatio);
 	x.xferBool(&m_hasUsedFreeLife);
 	x.xferUnsignedInt(&m_lastFreeLifeFrame);
 	x.xferUnsignedInt(&m_freeLifeCooldownFrames);
-	RespawnBody::xfer(x);
 }
 
 void FreeLifeBody::registerClass(ModuleFactory &modules) { bindRuntime<FreeLifeBody, FreeLifeBodyModuleData>(modules, "FreeLifeBody"); }
@@ -691,11 +725,24 @@ void RainOfFireUpdate::crc(StateHasher &hasher) const
 	hasher.addFloat(m_rampup);
 }
 
-// Saves the update scheduler, start frame and deterministic weather accumulation state.
+// OpenBFME native snapshot (S-4190). Version 2: UpdateModule block, start frame and deterministic weather state.
+// Version 1 is the pre-port UnportedUpdateModule shell (UpdateModule block + dropped call count): resets weather state to constructor defaults.
 void RainOfFireUpdate::xfer(Xfer &x)
 {
+	XferVersion version{ 1, 2 };
+	x.xferVersion(version);
 	xferUpdateModule(x);
-	SnapshotXfer::version(x, 1, 1);
+	if (version.current < 2)
+	{
+		std::uint32_t shellCalls = 0;
+		x.xferUnsignedInt(&shellCalls);
+		m_startFrame = getObject() ? getObject()->logic().getFrame() : UPDATE_SLEEP_FOREVER;
+		m_darkness = 0.0f;
+		m_intensity = 1.0f;
+		m_pendingDrops = 0.0f;
+		m_rampup = m_data->m_dpsRampupTime == 0.0f ? 1.0f : 0.0f;
+		return;
+	}
 	x.xferUnsignedInt(&m_startFrame);
 	x.xferReal(&m_darkness);
 	x.xferReal(&m_intensity);
@@ -813,20 +860,25 @@ void BroadcastStealthUpdate::crc(StateHasher &hasher) const
 	}
 }
 
-// Saves the update scheduler, upgrade mux state and affected object IDs.
+// OpenBFME native snapshot (S-4190). Version 2: UpdateModule block, upgrade mux state and affected object IDs.
+// Version 1 is the pre-port UnportedUpdateModule shell (UpdateModule block + dropped call count): clears overrides and leaves upgrade unexecuted.
 void BroadcastStealthUpdate::xfer(Xfer &x)
 {
+	XferVersion version{ 1, 2 };
+	x.xferVersion(version);
 	xferUpdateModule(x);
 	if (x.isLoading())
 	{
 		clearStealthOverrides();
 	}
-	XferVersion version{ 1, 2 };
-	x.xferVersion(version);
-	if (version.current >= 2)
+	if (version.current < 2)
 	{
-		xferMux(x);
+		std::uint32_t shellCalls = 0;
+		x.xferUnsignedInt(&shellCalls);
+		setUpgradeExecuted(false);
+		return;
 	}
+	xferMux(x);
 	SnapshotXfer::ids(x, m_stealthedObjects);
 	if (x.isLoading())
 	{
@@ -847,8 +899,12 @@ SpawnedModelConditionCreate::SpawnedModelConditionCreate(Thing *thing, const Spa
 {
 }
 
-// Saves BehaviorModule state; the spawned trigger has no additional runtime fields.
-void SpawnedModelConditionCreate::xfer(Xfer &x) { xferBehaviorModule(x); }
+// OpenBFME native snapshot (S-4190): version 1 + BehaviorModule block, matching the pre-port UnportedBehaviorModule shell verbatim.
+void SpawnedModelConditionCreate::xfer(Xfer &x)
+{
+	SnapshotXfer::version(x, 1, 1);
+	xferBehaviorModule(x);
+}
 
 void SpawnedModelConditionCreate::applySpawnerTrigger(const Object *spawner)
 {
@@ -964,20 +1020,21 @@ void CreateObjectDieIfEldestKindof::crc(StateHasher &hasher) const
 	hasher.addU32(m_creationFrame);
 }
 
-// Saves CreateObjectDie's state and the eldest comparison's creation frame.
-// Matches retail RW 0x888E52..0x888E94 / BFME2 0x885BD4..0x885C16 verbatim: writes the legacy
-// m_creationFrame unconditionally (RW 0x888E80 / BFME2 0x885C02) and then calls xferCreationFrame
-// for version >= 2 (RW 0x888E8C / BFME2 0x885C0E).
+// OpenBFME native snapshot (S-4190). Version 2: CreateObjectDie's state and the eldest comparison's creation frame.
+// Version 1 is the pre-port UnportedBehaviorModule shell (BehaviorModule block only): resets created count and creation frame.
 void CreateObjectDieIfEldestKindof::xfer(Xfer &x)
 {
 	XferVersion version{ 1, 2 };
 	x.xferVersion(version);
-	CreateObjectDie::xfer(x);
-	x.xferUnsignedInt(&m_creationFrame);
-	if (version.current >= 2)
+	if (version.current < 2)
 	{
-		xferCreationFrame(x);
+		xferBehaviorModule(x);
+		resetCreatedCount();
+		m_creationFrame = getObject() ? getObject()->logic().getFrame() : 0u;
+		return;
 	}
+	CreateObjectDie::xfer(x);
+	xferCreationFrame(x);
 }
 
 void CreateObjectDieIfEldestKindof::registerClass(ModuleFactory &modules)
@@ -1003,10 +1060,19 @@ void StatusBitsUpgradeIfEldestKindof::crc(StateHasher &hasher) const
 	hasher.addU32(m_creationFrame);
 }
 
-// Saves StatusBitsUpgrade's state and the eldest comparison's creation frame.
+// OpenBFME native snapshot (S-4190). Version 2: StatusBitsUpgrade's state and the eldest comparison's creation frame.
+// Version 1 is the pre-port UnportedBehaviorModule shell (BehaviorModule block only): loads unexecuted and marks for UpgradeModule::finishShellLoad.
 void StatusBitsUpgradeIfEldestKindof::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion version{ 1, 2 };
+	x.xferVersion(version);
+	if (version.current < 2)
+	{
+		xferBehaviorModule(x);
+		loadedFromShell();
+		m_creationFrame = getObject() ? getObject()->logic().getFrame() : 0u;
+		return;
+	}
 	StatusBitsUpgrade::xfer(x);
 	xferCreationFrame(x);
 }
