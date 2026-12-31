@@ -90,6 +90,13 @@ const char kCombatUnits[] =
 	"    InitialHealth = 400\n"
 	"  End\n"
 	"End\n"
+	"ChildObject PaidMountable PaidCav\n"
+	"  CrusherLevel = 0\n"
+	"  MountedCrusherLevel = 2\n"
+	"End\n"
+	"ChildObject PaidCharger PaidMountable\n"
+	"  CrushOnlyWhileCharging = Yes\n"
+	"End\n"
 	"ChildObject PaidPike Swordsman\n"
 	"  KindOf = +PIKE\n"
 	"  BuildCost = 300\n"
@@ -176,6 +183,25 @@ TEST_CASE("ai combat model: estimate predicts Lanchester winner, trample vs pike
 			{ eng.enemy[0].x, eng.enemy[1].x }, { eng.enemy[0].y, eng.enemy[1].y });
 		CHECK(tgt == 1);
 	}
+}
+
+TEST_CASE("ai combat model: who has mounted tramples, but not who can only while charging")
+{
+	combattest::CombatWorld w(kCombatUnits);
+	const int mounted = ModelCondition::indexOf("MOUNTED"), charging = ModelCondition::indexOf("CHARGING");
+	REQUIRE(mounted != -1);
+	REQUIRE(charging != -1);
+	Object *rider = w.unit("PaidMountable", 'A', 400, 600);
+	Object *charger = w.unit("PaidCharger", 'A', 400, 700);
+	CHECK(!makeSquad(*w.logic, *rider).canTrample);
+	for (Object *o : { rider, charger })
+	{
+		o->setModelConditionState(mounted, true);
+		o->setModelConditionState(charging, true);
+		CHECK(makeSquad(*w.logic, *o).crusher == 2);
+	}
+	CHECK(makeSquad(*w.logic, *rider).canTrample);
+	CHECK(!makeSquad(*w.logic, *charger).canTrample);
 }
 
 TEST_CASE("ai portfolio search: deterministic, bounded budget, and selects cavalry trample over frontal brawl")

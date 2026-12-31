@@ -225,8 +225,12 @@ AIBattlefield::AIBattlefield(const GameLogic &logic, const Player &self, const A
 
 void AIBattlefield::clamp(int &x, int &y) const
 {
-	x = std::clamp(x, minX, std::max(minX, maxX));
-	y = std::clamp(y, minY, std::max(minY, maxY));
+	if (minX > maxX || minY > maxY) // a world without an extent: AIActuator refuses such a place
+	{
+		return;
+	}
+	x = std::clamp(x, minX, maxX);
+	y = std::clamp(y, minY, maxY);
 }
 
 void AIBattlefield::readBounds(const GameLogic &logic)

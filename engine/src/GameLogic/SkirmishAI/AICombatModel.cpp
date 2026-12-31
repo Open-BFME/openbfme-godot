@@ -86,6 +86,13 @@ void fillStanceModifiers(const ThingTemplate &tt, const AIArsenal::Fighter &figh
 	sq.holdGroundFreezesMelee = (hgMb && hgMb->m_kind == MeleeBehaviorModuleData::HOLD_GROUND);
 }
 
+// rides down whom it meets, all the time; who can only while charging does not count
+bool tramples(const AICombatModel::Squad &sq)
+{
+	const bool crushes = std::any_of(sq.fighter.men.begin(), sq.fighter.men.end(), [](const AIArsenal::Man &m) { return m.crusher > 0 && !m.crushOnlyWhileCharging; });
+	return crushes && !sq.isStructure && !sq.isRanged && (sq.speed >= AICombatModel::kTrampleMinSpeed || sq.crusher >= 3);
+}
+
 void fillCrushAndFlags(const GameLogic &logic, const ThingTemplate &tt, AICombatModel::Squad &sq)
 {
 	sq.maxHp = std::max(1, sq.fighter.health());
@@ -100,13 +107,11 @@ void fillCrushAndFlags(const GameLogic &logic, const ThingTemplate &tt, AICombat
 	int maxCrusher = 0;
 	int minCrushable = 127;
 	int bestMinRange = 0;
-	bool anyNonChargeCrusher = false;
 	for (const AIArsenal::Man &m : sq.fighter.men)
 	{
 		totalMen += std::max(0, m.count);
 		if (m.crusher > maxCrusher) maxCrusher = m.crusher;
 		if (m.crushable < minCrushable) minCrushable = m.crushable;
-		if (m.crusher > 0 && !m.crushOnlyWhileCharging) anyNonChargeCrusher = true;
 		for (const AIArsenal::Weapon &w : m.weapons)
 		{
 			if (w.ground && w.range >= sq.range && w.minRange > bestMinRange)
@@ -137,7 +142,7 @@ void fillCrushAndFlags(const GameLogic &logic, const ThingTemplate &tt, AICombat
 	sq.crusher = maxCrusher;
 	sq.crushable = minCrushable;
 	sq.hasCrushRevenge = isPike;
-	sq.canTrample = anyNonChargeCrusher && !sq.isStructure && !sq.isRanged && (sq.speed >= AICombatModel::kTrampleMinSpeed || maxCrusher >= 3);
+	sq.canTrample = tramples(sq);
 	fillStanceModifiers(tt, sq.fighter, sq);
 }
 
@@ -277,7 +282,7 @@ AICombatModel::Squad AICombatModel::fromOwnObject(GameLogic &logic, const Player
 		{
 			if (liveCrusher > m.crusher) m.crusher = liveCrusher;
 		}
-		sq.canTrample = !sq.isStructure && !sq.isRanged && (sq.speed >= AICombatModel::kTrampleMinSpeed || sq.crusher >= 3);
+		sq.canTrample = tramples(sq);
 	}
 	sq.stance = stanceOfObject(obj);
 	return sq;

@@ -391,6 +391,26 @@ TEST_CASE("ai battlefield: farms earn and houses shoot by their data, the fog hi
 	CHECK(!field.targets[0].fortress);
 }
 
+TEST_CASE("ai battlefield: a place off the map is put back on it, and left alone in a world without an extent")
+{
+	StratFogWorld w;
+	w.known.update(*w.logic, *w.playerOf('A'));
+	AIBattlefield field(*w.logic, *w.playerOf('A'), w.known);
+	CHECK(field.minX == 80);
+	CHECK(field.minY == 80);
+	int x = -500, y = 1000000;
+	field.clamp(x, y);
+	CHECK(x == field.minX);
+	CHECK(y == field.maxY);
+	field.minX = field.minY = 80; // as readBounds leaves them when nobody knows the extent
+	field.maxX = field.maxY = -80;
+	x = 500;
+	y = 600;
+	field.clamp(x, y);
+	CHECK(x == 500);
+	CHECK(y == 600);
+}
+
 TEST_CASE("ai battlefield: the fortress is home and worth its foundation, whatever its own price")
 {
 	StratFogWorld w;

@@ -499,7 +499,9 @@ int AIArmyPlanner::rateOf(int item)
 		const long long price = totalCost + (long long)effCp * m_means.pointPrice / 1000;
 		return sum * totalCost / std::max(1LL, price);
 	};
-	long long bestSum = scoreFighter(baseF, 0, what.commandPoints);
+	const bool mixes = !what.hero && !what.structure && !m_logic->economy().templateKindOf(*what.tmpl, "SIEGEENGINE");
+	const long long own = scoreFighter(baseF, 0, what.commandPoints);
+	long long bestSum = mixes ? mixed(own, baseF) : own;
 	// Who calls a battalion (ObjectCreationUpgrade, OCL, ReplaceSelfUpgrade, SpawnBehavior) is worth what he calls: the mean of the summons that cost no more than
 	// 150, so that a single dear one does not decide
 	long long spawnSum = 0;
@@ -541,7 +543,8 @@ int AIArmyPlanner::rateOf(int item)
 			fit = m_fighters.emplace(cacheKey, std::move(sf)).first;
 		}
 		if (fit->second.health() <= 0) return;
-		spawnSum += scoreFighter(fit->second, extraCost, effCp);
+		const long long rate = scoreFighter(fit->second, extraCost, effCp);
+		spawnSum += mixes ? mixed(rate, fit->second) : rate;
 		++spawnOpts;
 	};
 	for (const ThingTemplate::Nugget &n : what.tmpl->getFinalOverride()->behaviorModules().nuggets())
@@ -572,10 +575,6 @@ int AIArmyPlanner::rateOf(int item)
 	if (spawnOpts > 0)
 	{
 		bestSum = std::max(bestSum, spawnSum / spawnOpts);
-	}
-	if (!what.hero && !what.structure && !m_logic->economy().templateKindOf(*what.tmpl, "SIEGEENGINE"))
-	{
-		bestSum = mixed(bestSum, baseF);
 	}
 	for (const Summon &s : summonsOf(*what.tmpl)) // a battalion that shoots counts as one
 	{
