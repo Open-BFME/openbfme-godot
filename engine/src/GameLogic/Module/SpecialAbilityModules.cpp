@@ -29,6 +29,8 @@
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/ThingFactory.h"
 #include "GameClient/FXList.h"
+#include "GameClient/ControlBarCommands.h"
+#include "GameLogic/Module/FlingPassengerSpecialAbilityUpdate.h"
 #include <atomic>
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Combat/CombatNames.h"
@@ -1715,6 +1717,7 @@ bool SpecialAbilityUpdate::captureTarget(SpecialPowerModule *spm)
 // RW 0x8549E7
 void SpecialAbilityUpdate::finishAfterPacking()
 {
+	const CommandButton *release = nullptr;
 	m_withinRange = false;
 	m_packingState = 0;
 	const bool hasTarget = !isZero(m_targetPos) || m_targetID != INVALID_ID;
@@ -1726,7 +1729,23 @@ void SpecialAbilityUpdate::finishAfterPacking()
 		}
 		else
 		{
-			++m_unported; // RW 0x854A6B: the ChainedButton command (S-859)
+			// Enhanced only: finish the grab before starting its configured
+			// passenger release. Other chained commands remain S-859.
+			Object *owner = getObject();
+			if (owner->logic().uber() && owner->getContain() && owner->getContain()->getContainCount() && TheCommandStore)
+			{
+				const auto *button = TheCommandStore->findCommandButton(m_data->m_chainedButton);
+				if (button && button->m_command == GUI_COMMAND_SPECIAL_POWER && TheSpecialPowerStore)
+				{
+					const auto *power = TheSpecialPowerStore->findSpecialPowerTemplate(button->m_specialPowerName);
+					for (const auto &module : owner->modules())
+					{
+						const auto *fling = dynamic_cast<const FlingPassengerSpecialAbilityUpdate *>(module.get());
+						if (fling && fling != this && fling->drivesSpecialPower(power)) release = button;
+					}
+				}
+			}
+			if (!release) ++m_unported; // RW 0x854A6B: the ChainedButton command (S-859)
 		}
 	}
 	else
@@ -1734,6 +1753,7 @@ void SpecialAbilityUpdate::finishAfterPacking()
 		++m_unported; // RW 0x854AD8: the flee move (S-859)
 	}
 	finishAbility(false, false);
+	if (release) getObject()->doCommandButton(release, CMD_FROM_AI, false);
 }
 
 // RW 0x851E9F
