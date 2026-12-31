@@ -30,6 +30,7 @@ GAME_OWNERS = {
     "opts6_wait_test.gd": "tools/release/test_external_open.py",
     "release_message_test.gd": "tools/release/test_release_tools.py",
     "replay_args_test.gd": "tools/release/test_replay_open.py",
+    "save_replay_test.gd": "tools/release/test_replay_open.py",
     "save_route_test.gd": "tools/release/test_replay_open.py",
     "online_identity_test.gd": "tools/net/test_online_identity.py",
     "online_invite_test.gd": "tools/net/test_online_invite.py",
