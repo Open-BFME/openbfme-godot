@@ -277,6 +277,15 @@ public:
 	bool m_okToChangeModelColor = false;
 	bool m_animationsRequirePower = true;     ///< constructor default 1 (RW 0x4C8664, +0x6B)
 	bool m_useProducerTexture = false;
+	// RW 0x4C753F, 0x4C75CE / BFME2 0x4C7E45, 0x4C7ED4:
+	// NoRotate copies translation only. Firing arc rotation has its own path.
+	bool fixedModelBasis() const { return m_noRotate && !m_useFiringArcRotation; }
+	const float *modelBasis(const float *basis) const
+	{
+		static constexpr float identity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+		return fixedModelBasis() ? identity : basis;
+	}
+
 	bool m_noRotate = false;
 	bool m_useFiringArcRotation = false;
 	bool m_randomTextureFixedRandomIndex = false;

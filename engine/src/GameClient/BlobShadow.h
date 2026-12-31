@@ -87,14 +87,14 @@ struct DecalSpec : Spec
 	bool operator==(const DecalSpec &o) const
 	{
 		return texture == o.texture && sizeX == o.sizeX && sizeY == o.sizeY && offsetX == o.offsetX && offsetY == o.offsetY && maxHeight == o.maxHeight
-			&& overrideLOD == o.overrideLOD && type == o.type && opacityPeak == o.opacityPeak && opacityStart == o.opacityStart && opacityEnd == o.opacityEnd
+			&& rotating == o.rotating && overrideLOD == o.overrideLOD && type == o.type && opacityPeak == o.opacityPeak && opacityStart == o.opacityStart && opacityEnd == o.opacityEnd
 			&& fadeInMs == o.fadeInMs && fadeOutMs == o.fadeOutMs;
 	}
 };
 // The drawable entry's alpha / additive decal shadow, from its model state's shadow when the state names one, else from the template's fields;
 // false when it has none (another type, ShadowForceDisable, no template)
 bool resolveDecal(const ThingTemplate *object, const W3DModelDrawModuleData *module, const ModelConditionInfo *state, DecalSpec &out);
-// The decal of `spec` for a drawable at (x, y, z) facing `angle` (the shadow turns with its drawable, + 0x30 = 1, RW 0x4C4F53), as the placement
+// The decal of `spec` for a drawable at (x, y, z) facing `angle` (a rotating shadow turns with the model, + 0x30 = 1, RW 0x4C4F53), as the placement
 // ghost's: centre DecalShadowCentre, white at ShadowOpacityPeak (DecalShadowColor). False with a zero size (rva0010C841 draws nothing; no retail
 // row has an alpha or additive decal without its size, so the model's box is not taken here). The colour's alpha is Peak; a _DYNAMIC decal's follows its DecalFade
 bool decal(const DecalSpec &spec, float x, float y, float z, float angle, SelectionDecal &out);

@@ -305,6 +305,52 @@ bool decalOf(hudtest::Rig &rig, const Object &o, BlobShadow::DecalSpec &spec)
 }
 } // namespace
 
+TEST_CASE("A projected decal takes its orientation and offset from the rendered model")
+{
+	objtest::World w;
+	REQUIRE(w.load("Object Beacon\n Shadow = SHADOW_ADDITIVE_DECAL_DYNAMIC\n ShadowSizeX = 40\n ShadowSizeY = 40\n ShadowOffsetX = 8\nEnd\n"
+	               "Object Fixed\n Shadow = SHADOW_ALPHA_DECAL\n ShadowIsRotatingWithObject = No\n ShadowSizeX = 40\n ShadowSizeY = 40\nEnd\n").empty());
+	W3DModelDrawModuleData draw;
+	BlobShadow::DecalSpec spec;
+	SelectionDecal d;
+	REQUIRE(BlobShadow::resolveDecal(w.get("Beacon"), &draw, nullptr, spec));
+	REQUIRE(BlobShadow::decal(spec, 10, 30, 0, 1.0f, d));
+	CHECK(d.angle == 1.0f);
+	draw.m_noRotate = true;
+	REQUIRE(BlobShadow::resolveDecal(w.get("Beacon"), &draw, nullptr, spec));
+	REQUIRE(BlobShadow::decal(spec, 10, 30, 0, 1.0f, d));
+	CHECK(d.angle == 0.0f);
+	CHECK(d.position.x == 18.0f);
+	CHECK(d.position.y == 30.0f);
+	draw.m_useFiringArcRotation = true;
+	REQUIRE(BlobShadow::resolveDecal(w.get("Beacon"), &draw, nullptr, spec));
+	CHECK(spec.rotating);
+	REQUIRE(BlobShadow::resolveDecal(w.get("Fixed"), &draw, nullptr, spec));
+	CHECK_FALSE(spec.rotating);
+}
+
+TEST_CASE("drawdecal1 retail: the summoned Eye's visible decal moves without turning")
+{
+	if (!hudtest::haveWorld("Eye movement decal")) return;
+	hudtest::Rig rig(hudtest::shared());
+	const Coord3D c = rig.freeSpot(2800, 1400, 200.0f);
+	Object *eye = rig.make("EyeOfSauron", c.x, c.y);
+	REQUIRE(eye != nullptr);
+	rig.game->advance(0.2);
+	BlobShadow::DecalSpec spec;
+	REQUIRE(decalOf(rig, *eye, spec));
+	CHECK(spec.texture == "MUSauronEye.tga");
+	CHECK(spec.type == 0x800);
+	CHECK_FALSE(spec.rotating);
+	SelectionDecal d;
+	REQUIRE(BlobShadow::decal(spec, c.x, c.y, c.z, 1.0f, d));
+	CHECK(d.angle == 0.0f);
+	REQUIRE(BlobShadow::decal(spec, c.x + 50.0f, c.y, c.z, -1.0f, d));
+	CHECK(d.angle == 0.0f);
+	CHECK(d.position.x == c.x + 50.0f);
+	CHECK(d.position.y == c.y);
+}
+
 TEST_CASE("drawdecal1 retail: the crows carry the Eye as an additive decal at every ShadowLOD; a lamp's light only at Low / Medium; a soldier has none")
 {
 	if (!hudtest::haveWorld("drawdecal1"))
