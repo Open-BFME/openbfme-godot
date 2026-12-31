@@ -798,8 +798,16 @@ std::vector<Object *> ObjectCreationList::createCore(GameLogic &logic, const OCL
 		if (o->isKindOf((unsigned)CombatNames::kinds().structure))
 		{
 			if (AIWorld *ai = logic.aiWorld()) ai->addObjectToPathfindMap(*o);
+			// RW 0x5F1727..0x5F1731, BFME2 1.06 0x5F1E75..0x5F1E7F (game.dat VAs):
+			// both pass the parsed FadeTime directly to the single drawable.
+			// This ports the fade-in-only case for structures. Castle members
+			// have their own fade. BFME1 data uses RotWK rules (S-5017).
+			if (n.fadeIn && n.fadeTime && !n.fadeOut)
+			{
+				if (auto *client = logic.clientHooks()) client->fadeIn(*o, n.fadeTime);
+			}
 		}
-		// RW 0x5F1678 .. 0x5F17B7: FadeIn / FadeOut (the FadeSound and the drawable fade), the drawable refresh: client
+		// RW 0x5F1678 .. 0x5F17B7: group fades, FadeSound and FadeOut remain unported.
 	}
 	return made;
 }
