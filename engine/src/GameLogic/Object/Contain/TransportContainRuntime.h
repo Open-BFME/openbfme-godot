@@ -154,6 +154,12 @@ public:
 	void orderAllPassengersToExit(int source) override;                                           // RW 0x87A559 -> 0x991027
 	void exitObjectViaDoor(Object *obj, int door) override;                                       // RW 0x87A89E
 	void onDie(const DieModuleInterface::Event &event) override;                                  // RW 0x87AE0A
+	// RW 0x86CC84: contain slots 0x58 and 0x0C; exitObjectViaDoor walks the horde's members and clears each via removeFromContain -> TransportContain::onRemoving
+	void takeInNewMan(Object &man) override
+	{
+		onContaining(&man, false);
+		redeployOccupants();
+	}
 	// slot 0xF8 RW 0x87A321: the riders start to fall off (the update's timers)
 	void armRidersFalling() { m_ridersFalling = true; }
 	bool ridersFalling() const { return m_ridersFalling; }

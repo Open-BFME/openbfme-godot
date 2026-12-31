@@ -191,12 +191,14 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// 36 -> 55, wolf rider hits 517 -> 490, the last sling hit takes 754 (997)
 		// pin: fix/map-object-properties-first (the map gives the rangers and Dunedain of "Counterattack Wave 1" iron armour and blades, objectUpgradesList, and every
 		// man has them now, RW 0x693A9A) moves it: banner carrier hits 55 -> 47, wolf rider hits 490 -> 508, the last sling hit takes 604 (754)
-		// pin: units go around each other (Enhanced only, docs/UBER.md AVOID; measured on both sides: main with #705 alone keeps the old numbers) moves it: men of the
-		// waves on foot reach the citadels too, Dark Dunedain hits 0 -> 38, Dark Ranger hits 0 -> 75; the slings hit twice more, the last hit takes 1024 (604), banner
-		// carrier hits 47 -> 50, wolf rider hits 508 -> 491
-		const std::map<std::string, int> expected = { { "AngmarDarkDunedain dealt 20 taken 20", 38 }, { "AngmarDarkRanger dealt 5 taken 5", 75 },
-			{ "AngmarThrallMasterWolfBanner dealt 2 taken 2", 50 }, { "AngmarTrollSling dealt 1350 taken 1024", 1 }, { "AngmarTrollSling dealt 1350 taken 1350", 5 },
-			{ "AngmarTrollSling dealt 50 taken 50", 6 }, { "AngmarWolfRider dealt 5 taken 5", 491 } };
+		// pin: fix/replacement-soldiers (bannerCheck joins the Angmar wolf-rider hordes' banner carriers via combine RW 0x870204 -> 0x876481 with their slot, rank and
+		// formation modifiers, plus removeMember free-list front push RW 0x86DC96) moves it: banner carrier hits 47 -> 45, wolf rider hits 508 -> 478, the last sling hit
+		// takes 1177 (604); the scene still ends in defeat at frame 2650. Measured on main 6bdf7bac + the change.
+		// pin: units go around each other (Enhanced only, docs/UBER.md AVOID) moves it: men of the waves on foot reach the citadels too, Dark Dunedain hits 0 -> 15,
+		// Dark Ranger hits 0 -> 80; the last sling hit takes 906 (1177), banner carrier hits 45 -> 48, wolf rider hits 478 -> 498. Measured on main 29e4c909 + the change
+		const std::map<std::string, int> expected = { { "AngmarDarkDunedain dealt 20 taken 20", 15 }, { "AngmarDarkRanger dealt 5 taken 5", 80 },
+			{ "AngmarThrallMasterWolfBanner dealt 2 taken 2", 48 }, { "AngmarTrollSling dealt 1350 taken 906", 1 }, { "AngmarTrollSling dealt 1350 taken 1350", 4 },
+			{ "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 498 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)

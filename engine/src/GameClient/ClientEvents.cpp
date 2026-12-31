@@ -4,6 +4,7 @@
 // and writes only its own event list, never simulation state.
 
 #include "GameClient/ClientEvents.h"
+#include "GameClient/InGameHeroSelect.h"
 #include "GameClient/LogicSnapshot.h"
 #include "GameLogic/Module/AIUpdate.h"
 
@@ -181,7 +182,7 @@ void ClientEventRecorder::deselectLocal(Object &obj)
 	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
 }
 
-// RW 0x6A03A9 (from RW 0x6A1C9E / 0x6A1CE2): only a template of kind HERO (its KindOf + 0x108, bit 90) is announced. Retail tests the local player at the
+// RW 0x6A03A9 (from RW 0x6A1C9E / 0x6A1CC0 / 0x6A1CE2): only a template of kind HERO (its KindOf + 0x108, bit 90) is announced. Retail tests the local player at the
 // call; the event keeps the controlling player of that moment for the client's test
 void ClientEventRecorder::heroNotice(Object &obj, const char *type)
 {
@@ -193,11 +194,26 @@ void ClientEventRecorder::heroNotice(Object &obj, const char *type)
 	e.name = type;
 	const Player *owner = obj.getControllingPlayer();
 	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
+	// the name (RW 0x68FA0F) and the image (RW 0x73D0BA) are taken at the call: the object may be gone when the client reads the event
+	e.tmpl = obj.getTemplate();
+	e.heroImage = InGameHeroSelect::buttonImage(obj);
+	if (owner && obj.isKindOfName("CREATE_A_HERO"))
+	{
+		if (const CreateAHeroHero *own = m_logic.createAHeroes().heroOf(*owner))
+		{
+			e.heroName = own->name;
+		}
+	}
 }
 
 void ClientEventRecorder::announceBirth(Object &obj)
 {
 	heroNotice(obj, "HeroInitialSpawn");
+}
+
+void ClientEventRecorder::announceRespawn(Object &obj)
+{
+	heroNotice(obj, "HeroRespawn");
 }
 
 void ClientEventRecorder::announceDeath(Object &obj)

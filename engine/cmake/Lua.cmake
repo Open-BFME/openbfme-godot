@@ -5,8 +5,8 @@
 #                           (what changed and the evidence) and ea-fork.patch (the diff of the altered files against the
 #                           pristine ones, checked by tools/lua_patch_check.py)
 #
-# The library is built from a staging directory in the build tree: the pristine files, then the patch layer copied over
-# them by name. Staging at configure time with configure_file also makes CMake re-run when either side changes.
+# The library is built from a staging directory in the build tree: the patch layer's files, and the pristine ones it does
+# not replace by name. Staging at configure time with configure_file also makes CMake re-run when either side changes.
 set(OPENBFME_LUA_PRISTINE ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lua-4.0.1)
 set(OPENBFME_LUA_PATCH ${CMAKE_CURRENT_SOURCE_DIR}/src/Libraries/Lua)
 set(OPENBFME_LUA_STAGE ${CMAKE_CURRENT_BINARY_DIR}/lua-ea)
@@ -16,7 +16,10 @@ file(GLOB OPENBFME_LUA_PRISTINE_FILES
     ${OPENBFME_LUA_PRISTINE}/src/lib/*.c ${OPENBFME_LUA_PRISTINE}/include/*.h)
 foreach(f ${OPENBFME_LUA_PRISTINE_FILES})
     get_filename_component(name ${f} NAME)
-    configure_file(${f} ${OPENBFME_LUA_STAGE}/${name} COPYONLY)
+    # not first the pristine file and then the patched one over it: two contents under one name are two writes, and every configure would rebuild Lua
+    if(NOT EXISTS ${OPENBFME_LUA_PATCH}/${name})
+        configure_file(${f} ${OPENBFME_LUA_STAGE}/${name} COPYONLY)
+    endif()
 endforeach()
 file(GLOB OPENBFME_LUA_PATCH_FILES ${OPENBFME_LUA_PATCH}/*.c ${OPENBFME_LUA_PATCH}/*.h ${OPENBFME_LUA_PATCH}/*.cpp)
 foreach(f ${OPENBFME_LUA_PATCH_FILES})

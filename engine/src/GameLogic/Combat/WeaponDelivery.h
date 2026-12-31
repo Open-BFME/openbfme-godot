@@ -103,6 +103,9 @@ public:
 // RW 0x6CB779 (lane DECOMP-1): any nugget of `t` applicable to `victim` for a weapon owned by `ownerId` (each kind's slot 1; see WeaponDelivery.cpp)
 // RW 0x90D6F5 (a nugget's upgrade test: no forbidden upgrade, every required one on the source or its player); lane TARGET-1 exposes it for RW 0x6CB9F7
 bool WeaponNuggetUpgradeAllows(const WeaponNugget &n, const Object *source);
+// RW 0x6CB6EA (BFME2 0x6CA9CA): the template's own DamageType, or a damage nugget's whose upgrade test passes for the weapon's owner `source`, or that of a
+// projectile nugget's warhead (fire arrows are such a nugget with a required upgrade)
+bool WeaponTemplateDealsDamageType(const WeaponTemplate &t, int damageType, const Object *source);
 bool WeaponTemplateAnyNuggetApplicable(GameLogic &logic, const WeaponTemplate &t, ObjectID ownerId, Object *victim, int depth = 0);
 
 // the damage a nugget list does to `victim` (when it is not null) or around `pos`: DamageNugget, DOTNugget (lane DECOMP-1) and MetaImpactNugget; every other kind is counted as unported by the caller's stats

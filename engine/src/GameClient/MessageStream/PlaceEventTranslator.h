@@ -34,7 +34,7 @@
 //     at the anchor's start, re-projected each frame (a scrolled view moves it with the screen); its legality (options 0x48F) is asked on odd client frames
 //     only (RW 0x6A3939: TheGameClient vslot 0x7C & 1).
 // Not ported (stop S-306): the options' bits 0x80 and 0x400 (not identified), the message 0x7EB an illegal click appends and the one RW 0x83EA10 appends
-// after the construct message, the PlacementProjection start point of getPlacementPoints, and the illegal site's code 8 (S-1770); the cursor is
+// after the construct message, and the PlacementProjection start point of getPlacementPoints; the cursor is
 // InGameUI's (mode cursor Target, createCommandHint: Build / InvalidBuild while placing).
 //
 // The wall span (lane QA2-FIX, QA-2 #3; TARGET FACTS, RotWK game.dat S-001 caveat, static disassembly of RotWK's PlaceEventTranslator RW 0x83E486 and the placement
@@ -51,8 +51,8 @@
 //     location the source object's position (+0x38), location the click, int the pending command button's Options (+0x1C; 0xFFFFFE without one, RW 0x83E992),
 //     object id the source object (+0x74) }, clears the flag (vslot 0x100(0)) and the anchor (vslot 0x104) and ends the mode (RW 0x83E6A4: vslots 0xBC(0), 0xDC(0, 0)):
 //     no shift to keep placing.
-// Not ported (stop S-1770): the restricted-area test of the release (RW 0x707141: the local player's areas against the template's geometry, code 8, then the message
-// of RW 0x83EA43) and the wall's line ghost (the hub and segment drawables RW 0x6A2D38 ff draw along the pointer). Lane BUILD-5 ports the release's canMakeUnit
+// The release also refuses a site on a building the player remembers in the fog (RW 0x707141, code 8: BuildPlacement::ghostInTheWay), a line build's too.
+// Not ported (stop S-1770): the wall's line ghost (the hub and segment drawables RW 0x6A2D38 ff draw along the pointer). Lane BUILD-5 ports the release's canMakeUnit
 // check for every build (RW 0x83E771) and, r2, the PORT snap (template + 0x11F & 0x10, BuildAssistant::getPortTransform RW 0x794C63) of the ghost (RW 0x6A37AD)
 // and of the click after its legality test (RW 0x83E8D4).
 

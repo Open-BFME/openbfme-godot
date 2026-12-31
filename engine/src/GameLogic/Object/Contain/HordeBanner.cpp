@@ -10,9 +10,8 @@
 //     TEMPORARILY_DEFECTED horde) with the horde's transform; a horde under construction with a producer's exit interface hands it to the exit, else it stands at the
 //     horde's position; it joins the horde (HordeContainInterface slot 0x74) and the countdown becomes its BannerCarrierUpdate's MeleeFreeBannerReSpawnTime (data + 0x14);
 //   * BannerCarrierUpdate::update RW 0x89ACE4 and the member spawn RW 0x89A392 / 0x873AE3: see BannerCarrierUpdate.h.
-// INFERENCE (stop S-587): the carrier's place in the formation is its BannerCarrierPosition entry (UnitType = the payload template, else the first entry), rotated like a
-// slot; the carrier id is cleared by RW 0x871915 (lane BANNER-1: a removal, not a garrison release); the copied upgrades / weapon set flags (RW 0x68DEEC / 0x691059 with 0x18 .. 0x1A), the experience
-// sharing (RW 0x79DC9E) and the producer's exit are not ported. The rank is XP-1's ExperienceTracker rank (lane INTEG-1); BannerCarrierMinLevel defaults to 1 (2.01
+// INFERENCE (stop S-587): the carrier id is cleared by RW 0x871915 (lane BANNER-1: a removal, not a garrison release); the producer's exit is not ported. The
+// rank is XP-1's ExperienceTracker rank (lane INTEG-1); BannerCarrierMinLevel defaults to 1 (2.01
 // hordes without the field get a carrier at rank 2), the Angmar hordes set 0 (a carrier at rank 1, from the start) or 6. A horde's rank gain calls bannerCheck(1)
 // (RW 0x873ACF, HordeContainExperience.cpp).
 
@@ -33,11 +32,13 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/EmotionModules.h"
+#include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Module/UpgradeModule.h"
 #include "GameLogic/Module/HordeContain.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Object/Contain/HordeContainCore.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
+#include "GameLogic/Object/Contain/OpenContainRuntime.h"
 #include "GameLogic/Object/Contain/PayloadMember.h"
 #include "GameLogic/Module/StructureModules.h"
 #include "GameLogic/Object/AttributeModifierPool.h"
@@ -56,12 +57,89 @@ const char *const kStop =
 	"[S-587] banner carriers: the spawn (RW 0x8719E4 / 0x870204: countdown, BannerCarrierMinLevel below the veterancy level, no shot for 4 seconds, BannerCarriersAllowed[0], "
 	"the countdown from MeleeFreeBannerReSpawnTime; the rank is XP-1's ExperienceTracker rank, and a horde's rank gain forces the check, RW 0x873ACF) and BannerCarrierUpdate's "
 	"replenishment (RW 0x89ACE4: the emotion gate RW 0x8B50A5, the container's last shot and its horde's attackedWithin RW 0x86EE52 over MeleeFreeUnitSpawnTime; "
-	"RW 0x89A392: capacity, AllowBannerSpawnUpgrade RW 0x89A308, the score keeper off, UnitSpawnFX; RW 0x873AE3: the carrier's matrix, weapon set flags 0x18 .. 0x1A, "
-	"the template's experience pool, the attribute modifiers, the lifetime and the formation modifiers), the DISABLED_HELD update (RW 0x855830) and the carrier's "
+	"RW 0x89A392: capacity, AllowBannerSpawnUpgrade RW 0x89A308, the score keeper off, UnitSpawnFX; RW 0x873AE3: the kind of man drawn from the free places, the "
+	"defection, the carrier's matrix, the horde's container, weapon set flags 0x18 .. 0x1A, the template's experience pool, the upgrades, the attribute modifiers, "
+	"the lifetime and the formation modifiers), the DISABLED_HELD update (RW 0x855830) and the carrier's "
 	"removal RW 0x871915 (DiedRespawnTime; not on a garrison release; its H+0x264 branch clears the leader, lane COMBINE-1) are ported, as is nearby replenishment (RW 0x89AB8F: allied "
-	"hordes in distance order, capacity, one/all, shroud/UnitSpawnFX, expedited banner countdown); NOT ported: RW 0x8719E4's RW 0x8B50A5, the carrier's copied "
-	"upgrades / experience, the producer's exit, RW 0x873AE3's defection hand-over, RW 0x625E0A, interface slots 0x174 / 0x10 and behavior links, MorphCondition / "
-	"ExpLevelDraw grammars (raw tokens); INFERENCE: the carrier stands at its BannerCarrierPosition, a carrier lost on its way into a garrison is cleared as by RW 0x871915";
+	"hordes in distance order, capacity, one/all, shroud/UnitSpawnFX, expedited banner countdown); NOT ported: RW 0x8719E4's RW 0x8B50A5, "
+	"the producer's exit, in RW 0x873AE3 the creator's entry test (RW 0x86C758), the War of the Ring army id of the new man (RW 0x625E0A) and the horde's id in "
+	"his PillageModule (RW 0x873D08; its handler RW 0x88826E does not read it), MorphCondition / ExpLevelDraw grammars (raw tokens); INFERENCE: a new man walks to "
+	"his place at once (RW 0x8759FF leaves the reform flag clear), a carrier lost on its way into a garrison is cleared as by RW 0x871915";
+
+bool temporarilyDefected(const Object &horde)
+{
+	static const int status = CombatNames::status("TEMPORARILY_DEFECTED"); // 0x3E
+	return horde.testStatus((unsigned)status);
+}
+
+// Preflight Object::shareDefectionWith + TemporarilyDefectUpdate::startDefection so bannerCheck does not create
+// and immediately destroy a carrier every frame while a defected horde's carrier cannot take the horde's defection.
+bool canShareDefectionWith(const Object &horde, const ThingTemplate &carrierTemplate)
+{
+	const TemporarilyDefectUpdate *const mine = TemporarilyDefectUpdate::of(const_cast<Object &>(horde));
+	if (!mine)
+	{
+		return false;
+	}
+	const Object *const dominator = horde.logic().findObjectByID(mine->dominator());
+	if (!dominator || !dominator->getTeam() || dominator->getTeam() != horde.getTeam())
+	{
+		return false;
+	}
+	const auto &nuggets = carrierTemplate.getFinalOverride()->behaviorModules().nuggets();
+	return std::any_of(nuggets.begin(), nuggets.end(), [](const ThingTemplate::Nugget &n) {
+		return dynamic_cast<const TemporarilyDefectUpdateModuleData *>(n.data.get()) != nullptr;
+	});
+}
+
+// the horde's weapon set flags 0x18 .. 0x1A (RW 0x68DEEC) are its new man's too (RW 0x691059)
+void shareWeaponSetFlags(const Object &horde, Object &man)
+{
+	const WeaponConditionFlags &flags = horde.getWeaponSetFlags();
+	for (int bit = 0x18; bit <= 0x1A; ++bit)
+	{
+		if (((flags[(size_t)bit >> 5] >> (bit & 31)) & 1u) != 0)
+		{
+			man.setWeaponSetFlag(bit, true);
+		}
+	}
+}
+
+// RW 0x86CC84: the transport or garrison the horde is in takes its new man in as well
+void enterContainerOf(const Object &horde, Object &man)
+{
+	const Object *const outer = horde.getContainedBy();
+	if (OpenContain *const contain = outer ? dynamic_cast<OpenContain *>(outer->getContain()) : nullptr)
+	{
+		contain->takeInNewMan(man);
+	}
+}
+
+// RW 0x79DC9E: the player's score (ScoreKeeper + 0x110) does not count a man made to fill a horde up
+class ScoreKeeperPause
+{
+public:
+	explicit ScoreKeeperPause(Player *player) : m_keeper(player ? &player->getScoreKeeper() : nullptr), m_counting(m_keeper && m_keeper->counting())
+	{
+		if (m_keeper)
+		{
+			m_keeper->setCounting(false);
+		}
+	}
+	~ScoreKeeperPause()
+	{
+		if (m_keeper)
+		{
+			m_keeper->setCounting(m_counting);
+		}
+	}
+	ScoreKeeperPause(const ScoreKeeperPause &) = delete;
+	ScoreKeeperPause &operator=(const ScoreKeeperPause &) = delete;
+
+private:
+	ScoreKeeper *const m_keeper;
+	const bool m_counting;
+};
 
 HordeContain *hordeContainOf(Object *o)
 {
@@ -417,14 +495,7 @@ bool BannerCarrierUpdate::spawnMember()
 	{
 		return false;
 	}
-	// RW 0x89A3F2 .. 0x89A40E / 0x89A447: the container's controlling player's ScoreKeeper stops counting (+ 0x110, RW 0x79DC9E) while the member is made
-	Player *player = container->getControllingPlayer();
-	ScoreKeeper *keeper = player ? &player->getScoreKeeper() : nullptr;
-	const bool counting = keeper && keeper->counting();
-	if (keeper)
-	{
-		keeper->setCounting(false);
-	}
+	const ScoreKeeperPause pause(container->getControllingPlayer()); // RW 0x89A3F2 .. 0x89A40E / 0x89A447
 	// RW 0x89A415: slot 0x18C with the carrier's matrix (Object + 8): the member starts where the carrier stands, facing its way
 	Object *member = hc->spawnReplacementMember(*obj->getPosition(), obj->getOrientation());
 	if (member)
@@ -435,10 +506,6 @@ bool BannerCarrierUpdate::spawnMember()
 		{
 			logic.fxEvents().emit(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "BannerCarrierUpdate UnitSpawnFX", logic.getFrame(), m_data->m_unitSpawnFX, *member));
 		}
-	}
-	if (keeper)
-	{
-		keeper->setCounting(counting);
 	}
 	return member != nullptr;
 }
@@ -497,20 +564,68 @@ void HordeContain::bannerCheck(bool force)
 	{
 		return;
 	}
-	Object *carrier = horde->logic().newObject(tt, horde->getTeam(), ObjectStatusMaskType{});
+	if (data.m_bannerCarrierPosition.empty())
+	{
+		// RW 0x876418 -> 0x86D66D returns -1 without BannerCarrierPosition, so combine() declines to join the carrier.
+		// Report once and return before spawning an unjoined orphan or arming m_bannerCountdown.
+		horde->logic().reportError("HordeContain::bannerCheck: '" + horde->getTemplate()->getName() +
+		                           "' lists BannerCarriersAllowed without BannerCarrierPosition; cannot join a banner carrier (RW 0x86D66D -> 0x876420)");
+		return;
+	}
+	if (temporarilyDefected(*horde) && !canShareDefectionWith(*horde, *tt))
+	{
+		// combineSlotAccepts (RW 0x86C854) rejects an undefected carrier for a TEMPORARILY_DEFECTED horde; skip creation
+		// until defection ends rather than creating and destroying a carrier every frame.
+		horde->logic().reportError("HordeContain::bannerCheck: '" + horde->getTemplate()->getName() + "' is TEMPORARILY_DEFECTED but banner carrier '" +
+		                           tt->getName() + "' cannot share defection; deferring spawn (RW 0x86C854)");
+		return;
+	}
+	Team *const team = temporarilyDefected(*horde) ? horde->getOriginalTeam() : horde->getTeam(); // RW 0x870293
+	if (!team)
+	{
+		return;
+	}
+	Object *carrier = nullptr;
+	{
+		const ScoreKeeperPause pause(horde->getControllingPlayer()); // RW 0x87027C .. 0x8702F6
+		carrier = horde->logic().newObject(tt, team, ObjectStatusMaskType{});
+	}
 	if (!carrier)
 	{
 		return;
 	}
+	shareWeaponSetFlags(*horde, *carrier);
+	if (temporarilyDefected(*horde))
+	{
+		horde->shareDefectionWith(*carrier);
+	}
 	carrier->setPosition(horde->getPosition());
 	carrier->setOrientation(horde->getOrientation());
-	m_bannerCarrier = carrier->getID();
-	addToContain(carrier);
+	combine(carrier, horde, true); // slot 0x74: the first BannerCarrierPosition's place, the horde's rank and modifiers
+	if (carrier->getContainedBy() != horde)
+	{
+		// combine() declined for another reason (e.g. BannerCarriersAllowed[0] is a HORDE template):
+		// report once, destroy the unjoined carrier, and arm a retry countdown so HordeContain::update does not
+		// create and destroy a carrier every frame while the condition persists.
+		horde->logic().reportError("HordeContain::bannerCheck: '" + horde->getTemplate()->getName() + "' created banner carrier '" + tt->getName() +
+		                           "' but combine() declined to join it (RW 0x876481)");
+		unsigned retry = (unsigned)LOGICFRAMES_PER_SECOND;
+		if (const BannerCarrierUpdate *b = dynamic_cast<const BannerCarrierUpdate *>(carrier->findModule("BannerCarrierUpdate")))
+		{
+			if (b->data().m_meleeFreeBannerReSpawnTime != 0)
+			{
+				retry = b->data().m_meleeFreeBannerReSpawnTime;
+			}
+		}
+		m_bannerCountdown = retry;
+		horde->logic().destroyObject(carrier);
+		return;
+	}
+	enterContainerOf(*horde, *carrier);
 	if (BannerCarrierUpdate *b = dynamic_cast<BannerCarrierUpdate *>(carrier->findModule("BannerCarrierUpdate")))
 	{
 		m_bannerCountdown = b->data().m_meleeFreeBannerReSpawnTime;
 	}
-	m_dirty = true;
 }
 
 // RW 0x871915. Lane COMBINE-1: the H + 0x264 branch (RW 0x87192A .. 0x871937): the leader (LeadersAllowed, RW 0x876394 writes it) leaving clears the id, nothing
@@ -554,79 +669,36 @@ void HordeContain::bannerCarrierRemoved(const Object &member)
 	}
 }
 
-bool HordeContain::bannerMemberSlot(const Object &member, Coord3D &pos) const
-{
-	if (member.getID() != m_bannerCarrier || m_data->horde.m_bannerCarrierPosition.empty())
-	{
-		return false;
-	}
-	const std::string payload = getPayloadMemberTemplateName();
-	size_t entry = 0;
-	for (size_t k = 0; k < m_data->horde.m_bannerCarrierPosition.size(); ++k)
-	{
-		if (m_data->horde.m_bannerCarrierPosition[k].unitType == payload)
-		{
-			entry = k;
-			break;
-		}
-	}
-	// the entry's slot (RW 0x8776BB appends one per entry; RW 0x86C4EA centres it with the formation), else the entry's own position
-	float ex = m_data->horde.m_bannerCarrierPosition[entry].x, ey = m_data->horde.m_bannerCarrierPosition[entry].y;
-	const int slot = m_core->bannerSlot(entry);
-	if (slot >= 0)
-	{
-		ex = m_core->slots()[(size_t)slot].x;
-		ey = m_core->slots()[(size_t)slot].y;
-	}
-	const Object *horde = getObject();
-	const float a = horde->getOrientation();
-	const float c = SimMath::cosDet(a), s = SimMath::sinDet(a);
-	pos.x = SimMath::addf32(horde->getPosition()->x, SimMath::subf32(SimMath::mulf32(ex, c), SimMath::mulf32(ey, s)));
-	pos.y = SimMath::addf32(horde->getPosition()->y, SimMath::addf32(SimMath::mulf32(ex, s), SimMath::mulf32(ey, c)));
-	pos.z = horde->logic().getGroundHeight(pos.x, pos.y);
-	return true;
-}
-
-// RW slot 0x18C (RW 0x873AE3; BFME2 HordeContain::rva004708BC 0x4708BC, byte-matched C++ in Open-BFME-2 HordeContainIface11CSlots.cpp) behind RW 0x89A392's and
-// RW 0x89AB8F's "fewer members than slots": a member of the payload template at the given matrix (lane BANNER-1: with the matrix's orientation, the horde's
-// weapon set flags 0x18 .. 0x1A, the template's experience pool and the horde's attribute modifiers and remaining lifetime)
+// RW 0x873AE3 (interface slot 0x18C)
 Object *HordeContain::spawnReplacementMember(const Coord3D &pos, float orientation)
 {
 	Object *horde = getObject();
-	const std::vector<int> freeSlots = freeSlotIndices();
-	if (freeSlots.empty())
+	GameLogic &logic = horde->logic();
+	if (m_deleting || horde->isDestroyed())
 	{
-		return nullptr;
+		return nullptr; // INFERENCE: a destroyed horde takes no man (S-894, acceptCreatedMember's rule)
 	}
-	const std::string name = getPayloadMemberTemplateName();
-	const ThingTemplate *tt = name.empty() ? nullptr : horde->logic().things().findTemplate(name);
-	if (!tt)
-	{
-		return nullptr;
-	}
-	// RW 0x873B3C .. 0x873B4A: the creator RW 0x86A104, as for the men the horde is made with
-	Object *m = horde->logic().newObject(tt, horde->getTeam(), PayloadMember::initialStatus(horde->logic(), *this, *tt));
+	const std::string name = m_core->chooseRandomFreeSlotUnitType(); // RW 0x873B20
+	const ThingTemplate *tt = name.empty() ? nullptr : logic.things().findTemplate(name);
+	Object *m = tt ? logic.newObject(tt, horde->getTeam(), PayloadMember::initialStatus(logic, *this, *tt)) : nullptr; // RW 0x873B4A: the creator RW 0x86A104
 	if (!m)
 	{
+		returnToFormation(false); // RW 0x873D14: with no man to make, too
+		applyFormationModifiers();
 		return nullptr;
 	}
 	m->friend_onBuildComplete();
 	PayloadMember::shareIndestructible(*horde, *m);
-	m->setPosition(&pos); // RW 0x873B7D: RW 0x68DA67, the matrix
-	m->setOrientation(orientation);
-	acceptCreatedMember(m); // RW 0x86A1EB, inside the creator (so before the matrix): joins without being put on its slot: it walks there from where it was made
-	m_producedMembers.erase(std::remove(m_producedMembers.begin(), m_producedMembers.end(), m->getID()), m_producedMembers.end());
-	// RW 0x873B92 .. 0x873BCB: the horde's weapon set flags 0x18 .. 0x1A (RW 0x68DEEC on the horde, RW 0x691059 on the member)
-	const WeaponConditionFlags &hordeFlags = horde->getWeaponSetFlags();
-	for (int bit = 0x18; bit <= 0x1A; ++bit)
+	addToContain(m);
+	if (temporarilyDefected(*horde)) // RW 0x873B4E .. 0x873B61
 	{
-		if (((hordeFlags[(size_t)bit >> 5] >> (bit & 31)) & 1u) != 0)
-		{
-			m->setWeaponSetFlag(bit, true);
-		}
+		horde->shareDefectionWith(*m);
 	}
-	// RW 0x873BD3 .. 0x873C35: the experience pool of the member's template (interface + 0x13C, keyed by template + 0x5E8), else 1.0f (RW 0xBD1908), through
-	// setExperienceAndLevel(value, false) (RW 0x79D8EF): a member made for a veteran horde arrives at the horde's level. HORDE-2 made it at level one
+	m->setPosition(&pos); // RW 0x873B7D: the matrix; he walks to his slot from there
+	m->setOrientation(orientation);
+	enterContainerOf(*horde, *m);     // RW 0x873B89
+	shareWeaponSetFlags(*horde, *m); // RW 0x873B92 .. 0x873BCB
+	// RW 0x873BD3 .. 0x873C35: the experience pool of the member's template (interface + 0x13C, keyed by template + 0x5E8), else 1.0f (RW 0xBD1908)
 	{
 		const auto it = m_experiencePools.find(static_cast<const ThingTemplate *>(m->getTemplate())->getTemplateID());
 		const float xp = it != m_experiencePools.end() ? it->second : 1.0f;
@@ -637,6 +709,7 @@ Object *HordeContain::spawnReplacementMember(const Coord3D &pos, float orientati
 		}
 		tracker->setExperienceAndLevel(xp, false);
 	}
+	handDownUpgrades(); // RW 0x873C4B: the forged blades, the heavy armour, ...
 	// RW 0x873C53 .. 0x873C5F: the horde's AttributeModifierPoolUpdate (RW 0x68C4A6) hands every entry to the member (RW 0x804F02)
 	if (const AttributeModifierPool *pool = static_cast<const AttributeModifierPool *>(horde->findModule("AttributeModifierPoolUpdate")))
 	{
@@ -647,14 +720,13 @@ Object *HordeContain::spawnReplacementMember(const Coord3D &pos, float orientati
 	{
 		if (LifetimeUpdate *memberLife = static_cast<LifetimeUpdate *>(m->findModule("LifetimeUpdate")))
 		{
-			const unsigned left = hordeLife->dieFrame() - horde->logic().getFrame();
+			const unsigned left = hordeLife->dieFrame() - logic.getFrame();
 			memberLife->setLifetimeRange(left, left);
 		}
 	}
-	// NOT PORTED (S-587): the TEMPORARILY_DEFECTED hand-over (RW 0x873B4E .. 0x873B61), RW 0x625E0A (RW 0x873B73), interface slot 0x174 (RW 0x873C4B) and the
-	// behavior links (RW 0x873CD8 .. 0x873D08). RW 0x873D19 .. 0x873D2F: the horde interface's slot 0x10(0) (not identified) and slot 0x1E4 (RW 0x86C92D): the
-	// formation's AttributeModifiers go to every member again, the new one included
-	applyFormationModifiers();
+	returnToFormation(false);  // RW 0x873D28: men on their way into or out of a garrison come back
+	applyFormationModifiers(); // RW 0x873D2F: the formation's AttributeModifiers go to every man again, the new one included
+	// INFERENCE (S-587): RW 0x8759FF leaves the flag clear when nobody was on his way, and what then walks the new man of a standing horde to his place is not read
 	m_dirty = true;
 	return m;
 }

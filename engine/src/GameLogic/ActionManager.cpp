@@ -10,11 +10,13 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Contain/OpenContainRuntime.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/CastleModules.h"
+#include "GameLogic/Module/GiantBirdAIUpdate.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "Common/Upgrade.h"
@@ -44,12 +46,6 @@ const char *const kStopLayer =
 const char *const kStopRequirements =
 	"[S-1873] the location requirements RW 0x897E01: RW 0x896DB4 (power type 0x20: the object's special ability state, RW 0x68C89B, and its AI's last "
 	"command frame) is not ported (answers no for that type); only SpecialAbilityUpdate answers the special power update interface (vslot 0x64)";
-const char *const kStopTypeTest =
-	"[S-1874] ActionManager RW 0x82DFB7: the per-power-type tests of 0x27 (RW 0x67F52B) and 0x38 (RW 0x76A247) are not ported; the summons' spot test "
-	"(0x55, 0x56, 0x5B, 0x5D .. 0x5F, 0x73, 0x76, 0x78, 0x7B, 0x7C, 0x7E, 0x96, 0x9A: RW 0x82E586), the building powers (0x52, 0x61, 0x67, 0x6A: RW 0x82E2DE / "
-	"BFME2 0x81D94A), 0x41 (RW 0x82E252 / BFME2 0x81D8BE), 0x49 (RW 0x82E21A / BFME2 0x81D886) and 0x57 Rebuild (RW 0x82E93C / BFME2 0x81DCCE) are ported: "
-	"the remaining unported types answer no (counted per type)";
-
 const char *const kStopObjectTypeTest =
 	"[S-7140] ActionManager::canDoSpecialPowerAtObject (RW 0x82D925, lane MODCOMPAT-MOD1): the per-power-type object tests of the capture types (0x1D "
 	"and the capture branch of 0x1A / 0x1D: RW 0x82D0A1), 0x33 (RW 0x82D780), 0x8A (a STRUCTURE's canRepairObject RW 0x82D7F2) and the grab types' fake "
@@ -257,7 +253,7 @@ enum FinalTest
 	FINAL_NOT_SHROUD,  // RW 0x82ED95: the status is not SHROUDED (2)
 	FINAL_GRID_CLIFF,  // RW 0x82EC27 (0x48 .. 0x4A)
 	FINAL_RANGE,       // RW 0x82ED67 (0x92)
-	FINAL_UNPORTED,    // 0x27
+	FINAL_TREE,        // RW 0x82EDBC (0x27)
 	FINAL_GRID_PLANE,  // RW 0x82EA58 (0x59, 0x68)
 	FINAL_ARMY,        // RW 0x82EB27 (0x63)
 	FINAL_REBUILD      // RW 0x82E93C / BFME2 0x81DCCE (0x57)
@@ -281,7 +277,7 @@ FinalTest finalTestOf(int type)
 	case 0x92:
 		return FINAL_RANGE;
 	case 0x27:
-		return FINAL_UNPORTED;
+		return FINAL_TREE;
 	case 0x57:
 		return FINAL_REBUILD;
 	case 0x59: case 0x68:
@@ -503,17 +499,6 @@ bool summonSpotClear(Object &obj, const Coord3D &loc, const SpecialPowerTemplate
 	return shroudAt(obj, loc) == CELLSHROUD_CLEAR;
 }
 
-bool unportedTypeTest(GameLogic &logic, int type)
-{
-	ActionManager::Stats &s = ActionManager::stats();
-	++s.typeTests;
-	if (type >= 0 && type < (int)s.unportedTypeTests.size())
-	{
-		++s.unportedTypeTests[(size_t)type];
-	}
-	logic.noteStop(kStopTypeTest);
-	return false;
-}
 // RW 0x82D925's unported per-type tests (S-7140): no, counted
 bool unportedObjectTypeTest(GameLogic &logic, int type, bool *unported)
 {
@@ -616,16 +601,6 @@ bool hasSpecialPowerOfType(const Object &obj, int type)
 		}
 	}
 	return false;
-}
-
-// lane SPELL-4: an unported per-type test answers no as before and, for a caller that asks, says so
-bool unportedAnswer(bool *unported, GameLogic &logic, int type)
-{
-	if (unported)
-	{
-		*unported = true;
-	}
-	return unportedTypeTest(logic, type);
 }
 } // namespace
 
@@ -782,14 +757,10 @@ bool targetlessTypeAccepted(int type)
 	}
 }
 
-bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialPowerTemplate *power, unsigned options, bool *unported)
+bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialPowerTemplate *power, unsigned options)
 {
 	// RW 0x82DFB7(obj, loc, 0, power, 0, options, 0)
 	(void)options;
-	if (unported)
-	{
-		*unported = false;
-	}
 	if (!power)
 	{
 		return false;
@@ -875,12 +846,16 @@ bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialP
 		}
 	}
 	const int type = t.getSpecialPowerType();
-	// RW 0x82E135: 0x38 (the AI's slot 0x184 / RW 0x76A247: not ported), then 0x38, 0x41 and 0x8C: no cliff and no ImpassabilityToPlayers cell at the location
+	// RW 0x82E150 .. 0x82E17E (0x38): a giant bird (the AI's slot 0x184) that is attacking (RW 0x76A247: + 0x61C) does not land
 	if (type == 0x38)
 	{
-		return unportedAnswer(unported, logic, type);
+		if (const GiantBirdAIUpdate *bird = dynamic_cast<const GiantBirdAIUpdate *>(obj.getAIUpdateInterface()); bird && bird->attacking())
+		{
+			return false;
+		}
 	}
-	if ((type == 0x41 || type == 0x8C) && cliffOrImpassable(logic, loc))
+	// RW 0x82E184: 0x38, 0x41 and 0x8C: no cliff and no ImpassabilityToPlayers cell at the location
+	if ((type == 0x38 || type == 0x41 || type == 0x8C) && cliffOrImpassable(logic, loc))
 	{
 		return false;
 	}
@@ -1012,8 +987,8 @@ bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialP
 	}
 	case FINAL_REBUILD:
 		return rebuildSpotHasDamagedAlly(obj, loc, t);
-	case FINAL_UNPORTED:
-		return unportedAnswer(unported, logic, type);
+	case FINAL_TREE:
+		return logic.trees().findClosestTree(loc, 5.0f, true, 1) != nullptr; // RW 0x82EDBC .. 0x82EDD8: RW 0x67F52B(loc, 5.0 (RW 0xBDAE58), 1, 1), which adds its 7.0 (RW 0xBE4AD4)
 	case FINAL_NO:
 	default:
 		return false;
@@ -1135,7 +1110,7 @@ void noteFireWeaponButton(Object &obj)
 
 std::vector<std::string> stopLines()
 {
-	return { kStopUpgrade, kStopLayer, kStopRequirements, kStopTypeTest, kStopObjectTypeTest };
+	return { kStopUpgrade, kStopLayer, kStopRequirements, kStopObjectTypeTest };
 }
 
 // PR 284: RW 0x82CEFB (see ActionManager.h)
