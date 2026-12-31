@@ -1070,7 +1070,7 @@ public:
 	void getRadiusAndCenter(const PathfindObject *obj, int &iRadius, bool &center) const;
 	void updateGoal(PathfindObject &obj, const Coord3D *newGoalPos, PathfindLayerEnum layer);
 	// RW 0x8E24D3 with the goal's angle (RW 0x68B3CF, lane MOVE-3: the planning order's heading): a LARGE_RECTANGLE_PATHFIND unit's slot takes the angle's code, or its
-	// orientation's when the goal is in the cell it stands in. Enhanced keeps an explicit order heading even in that cell.
+	// orientation's when the goal is in the cell it stands in.
 	void updateGoalAngle(PathfindObject &obj, const Coord3D *newGoalPos, float angle, PathfindLayerEnum layer);
 	void removeGoal(PathfindObject &obj);
 	// true when the unit took a new position cell (RW 0x8E26B7 returns 1 only then: Object + 0x1C4's ground ring is sampled again, RW 0x692715)
