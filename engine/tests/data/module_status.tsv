@@ -84,7 +84,7 @@ BuildingBehavior	Behavior	ported
 
 CallHelpOnDamage	Behavior	missing
 
-CashHackSpecialPower	Behavior	missing
+CashHackSpecialPower	Behavior	ported
 
 CastleBehavior	Behavior	ported
 
@@ -136,7 +136,7 @@ DarknessSpecialPower	Behavior	ported
 
 DefaultProductionExitUpdate	Behavior	ported
 
-DefectorSpecialPower	Behavior	missing
+DefectorSpecialPower	Behavior	ported
 
 DeflectSpecialPower	Behavior	ported
 
@@ -144,9 +144,9 @@ DelayedDeathBody	Behavior	ported
 
 DelayedLuaEventUpdate	Behavior	ported
 
-DelayedUpgrade	Behavior	missing
+DelayedUpgrade	Behavior	ported
 
-DelayedWeaponSetUpgradeUpdate	Behavior	missing
+DelayedWeaponSetUpgradeUpdate	Behavior	ported
 
 DeletionUpdate	Behavior	ported
 
@@ -188,7 +188,7 @@ EvaAnnounceClientCreate	ClientUpdate	ported
 
 EvacuateDamage	Behavior	ported
 
-EvacuateGarrisonSpecialPower	Behavior	missing
+EvacuateGarrisonSpecialPower	Behavior	ported
 
 ExperienceLevelCreate	Behavior	ported
 
@@ -228,7 +228,7 @@ FreezingRainSpecialPower	Behavior	ported
 
 GarrisonContain	Behavior	ported
 
-GarrisonUpgrade	Behavior	missing
+GarrisonUpgrade	Behavior	ported
 
 GateOpenAndCloseBehavior	Behavior	ported
 
@@ -242,7 +242,7 @@ GiantBirdAIUpdate	Behavior	ported
 
 GiantBirdSlowDeathBehavior	Behavior	ported
 
-GiveOrRestoreUpgradeSpecialPower	Behavior	missing
+GiveOrRestoreUpgradeSpecialPower	Behavior	ported
 
 GiveUpgradeUpdate	Behavior	ported
 
@@ -398,7 +398,7 @@ RadarMarkerClientUpdate	ClientUpdate	missing
 
 RadarUpdate	Behavior	missing
 
-RadarUpgrade	Behavior	missing
+RadarUpgrade	Behavior	ported
 
 RadiateFearUpdate	Behavior	ported
 
@@ -444,7 +444,7 @@ RunOffMapBehavior	Behavior	ported
 
 SalvageCrateCollide	Behavior	ported
 
-ScaleWallSpecialAbilityUpdate	Behavior	missing
+ScaleWallSpecialAbilityUpdate	Behavior	ported
 
 ScavengerSpecialPower	Behavior	ported
 
@@ -648,7 +648,7 @@ WeaponFireSpecialAbilityUpdate	Behavior	ported
 
 WeaponModeSpecialPowerUpdate	Behavior	ported
 
-WeaponSetSpecialAbilityUpdate	Behavior	missing
+WeaponSetSpecialAbilityUpdate	Behavior	ported
 
 WeaponSetUpgrade	Behavior	ported
 

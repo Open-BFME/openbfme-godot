@@ -1446,6 +1446,12 @@ void InGameHud::closeSpellStore()
 	m_store.reset();
 }
 
+bool InGameHud::radarDrawn() const
+{
+	const Player *local = m_config.game.players().getLocalPlayer();
+	return m_radar->drawn(local && local->hasRadar());
+}
+
 bool InGameHud::radarSquare(float out[4])
 {
 	if (!m_booted || !m_palantirRef)
@@ -1507,7 +1513,7 @@ bool InGameHud::radarClick(HudInput::Button button, int x, int y, int timeMs)
 	{
 		return true; // lane OWNERFIX-1 (INFERENCE, S-4964): the radar is the radar window's click, which moves neither the view nor the selection while a script has the input off
 	}
-	if (!m_radar->drawn(false)) // lane RADAR-1: LeftHUDInput's gate (RW 0x803CF2; Player::hasRadar is not ported, S-2453)
+	if (!radarDrawn()) // lane RADAR-1: LeftHUDInput's gate (RW 0x803CF2)
 	{
 		return true; // MSG_HANDLED: the click is the radar window's, nothing happens
 	}

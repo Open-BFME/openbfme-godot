@@ -3188,6 +3188,42 @@ void SpecialAbilityUpdate::xfer(Xfer &x)
 	}
 }
 
+void SpecialAbilityUpdate::xferFromUpdateShell(Xfer &x)
+{
+	xferUpdateModule(x);
+	std::uint32_t shellCalls = 0;
+	x.xferUnsignedInt(&shellCalls);
+	m_triggerCount = 0;
+	m_packFramesLeft = 0;
+	m_effectExpiry = 0;
+	m_packingState = 0;
+	m_prepFrames = 0;
+	m_targetID = INVALID_ID;
+	m_targetPos = Coord3D{};
+	m_lastTargetPos = Coord3D{};
+	m_extra = 0;
+	m_persistentLeft = 0;
+	m_options = 0;
+	m_captureAccumulator = 0.0f;
+	m_active = false;
+	m_approachCounter = 0;
+	m_keepActive = false;
+	m_noTarget = false;
+	m_facingIssued = false;
+	m_facingDone = false;
+	m_withinRange = false;
+	m_chargeSpeed = false;
+	m_chargeMove = false;
+	m_customAnimFrame = 0;
+	m_abilitiesTriggered = 0;
+	m_captures = 0;
+	m_unported = 0;
+	if (m_activeLoopHeld)
+	{
+		stopActiveLoopSound();
+	}
+}
+
 // the special weapon is made on first use (specialWeapon): a load makes it when the snapshot's was made, then loads its state
 // RW 0x895C75 (DONOR BFME2 0x004925E5): m_weapon (+0x88) is made and loaded in the constructor, not lazily; version 2 drops the port's
 // m_weaponMade flag. RW 0x895C9F returns immediately on XferCRC after SpecialAbilityUpdate::xfer.

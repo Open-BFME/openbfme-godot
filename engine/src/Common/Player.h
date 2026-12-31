@@ -336,6 +336,15 @@ public:
 	void incSpellRechargeModifierCount() { ++m_spellRechargeModifierCount; }
 	void decSpellRechargeModifierCount() { if (m_spellRechargeModifierCount > 0) --m_spellRechargeModifierCount; }
 
+	// The player's radars (RadarUpgrade): RW Player + 0xA0 the count, + 0xA4 the DisableProof ones among them. addRadar RW 0x6AB311 / BFME2 0x002AA91F and
+	// removeRadar RW 0x6AB3B4 / BFME2 0x002AA9C2 are plain increments and decrements (no floor); true when hasRadar (RW 0x6AAAAF / BFME2 0x002AA08E) changed,
+	// where retail plays the edge sound. Retail's "radar disabled" byte (+ 0xA8), which only a power brown-out sets, is not ported (stop S-7783)
+	bool addRadar(bool disableProof);
+	bool removeRadar(bool disableProof);
+	bool hasRadar() const { return m_radarCount > 0; }
+	int radarCount() const { return m_radarCount; }
+	int disableProofRadarCount() const { return m_disableProofRadarCount; }
+
 	// ---- lane SPELL-1: rank, skill points, science purchase points and sciences (RW Player + 8 .. + 0x30, + 0x310) ----------------------
 	PlayerScience &science() { return m_science; }
 	const PlayerScience &science() const { return m_science; }
@@ -434,6 +443,8 @@ private:
 	std::vector<CostModifier> m_costModifiers;
 	std::vector<UpgradeDiscount> m_upgradeDiscounts;
 	int m_spellRechargeModifierCount = 0; ///< BFME2 Player +0x6FC
+	int m_radarCount = 0;                 ///< RW Player + 0xA0
+	int m_disableProofRadarCount = 0;     ///< RW Player + 0xA4
 	PlayerEconomyHost *m_host = nullptr; ///< not state: set by the PlayerList
 	Team *m_defaultTeam = nullptr;
 	std::map<int, Relationship> m_playerRelations;

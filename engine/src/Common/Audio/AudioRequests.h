@@ -31,6 +31,8 @@ std::uint32_t playSoundAtPositionForPlayer(const std::string &eventName, const C
 // PORT-113: an event with no position and no object, with the player it belongs to (Player RW 0x6AB148: the template's LightPointsUpSound
 // copied RW 0x6DA95E, RW 0x66ECE1 the player index, TheAudio slot 25). Who hears it is the manager's local-player test of the event's type (RW 0x4533A9)
 std::uint32_t playSoundForPlayer(const std::string &eventName, int owningPlayerIndex);
+// the same for a MiscAudio field's event (Player::addRadar RW 0x6AB311: RadarNotifyOnlineSound); a NoSound field plays nothing
+std::uint32_t playMiscSoundForPlayer(const std::string &miscFieldName, int owningPlayerIndex);
 // true when the event exists (the "Invalid Sound" check of the INI field parsers and Lua's audio lookups)
 bool isValidEvent(const std::string &eventName);
 // the logic's unit voice events (see AudioEntryPoints.h installUnitVoiceHandler)

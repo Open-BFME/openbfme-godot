@@ -53,12 +53,12 @@
 // |                      |                                                | as a mitred band textured RadarViewBoxEdge, width image width x display       |              |
 // |                      |                                                | width / 1024 capped by the shortest edge (RW 0x503C33), inside the mask       |              |
 // | shroud / fog         | ScrollShroud alpha (HUD-2)                     | the same (RW 0x44E3B6), over the whole clip rectangle                         | as before    |
-// | upgrade / hidden /   | always drawn                                   | drawn only when Player::hasRadar (RadarUpgrade modules) or TheRadar + 0x11,   | ported       |
-// | forced               |                                                | which every radar update sets (RW 0x6D8E41): on from the first client frame   | (S-2453)     |
+// | upgrade / hidden /   | always drawn                                   | drawn only when Player::hasRadar (RadarUpgrade modules) or TheRadar + 0x11,   | ported, not  |
+// | forced               |                                                | which every radar update sets (RW 0x6D8E41): on from the first client frame   | hidden S-2453|
 // | 6-frame cadence      | blips every draw                               | the overlay is rebuilt when the client frame % 6 == 0 (or forced, +0x1464)    | ported       |
 // | clicks               | move the camera / order the selection          | LeftHUDInput (RW 0x803CE4): the same (radar gate as above)                    | as before    |
 // NOT PORTED (stop S-291, narrowed): the terrain texture of a map without art (the loop from RW 0x44F4AD: here a shaded height field), the image at +0x1494 /
-// texture +0x1498, the other event creators (S-2452), markers (S-2451), the hidden state and the radar upgrade modules (S-2453). The event sounds ARE
+// texture +0x1498, the other event creators (S-2452), markers (S-2451), the hidden state (S-2453). The event sounds ARE
 // requested through InGameUI::requestMiscSound / requestAttackFlash (the device resolves and plays them; the control bar's blink itself is drawn device-side).
 // Everything here is client state (Radar.cpp is outside the simulation sources; LogicSnapshot reads the logic, never writes it).
 
