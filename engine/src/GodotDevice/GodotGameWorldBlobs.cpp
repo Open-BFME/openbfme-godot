@@ -390,7 +390,8 @@ void GameWorld::update_decal_shadows(double deltaMs)
 		unsigned opacity = 0;
 		const bool draws = m_decalFades.keep((uint32_t)id, d->getObjectID(), chosen->draw.get(), *spec, opacity);
 		SelectionDecal decal;
-		if (draws && seen && !chosenHidden && BlobShadow::belowMaxHeight(*spec, p.z, m_game->mapGroundHeight(p.x, p.y))
+		const auto *flight = v.occlusionRec ? v.occlusionRec->locomotorTemplate : nullptr;
+		if (draws && seen && !chosenHidden && BlobShadow::belowFlightDecalHeight(*spec, p.z, m_game->mapGroundHeight(p.x, p.y), flight)
 			&& BlobShadow::decal(*spec, p.x, p.y, p.z, d->getOrientation(), decal))
 		{
 			decal.drawable = (unsigned)id;
