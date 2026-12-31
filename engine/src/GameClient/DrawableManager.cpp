@@ -558,24 +558,82 @@ void DrawableManager::advance(double elapsedMs)
 	advanceClientFrame(elapsedMs); // LOCAL-25: DrawablePhysics.cpp (client only)
 }
 
+void DrawableManager::syncRiderPoses(const LogicSnapshot &snapshot)
+{
+	const double now = m_clientFrame / 30.0 + m_clientClockMs / 1000.0;
+	for (auto &entry : m_passengerFlights) entry.second.held = false;
+	for (const auto &link : snapshot.riderAttachments)
+	{
+		auto *rider = findByObject(link.rider);
+		const auto *carrier = findByObject(link.carrier);
+		Coord3D point{};
+		if (rider && carrier && carrier->passengerBonePosition(link.bone, point))
+		{
+			rider->followPassengerBone(point);
+			if (link.releaseGravity > 0)
+			{
+				auto &flight = m_passengerFlights[link.rider];
+				flight.gravity = link.releaseGravity;
+				flight.sample(point, now);
+			}
+		}
+	}
+	if (m_passengerFlights.empty()) return;
+	static const int splat = ModelCondition::indexOf("SPLATTED");
+	static const int flail = ModelCondition::indexOf("STUNNED_FLAILING");
+	auto ground = [&](float x, float y) { return m_services.groundHeight(x, y, nullptr); };
+	for (auto it = m_passengerFlights.begin(); it != m_passengerFlights.end();)
+	{
+		auto &flight = it->second;
+		if (flight.held) { ++it; continue; }
+		auto *rider = findByObject(it->first);
+		const auto *rec = snapshot.find(it->first);
+		if (!rider || !rec || !rec->effectivelyDead || rec->containedBy != INVALID_ID ||
+			!rider->getModelConditionFlags().test(splat))
+		{
+			it = m_passengerFlights.erase(it);
+			continue;
+		}
+		if (!flight.released)
+		{
+			if (!flight.release(ground(flight.position.x, flight.position.y)))
+			{
+				it = m_passengerFlights.erase(it);
+				continue;
+			}
+			// Keep the drawable's actual flags intact. Use its airborne
+			// animation only until contact, then play the landing once.
+			ModelConditionFlags air;
+			air.set(flail, true);
+			for (auto &entry : rider->entries())
+			{
+				const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(entry.data);
+				const auto *state = draw ? draw->findBestAnimationState(air) : nullptr;
+				if (!entry.draw || !state || !state->conditions.test(flail)) continue;
+				entry.draw->setModelConditionFlags(air);
+				entry.animated = entry.draw->needsAdvance();
+			}
+		}
+		const bool onGround = flight.landed;
+		flight.step(now, ground);
+		if (!onGround && flight.landed) rider->setModelConditionFlags(rider->getModelConditionFlags());
+		Coord3D point = flight.position;
+		if (flight.landed)
+		{
+			// Retain the existing corpse sink rate at the visual landing site.
+			point.z += std::min(0.0f, rec->position.z - ground(rec->position.x, rec->position.y));
+		}
+		rider->followPassengerBone(point);
+		++it;
+	}
+}
+
 void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate)
 {
 	m_scriptFrame = snapshot.frame;
 	releaseOrphanGhosts(snapshot); // S-561
 	// Evaluate animated rider bones after both transforms are committed,
 	// regardless of drawable slot order or parallel pose preparation.
-	auto syncRiders = [&]() {
-		for (const auto &link : snapshot.riderAttachments)
-		{
-			auto *rider = findByObject(link.rider);
-			const auto *carrier = findByObject(link.carrier);
-			Coord3D point{};
-			if (rider && carrier && carrier->passengerBonePosition(link.bone, point))
-			{
-				rider->followPassengerBone(point);
-			}
-		}
-	};
 	// lane COMBAT-4: RW 0x4BF2D8 (W3DModelDraw::replaceModelConditionState): a model draw with DependencySharedModelFlags hands the flags of that set to its dependent
 	// drawables (+ 0xA8, by drawable id; RW 0x67651E clearAndSet on each): Grond's MOVING / TURN_* / BACKING_UP reach its troll crew, whose pushing AnimationStates
 	// need them. INFERENCE (stop S-1791): the dependents are the drawables of the objects the container holds (its riders and crew); the writer of the list is not read
@@ -667,7 +725,7 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 				}
 			}
 		}
-		syncRiders();
+		syncRiderPoses(snapshot);
 		m_animationSounds.update();
 		return;
 	}
@@ -781,7 +839,7 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			}
 		}
 	}
-	syncRiders();
+	syncRiderPoses(snapshot);
 	// lane AUDIO-4: TheAnimationSoundModuleManager's client update (RW 0x83F321), after the animations advanced and the drawables moved
 	m_animationSounds.update();
 }

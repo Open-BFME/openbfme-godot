@@ -20,6 +20,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/EvaDamage.h"
 #include "GameClient/LogicSnapshot.h"
+#include "GameClient/PassengerFlight.h"
 #include "GameClient/MapObjectDrawables.h"
 #include "GameLogic/GameLogic.h"
 
@@ -149,6 +150,8 @@ private:
 	void created(const ClientEvent &ev);
 	void destroyed(const ClientEvent &ev);
 	std::map<ObjectID, DrawableID> m_orphanGhosts; ///< S-561
+	std::map<ObjectID, PassengerFlight> m_passengerFlights;
+	void syncRiderPoses(const LogicSnapshot &snapshot);
 	void releaseOrphanGhosts(const LogicSnapshot &snapshot);
 
 	std::uint32_t m_scriptFrame = 0; ///< the frame the drawable Lua state reports (before m_services: its options point here)

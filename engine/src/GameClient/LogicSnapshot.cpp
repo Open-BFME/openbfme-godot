@@ -4,6 +4,7 @@
 
 #include "GameClient/LogicSnapshot.h"
 #include "GameLogic/Object/Contain/OpenContainRuntime.h"
+#include "GameLogic/Module/FlingPassengerSpecialAbilityUpdate.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 
 #include "GameClient/EndGame.h"
@@ -289,7 +290,22 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 			if (const auto *contain = dynamic_cast<const OpenContain *>(carrier->getContain()))
 			{
 				const auto bone = contain->riderBone(o->getID());
-				if (!bone.empty()) snap->riderAttachments.push_back({ o->getID(), carrier->getID(), bone });
+				if (!bone.empty())
+				{
+					auto &link = snap->riderAttachments.emplace_back(LogicSnapshot::RiderAttachment{ o->getID(), carrier->getID(), bone });
+					// Enhanced-only: render a fatal zero-velocity release from the
+					// animated bone. Do not change the warhead or the logic pose.
+					if (logic.uber())
+					{
+						const auto *fling = dynamic_cast<const FlingPassengerSpecialAbilityUpdate *>(carrier->findModule("FlingPassengerSpecialAbilityUpdate"));
+						if (fling && fling->flingData())
+						{
+							const auto &v = fling->flingData()->m_flingPassengerVelocity;
+							if (v.x == 0 && v.y == 0 && v.z == 0)
+								link.releaseGravity = -logic.settings().gravity * LOGICFRAMES_PER_SECOND * LOGICFRAMES_PER_SECOND;
+						}
+					}
+				}
 			}
 		}
 		const ThingTemplate *tt = o->getTemplate();

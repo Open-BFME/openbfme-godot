@@ -158,6 +158,7 @@ struct LogicSnapshot
 		ObjectID rider;
 		ObjectID carrier;
 		std::string bone;
+		float releaseGravity = 0.0f;
 	};
 	std::vector<RiderAttachment> riderAttachments;
 	UnsignedInt frame = 0;          ///< the completed logic frame
