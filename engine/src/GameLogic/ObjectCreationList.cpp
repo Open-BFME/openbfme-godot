@@ -799,7 +799,14 @@ std::vector<Object *> ObjectCreationList::createCore(GameLogic &logic, const OCL
 		{
 			if (AIWorld *ai = logic.aiWorld()) ai->addObjectToPathfindMap(*o);
 		}
-		// RW 0x5F1678 .. 0x5F17B7: FadeIn / FadeOut (the FadeSound and the drawable fade), the drawable refresh: client
+		// RW 0x5F16C4..0x5F1731, BFME2 0x5F1E12..0x5F1E7F: only
+		// HORDE takes the group path. A single drawable receives the
+		// parsed FadeTime directly, independent of pathfinding registration.
+		if (n.fadeIn && n.fadeTime && !n.fadeOut && !o->isKindOf((unsigned)CombatNames::kinds().horde))
+		{
+			if (auto *client = logic.clientHooks()) client->fadeIn(*o, n.fadeTime);
+		}
+		// RW 0x5F1678 .. 0x5F17B7: group fades, FadeSound and FadeOut remain unported.
 	}
 	return made;
 }
