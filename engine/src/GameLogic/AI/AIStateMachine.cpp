@@ -8,6 +8,8 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/AI/AIGuard.h"
+#include "GameLogic/AI/AIRepulsors.h"
+#include "GameLogic/AI/AIWaypointPath.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -658,11 +660,17 @@ StateReturnType AIIdleState::update()
 	// action has IgnoreAll (RW 0x664E18(0) & 0x10), the mood scan getNextMoodTarget(1, 1) (RW 0x66844A) runs; a target is attacked (RW 0x66C536, AI command
 	// source 2); none: the sleep is shortened to the next mood check (AI + 0x21C) when that comes sooner, and then the offset is kept for the next time.
 	// Not ported here: the weapon's frame-window test (RW 0x6CA2C3), the hunt status 0x49, the HORDE_MEMBER
-	// melee wait, the repulsors (KindOf + 0x10D bit 5) and the crate (RW 0x66810B: none in RotWK) (S-326)
+	// melee wait and the crate (RW 0x66810B: none in RotWK) (S-326)
 	const unsigned short oldSleepOffset = m_initialSleepOffset;
 	unsigned timeToSleep = kIdleCountdownDelay + oldSleepOffset;
 	m_initialSleepOffset = 0;
 	const Object &obj = *self.getObject();
+	// RW 0x755453 (no look in a locked machine), RW 0x7554A2 .. 0x7554E1: an idle civilian runs from a repulsor (AIRepulsors.h)
+	if (!machine().isLocked() && machine().findState(AI_MOVE_AWAY_FROM_REPULSORS) && self.isIdle() && seesRepulsor(self))
+	{
+		machine().setState(AI_MOVE_AWAY_FROM_REPULSORS);
+		return STATE_CONTINUE;
+	}
 	const bool disabled = obj.isDisabledByType(DISABLED_EMP) || obj.isDisabledByType(DISABLED_PARALYZED) || obj.isDisabledByType(DISABLED_TEMPORARILY_BUSY);
 	if (!disabled && !(self.moodAdjustment(0) & 0x10u))
 	{

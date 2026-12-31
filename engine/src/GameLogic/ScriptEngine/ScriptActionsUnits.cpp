@@ -966,6 +966,16 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		}
 		return true;
 	}
+	if (name == "NAMED_SET_REPULSOR" || name == "TEAM_SET_REPULSOR")
+	{
+		// RW 0x7CAFA5 case 235 (RW 0x7CBE8B -> RW 0x7BF941) / case 236 (RW 0x7CBEB0 -> RW 0x7BF964): the unit by name (RW 0x75A3D8) or every member of the team
+		// (RW 0x759FDA), Object::setStatus(8, on); none: nothing. One with a RepulsorHelper loses it 2 seconds later (AIRepulsors.h)
+		for (Object *o : unitOrTeam(engine, param(a, 0).stringValue, name[0] == 'T'))
+		{
+			o->setStatus(OBJECT_STATUS_REPULSOR, param(a, 1).intValue != 0);
+		}
+		return true;
+	}
 	if (name == "UNIT_SET_MAX_LEVEL")
 	{
 		Object *o = engine.getUnitNamed(param(a, 0).stringValue);

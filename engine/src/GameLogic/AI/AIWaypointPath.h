@@ -159,7 +159,7 @@ private:
 //   * onEnter RW 0x750B75: m_current = goal, m_previous = 0, clears groupOffset and applies random offset from WanderWidthFactor (locomotor + 0xF0;
 //     lines 0x2954 / 0x2955), m_timer = 0, m_waitFrames = (obj->getID() & 7) + 10, starts move and sets path extra distance (RW 0x74297E).
 //   * update RW 0x74BB9A: sets WANDER model condition (4*32+2), updates move, advances to random link on arrival with new wander offset (lines
-//     0x2987 / 0x2988). Repulsor scan (RW 0x6FF3A2 -> state 0x28) is not ported (stop S-7581).
+//     0x2987 / 0x2988). Repulsor scan (AIRepulsors.h): FAILURE -> state 0x28.
 //   * onExit RW 0x74BD02: AIFollowWaypointPathState::onExit, clears WANDER model condition, chooses LOCOMOTORSET_NORMAL (0).
 //   * xfer RW 0x742BB6: AIFollowWaypointPathState::xfer, then m_waitFrames and m_timer.
 class AIWanderState : public AIFollowWaypointPathState
@@ -188,7 +188,7 @@ private:
 //     (lines 0x29CD / 0x29CE), delta = floor(WanderAboutPointRadius (locomotor + 0xF8) * 0.1f + 0.5f) under PC24, 3 without a current locomotor, no
 //     clamp; m_timer = 0, m_waitFrames = (id & 7) + 10; then the internal move's onEnter (RW 0x74DADA).
 //   * update RW 0x750D7F: the internal move's update (RW 0x748E46); no AI -> failure; a CAN_BE_REPULSED object scans for a repulsor every
-//     m_waitFrames frames (RW 0x6FF3A2: not ported, S-7581); once the move is done (any status but continue) a new goal around the SAME origin
+//     m_waitFrames frames (RW 0x6FF3A2, AIRepulsors.h) and fails (-> state 0x28) when it sees one; once the move is done (any status but continue) a new goal around the SAME origin
 //     (lines 0x29F4 / 0x29F5) and the internal move's onEnter again, without its exit. Returns continue: the state doesn't end by itself.
 //   * onExit RW 0x74BD43: the internal move's onExit (RW 0x748D8A), then LOCOMOTORSET_NORMAL (0). No WANDER model condition (AIWanderState sets one).
 //   * xfer RW 0x742B6E: the internal move, m_origin, m_waitFrames, m_timer.
@@ -210,17 +210,6 @@ private:
 	Coord3D m_origin{ 0.0f, 0.0f, 0.0f };   ///< + 0x4C
 	int m_waitFrames = 0;                   ///< + 0x58
 	int m_timer = 0;                        ///< + 0x5C
-};
-
-// state 0x28 (RW 0x744295, ZH AIMoveAwayFromRepulsorsState): onEnter RW 0x74E48A fails when AI::findClosestRepulsor (RW 0x6FF3A2) finds none, so the
-// machine goes back to 0x29 (a new origin where the unit stands). Repulsors aren't ported (S-7581), so none is ever found: only that failure is here
-class AIMoveAwayFromRepulsorsState : public AIState
-{
-public:
-	explicit AIMoveAwayFromRepulsorsState(AIStateMachine &m) : AIState(m, "AIMoveAwayFromRepulsorsState") {}
-	StateReturnType onEnter() override { return STATE_FAILURE; }
-	StateReturnType update() override { return STATE_FAILURE; }
-	void xfer(class Xfer &x) override { xferNoFields(x); }
 };
 
 const char *waypointPathStopLine();

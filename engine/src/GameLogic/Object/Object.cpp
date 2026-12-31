@@ -62,6 +62,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/AutoDepositUpdate.h"
 #include "GameLogic/Module/ObjectHelper.h"
+#include "GameLogic/Module/RepulsorHelper.h"
 #include "GameClient/Drawable.h"
 #include "GameLogic/Module/SMCHelper.h"
 #include "GameLogic/Module/WeaponStatusHelper.h"
@@ -369,7 +370,8 @@ void Object::buildModules()
 	helper("RecoveryHelper", "ModuleTag_RecoveryHelper");
 	if (m_logic.settings().enableRepulsors && kindOfByName(*this, "CAN_BE_REPULSED"))
 	{
-		helper("RepulsorHelper", "ModuleTag_RepulsorHelper");
+		m_modules.push_back(std::make_unique<RepulsorHelper>(this));
+		++m_helperCount;
 	}
 	if (!kindOfByName(*this, "SHRUBBERY") && !kindOfByName(*this, "ROCK") && !kindOfByName(*this, "ROCK_VENDOR"))
 	{
@@ -2497,6 +2499,19 @@ bool Object::friend_allowUndeadKill(int damageSubType, unsigned now)
 	}
 	m_undeadKillFrame = now;
 	return true;
+}
+
+// RW 0x68D48A .. 0x68D4AD (see Object.h)
+void Object::onRepulsorStatusSet()
+{
+	for (const std::unique_ptr<BehaviorModule> &m : m_modules)
+	{
+		if (RepulsorHelper *h = dynamic_cast<RepulsorHelper *>(m.get()))
+		{
+			h->statusSet();
+			return;
+		}
+	}
 }
 
 // RW 0x694569 (see Object.h; lane DECOMP-1)

@@ -195,30 +195,6 @@ struct WanderTerrain
 	}
 };
 
-// the whole stop line, not a prefix: a truncated explanation fails
-bool stopNotedExactly(GameLogic &logic, const std::string &line)
-{
-	for (const std::string &l : logic.report().stops)
-	{
-		if (l == line)
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
-bool stopNoted(GameLogic &logic, const char *id)
-{
-	for (const std::string &l : logic.report().stops)
-	{
-		if (l.rfind(id, 0) == 0)
-		{
-			return true;
-		}
-	}
-	return false;
-}
 } // namespace
 
 TEST_CASE("LOCAL-57 synthetic: a wander kept while a DeployStyleAIUpdate unit unpacks runs once it is deployed instead of aborting the match (RW 0x891F9B replays through aiDoCommand)")
@@ -269,62 +245,7 @@ End
 	w.logic->setTerrain(nullptr);
 }
 
-TEST_CASE("LOCAL-57 synthetic: a CAN_BE_REPULSED wanderer reaching the unported repulsor scan reports S-7581 (RW 0x74BBCA)")
-{
-	const char *extraIni = R"(
-Object RepulsedWanderer
-  KindOf = INFANTRY SELECTABLE CAN_BE_REPULSED
-  Body = ActiveBody ModuleTag_Body
-    MaxHealth = 100
-  End
-  Behavior = AIUpdateInterface ModuleTag_AI
-  End
-  LocomotorSet
-    Locomotor = WalkerLoco
-    Condition = SET_NORMAL
-    Speed = 10
-  End
-End
-Object PlainWanderer
-  KindOf = INFANTRY SELECTABLE
-  Body = ActiveBody ModuleTag_Body
-    MaxHealth = 100
-  End
-  Behavior = AIUpdateInterface ModuleTag_AI
-  End
-  LocomotorSet
-    Locomotor = WalkerLoco
-    Condition = SET_NORMAL
-    Speed = 10
-  End
-End
-)";
-	{
-		combattest::CombatWorld w(extraIni, 101);
-		WanderTerrain terrain(w);
-		Object *plain = w.unit("PlainWanderer", 'A', 380.0f, 200.0f);
-		REQUIRE(plain->getAIUpdateInterface()->aiWander(1, CMD_FROM_SCRIPT));
-		for (int i = 0; i < 20; ++i)
-		{
-			w.logic->runLogicFrame();
-		}
-		CHECK_FALSE(stopNoted(*w.logic, "[S-7581]")); // a unit that cannot be repulsed never reaches the scan
-		w.logic->setTerrain(nullptr);
-	}
-	combattest::CombatWorld w(extraIni, 101);
-	WanderTerrain terrain(w);
-	Object *civ = w.unit("RepulsedWanderer", 'A', 380.0f, 200.0f);
-	REQUIRE(civ->getAIUpdateInterface()->aiWander(1, CMD_FROM_SCRIPT));
-	for (int i = 0; i < 20; ++i)
-	{
-		w.logic->runLogicFrame();
-	}
-	CHECK(civ->getAIUpdateInterface()->currentStateId() == (unsigned)AI_WANDER);
-	CHECK(stopNoted(*w.logic, "[S-7581]"));
-	w.logic->setTerrain(nullptr);
-}
-
-TEST_CASE("LOCAL-57 synthetic: a wander that fails at once (no or an absent waypoint) reports S-7581's failure substitution (RW 0x753E1F)")
+TEST_CASE("LOCAL-57 synthetic: a wander that fails at once (no or an absent waypoint) goes to state 0x28 and, with nobody to run from, wanders in place (RW 0x753E1F, 0x7538E0)")
 {
 	const char *extraIni = R"(
 Object PlainWanderer
@@ -341,7 +262,6 @@ Object PlainWanderer
   End
 End
 )";
-	const char *failure = "[S-7581] AIWanderState: a failed wander goes to AI_PANIC";
 	for (const int waypoint : { -1, 999 })
 	{
 		CAPTURE(waypoint);
@@ -349,12 +269,14 @@ End
 		WanderTerrain terrain(w);
 		Object *unit = w.unit("PlainWanderer", 'A', 380.0f, 200.0f);
 		REQUIRE(unit->getAIUpdateInterface()->aiWander(waypoint, CMD_FROM_SCRIPT));
-		w.logic->runLogicFrame();
-		CHECK(unit->getAIUpdateInterface()->currentStateId() != (unsigned)AI_WANDER);
-		CHECK(stopNoted(*w.logic, failure));
+		for (int i = 0; i < 5; ++i)
+		{
+			w.logic->runLogicFrame();
+		}
+		CHECK(unit->getAIUpdateInterface()->currentStateId() == (unsigned)AI_WANDER_IN_PLACE);
 		w.logic->setTerrain(nullptr);
 	}
-	// a wander on a real path never fails, so it never notes the substitution
+	// a wander on a real path goes on
 	combattest::CombatWorld w(extraIni, 101);
 	WanderTerrain terrain(w);
 	Object *unit = w.unit("PlainWanderer", 'A', 380.0f, 200.0f);
@@ -364,7 +286,6 @@ End
 		w.logic->runLogicFrame();
 	}
 	CHECK(unit->getAIUpdateInterface()->currentStateId() == (unsigned)AI_WANDER);
-	CHECK_FALSE(stopNoted(*w.logic, failure));
 	w.logic->setTerrain(nullptr);
 }
 
@@ -416,19 +337,6 @@ Object StillCivilian
     Locomotor = StillLoco
     Condition = SET_WANDER
     Speed = 25
-  End
-End
-Object RepulsedInPlace
-  KindOf = INFANTRY SELECTABLE CAN_BE_REPULSED
-  Body = ActiveBody ModuleTag_Body
-    MaxHealth = 100
-  End
-  Behavior = AIUpdateInterface ModuleTag_AI
-  End
-  LocomotorSet
-    Locomotor = WalkerLoco
-    Condition = SET_NORMAL
-    Speed = 10
   End
 End
 Object NoAiMarker
@@ -590,35 +498,6 @@ End
 	}());
 	CHECK_FALSE(ai->hasPendingCommand());
 	CHECK(wandered);
-	w.logic->setTerrain(nullptr);
-}
-
-TEST_CASE("TEAM_WANDER_IN_PLACE: a CAN_BE_REPULSED member reaching the unported repulsor scan reports S-7581 and keeps wandering in place "
-		  "(RW 0x750DAC .. 0x750DDB); one that cannot be repulsed never reaches it")
-{
-	{
-		combattest::CombatWorld w(kWanderInPlaceIni, 101);
-		WanderTerrain terrain(w);
-		w.unit("InPlaceCivilian", 'A', 380.0f, 200.0f);
-		wanderTeamInPlace(w);
-		for (int i = 0; i < 20; ++i)
-		{
-			w.logic->runLogicFrame();
-		}
-		CHECK_FALSE(stopNoted(*w.logic, "[S-7581] AIWanderInPlaceState"));
-		w.logic->setTerrain(nullptr);
-	}
-	combattest::CombatWorld w(kWanderInPlaceIni, 101);
-	WanderTerrain terrain(w);
-	Object *civ = w.unit("RepulsedInPlace", 'A', 380.0f, 200.0f);
-	wanderTeamInPlace(w);
-	for (int i = 0; i < 20; ++i)
-	{
-		w.logic->runLogicFrame();
-	}
-	CHECK(civ->getAIUpdateInterface()->currentStateId() == (unsigned)AI_WANDER_IN_PLACE);
-	CHECK(stopNotedExactly(*w.logic, "[S-7581] AIWanderInPlaceState: the repulsor scan (AI::findClosestRepulsor RW 0x6FF3A2) and the flee to state 0x28 "
-									 "are not ported; a CAN_BE_REPULSED unit keeps wandering in place"));
 	w.logic->setTerrain(nullptr);
 }
 

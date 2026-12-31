@@ -1854,7 +1854,7 @@ GameLogic::Report GameLogic::report() const
 	{
 		helpers += kv.second;
 	}
-	r.stops.push_back("[S-141] helper modules: " + std::to_string(helpers) + " live helper modules (SMC, Recovery, Repulsor, Defection, Guarding, WeaponStatus, FiringTracker) created in the retail order; the Recovery, Repulsor, Defection and Guarding shells do nothing (the SMCHelper, the WeaponStatusHelper and the FiringTrackerHelper act: lanes PROD-1, PROJ-2, FIRINGTRACKER-1)");
+	r.stops.push_back("[S-141] helper modules: " + std::to_string(helpers) + " live helper modules (SMC, Recovery, Repulsor, Defection, Guarding, WeaponStatus, FiringTracker) created in the retail order; the Recovery, Defection and Guarding shells do nothing (the SMCHelper, the RepulsorHelper, the WeaponStatusHelper and the FiringTrackerHelper act: lanes PROD-1, PROJ-2, FIRINGTRACKER-1)");
 	r.stops.push_back("[S-142] objects: creation steps not ported: the special power mask and "
 		"what else initObject (RW 0x693D0C, tier B edited, no decomp source) does beyond Object::friend_initObject; ported since (lane BACKLOG2 audit): the experience tracker (XP-1, RW 0x69A606), "
 		"partition registration (MODULES-2, the world entry RW 0x69A6C6), the radar step (RW 0x69A66D -> Radar::addObject RW 0x6D9042: RADAR-1 applies its rules to the live objects at "

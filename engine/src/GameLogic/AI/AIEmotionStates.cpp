@@ -119,12 +119,17 @@ AIPanicState::AIPanicState(AIStateMachine &m, bool cower)
 {
 }
 
+Object *AIPanicState::panicSource()
+{
+	return machine().goalObject();
+}
+
 StateReturnType AIPanicState::onEnter()
 {
 	// RW 0x74E3E7 (20) / 0x75681A (21)
 	AIUpdateInterface &a = ai();
 	Object &obj = owner();
-	Object *src = machine().goalObject();
+	Object *src = panicSource();
 	if (!src)
 	{
 		return STATE_FAILURE;
