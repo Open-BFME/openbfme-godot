@@ -252,6 +252,15 @@ bool InGameHud::boot(std::string *error)
 			m_errors.push_back("message lines: " + msError);
 		}
 	}
+	// the control group's number beside a selected unit (S-1950)
+	{
+		std::string groupError;
+		m_haveGroupInfo = DrawGroupInfo::load(m_config.fs, m_groupInfo, &groupError);
+		if (!m_haveGroupInfo)
+		{
+			m_errors.push_back("group numbers: " + groupError);
+		}
+	}
 	if (m_ownedWindows)
 	{
 		m_ownedWindows->init();
@@ -791,6 +800,8 @@ void InGameHud::update(double seconds)
 	m_iconSettings.shroudDrawn = iconSnap && iconSnap->shroud && iconSnap->shroud->displayed;
 	presentBeacons(); // lane CHAT-1
 	presentUpgradeComplete(); // RW 0x8A2080 .. 0x8A223B: the issuing player's feedback after upgrade completion
+	m_iconSettings.groupInfo = m_haveGroupInfo ? &m_groupInfo : nullptr;
+	m_iconSettings.metrics = m_hud6Metrics;
 	m_iconUI.build(m_config.game.logic(), m_config.game.drawables(), m_config.view, m_iconSettings, selectedSet, m_input->ui().mouseoverObject(), m_iconOps);
 	updateFloatingText(m_config.view, m_iconSettings.shroudDrawn);
 	m_iconSettings.snapshot = nullptr; // the frame's snapshot goes with this frame

@@ -494,7 +494,7 @@ the keys are the original game's. In particular:
 | Right click | give an order (move, attack, ...) | same: the original's default |
 | Right drag while placing a building | scroll the map; the placement stays | same |
 | *Alternate mouse setup* option | left click orders instead | same setting (`AlternateMouseSetup` in `Options.ini`); `-- --classic-mouse` forces it for one run |
-| Ctrl+1 ... 9 | make a control group | same |
+| Ctrl+1 ... 9 | make a control group; its number stands beside the selected units of the group | same |
 | 1 ... 9 | select the group; press twice quickly to look at it | same (the double press is the original's 5 game frames) |
 | Shift+1 ... 9 | add the group to the selection | same |
 | Ctrl+F1 ... F8, then F1 ... F8 | store a camera position, jump back to it | same |

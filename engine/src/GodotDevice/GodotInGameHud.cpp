@@ -1166,6 +1166,15 @@ void HudDevice::drawIconOps(RID parent)
 			}
 			case IconUIOp::TEXT:
 			{
+				if (!op.font.name.empty())
+				{
+					if (!hud6)
+					{
+						continue;
+					}
+					hud6->drawIconText(iconItem, op, k);
+					break;
+				}
 				if (font.is_null())
 				{
 					continue;

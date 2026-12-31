@@ -28,6 +28,7 @@
 #include "GameClient/InGameHelpBox.h"
 #include "GameClient/GUI/GameWindowManager.h"
 #include "GameClient/GUI/Image.h"
+#include "GameClient/DrawGroupInfo.h"
 #include "GameClient/DrawableIconUI.h"
 #include "GameClient/HudInput.h"
 #include "GameClient/InGameHeroSelect.h"
@@ -345,6 +346,8 @@ private:
 	unsigned m_decalClientFrame = ~0u;              // the client frame the markers were last refreshed in
 	DrawableIconUI m_iconUI;                  // lane HUD-5
 	IconUISettings m_iconSettings;
+	DrawGroupInfo m_groupInfo;                // drawgroupinfo.ini (S-1950)
+	bool m_haveGroupInfo = false;
 	std::vector<IconUIOp> m_iconOps;
 	// the money texts of the paying buildings (GameClient/FloatingText.h), fed from the economy's income log
 	void updateFloatingText(const TacticalView &view, bool shroudDrawn);
