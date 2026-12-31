@@ -350,17 +350,22 @@ bool InGameHud::boot(std::string *error)
 		ctx.stream.append(MSG_REMOVE_FROM_SELECTED_GROUP).appendObjectID(id);
 		ctx.ui.deselectObject(id);
 	});
-	// RW 0x6A03A9 .. 0x6A03DD: a ring hero's birth or death is told to its own player only. The notice itself (RW 0x6A03E3 .. 0x6A04CD) is the stop S-7773
-	m_config.game.drawables().setHeroNoticeHandler([this](const std::string &type, int ownerIndex) {
+	// RW 0x6A03A9: a hero's arrival, return or death is told to its own player only
+	std::string noticeError;
+	if (!isBfme1Data(m_config.fs) && !HeroNoticeSettings::load(&m_config.fs, nullptr, m_heroNoticeSettings, &noticeError))
+	{
+		m_errors.push_back("hero notices: " + noticeError);
+	}
+	m_config.game.drawables().setHeroNoticeHandler([this](const ClientEvent &ev) {
 		const Player *local = m_input->context().localPlayer();
-		if (!local || ownerIndex < 0 || local->getPlayerIndex() != ownerIndex)
+		if (!local || ev.ownerIndex < 0 || local->getPlayerIndex() != ev.ownerIndex)
 		{
 			return;
 		}
-		const std::string text = "[S-7773] the notification box notice " + type + " is not shown (RW 0x6A03A9)";
-		if (std::find(m_errors.begin(), m_errors.end(), text) == m_errors.end())
+		HeroNotice notice;
+		if (composeHeroNotice(m_heroNoticeSettings, ev, m_config.gameText, notice))
 		{
-			m_errors.push_back(text);
+			m_heroNotices.push_back(std::move(notice));
 		}
 	});
 	m_palantirRef->setHeroSelectHandler([this](const std::string &clipPath, bool loaded) {

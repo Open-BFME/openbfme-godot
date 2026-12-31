@@ -30,6 +30,7 @@
 #include "GameClient/GUI/Image.h"
 #include "GameClient/DrawableIconUI.h"
 #include "GameClient/HudInput.h"
+#include "GameClient/HeroNotices.h"
 #include "GameClient/InGameHeroSelect.h"
 #include "GameClient/InGameChat.h"
 #include "GameClient/InGameUIMessages.h"
@@ -48,6 +49,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 class ArchiveFileSystem;
@@ -153,6 +155,7 @@ public:
 	const std::set<ObjectID> &beacons() const { return m_beaconObjects; }
 	const std::vector<std::string> &missingMessageLabels() const { return m_missingMessageLabels; }
 	const std::vector<std::string> &errors() const { return m_errors; }
+	std::vector<HeroNotice> takeHeroNotices() { return std::exchange(m_heroNotices, {}); } ///< since the last call, for the notification box
 	std::vector<std::string> stops() const;
 
 	// ---- lane OWNERFIX-1: the map scripts' DISABLE_INPUT / ENABLE_INPUT (the in-game cutscenes): InGameUI::applyScriptInput ----
@@ -305,6 +308,8 @@ private:
 	AudioApiVoiceSink m_voiceSink;
 	std::unique_ptr<UnitVoiceResponse> m_voice;
 	std::vector<std::string> m_errors;
+	HeroNoticeSettings m_heroNoticeSettings;
+	std::vector<HeroNotice> m_heroNotices;
 	// lane CHAT-1
 	InGameUIMessages m_messageLines;
 	InGameChat m_chat;

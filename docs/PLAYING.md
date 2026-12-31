@@ -385,6 +385,8 @@ The full list is in
   nearest builder" and "select all heroes" (from your CommandMap.ini) do the
   same. A hero who dies leaves the bar and is revived from the fortress, as
   in the original.
+- When one of your heroes arrives, comes back or falls, a box with its picture
+  says so for two seconds (RotWK and BFME2 data).
 - **Selection rings.** Selected units show the original's ring under them in
   your colour; a battalion gets one outline around all its soldiers, a hero
   the rune ring. Pointing at a unit without clicking shows no ring, and
