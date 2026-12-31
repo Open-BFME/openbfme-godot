@@ -20,42 +20,6 @@
 #include <string>
 #include <utility>
 
-struct CollisionManager::Record
-{
-	Object *object = nullptr;    ///< + 4: null once the object left during an update
-	ObjectID id = INVALID_ID;    ///< + 0x9C
-	std::uint32_t group = 0;     ///< + 0xA0
-	Record *next = nullptr;      ///< + 0xC
-	Record **prev = nullptr;     ///< + 8
-	Record *dirtyNext = nullptr; ///< + 0x14
-	Record **dirtyPrev = nullptr; ///< + 0x10: not null while on the dirty list
-	Record *openNext = nullptr;  ///< + 0x1C: the records open at the walk's position (not state)
-	Record **openPrev = nullptr; ///< + 0x18
-	PairLink *pairs = nullptr;   ///< + 0x20
-	End upper[kAxes];            ///< + 0x24, + 0x4C
-	End lower[kAxes];            ///< + 0x38, + 0x60
-	bool placed = false;         ///< its ends are in the axis lists
-	std::uint32_t index = 0;     ///< its place in the record list while saving
-};
-
-struct CollisionManager::Pair
-{
-	Record *low = nullptr, *high = nullptr;
-	std::uint32_t lowId = 0, highId = 0;
-	int count = 0; ///< the axes on which the two overlap
-	PairLink lowLink, highLink;
-	Pair *next = nullptr; ///< in its table bucket
-};
-
-struct CollisionManager::Contact
-{
-	Record *low = nullptr, *high = nullptr;
-	std::uint32_t lowId = 0, highId = 0;
-	int state = 0; ///< 0 untested, 1 touching, 2 apart
-	Contact *next = nullptr;
-	Contact **prev = nullptr;
-};
-
 // a load's state until its post-process links it (indexes into `records`, the record list's order)
 struct CollisionManager::Pending
 {
