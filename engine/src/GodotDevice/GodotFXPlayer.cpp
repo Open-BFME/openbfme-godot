@@ -954,35 +954,9 @@ Ref<Shader> FXPlayer::shaderFor(const std::string &key, const std::string &code)
 	return s;
 }
 
-// RW 0x4a67fa: four billboard corners sample the scene unchanged, the
-// displaced fifth vertex carries the particle's alpha. Interpolate the four
-// triangles analytically so the shared particle quad can be used unchanged.
 Ref<Shader> FXPlayer::heatShader()
 {
-	return shaderFor("heat", R"(
-shader_type spatial;
-render_mode blend_mix, unshaded, depth_draw_never, cull_disabled, skip_vertex_transform, shadows_disabled, fog_disabled;
-uniform sampler2D scene : hint_screen_texture, repeat_disable, filter_linear;
-varying flat vec2 displacement;
-void vertex() {
-	vec4 centre = MODELVIEW_MATRIX[3];
-	float size = INSTANCE_CUSTOM.x;
-	vec2 half_extent = abs(vec2(PROJECTION_MATRIX[0][0], PROJECTION_MATRIX[1][1])
-		* size * 0.25 / max((PROJECTION_MATRIX * centre).w, 0.00001));
-	displacement = 2.0 * half_extent * INSTANCE_CUSTOM.y;
-	// Match the sprite pass: give Godot the scaled view-space billboard for projection and interpolation.
-	VERTEX = centre.xyz + vec3(VERTEX.xy * size, 0.0);
-}
-void fragment() {
-	vec2 edge = abs(UV * 2.0 - 1.0);
-	float weight = 1.0 - max(edge.x, edge.y);
-	// S-194: clip the displaced sample per pixel to the screen copy's texel centres.
-	vec2 margin = 0.5 / vec2(textureSize(scene, 0));
-	vec2 sample_uv = clamp(SCREEN_UV + displacement * weight, margin, vec2(1.0) - margin);
-	ALBEDO = textureLod(scene, sample_uv, 0.0).rgb * COLOR.rgb;
-	ALPHA = COLOR.a * weight;
-}
-)");
+	return shaderFor("heat", FXShaderGen::HeatShader());
 }
 
 Ref<Shader> FXPlayer::spriteShaderFor(int shader, bool ground)

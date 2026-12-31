@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0.
 #include "FxTestUtil.h"
 #include "GameClient/ParticleDraw.h"
+#include "Libraries/WWVegas/WW3D2/fxshadergen.h"
 
 using namespace fxtest;
 
@@ -43,4 +44,12 @@ TEST_CASE("heat distortion: both smudge selectors bypass normal textures and res
 	const auto notes = builder.unverified();
 	REQUIRE(notes.size() == 1u);
 	CHECK(notes.front().find("S-194: SMUDGE samples only the opaque scene") == 0u);
+}
+
+TEST_CASE("Heat distortion encodes linear screen samples before tint and transparent blending")
+{
+	const auto code = FXShaderGen::HeatShader();
+	CHECK(code.find("ALBEDO = heat_to_gamma(textureLod(scene, sample_uv, 0.0).rgb) * COLOR.rgb;") != std::string::npos);
+	CHECK(code.find("mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c))") != std::string::npos);
+	CHECK(code.find("ALPHA = COLOR.a * weight;") != std::string::npos);
 }
