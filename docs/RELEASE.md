@@ -1345,11 +1345,15 @@ nothing makes them any more, and a nightly-key signature is never valid there un
    launcher, on either channel, updates itself to one of them at its next start (they are signed with the key it already trusts).
 2. The next stable release (signed by the Deck key as always) is the transition release.
 3. The switch (`OPENBFME_RELEASE_SIGNER=actions` for the nightly) is possible only once the transition release has been published for
-   14 days (`TRUST_DAYS` in `actions_release.py`, committed). `trust-check` on the Deck and `plan` / `sign` on the runner read the newest
-   PUBLISHED stable release on GitHub (not a draft, not a pre-release; a tag alone counts for nothing), verify its `manifest.json.sig`
-   under the stable key list, check that its manifest names its tag, the stable channel and the repository, and read
-   `launcher/nightly_keys.pub` at the manifest's commit: it must list the key, and the release must be 14 days old or more. So the order
-   cannot be skipped by mistake, and a stable release that was tagged but never published does not count.
+   14 days (`TRUST_DAYS` in `actions_release.py`, committed). `trust-check` on the Deck and `plan` / `sign` on the runner read the
+   PUBLISHED stable releases on GitHub (not drafts, not pre-releases; tags alone count for nothing), starting from the newest. Every
+   release checked must have a valid `manifest.json.sig` under the stable key list, a manifest naming its tag, the stable channel and
+   the repository, and must list the key(s) in `launcher/nightly_keys.pub` (or `launcher/release_keys.pub` for `stable`) at its commit.
+   If the newest stable release is younger than 14 days, the check walks backwards through consecutive older published stable releases
+   until it reaches one published 14 days ago or more that also verifies and lists the same key(s). Shipping a newer stable release
+   that keeps trusting an existing key therefore preserves its 14-day transition window rather than resetting the clock, while adding a
+   new key still waits a full 14 days and removing a key in the newest stable release revokes trust immediately. So the order cannot be
+   skipped by mistake, and a stable release that was tagged but never published does not count.
 4. A Nightly launcher that was not started at all in that window (it never updated past the last launcher from before this lane)
    refuses the first Actions-signed nightly ("the manifest's signature is not valid") and keeps playing its installed version. It does
    not fall back to the stable release by itself (the launchers from before this lane stop at the newest release of their channel). The
