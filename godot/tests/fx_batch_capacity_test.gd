@@ -71,3 +71,40 @@ func _burst(fx: Node3D, gpu: bool) -> void:
 		previous = live
 	_check(rising and falling, name + " retained capacity on both sides of the burst")
 	_check(previous == 0, name + " ended")
+	_check_turnover(fx, name, text, gpu)
+
+## A second burst slides into slot zero as the first expires. The draw
+## stays separate during overlap, then reuses the first node with new data.
+func _check_turnover(fx: Node3D, name: String, text: String, gpu: bool) -> void:
+	var other := name + "Next"
+	var ini := text.replace(name, other).replace("Probe.tga", "ProbeNext.tga")
+	if gpu:
+		ini = ini.replace("Draw = GpuDraw", "Draw = GpuDraw\n    FramesPerRow = 4\n    TotalFrames = 16")
+	_check(fx.define_ini(other + ".ini", ini).is_empty(), other + " defined")
+	_check(fx.play_particle_system(name, Vector3.ZERO) != 0, name + " restarted")
+	var first_id := 0
+	var next_texture: Texture2D
+	var reused := false
+	for step in 26:
+		if step == 5:
+			_check(fx.play_particle_system(other, Vector3.RIGHT) != 0, other + " started")
+		fx.step_once()
+		fx.rebuild()
+		var nodes: Array[MultiMeshInstance3D] = []
+		for child in fx.get_children():
+			if child is MultiMeshInstance3D and not child.is_queued_for_deletion():
+				nodes.append(child)
+		if nodes.size() == 2 and next_texture == null:
+			first_id = nodes[0].get_instance_id()
+			next_texture = nodes[1].material_override.get_shader_parameter("tex")
+			_check(next_texture != nodes[0].material_override.get_shader_parameter("tex"), name + " separate textures")
+		if nodes.size() == 1 and next_texture != null and not reused:
+			reused = true
+			_check(nodes[0].get_instance_id() == first_id, name + " reused slot zero")
+			var material := nodes[0].material_override as ShaderMaterial
+			_check(material.get_shader_parameter("tex") == next_texture, name + " switched texture")
+			if gpu:
+				_check(material.get_shader_parameter("tex_layout") == Vector2(4, 16), name + " switched layout")
+		if step == 25:
+			_check(nodes.is_empty(), name + " released all slots")
+	_check(reused, name + " observed turnover")
