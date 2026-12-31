@@ -338,9 +338,9 @@ std::vector<Radar::Blip> Radar::blips(int size) const
 				continue; // VIS-1: the local player cannot see it
 			}
 		}
-		if (InvisibilityManager::clientLook(*o, m_ctx.localPlayer()) == 5)
+		if (m_ctx.localPlayer() && stealthOf(*o, m_ctx.localPlayer()) == STEALTH_LEFT_OUT)
 		{
-			continue; // lane STEALTH-1: an enemy's invisible, undetected object is not drawn (RW 0x81AA03 state 5), nor on the radar
+			continue; // another player's hidden object (RW 0x44DFBA); without a local player everything is listed, as in the snapshot
 		}
 		Blip b;
 		worldToRadar(o->getPosition()->x, o->getPosition()->y, size, b.x, b.y);
@@ -362,7 +362,7 @@ std::vector<Radar::Blip> Radar::blips(const LogicSnapshot &snapshot, int size, i
 	}
 	for (const ObjectSnapshot &o : snapshot.objects)
 	{
-		if (!o.radarBlip || o.shroudedForLocal || o.stealthLook == 5) // lane STEALTH-1: an enemy's invisible, undetected object
+		if (!o.radarBlip || o.shroudedForLocal || o.radar.stealth == STEALTH_LEFT_OUT) // the last: another player's hidden object (RW 0x44DFBA)
 		{
 			continue; // map props, neutral scenery and the horde members (the horde is the blip) are not on the radar
 		}
@@ -662,6 +662,7 @@ void Radar::captureObject(GameLogic &logic, const Object &o, const Player *local
 	{
 		return; // Object::onDie (RW 0x698F80) takes it off the radar
 	}
+	out.stealth = stealthOf(o, local); // before the priority: blips() lists objects the radar itself does not hold
 	const RadarKinds &k = radarKinds();
 	const KindOfMaskType &kind = logic.templateInfo(tt->getFinalOverride()).kindOf; // retail reads the template's bits (+ 0x108)
 	// RW 0x68EBE9 (Object::getRadarPriority): the template's RadarPriority (+ 0x600); INVALID becomes STRUCTURE for a garrisonable contain (slot 0x10) or
@@ -713,7 +714,6 @@ void Radar::captureObject(GameLogic &logic, const Object &o, const Player *local
 	}
 	out.listed = true;
 	out.local = owner && owner == local; // RW 0x68B749 isLocallyControlled
-	out.stealth = stealthOf(o, local);
 	// RW 0x68B6F5: the custom indicator colour (not ported: none is set) else the team's controlling player's colour, else 0xFF000000
 	const Team *team = o.getTeam();
 	const Player *teamOwner = team ? team->getControllingPlayer() : nullptr;

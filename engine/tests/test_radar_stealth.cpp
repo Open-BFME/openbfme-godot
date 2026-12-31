@@ -7,10 +7,14 @@
 
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
+#include "GameClient/LogicSnapshot.h"
 #include "GameClient/Radar.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+
+#include <algorithm>
+#include <vector>
 
 namespace
 {
@@ -28,7 +32,7 @@ TEST_CASE("radar stealth retail: a hidden unit blinks for its own player only; a
 	{
 		return;
 	}
-	hudtest::Rig rig(hudtest::shared(), "map mp fall back 4p", "FactionMen");
+	hudtest::Rig rig(hudtest::shared(), "map mp fall back 4p", "FactionMen", "FactionMen"); // Player_3: an ally
 	auto ctx = hudtest::shared().world->enterContext();
 	GameLogic &logic = rig.logic();
 	Player *me = rig.local;
@@ -57,4 +61,24 @@ TEST_CASE("radar stealth retail: a hidden unit blinks for its own player only; a
 		unit->setStatus(status(how), false);
 	}
 	CHECK(seenBy(me) == Radar::STEALTH_BLINKS);
+	// the lists of all objects (blips) follow the same rule, for an ally too, from the logic and from the snapshot
+	Player *ally = logic.players().findPlayerWithName("Player_3");
+	REQUIRE(ally);
+	REQUIRE(me->getRelationship(ally->getDefaultTeam()) == ALLIES);
+	Radar radar(rig.input->context());
+	REQUIRE(radar.setupFromTerrain());
+	const auto listed = [&](Player *p) {
+		logic.players().setLocalPlayer(p);
+		const auto has = [&](const std::vector<Radar::Blip> &blips) {
+			return std::any_of(blips.begin(), blips.end(), [&](const Radar::Blip &b) { return b.object == unit->getID(); });
+		};
+		const bool live = has(radar.blips(256));
+		CHECK(has(radar.blips(*LogicSnapshot::build(logic, nullptr, false, 0), 256, p->getPlayerIndex())) == live);
+		logic.players().setLocalPlayer(me);
+		return live;
+	};
+	CHECK(listed(me));
+	CHECK_FALSE(listed(ally));
+	unit->setStatus(status("DETECTED"), true);
+	CHECK(listed(ally));
 }
