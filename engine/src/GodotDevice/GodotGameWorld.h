@@ -42,6 +42,7 @@
 #include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h" // lane HCKEY-1: EntryView::staticKeyPalette
 #include "GameEngineDevice/W3DDevice/GameClient/TerrainLightScale.h" // DetailTiers
 #include "GameEngineDevice/W3DDevice/GameClient/W3DVegetationSway.h"
+#include "GodotDevice/GodotMapTerrain.h"
 #include "GodotDevice/GodotShaderWarmup.h"
 #include "GodotDevice/GodotW3DMaterial.h"
 #include "GodotDevice/GodotBlobShadows.h" // lane BLOBSHADOW-1: m_blobs
@@ -905,6 +906,7 @@ private:
 	// VIS-1: the local player's shroud as a cell texture on the terrain materials (S-567)
 	void refresh_shroud(bool force, double dtMs = 0.0);
 	void loadWeather(const String &map_name, Dictionary &report); // lane WEATHER-1: errors under report["weather_errors"]
+	TerrainTaintDisplay m_terrainTaint;
 	Ref<godot::ImageTexture> m_shroudTexture;
 	ShroudFade m_shroudFade; ///< lane FOGFX-1: the texels' fade toward their cell's level (RW 0x472CF2), client only
 	bool m_shroudFadeOn = true;

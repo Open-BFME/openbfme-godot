@@ -13,6 +13,8 @@
 
 #pragma once
 
+#include "Common/INIDataTypes.h"
+#include <cstdint>
 #include <string>
 
 class ArchiveFileSystem;
@@ -29,6 +31,11 @@ struct VisionSettings
 	// lane HUD-5: MultiplayerSettings ShowRandomPlayerTemplate / ShowRandomStartPos / ShowRandomColor (GameSlot::getApparent*: an enemy's random choice is shown
 	// as random). Default true: MultiplayerSettings' constructor (RW 0x7836C0, BFME2 decomp MultiplayerSettings.cpp, tier B same-shape); optional fields
 	bool showRandomPlayerTemplate = true, showRandomStartPos = true, showRandomColor = true;
+
+	// Client terrain only (RW 0x4E2002 / 0x46CEC7 / 0x47365F .. 0x473831, W3DTaintMask).
+	bool taintOn = false;
+	std::uint8_t taintAlpha = 0;
+	RGBColor taintColor{}, elvenWoodColor{};
 
 	static bool load(ArchiveFileSystem &fs, VisionSettings &out, std::string *error);
 	// the two files' texts (tests)

@@ -4,6 +4,9 @@
 #include "Common/BfmeGame.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotMapTerrain.h"
+#include "GameClient/FireSetting.h"
+#include "GameEngineDevice/W3DDevice/GameClient/W3DTaintMask.h"
+#include "GameLogic/System/VisionSettings.h"
 #include "GodotDevice/GodotShaderBudget.h"
 
 #include "Common/ArchiveFileSystem.h"
@@ -270,6 +273,93 @@ void MapTerrainBuilder::_bind_methods()
 	ClassDB::bind_method(D_METHOD("build_test_patch", "spec"), &MapTerrainBuilder::build_test_patch);
 }
 
+// Bind the final-size mask before the first terrain draw. The first cast can
+// update the existing texture, without rebinding all shared terrain chunks.
+void TerrainTaintDisplay::prepare(int nx, int ny, const VisionSettings &settings)
+{
+	if (material.is_null() || nx <= 0 || ny <= 0) return;
+	const int width = nx + 2, height = ny + 2;
+	pixels.resize((int64_t)width * height * 4);
+	fade.prepare(nx, ny, settings.taintAlpha, pixels.ptrw());
+	mask = ImageTexture::create_from_image(Image::create_from_data(width, height, false, Image::FORMAT_RGBA8, pixels));
+	material->set_shader_parameter("taint_mask", mask);
+	material->set_shader_parameter("taint_enabled", false);
+}
+
+void TerrainTaintDisplay::present(const std::shared_ptr<const TaintView> &view, const VisionSettings &settings, double dtMs, bool snap)
+{
+	if (material.is_null() || (view == shown && !fade.active()))
+	{
+		return;
+	}
+
+	// Keep the old texture dimensions while the last area returns to neutral.
+	const int nx = view ? view->countX : mask->get_width() - 2;
+	const int ny = view ? view->countY : mask->get_height() - 2;
+	const int width = nx + 2, height = ny + 2;
+	const bool resize = mask.is_null() || mask->get_width() != width || mask->get_height() != height;
+	const bool changed = view != shown || snap;
+	// Neutral cells are already white on both tiers. A paint change only
+	// needs writes for fading cells, unless fire changed independently.
+	auto fireChanged = [&]() {
+		if (view && shown) return shown->fireTypes != view->fireTypes;
+		const auto &types = (view ? view : shown)->fireTypes;
+		return std::any_of(types.begin(), types.end(), [](auto type) { return type != 0; });
+	};
+	const bool refresh = changed && (snap || resize || fireChanged());
+	if (changed)
+	{
+		fade.target((size_t)nx * ny, view ? view->values.data() : nullptr, resize, snap);
+		shown = view;
+		if (resize)
+		{
+			pixels.resize((int64_t)width * height * 4);
+			pixels.fill(settings.taintAlpha);
+		}
+	}
+	auto *dst = pixels.ptrw();
+	const FireSetting fire{};
+	auto write = [&](size_t i, uint8_t level) {
+		const int x = (int)(i % nx), y = (int)(i / nx);
+		const auto rgb = W3DTaintMask::fireColour(fire, view ? view->fireTypes[i] : 0);
+		const auto color = low ? W3DTaintMask::lowTexel(x, y, level, settings.taintColor, settings.elvenWoodColor, rgb)
+		                       : W3DTaintMask::texel(level, rgb);
+		auto *pixel = dst + ((size_t)(y + 1) * width + x + 1) * 4;
+		pixel[0] = (uint8_t)(color >> 16);
+		pixel[1] = (uint8_t)(color >> 8);
+		pixel[2] = (uint8_t)color;
+		pixel[3] = level;
+	};
+	if (refresh)
+	{
+		for (size_t i = 0; i < (size_t)nx * ny; ++i) write(i, fade.level(i));
+	}
+	if (changed && view)
+	{
+		// RW 0x4E2033 / 0x4E2096. Cell (0,0) begins at the corner of texel (1,1).
+		const float cell = view->cellSize;
+		material->set_shader_parameter("taint_offset", Vector2(cell - view->originX, cell - view->originY));
+		material->set_shader_parameter("taint_scale", Vector2(1.0f / (width * cell), 1.0f / (height * cell)));
+		material->set_shader_parameter("taint_enabled", true);
+	}
+	const bool moved = fade.advance(dtMs, write);
+	if (!view && !fade.active())
+	{
+		material->set_shader_parameter("taint_enabled", false);
+	}
+	if (!refresh && !moved) return;
+	const Ref<Image> image = Image::create_from_data(width, height, false, Image::FORMAT_RGBA8, pixels);
+	if (resize)
+	{
+		mask = ImageTexture::create_from_image(image);
+		material->set_shader_parameter("taint_mask", mask);
+	}
+	else
+	{
+		mask->update(image);
+	}
+}
+
 Ref<Texture2D> MapTerrainBuilder::loadTexture(RetailFileSystem &fs, const std::string &name, Array &errors, bool mipmaps)
 {
 	if (name.empty())
@@ -307,7 +397,10 @@ Ref<Texture2D> MapTerrainBuilder::loadTexture(RetailFileSystem &fs, const std::s
 	// BFME keeps textures compiled under a two-letter folder (W3D_Compiled_Texture_Path): usually DDS, but some
 	// are a colour JPG with a separate PNG that carries the alpha (e.g. TRWagonTraveled, TSCracks02). Loose
 	// art\textures and the terrain archive are checked next.
-	const std::string dds = W3D_Compiled_Texture_Path(name);
+	// BFME1 Textures.big stores DDS files directly under art\textures,
+	// including the taint overlays named as TGA by the terrain renderer.
+	const std::string dds = fs.is_bfme1() ? "art\\textures\\" + key.substr(0, key.find_last_of('.')) + ".dds"
+		: W3D_Compiled_Texture_Path(name);
 	const std::string stem = dds.substr(0, dds.size() - 4);
 	auto readImage = [&](const std::string &path, Ref<Image> &image) -> bool {
 		std::vector<uint8_t> bytes;
@@ -508,6 +601,7 @@ Node3D *MapTerrainBuilder::build_test_patch(const Dictionary &spec)
 Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const String &map_name, const Dictionary &options)
 {
 	m_report = Dictionary();
+	m_taint = {};
 	Array errors, assumptions, stops;
 	Dictionary timings;
 	m_report["errors"] = errors;
@@ -976,6 +1070,27 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 		};
 		Ref<ShaderMaterial> terrainMat = makeMat(terrainShader, TERRAIN_RENDER_PRIORITY);
 		terrainMat->set_shader_parameter("records", recordsTex);
+		if (optBool(options, "taint", false))
+		{
+			m_taint.low = !technique.normalMap;
+			if (m_taint.low)
+			{
+				m_taint.material = terrainMat;
+			}
+			else
+			{
+				// BaseHeightMap TaintLow / TaintHigh (RW 0x46C5DB / 0x46C5FC).
+				const auto land = loadTexture(rfs, "TSTaintMed.tga", errors);
+				const auto wood = loadTexture(rfs, "TSElvenMed.tga", errors);
+				if (land.is_valid() && wood.is_valid())
+				{
+					terrainMat->set_shader_parameter("taint_land", land);
+					terrainMat->set_shader_parameter("taint_wood", wood);
+					terrainMat->set_shader_parameter("taint_span", MAP_XY_FACTOR * W3DTaintMask::kBackgroundTileCells);
+					m_taint.material = terrainMat;
+				}
+			}
+		}
 
 		Node3D *terrainRoot = memnew(Node3D);
 		terrainRoot->set_name("Terrain");

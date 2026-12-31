@@ -182,6 +182,10 @@ void TaintManager::updateCell(Cell &c, int amount, bool absolute, int mode)
 		amount += c.kind;
 	}
 	amount = std::clamp(amount, 0, 255);
+	if (c.kind != amount)
+	{
+		++m_displayVersion;
+	}
 	c.kind = (std::uint8_t)amount;
 	if (c.kind == kNeutral)
 	{
@@ -248,6 +252,7 @@ void TaintManager::refreshVisitor() const
 
 void TaintManager::recount()
 {
+	++m_displayVersion; // grid reallocation or save restoration
 	m_nonDefault = (int)std::count_if(m_cells.begin(), m_cells.end(), [](const Cell &c) { return !c.isDefault(); });
 }
 
@@ -381,6 +386,7 @@ void TaintManager::neutralize()
 	{
 		c = Cell{};
 	}
+	++m_displayVersion;
 	m_nonDefault = 0;
 	refreshVisitor();
 }

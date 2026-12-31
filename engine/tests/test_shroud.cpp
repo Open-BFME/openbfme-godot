@@ -424,6 +424,7 @@ TEST_CASE("vision settings: the GameData and MultiplayerSettings keys parse with
 	VisionSettings v;
 	std::string error;
 	REQUIRE_MESSAGE(VisionSettings::scan("GameData\n  PartitionCellSize = 40.0\n  UnlookPersistDuration = 1\n  ShroudColor = R:255 G:255 B:255\n  FogAlpha = 127\n"
+										 "  TaintOn = No\n  TaintAlpha = 0\n  TaintColor = R:0 G:0 B:0\n  ElvenWoodColor = R:0 G:0 B:0\n"
 										 "  ShroudAlpha = 0\n  StealthFriendlyOpacity = 50%\n  SomethingElse = 3\nEnd\n",
 					   "MultiplayerSettings\n  UseShroud = No\n  StartCountdownTimer = 5\nEnd\n", v, &error),
 		error);
