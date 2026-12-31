@@ -4253,11 +4253,7 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 	size_t scanned = 0;
 	for (const ShaderWarmupModel &model : models)
 	{
-		if (timing::elapsedMs(start) >= 1500.0)
-		{
-			UtilityFunctions::print("GAME shader discovery deferred ", (int64_t)(models.size() - scanned), " models to first use");
-			break;
-		}
+		if (timing::elapsedMs(start) >= (model.troop ? 2500.0 : 1500.0)) continue; // a slow opening leaves the troops their second
 		++scanned;
 		std::vector<const RenderSubObject *> parts; // the model's, and the ones of its lighter versions
 		if (const RenderObjPrototype *proto = Assets->Create_Render_Obj(model.name, nullptr))
@@ -4336,6 +4332,10 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 	}
 	Materials->Set_Texture_Swaps({});
 	Materials->Set_Floor(false);
+	if (scanned < models.size())
+	{
+		UtilityFunctions::print("GAME shader discovery deferred ", (int64_t)(models.size() - scanned), " models to first use");
+	}
 }
 
 void W3DInstancer::warm_built_shaders(ShaderWarmup &out)
