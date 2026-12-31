@@ -427,7 +427,7 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 			t.y = y;
 			t.hole = hole;
 			t.cost = std::max(hole ? kHoleWorth : kLeastWorth, (int)BuildAssistant::buildCost(tt));
-			t.permille = std::clamp(r.permille > 0 ? r.permille : 1000, 1, 1000);
+			t.permille = r.strength();
 			t.earning = r.earning;
 			t.visible = visible;
 			t.farm = earns(tt);

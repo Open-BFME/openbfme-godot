@@ -33,8 +33,9 @@ int thousandths(float v)
 // Read actual damage & armor multipliers for Battle/Aggressive/HoldGround from StanceTemplate (data-driven, works across mods)
 void fillStanceModifiers(const ThingTemplate &tt, const AIArsenal::Fighter &fighter, AICombatModel::Squad &sq)
 {
-	sq.stanceDmgPm = { 1000, 1000, 1250, 900 };
-	sq.stanceTakenPm = { 1000, 1000, 1250, 750 };
+	// What the data does not give changes nothing, as in the game: no StancesBehavior (monsters, summons, siege engines), no StanceTemplate of that name, no ModifierList
+	sq.stanceDmgPm = { 1000, 1000, 1000, 1000 };
+	sq.stanceTakenPm = { 1000, 1000, 1000, 1000 };
 	if (!TheStanceTemplateStore || !TheAttributeModifierStore) return;
 
 	auto findTemplateName = [](const ThingTemplate &t) -> std::string {
@@ -53,14 +54,7 @@ void fillStanceModifiers(const ThingTemplate &tt, const AIArsenal::Fighter &figh
 	{
 		stName = findTemplateName(*fighter.men[0].tmpl);
 	}
-	if (stName.empty())
-	{
-		// Units without StancesBehavior (some monsters/summons/siege) do not gain stance buffs
-		sq.stanceDmgPm = { 1000, 1000, 1000, 1000 };
-		sq.stanceTakenPm = { 1000, 1000, 1000, 1000 };
-		return;
-	}
-	const StanceTemplate *st = TheStanceTemplateStore->find(stName);
+	const StanceTemplate *st = stName.empty() ? nullptr : TheStanceTemplateStore->find(stName);
 	if (!st) return;
 
 	const StanceType slots[3] = { STANCE_BATTLE, STANCE_AGGRESSIVE, STANCE_HOLD_GROUND };
@@ -321,7 +315,7 @@ AICombatModel::Squad AICombatModel::fromKnownEnemy(GameLogic &logic, const Playe
 	fillCrushAndFlags(logic, *rec.tmpl, sq);
 	sq.maxHp = rec.hitPoints > 0 ? rec.hitPoints : sq.maxHp;
 
-	const int pm = std::clamp(rec.permille > 0 ? rec.permille : 1000, 1, 1000);
+	const int pm = rec.strength();
 	sq.hp = std::max(1, (int)((long long)sq.maxHp * pm / 1000));
 	sq.value = rec.milliValue > 0 ? rec.milliValue : (long long)sq.fighter.cost * pm;
 	sq.stance = stance;

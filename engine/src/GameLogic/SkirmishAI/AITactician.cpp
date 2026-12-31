@@ -47,39 +47,30 @@ bool isOwnCombatUnit(const GameLogic &logic, const Player &self, const Object &o
 	return logic.economy().templateKindOf(*tt, "HORDE") || logic.economy().templateKindOf(*tt, "HERO") || logic.economy().templateKindOf(*tt, "CAN_ATTACK");
 }
 
+// Back onto the map, a little inside its edge. A map without an extent (tests without terrain) leaves the place alone: AIActuator refuses one that is not on it
 void clampMapCoord(const GameLogic &logic, int &x, int &y)
 {
-	int loX = 64, loY = 64, hiX = 3936, hiY = 3936;
+	constexpr int kEdge = 64;
 	float fLoX = 0.0f, fLoY = 0.0f, fHiX = 0.0f, fHiY = 0.0f;
-	bool got = false;
 	if (logic.terrain())
 	{
-		got = logic.getActiveExtent(fHiX, fHiY);
-	}
-	else if (const AIWorld *ai = logic.aiWorld())
-	{
-		if (const PathfindTerrain *pt = ai->pathfinder().terrainView())
+		if (!logic.getActiveExtent(fHiX, fHiY))
 		{
-			pt->getExtent(fLoX, fLoY, fHiX, fHiY);
-			got = true;
+			return;
 		}
 	}
-	if (got)
+	else if (const PathfindTerrain *ground = logic.aiWorld() ? logic.aiWorld()->pathfinder().terrainView() : nullptr)
 	{
-		const int x0 = SimMath::truncToInt32(fLoX);
-		const int y0 = SimMath::truncToInt32(fLoY);
-		const int x1 = SimMath::truncToInt32(fHiX);
-		const int y1 = SimMath::truncToInt32(fHiY);
-		if (x1 - x0 > 200 && y1 - y0 > 200)
-		{
-			loX = x0 + 64;
-			loY = y0 + 64;
-			hiX = x1 - 64;
-			hiY = y1 - 64;
-		}
+		ground->getExtent(fLoX, fLoY, fHiX, fHiY);
 	}
-	x = std::clamp(x, loX, std::max(loX, hiX));
-	y = std::clamp(y, loY, std::max(loY, hiY));
+	const int loX = SimMath::truncToInt32(fLoX) + kEdge, loY = SimMath::truncToInt32(fLoY) + kEdge;
+	const int hiX = SimMath::truncToInt32(fHiX) - kEdge, hiY = SimMath::truncToInt32(fHiY) - kEdge;
+	if (hiX <= loX || hiY <= loY)
+	{
+		return;
+	}
+	x = std::clamp(x, loX, hiX);
+	y = std::clamp(y, loY, hiY);
 }
 
 // Compute a point `ahead` world units past (tx, ty) along the vector from (sx, sy) -> (tx, ty) in pure integer math

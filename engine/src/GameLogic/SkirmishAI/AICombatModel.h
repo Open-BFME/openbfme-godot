@@ -86,8 +86,8 @@ public:
 		bool holdGroundFreezesMelee = false;  ///< true iff StanceTemplate HoldGround sets MeleeBehavior=HOLD_GROUND (its men keep their places)
 		int stance = 1;                       ///< 1=battle, 2=aggressive, 3=hold ground
 		// Actual stance multipliers read from StanceTemplate (per mille, indexed by 1=battle, 2=aggressive, 3=hold ground)
-		std::array<int, 4> stanceDmgPm = { 1000, 1000, 1250, 900 };
-		std::array<int, 4> stanceTakenPm = { 1000, 1000, 1250, 750 };
+		std::array<int, 4> stanceDmgPm = { 1000, 1000, 1000, 1000 };
+		std::array<int, 4> stanceTakenPm = { 1000, 1000, 1000, 1000 };
 		AIArsenal::Fighter fighter;
 	};
 

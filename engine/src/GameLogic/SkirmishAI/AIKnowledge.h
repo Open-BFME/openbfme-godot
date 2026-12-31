@@ -21,6 +21,7 @@
 #include "Common/Upgrade.h"
 #include "GameLogic/ObjectTypes.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 
@@ -57,7 +58,7 @@ public:
 		float angle = 0.0f;
 		bool underConstruction = false;
 		int men = 0;              ///< living men of a horde, 1 for a single object; 0: never seen from near (a neutral building of the explored map)
-		int permille = 0;         ///< its strength when last seen (ArmyValue::Strength::permille)
+		int permille = 0;         ///< its strength when last seen (ArmyValue::Strength::permille); 0: never seen from near
 		long long milliValue = 0; ///< its worth when last seen, thousandths of a resource
 		int hitPoints = 0;        ///< a building's when it is whole, as last seen; 0: never. What a fallen goblin cave leaves has 500, and by its own data millions
 		int earning = 1000;       ///< a building's PRODUCTION per mille, as last seen: a level and a power show on it
@@ -65,6 +66,9 @@ public:
 		UpgradeMaskType upgrades{}; ///< as last seen: a barracks with arrows on its towers goes on shooting in the fog
 		std::uint32_t firstSeen = 0, lastSeen = 0; ///< frames; lastSeen 0: never in sight
 		bool placeEmpty = false;  ///< Lost only: its last place has been looked at since, and it was not there
+
+		// per mille, to reckon with: what was seen; a building that is only drawn in the fog counts as whole, as it looks there
+		int strength() const { return permille > 0 ? std::min(permille, 1000) : 1000; }
 	};
 	typedef std::map<ObjectID, Record> Records;
 	static constexpr int kMostEarning = 100000; ///< per mille
