@@ -3055,6 +3055,20 @@ Dictionary AptMenuPlayer::notification_box(const Dictionary &request)
 		n.opaque = (bool)request.get("opaque", false);
 		box.open(n);
 	}
+	else if (kind == "show_text") // a hero's notice (RW 0x6A03A9, InGameHudNode.take_hero_notices): always the main place, not opaque (RW 0x6A04BB)
+	{
+		InGameNotificationBoxMovieClip::Notice n;
+		const Char16String message = String(request.get("message", "")).utf16();
+		if (!InGameNotificationBoxMovieClip::makeTextNotice(sm.notificationSettings, sm.environment.gameText, toNative(String(request.get("type", ""))),
+				UnicodeString(message.get_data(), (size_t)message.length()), (unsigned)(int64_t)request.get("timeout_ms", (int64_t)0),
+				toNative(String(request.get("image", ""))), n))
+		{
+			out["error"] = "unknown notification type '" + String(request.get("type", "")) + "' (RW 0x621E3A: nothing is shown)";
+			out["state"] = box.state();
+			return out;
+		}
+		box.open(n);
+	}
 	else if (kind == "update")
 	{
 		out["audio"] = toGodot(box.update((unsigned)(int64_t)request.get("now_ms", (int64_t)0), (bool)request.get("letterboxed", false)));

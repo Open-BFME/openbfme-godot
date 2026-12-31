@@ -2338,6 +2338,8 @@ func _set_control_bar_hidden(hidden: bool) -> void:
 	# lane CAMPUI-1: HideControlBar disables the notification box (it closes at once), ShowControlBar enables it (RW 0x804576 / 0x8046A1 -> RW 0x8EB2BA)
 	if _campaign_flow != null and _campaign_flow._cine != null:
 		_campaign_flow._cine.set_notification_enabled(not hidden)
+	if is_instance_valid(_hero_notices):
+		_hero_notices.set_enabled(not hidden)
 	# the tests read it back from the render list a few frames later
 	for i in 3:
 		await get_tree().process_frame
@@ -2521,6 +2523,10 @@ func _enter_game(rep: Dictionary) -> void:
 		printerr("GAME in-game music: ", ar.music_error)
 	if not _install_hud(rep):
 		return
+	_hero_notices = load("res://scripts/hero_notices.gd").new()
+	add_child(_hero_notices)
+	_game_nodes.append(_hero_notices)
+	_hero_notices.setup(_shell, _hud, _audio, _campaign_flow != null and _campaign_flow.active)
 	_world.set_auto_advance(true)
 	_state = State.PLAYING
 	_games_started += 1
@@ -3299,6 +3305,8 @@ func _open_objectives(mode: int) -> void:
 		_world.set_paused(true)
 	if _campaign_flow != null and _campaign_flow._cine != null:
 		_campaign_flow._cine.close_notification() # RW 0x8E8934: DoClose (RW 0x8EB2D8) before the screen opens
+	if is_instance_valid(_hero_notices):
+		_hero_notices.close()
 	if not _shell.shell_push("Objectives.apt"):
 		printerr("GAME Objectives.apt: ", str(_shell.get_shell_report().errors))
 		_close_objectives_unpause()
@@ -3415,6 +3423,7 @@ func _restore_sound_volumes() -> void:
 
 
 var _game_nodes: Array = []
+var _hero_notices: Node = null # scripts/hero_notices.gd: the heroes' arrival, return and death in the notification box
 
 # ---- lane END-2: the quit menu ---------------------------------------------------------------------------------------------------------------------
 
