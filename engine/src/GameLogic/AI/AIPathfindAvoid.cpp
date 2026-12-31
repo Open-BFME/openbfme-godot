@@ -85,6 +85,15 @@ float Pathfinder::lookAhead(const PathfindObject &obj, float speed)
 bool Pathfinder::lineAvoids(const PathfindObject &obj, const PathfindLocomotorInfo &loco, const Coord3D &a, const Coord3D &b, int allowed,
 	const std::function<bool(const PathfindObject &)> &avoids)
 {
+	// nothing blocks a line and nobody stands beyond the edge of the map: a way around never leaves it (one that starts out there may come in)
+	const auto onMap = [&](const Coord3D &p) {
+		const ICoord2D c = cellOfPosition(obj, p);
+		return c.x >= m_logicalExtent.lo.x && c.y >= m_logicalExtent.lo.y && c.x <= m_logicalExtent.hi.x && c.y <= m_logicalExtent.hi.y;
+	};
+	if (onMap(a) && !onMap(b))
+	{
+		return false;
+	}
 	if (isLineBlocked(&obj, loco.validSurfaces, obj.getLayer(), a, b))
 	{
 		return false;

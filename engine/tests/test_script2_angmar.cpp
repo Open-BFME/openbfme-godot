@@ -196,9 +196,11 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// takes 1177 (604); the scene still ends in defeat at frame 2650. Measured on main 6bdf7bac + the change.
 		// pin: units go around each other (Enhanced only, docs/UBER.md AVOID) moves it: men of the waves on foot reach the citadels too, Dark Dunedain hits 0 -> 15,
 		// Dark Ranger hits 0 -> 80; the last sling hit takes 906 (1177), banner carrier hits 45 -> 48, wolf rider hits 478 -> 498. Measured on main 29e4c909 + the change
-		const std::map<std::string, int> expected = { { "AngmarDarkDunedain dealt 20 taken 20", 15 }, { "AngmarDarkRanger dealt 5 taken 5", 80 },
-			{ "AngmarThrallMasterWolfBanner dealt 2 taken 2", 48 }, { "AngmarTrollSling dealt 1350 taken 906", 1 }, { "AngmarTrollSling dealt 1350 taken 1350", 4 },
-			{ "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 498 } };
+		// pin: the same change after its review (a horde's member keeps clear of the whole body of a troll or a siege engine, a way around stays on the map, a hull that
+		// backs up is limited to its speed; Enhanced only) moves it: Dark Dunedain hits 15 -> 0, Dark Ranger hits 80 -> 0, banner carrier hits 48 -> 40, wolf rider hits
+		// 498 -> 378, full sling hits 4 -> 5, the last sling hit is a 50 that takes 42 (906). Measured on main 29e4c909 + the change
+		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 40 }, { "AngmarTrollSling dealt 1350 taken 1350", 5 },
+			{ "AngmarTrollSling dealt 50 taken 42", 1 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 378 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)

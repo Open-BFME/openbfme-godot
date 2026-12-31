@@ -412,3 +412,64 @@ TEST_CASE("enhanced go around: soldiers stay where they are when their own mumak
 	CHECK(aside(SimulationProfile::Uber, "TestWalker") == 0);
 	CHECK(aside(SimulationProfile::Uber, "TestTroll") == 51);
 }
+
+TEST_CASE("enhanced go around: the way around never leaves the map")
+{
+	// five barges stand between 20 and 220 above the map's lower edge: too little room for a giant (radius 40) between them and the edge. The way past them below the
+	// edge would be the shorter one
+	combattest::CombatWorld w;
+	w.logic->setSimulationProfile(SimulationProfile::Uber);
+	const std::string error = w.w.load(kUnits);
+	REQUIRE_MESSAGE(error.empty(), error);
+	w.buildMap();
+	Object *giant = w.unit("TestGiant", 'A', 300.0f, 60.0f);
+	AIGroup group(*w.logic, { giant->getID() });
+	group.planningMoveToPosition(Coord3D{ 700.0f, 60.0f, 0.0f }, false, CMD_FROM_PLAYER);
+	w.frames(3); // its path leads straight on: the barges come after it
+	for (int i = 0; i < 5; ++i)
+	{
+		w.unit("TestBarge", 'A', 500.0f, 40.0f + 40.0f * (float)i);
+	}
+	float lowest = 1000.0f, highest = 0.0f;
+	for (int f = 0; f < 200; ++f)
+	{
+		w.frames(1);
+		lowest = std::min(lowest, giant->getPosition()->y);
+		highest = std::max(highest, giant->getPosition()->y);
+	}
+	CHECK(std::lround(lowest) == 60);
+	CHECK(std::lround(highest) == 260);
+	CHECK(std::lround(giant->getPosition()->x) == 700);
+	CHECK(std::lround(giant->getPosition()->y) == 60);
+}
+
+TEST_CASE("enhanced go around: a hull that backs up is limited to its speed, not turned around")
+{
+	// the locomotor's speed is below zero while a hull backs up; the hull goes through the others then (no unit is avoided), which leaves only the hull's own rule
+	const auto moved = [](float speed, float dx) {
+		combattest::CombatWorld w;
+		w.logic->setSimulationProfile(SimulationProfile::Uber);
+		const std::string error = w.w.load(kUnits);
+		REQUIRE_MESSAGE(error.empty(), error);
+		w.buildMap();
+		Object *barge = w.unit("TestBarge", 'A', 500.0f, 500.0f);
+		w.frames(1);
+		AIUpdateInterface *ai = barge->getAIUpdateInterface();
+		AIGroup group(*w.logic, { barge->getID() });
+		group.planningMoveToPosition(Coord3D{ 800.0f, 500.0f, 0.0f }, false, CMD_FROM_PLAYER);
+		w.frames(1);
+		const Coord3D from = *barge->getPosition();
+		ai->setCanPathThroughUnits(true);
+		REQUIRE(ai->locomotor() != nullptr);
+		ai->locomotor()->setSpeed(speed);
+		ai->mover().moveBesideUnits(0.0f, [&] {
+			const Coord3D to{ from.x + dx, from.y, from.z };
+			barge->setPosition(&to);
+		});
+		return barge->getPosition()->x - from.x;
+	};
+	CHECK(moved(5.0f, 20.0f) == 5.0f);
+	CHECK(moved(-5.0f, 20.0f) == 5.0f);  // 0 while the step was turned around
+	CHECK(moved(-5.0f, 3.0f) == 3.0f);   // 0: turned around too, though it is within its speed
+	CHECK(moved(-5.0f, 0.0f) == 0.0f);   // not a number: divided by the length of no step
+}

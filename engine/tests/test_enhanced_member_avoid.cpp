@@ -74,3 +74,34 @@ TEST_CASE("enhanced member avoid: two hordes walk through each other, their memb
 	CHECK(e.hordesOver == 3);
 	CHECK(e.arrivedFrame == 46);
 }
+
+TEST_CASE("enhanced member avoid: a horde's members keep clear of the whole body of a large unit")
+{
+	// a horde walks past a giant of its own side (radius 40) that stands in its way: how close a member's centre comes to the giant's
+	const char *giant =
+		"Object Giant\n  KindOf = MONSTER SELECTABLE\n  Geometry = CYLINDER\n  GeometryMajorRadius = 40\n  GeometryMinorRadius = 40\n  GeometryHeight = 60\n"
+		"  Behavior = AIUpdateInterface ModuleTag_AI\n  End\n  LocomotorSet\n    Locomotor = WalkerLoco\n    Condition = SET_NORMAL\n    Speed = 55\n  End\nEnd\n";
+	const auto closest = [&](SimulationProfile profile) {
+		MoveWorld mw(100, 100, giant);
+		mw.logic->setSimulationProfile(profile);
+		mw.buildMap();
+		Object *horde = mw.spawn("Horde", 305.0f, 505.0f), *stands = mw.spawn("Giant", 505.0f, 505.0f);
+		mw.frames(5);
+		mw.aiOf(horde)->aiMoveToPosition(Coord3D{ 705.0f, 505.0f, 0.0f }, CMD_FROM_PLAYER);
+		float least = 1000.0f;
+		for (int f = 0; f < 150; ++f)
+		{
+			mw.frames(1);
+			for (Object *m : mw.membersOf(horde))
+			{
+				least = std::min(least, dist2d(*m->getPosition(), *stands->getPosition()));
+			}
+		}
+		CHECK(mw.aiOf(horde)->isIdle());
+		CHECK(std::lround(horde->getPosition()->x) == 705);
+		CHECK(std::lround(stands->getPosition()->x) == 505);
+		return std::lround(least);
+	};
+	CHECK(closest(SimulationProfile::Faithful) == 0);
+	CHECK(closest(SimulationProfile::Uber) == 24);
+}

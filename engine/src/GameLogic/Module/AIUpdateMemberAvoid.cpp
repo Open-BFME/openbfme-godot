@@ -21,7 +21,7 @@
 namespace
 {
 const float kBody = 0.56f;      // a model's body is narrower than its geometry: two infantrymen (radius 8) keep 9 apart ...
-const float kLargestBody = 4.75f; // ... and a member always fits between two slots, which are 20 apart
+const float kLargestBody = 4.75f; // ... and a horde's member always fits between two slots, which are 20 apart
 const float kSqueeze = 0.6f;    // a member far behind its slot squeezes past the others: from kNear to kFar from its slot its room shrinks to this part
 const float kNear = 30.0f, kFar = 90.0f;
 const float kLast = 0.5f;      // ... and to this one when it is held up for long
@@ -85,7 +85,8 @@ bool AIUpdateInterface::stepBesideModels(const Coord3D &start, const Coord3D &go
 	static const int kHorde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE"), kStructure = ObjectTemplateInfoBuilder::kindOfIndex("STRUCTURE");
 	const auto body = [&](const Object &o) {
 		const float r = SimMath::mulf32(m_world->movementInfo(*o.getTemplate()).geometry.majorRadius, kBody);
-		return r < kLargestBody ? r : kLargestBody;
+		// a troll or a siege engine stands in no horde and keeps its whole body
+		return r < kLargestBody || !o.getContainedBy() ? r : kLargestBody;
 	};
 	const float own = body(*obj);
 	const float gx = SimMath::subf32(goal.x, start.x), gy = SimMath::subf32(goal.y, start.y);

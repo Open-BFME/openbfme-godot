@@ -256,7 +256,7 @@ void AIMover::moveAlongHull(const std::function<void()> &move)
 		return;
 	}
 	const Coord3D to = obj.getPosition();
-	const float speed = m_host.locomotor()->speed();
+	const float signedSpeed = m_host.locomotor()->speed(), speed = signedSpeed < 0.0f ? -signedSpeed : signedSpeed; // below zero while the hull backs up
 	float x = SimMath::subf32(to.x, from.x), y = SimMath::subf32(to.y, from.y);
 	const float length = SimMath::length2d(x, y);
 	const bool snaps = length > SimMath::addf32(speed, 1.0f);
