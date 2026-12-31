@@ -42,7 +42,7 @@ def test_game_argument_parser():
 
 def test_delete_replay_only_deletes_a_listed_file(tmp_path: Path):
     result = game("--script", "res://tests/delete_replay_test.gd", "--", str(tmp_path))
-    assert result.returncode == 0 and "DELETE REPLAY: 6 checks, 0 failures" in result.stdout, result.stdout
+    assert result.returncode == 0 and "DELETE REPLAY: 8 checks, 0 failures" in result.stdout, result.stdout
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux XDG association integration")
