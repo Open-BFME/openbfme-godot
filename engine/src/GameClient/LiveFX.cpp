@@ -1113,6 +1113,23 @@ void LiveFX::createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleB
 				continue;
 			}
 			const FXParticleSystem::ParticleSystemTemplate *t = m_playback.particleTemplates().findTemplate(info.systemName);
+			bool follow = info.followBone;
+			// Enhanced presentation: some INIs omit the space before FollowBone.
+			// Prefer an exact template (including mod names) before splitting it.
+			if (!t && info.systemName.find(':') != std::string::npos && m_game.logic().uber())
+			{
+				const auto token = AsciiStringUtil::lowered(info.systemName);
+				const auto at = token.rfind("followbone:");
+				if (at != std::string::npos && at != 0)
+				{
+					const auto value = token.substr(at + 11);
+					if (value == "yes" || value == "no")
+					{
+						t = m_playback.particleTemplates().findTemplate(info.systemName.substr(0, at));
+						follow = value == "yes";
+					}
+				}
+			}
 			if (!t)
 			{
 				m_stats.unresolvedParticleSystems.insert(info.systemName);
@@ -1153,7 +1170,7 @@ void LiveFX::createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleB
 			record.entry = entryIndex;
 			record.boneName = info.boneName;
 			record.boneIndex = boneIndex;
-			record.followBone = info.followBone;
+			record.followBone = follow;
 			record.checkDrawable = checkDrawable;
 			out.push_back(record);
 		}
