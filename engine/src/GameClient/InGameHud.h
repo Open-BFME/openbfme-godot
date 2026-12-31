@@ -380,8 +380,6 @@ private:
 	bool m_pointerSeen = false;
 	bool m_modal = false; // lane OPTS-6
 	bool m_targetingCursor = false; ///< power targeting set the pointer (it is given back at its end)
-	std::set<std::string> m_cursorStopPowers; ///< the powers whose unported location test the cursor met (S-4641), once each
-	std::vector<std::string> m_cursorStops;
 	// Presentation-only cache for updateRadiusCursor() so stationary frames between 5 Hz ticks skip
 	// ray-marching screenToTerrain() and ActionManager::canDoSpecialPowerAtLocation() partition queries.
 	struct RadiusPickCache
