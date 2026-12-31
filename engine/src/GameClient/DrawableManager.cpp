@@ -12,6 +12,7 @@
 #include "Common/Player.h"
 #include "Common/Team.h"
 #include "GameClient/EvaAnnounceClientCreate.h"
+#include "GameClient/RadarMarkerClientUpdate.h"
 #include "GameClient/MapObjectRuntime.h"
 #include "GameClient/SwayClientUpdate.h"
 #include "GameLogic/GameLogic.h"
@@ -245,6 +246,14 @@ void DrawableManager::created(const ClientEvent &ev)
 		if (auto *sway = dynamic_cast<SwayClientUpdate *>(m.get()); sway && sway->isSwaying())
 		{
 			m_swayDrawables.push_back(id);
+			break;
+		}
+	}
+	for (const std::unique_ptr<DrawableModule> &m : m_slots[id]->clientModules())
+	{
+		if (dynamic_cast<const RadarMarkerClientUpdate *>(m.get()))
+		{
+			m_radarMarkerDrawables.push_back(id);
 			break;
 		}
 	}
@@ -768,6 +777,29 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			}
 		}
 	}
+}
+
+std::vector<RadarMarker> DrawableManager::radarMarkers()
+{
+	std::vector<RadarMarker> out;
+	for (auto it = m_radarMarkerDrawables.begin(); it != m_radarMarkerDrawables.end();)
+	{
+		const Drawable *d = *it < m_slots.size() ? m_slots[*it].get() : nullptr;
+		if (!d)
+		{
+			it = m_radarMarkerDrawables.erase(it); // the module's destructor lets its marker go (RW 0x8CE072)
+			continue;
+		}
+		for (const std::unique_ptr<DrawableModule> &m : d->clientModules())
+		{
+			if (const auto *marker = dynamic_cast<const RadarMarkerClientUpdate *>(m.get()))
+			{
+				out.push_back({ *it, marker->markerType(), *d->getPosition() });
+			}
+		}
+		++it;
+	}
+	return out;
 }
 
 void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,

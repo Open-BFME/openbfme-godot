@@ -40,8 +40,8 @@
 // |                      |                                                | WALL_SEGMENT its footprint (geometry vs spheres 30 / 5, alpha 0x80 / 0xFF)     | ported       |
 // | blips: colour        | the owner's colour                             | Object::getIndicatorColor saturated x1.6 in HSV (RW 0x6D8C53), times the draw | ported       |
 // |                      |                                                | tint (-1); others' list first, the local list on top; priority order          |              |
-// | hero / building icons| none                                           | the HERO blip above; no RadarIcon INI; RadarMarkerClientUpdate (crates:       | markers:     |
-// |                      |                                                | PingOneRing / PingBeacon) moves a movie ping (RW 0x44EDAE)                    | S-2451 (open)|
+// | hero / building icons| none                                           | the HERO blip above; no RadarIcon INI; RadarMarkerClientUpdate (crates:       | ported       |
+// |                      |                                                | PingOneRing / PingBeacon) moves a movie ping (RW 0x44EDAE)                    |              |
 // | attacked blink       | none                                           | none in W3DRadar: an attack is a radar EVENT (PingAttack); the only blink is  | stealth blink|
 // |                      |                                                | the stealth one (RW 0x44DFBA: alpha 64..255 over 60 client frames)            | ported       |
 // | events / pings       | the list Space visits, nothing creates them    | 64 events (+0x2C, 0x50 bytes), drawn as Palantir pings PingBeacon / Attack /  | ported for   |
@@ -58,7 +58,7 @@
 // | 6-frame cadence      | blips every draw                               | the overlay is rebuilt when the client frame % 6 == 0 (or forced, +0x1464)    | ported       |
 // | clicks               | move the camera / order the selection          | LeftHUDInput (RW 0x803CE4): the same (radar gate as above)                    | as before    |
 // NOT PORTED (stop S-291, narrowed): the terrain texture of a map without art (the loop from RW 0x44F4AD: here a shaded height field), the image at +0x1494 /
-// texture +0x1498, the other event creators (S-2452), markers (S-2451), the hidden state and the radar upgrade modules (S-2453). The event sounds ARE
+// texture +0x1498, the other event creators (S-2452), the hidden state and the radar upgrade modules (S-2453). The event sounds ARE
 // requested through InGameUI::requestMiscSound / requestAttackFlash (the device resolves and plays them; the control bar's blink itself is drawn device-side).
 // Everything here is client state (Radar.cpp is outside the simulation sources; LogicSnapshot reads the logic, never writes it).
 
@@ -67,6 +67,7 @@
 #include "GameClient/LogicSnapshot.h"
 
 #include "GameClient/HudContext.h"
+#include "GameClient/RadarMarkerClientUpdate.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 
 class ArchiveFileSystem;
@@ -303,7 +304,11 @@ public:
 		std::string name; ///< Create
 		float x = 0.0f, y = 0.0f; ///< Move: window pixels (the movie's stage scale is the caller's, RW 0x6D5AD9)
 	};
-	// RW 0x44DE58 (drawEvents) for a picture at (ulx, uly) of (width, height), then the pings' update (RW 0x6D5A9D): the movie calls in order
+	// the marker list (W3DRadar + 0x1500, RW 0x44F0FA): a drawable's own ping (RadarMarkerClientUpdate), kept while the drawable lives and moved to its radar pixel
+	// at every draw (RW 0x44EDAE)
+	// this frame's markers: a new drawable's gets its ping, one that is no longer listed loses it
+	void setMarkers(const std::vector<RadarMarker> &markers);
+	// RW 0x44DE58 (drawEvents), then RW 0x44EDAE (the markers), for a picture at (ulx, uly) of (width, height), then the pings' update (RW 0x6D5A9D): the movie calls in order
 	void drawEvents(int ulx, int uly, int width, int height, std::vector<PingCall> &calls);
 	const std::vector<Ping> &pings() const { return m_pings; }
 	const unsigned *attackStats() const { return m_attackStats; } ///< the report's counters (noteAttacks)
@@ -319,6 +324,13 @@ private:
 	int m_nextEvent = 0;               ///< + 0x142C
 	int m_nextPingId = 0;              ///< AptPalantir + 0x144
 	std::vector<Ping> m_pings;
+	struct MarkerPing
+	{
+		RadarMarker marker;
+		int ping = -1; ///< into m_pings
+	};
+	std::vector<MarkerPing> m_markers;
+	int newPing(const std::string &name);
 	unsigned m_attackStats[3] = { 0, 0, 0 }; ///< noteAttacks: calls, objects with an attack frame, of the local player
 	std::uint32_t m_noticeSeq = 0;     ///< lane BACKLOG3: the last GameLogic::RadarEventNotice applied
 	float m_evaMergeRadius = 0.0f;     ///< TheEva + 0x94 (S-1674)

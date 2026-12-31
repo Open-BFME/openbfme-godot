@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/RadarMarkerClientUpdate.cpp",
+  "reason": "ClientUpdate module (DrawableModule) that names the radar ping of a drawable (the dropped Ring, the palantir shards); presentation only, never mutates simulation state"
+ }
+]

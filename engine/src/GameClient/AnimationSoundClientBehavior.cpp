@@ -9,6 +9,7 @@
 #include "GameClient/BeaconClientUpdate.h"
 #include "GameClient/SwayClientUpdate.h"
 #include "GameClient/EvaAnnounceClientCreate.h"
+#include "GameClient/RadarMarkerClientUpdate.h"
 #include "GameClient/ClientBehaviorModules.h"
 #include "GameClient/SoundSelectorClientBehavior.h"
 
@@ -711,4 +712,5 @@ void ClientBehaviorModules::registerAll(ModuleFactory &modules)
 	BeaconClientUpdate::registerClass(modules);            // lane CHAT-1: the multiplayer beacon's minimap pulse
 	SwayClientUpdate::registerClass(modules);              // Wave 2 (#642): drawable wind sway
 	EvaAnnounceClientCreate::registerClass(modules);       // Wave 2 (#642): creation Eva announcements
+	RadarMarkerClientUpdate::registerClass(modules);       // the dropped Ring's and the palantir shards' ping on the radar
 }

@@ -922,6 +922,7 @@ void InGameHud::updateRadarEvents()
 	{
 		return;
 	}
+	m_radar->setMarkers(m_config.game.drawables().radarMarkers());
 	std::vector<Radar::PingCall> calls;
 	m_radar->drawEvents(pic[0], pic[1], pic[2], pic[3], calls);
 	AptStageMapping m;

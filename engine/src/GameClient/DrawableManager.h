@@ -21,6 +21,7 @@
 #include "GameClient/EvaDamage.h"
 #include "GameClient/LogicSnapshot.h"
 #include "GameClient/MapObjectDrawables.h"
+#include "GameClient/RadarMarkerClientUpdate.h"
 #include "GameLogic/GameLogic.h"
 
 #include <map>
@@ -99,6 +100,8 @@ public:
 	// render side: animations by elapsed render milliseconds, then the interpolated poses (alpha in [0, 1))
 	void advance(double elapsedMs);
 	void syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate);
+	// the drawables with a RadarMarkerClientUpdate, in creation order, and where they are now (RW 0x8CE116: Radar::setMarkers)
+	std::vector<RadarMarker> radarMarkers();
 	// Wave 2 (#642): drives pending EvaAnnounceClientCreate ClientUpdate modules (BFME2 0x004C9A82). `presented`: the snapshot the device draws; what its shroud
 	// hides counts as hidden only while that shroud is displayed (ShroudView::displayed)
 	void updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
@@ -179,6 +182,7 @@ private:
 	std::vector<DrawableID> m_swayDrawables; ///< Wave 2 (#642): drawables with active SwayClientUpdate modules
 	bool m_swayStepped = false;              ///< whether m_swayClientFrame is set
 	unsigned m_swayClientFrame = 0;          ///< the client frame of the last sway step (one step per client frame)
+	std::vector<DrawableID> m_radarMarkerDrawables; ///< drawables with a RadarMarkerClientUpdate module
 	std::vector<DrawableID> m_pendingEvaAnnounces; ///< Wave 2 (#642): drawables with pending EvaAnnounceClientCreate modules
 	bool m_evaNotResumed = false; ///< a loaded save made such a drawable: S-7780 is to be noted
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)

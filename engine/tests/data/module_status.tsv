@@ -394,7 +394,7 @@ PropagandaTowerBehavior	Behavior	missing
 
 QueueProductionExitUpdate	Behavior	ported
 
-RadarMarkerClientUpdate	ClientUpdate	missing
+RadarMarkerClientUpdate	ClientUpdate	ported
 
 RadarUpdate	Behavior	missing
 
