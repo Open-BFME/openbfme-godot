@@ -859,6 +859,7 @@ struct AptMenuPlayer::Impl
 		size_t op;   ///< index in the segment's ops (drawnList.ops[segment.opBegin + op])
 		size_t item; ///< index in the segment's items
 		RID parent;
+		std::string lastImage{};
 	};
 	// lane HUDREDRAW-1: the drawn list's segments (AptCanvasSegments: an op, or a mask bracket), each under a canvas item of its own (a child of the player's
 	// item after the backdrop, in list order): a frame whose list changed in some segments draws those again and keeps the others' items
@@ -2117,6 +2118,16 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 	}
 	m->shell = std::move(sm);
 	m_booted = errors.is_empty();
+	if (m_booted && !presentationFs->is_bfme1())
+	{
+		// Cache only the parsed data. No screen slot, map enumeration or
+		// animation until the player actually chooses Skirmish.
+		std::string error;
+		if (!m->shell->wm->apt().loader().loadMovie("Skirmish", &error))
+		{
+			result["skirmish_warm_error"] = toGodot(error);
+		}
+	}
 	set_process(m_autoProcess && m_booted);
 	m->dirty = true;
 	result["ok"] = m_booted;
@@ -2413,6 +2424,11 @@ void AptMenuPlayer::set_tribute_world(Object *world)
 	}
 	GameWorld *w = Object::cast_to<GameWorld>(world);
 	m->shell->environment.tribute = w ? w->tribute_source() : nullptr;
+}
+
+void AptMenuPlayer::warm_spell_store()
+{
+	m->view3d.prepare("SFE_MenuSpells");
 }
 
 Variant AptMenuPlayer::get_option(const String &key) const
@@ -4587,14 +4603,20 @@ void AptMenuPlayer::redrawNativePlaceholders(size_t segment)
 		return;
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
-	const Impl::Segment &g = m->segments[segment];
-	for (const Impl::NativeSlot &slot : g.nativeSlots)
+	Impl::Segment &g = m->segments[segment];
+	for (Impl::NativeSlot &slot : g.nativeSlots)
 	{
+		const auto &op = m->drawnList.ops[g.opBegin + slot.op];
+		// Geometry, colour, clip variables and mode already matched in
+		// AptCanvas. The HUD's dynamic mapping can still change in place.
+		auto image = m->nativeHook->retainedImage(op);
+		if (!image.empty() && image == slot.lastImage) continue;
+		slot.lastImage = std::move(image);
 		// lane SELPERF-1: the slot's item is cleared and drawn again in place (it keeps its parent, draw index and texture settings); freeing and making
 		// a new item per slot every frame cost the selection's command bar (its button images, the portrait) about 0.1 ms a frame on the Deck
 		RID item = g.items[slot.item];
 		rs->canvas_item_clear(item);
-		m->nativeHook->drawPlaceholder(m->drawnList.ops[g.opBegin + slot.op], item);
+		m->nativeHook->drawPlaceholder(op, item);
 	}
 }
 

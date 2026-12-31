@@ -67,6 +67,8 @@ class AptNativeHook
 public:
 	virtual ~AptNativeHook() = default;
 	virtual void drawPlaceholder(const AptCanvasOp &op, RID canvasItem) = 0;
+	// Only consulted on retained, identical canvas ops. Empty means redraw.
+	virtual std::string retainedImage(const AptCanvasOp &) const { return {}; }
 	// Retained-canvas lifecycle, including cached/partial redraws and an empty canvas. Native offscreen
 	// scenes can stop rendering when no current placeholder uses them; no simulation/animation state changes.
 	virtual void beginCanvas() {}
@@ -452,6 +454,7 @@ public:
 	// After boot() with an empty level list (it loads the strings and the fonts): the player draws the window manager's Apt player and no longer steps or reads input itself.
 	// The native hook draws the clips the movie tags for the engine.
 	void attach_window_manager(WindowManager *wm);
+	void warm_spell_store();
 	void set_native_hook(AptNativeHook *hook);
 	// lane HUD-6: the font the movie's texts draw with for (name, point size): fontsubstitution.ini, the corpus fonts (C++ only; the HUD's help box)
 	Ref<Font> font_for(const std::string &name, float size, float *drawSize, bool bold = false);

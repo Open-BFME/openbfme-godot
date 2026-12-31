@@ -205,6 +205,30 @@ bool AptView3DViewers::create(Slot &slot, const AptCanvasOp &op)
 	return true;
 }
 
+void AptView3DViewers::prepare(const std::string &renderObject)
+{
+	// The movie level isn't known until the store opens. Reserve one unused
+	// scene per model, without starting its animation or drawing a canvas item.
+	for (const auto &entry : m_slots)
+	{
+		if (entry.second.renderObject == renderObject) return;
+	}
+	AptCanvasOp op{};
+	op.renderObject = renderObject;
+	auto it = m_slots.try_emplace("|" + renderObject).first;
+	Slot &slot = it->second;
+	if (!create(slot, op))
+	{
+		release(slot);
+		m_slots.erase(it);
+		return;
+	}
+	slot.inst->update_now();
+	slot.inst->set_presentation_updates(false);
+	slot.black->set_update_mode(SubViewport::UPDATE_DISABLED);
+	slot.white->set_update_mode(SubViewport::UPDATE_DISABLED);
+}
+
 void AptView3DViewers::beginBuild(const std::set<std::string> *paths)
 {
 	for (auto &kv : m_slots)
@@ -224,6 +248,15 @@ void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, 
 	}
 	const std::string key = op.path + "|" + op.renderObject;
 	auto it = m_slots.find(key);
+	if (it == m_slots.end())
+	{
+		auto prepared = m_slots.extract("|" + op.renderObject);
+		if (!prepared.empty())
+		{
+			prepared.key() = key;
+			it = m_slots.insert(std::move(prepared)).position;
+		}
+	}
 	if (it == m_slots.end())
 	{
 		it = m_slots.emplace(key, Slot()).first;
