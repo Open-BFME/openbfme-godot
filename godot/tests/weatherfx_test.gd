@@ -230,6 +230,113 @@ func _run_all() -> void:
 		for m in r[1].calls:
 			check(ALLOWED.has(m), "enhanced %s: only reads the world (called %s)" % [sh[0], m])
 		done(r)
+	# The real client reuses Weather/Snow for rain. The stub normally lacks this node.
+	var transition := run("snow", true)
+	var fx = transition[0]
+	var weather := Node3D.new()
+	weather.name = "Weather"
+	transition[1].add_child(weather)
+	var native := MultiMeshInstance3D.new()
+	native.name = "Snow"
+	native.layers = 5
+	weather.add_child(native)
+	fx._process(0.1)
+	check(native.layers == 5 and not fx._snow_node.visible and fx.drawing_snow(), "only authored flakes on a snow map")
+	check(g(fx, "wfx_snow") > 0.0 and fx.report().grade == 1.0, "map snow retains cover and grading")
+	transition[1].state = weather_state("rain")
+	transition[1].state.snow_draw = false
+	fx._process(0.1)
+	var drops: MultiMesh = fx._rain_node.multimesh
+	var mat: ShaderMaterial = fx._rain_node.material_override
+	check(fx.report().rain == 0.0 and not fx._rain_node.visible, "no drops on the cast frame")
+	for i in 5:
+		fx._process(0.1)
+	check(is_equal_approx(fx.report().rain, 0.005), "half a percent at half a second")
+	for i in 5:
+		fx._process(0.1)
+	var initial := drops.visible_instance_count
+	var opacity: float = mat.get_shader_parameter("opacity")
+	check(is_equal_approx(fx.report().rain, 0.01) and fx._rain_node.visible, "one percent at one second")
+	var cam: Camera3D = transition[2]
+	var plane: Vector3 = fx._entry_plane()
+	for depth in [200.0, 450.0, 650.0]:
+		var pos := cam.global_position + Vector3(0, 0, -depth)
+		pos.y = plane.dot(Vector3(pos.x, pos.z, 1.0))
+		check(absf(cam.unproject_position(pos).y + 2.0) < 0.01, "birth plane projects just above the top at depth %s" % depth) # tolerance: float projection round trip in pixels
+	check(drops.use_custom_data, "rain stores the entry point for each newly emitted instance")
+	var spawn_top: float = mat.get_shader_parameter("ceiling")
+	var population: float = mat.get_shader_parameter("population")
+	transition[2].global_position.y += 2.0
+	fx._process(0.0)
+	check(mat.get_shader_parameter("ceiling") == spawn_top and mat.get_shader_parameter("population") == population, "small zoom preserves particle age and flight height")
+	transition[2].global_position.y -= 2.0
+	transition[1].state.snow_draw = true
+	for i in 30:
+		fx._process(0.1)
+	var midpoint := drops.visible_instance_count
+	check(native.layers == 0 and not fx._snow_node.visible, "no second precipitation layer")
+	check(is_equal_approx(fx.report().rain, 0.505), "rain reaches 50.5 percent after four seconds")
+	for i in 30:
+		fx._process(0.1)
+	var peak := drops.visible_instance_count
+	check(initial == roundi(peak * 0.01) and midpoint == roundi(peak * 0.505), "submitted instance counts follow the ramp")
+	check(is_equal_approx(fx.report().rain, 1.0) and mat.get_shader_parameter("opacity") == opacity, "full count at seven seconds with constant opacity")
+	transition[1].state = weather_state("snow")
+	fx._process(0.1)
+	check(native.layers == 5 and is_equal_approx(fx.report().rain, 0.9835), "reverse smoothly and restore authored snow")
+	transition[1].state = weather_state("rain")
+	transition[1].state.blizzard = true
+	transition[1].state.flashes = 1
+	var strikes: int = fx.report().strikes
+	fx._process(0.1)
+	check(fx._blizzard == 0.0, "blizzard also starts empty")
+	for i in 10:
+		fx._process(0.1)
+	check(is_equal_approx(fx._blizzard, 0.01), "blizzard reaches one percent at one second")
+	check(fx._snow_node.multimesh.use_custom_data, "blizzard stores the same viewport-relative entry points")
+	for i in 50:
+		fx._process(0.1)
+	check(is_zero_approx(g(fx, "wfx_blizzard")), "bare ground at six seconds")
+	for i in 20:
+		fx._process(0.1)
+	check(fx._snow_node.visible and not fx._rain_node.visible and native.layers == 0, "blizzard replaces rain on a clear map")
+	check(is_equal_approx(g(fx, "wfx_blizzard"), 3.0 / 19.0), "terrain snow builds at 1.5x speed from six seconds")
+	var emitted: int = fx._snow_emitted
+	var capacity: int = fx._snow_node.multimesh.visible_instance_count
+	for i in 100:
+		fx._process(0.1)
+		check(fx._snow_emitted > emitted, "full blizzard emits fresh flakes every tenth of a second") # tolerance: fractional frames can emit different integer counts
+		emitted = fx._snow_emitted
+	check(fx._snow_node.multimesh.visible_instance_count == capacity, "continuous snowfall reuses the same slots")
+	check(fx.report().strikes == strikes and fx.report().flash == 0.0, "blizzard suppresses lightning")
+	fx.detail = 0.0
+	fx._process(0.1)
+	check(native.layers == 0 and fx._snow_node.visible and not fx._rain_node.visible, "Low detail keeps snow in place of native rain")
+	fx.detail = 1.0
+	fx._process(0.0)
+	check(is_equal_approx(g(fx, "wfx_blizzard"), 18.15 / 19.0), "terrain snow still accumulating at 18.1 seconds")
+	fx._process(56.0 / 3.0 - fx._blizzard_age) # land exactly on the boundary after the 0.1 s steps
+	check(g(fx, "wfx_blizzard") == 1.0, "maximum terrain blend at 18 and two-thirds seconds")
+	transition[1].state = weather_state("clear")
+	fx._process(7.5)
+	check(g(fx, "wfx_blizzard") == 0.5, "half the accumulated snow remains after 7.5 seconds")
+	fx._process(7.5)
+	check(g(fx, "wfx_blizzard") == 0.0, "temporary snow clears after 15 seconds")
+	transition[1].state = weather_state("rain")
+	transition[1].state.blizzard = true
+	transition[1].state.winter_terrain = true
+	fx._process(0.1)
+	fx._process(56.0)
+	check(g(fx, "wfx_blizzard") == 0.0, "a winter map never doubles its cover")
+	transition[1].state.map_snowing = true
+	fx._process(0.1)
+	check(fx._snow_node.visible and native.layers == 5, "wind-driven blizzard over a snowy map keeps its native flakes")
+	transition[1].state = weather_state("rain")
+	fx._process(0.1)
+	WeatherFX.look_enhanced = false
+	fx._process(0.1)
+	check(native.layers == 5 and not fx._rain_node.visible, "Original restores the authored precipitation mask")
+	done(transition)
 	# a weather drives only its own effects: no rain things in snow, no snow things in rain
 	var snow := run("snow", true)
 	check(env.tonemap_agx_contrast > WeatherFX.AGX_CONTRAST and env.tonemap_agx_white < WeatherFX.AGX_WHITE, "snow: the snow grade raises the contrast")
@@ -240,12 +347,12 @@ func _run_all() -> void:
 	check(not rain[0].report().drawn.snow and g(rain[0], "wfx_snow") == 0.0, "rain: no flakes or snow cover")
 	for node in [rain[0]._rain_node, rain[0]._snow_node, rain[0]._mist_node, rain[0]._bolt]:
 		check(node.material_override.render_priority == WeatherFX.RENDER_PRIORITY, "%s lies over the particles drawn at once" % node.name)
-	var full: float = (rain[0]._rain_node.material_override as ShaderMaterial).get_shader_parameter("visible_fraction")
+	var full: int = rain[0]._rain_node.multimesh.visible_instance_count
 	done(rain)
 	# Medium: half the drops, no mist
 	var med := run("rain", true, PackedStringArray(), 0.5)
-	var half: float = (med[0]._rain_node.material_override as ShaderMaterial).get_shader_parameter("visible_fraction")
-	check(is_equal_approx(half, full * 0.5), "Medium detail: half the drops (%s of %s)" % [half, full])
+	var half: int = med[0]._rain_node.multimesh.visible_instance_count
+	check(half == roundi(full * 0.5), "Medium detail: half the drops (%s of %s)" % [half, full])
 	check(not med[0].report().drawn.mist, "Medium detail: no mist")
 	done(med)
 	# switching back to Original in a game turns everything off at the next frame (the snow grade too)

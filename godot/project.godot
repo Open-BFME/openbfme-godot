@@ -48,6 +48,9 @@ theme/default_font_generate_mipmaps=true
 [openbfme]
 
 rendering/soft_particles=true
+weather/blizzard_side="Angmar"
+weather/blizzard_sound="Amb_WindCold1"
+weather/blizzard_replaced_sound="ThunderStrikesStereo"
 
 [shader_globals]
 
@@ -65,6 +68,10 @@ wfx_wet={
 "value": 0.0
 }
 wfx_ripples={
+"type": "float",
+"value": 0.0
+}
+wfx_blizzard={
 "type": "float",
 "value": 0.0
 }

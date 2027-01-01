@@ -29,6 +29,10 @@ uniform vec3 light = vec3(1.0);
 uniform float flash = 0.0;
 uniform float gust = 0.0;           // snow: the gusts' strength
 uniform float time = 0.0;
+uniform float storm_age = -1.0; // negative for ordinary map snow and seasonal effects
+uniform float population = 1.0;
+uniform vec4 snow_frame = vec4(0.0, 0.0, 0.0, 1.0);
+uniform vec2 snow_pan = vec2(0.0);
 
 varying float v_alpha;
 varying vec2 v_uv;
@@ -56,6 +60,7 @@ void vertex() {
 		vec2 w = wind;
 		vec2 carried = drift;
 		vec3 p;
+		float flutter = 1.0;
 		if (snow) {
 			// gusts: a slow wave over space and time pushes the flakes along the wind, plus each flake's own flutter. These are the
 			// places those speeds lead to (their integrals), never a changing speed times the running time: that grows without end.
@@ -67,10 +72,49 @@ void vertex() {
 		float t = time;
 		p.x = wrap_axis(r.x * 4096.0 + carried.x, box_min.x, box_size.x);
 		p.z = wrap_axis(r.z * 4096.0 + carried.y, box_min.z, box_size.z);
-		p.y = wrap_axis(r.y * 4096.0 - t * speed, box_min.y, box_size.y);
+		if (storm_age >= 0.0) {
+			// Birth positions are sampled on the top viewport edge at emission.
+			// Prefix order supplies a continuous emission time even at low FPS.
+			float rank = (id + 0.5) / max(population, 1.0);
+			float birth = rank < 0.01 ? rank * 100.0 : 1.0 + (rank - 0.01) * (6.0 / 0.99);
+			float age = max(0.0, storm_age - (snow ? INSTANCE_CUSTOM.w : birth));
+			vec2 origin = INSTANCE_CUSTOM.xz;
+			// Bring in lateral flutter gradually so the first sample is on the
+			// edge even if the storm begins in the middle of a strong gust.
+			flutter = smoothstep(0.0, 3.0, age);
+			vec2 travel = mix(drift, carried, flutter);
+			if (snow) {
+				p.x = wrap_axis(origin.x + travel.x, snow_pan.x - 300.0, 600.0);
+				p.z = wrap_axis(origin.y + travel.y, snow_pan.y - 300.0, 600.0);
+				p.y = INSTANCE_CUSTOM.y - age * speed;
+				// Local, short-lived eddies. Rotate nearby flakes together and
+				// leave the cell boundaries still to avoid seams or density jumps.
+				vec2 field = p.xz - vec2(12.0, 6.0) * time;
+				vec2 cell = floor(field / 180.0);
+				vec2 radial = mod(field, 180.0) - vec2(90.0);
+				float phase = dot(cell, vec2(2.41, 4.37));
+				float pulse = smoothstep(-0.50, 0.80, sin(time * 0.86 + phase));
+				float angle = 3.75 * flutter * pulse * (1.0 - smoothstep(36.0, 88.0, length(radial)));
+				angle *= sign(sin(phase * 1.27 + 1.0));
+				vec2 tangent = vec2(-radial.y, radial.x);
+				vec2 offset = radial * (cos(angle) - 1.0) + tangent * sin(angle);
+				p.x += offset.x;
+				p.z += offset.y;
+				// A small updraft makes the eddy readable from a tilted camera.
+				p.y += 0.85 * offset.y;
+				p.xz -= snow_pan;
+				p = snow_frame.xyz + p * snow_frame.w;
+			} else {
+				p.x = wrap_axis(origin.x + travel.x, box_min.x, box_size.x);
+				p.z = wrap_axis(origin.y + travel.y, box_min.z, box_size.z);
+				p.y = ceiling - mod(ceiling - INSTANCE_CUSTOM.y + age * speed, max(1.0, ceiling - box_min.y));
+			}
+		} else {
+			p.y = wrap_axis(r.y * 4096.0 - t * speed, box_min.y, box_size.y);
+		}
 		if (snow) {
-			p.x += sin(time * (0.7 + r2.y) + id) * 4.0;
-			p.z += cos(time * (0.6 + r2.x) + id * 1.3) * 4.0;
+			p.x += sin(time * (0.7 + r2.y) + id) * 4.0 * flutter;
+			p.z += cos(time * (0.6 + r2.x) + id * 1.3) * 4.0 * flutter;
 		}
 		float under = clamp((ceiling - p.y) / 25.0, 0.0, 1.0); // eased in below the ceiling
 		vec3 to_cam = CAMERA_POSITION_WORLD - p;
@@ -80,9 +124,22 @@ void vertex() {
 		if (snow) {
 			// small flakes, at least a pixel and dimmer far away; the flakes near the camera fade out entirely (readability: no big blurry
 			// flakes over the units, the owner 2026-10-29)
-			float size = mix(0.9, 1.8, r2.y);
+			if (storm_age >= 0.0) {
+				// Push foreground blizzard flakes along their sightline. Preserve
+				// projected paths and taper to zero before the ground layer.
+				float depth = dist / snow_frame.w;
+				float shift = 0.22 * dist * (1.0 - smoothstep(180.0, 390.0, depth));
+				p -= view * shift;
+				min_w = (dist + shift) * px_world * 0.9;
+			}
+			float size = mix(0.9, 1.8, r2.y) * (storm_age >= 0.0 ? snow_frame.w : 1.0);
 			float drawn = max(size, min_w * 1.4);
 			v_alpha = opacity * (size / drawn) * smoothstep(160.0, 320.0, dist) * under;
+			// Scale the blizzard after the pixel floor and opacity calculation
+			// so even distant flakes shrink without changing their brightness.
+			if (storm_age >= 0.0) {
+				drawn *= 0.70;
+			}
 			vec3 side = normalize(cross(view, vec3(0.0, 1.0, 0.0)));
 			vec3 upv = cross(side, view);
 			VERTEX = p + side * (UV.x - 0.5) * drawn + upv * (UV.y - 0.5) * drawn;

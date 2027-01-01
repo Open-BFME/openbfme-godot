@@ -135,6 +135,10 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 	snap->occludedColorLuminanceScale = logic.settings().occludedColorLuminanceScale;
 	const UnsignedInt occlusionFrame = RTS3DSceneOcclusion::occlusionFrame(snap->frame, logic.settings().defaultOcclusionDelay); // RW 0x470C15 .. 0x470C38
 	snap->nextObjectId = logic.getNextObjectID();
+	if (logic.uber() && logic.weather().weather() != 0)
+	{
+		if (const Player *caster = logic.weather().maskPlayer()) snap->weatherCasterSide = caster->getSide();
+	}
 	snap->globalWeather = logic.weather().weather(); // lane WEATHER-1: TheGlobalWeatherSystem + 0x10, what the client weather reads (WeatherClient)
 	snap->hashed = hashed;
 	snap->stateHash = stateHash;

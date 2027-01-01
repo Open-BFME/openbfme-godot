@@ -15,6 +15,7 @@ global uniform float wfx_enabled;
 global uniform float wfx_time;      // seconds, wrapped by the script (precision)
 global uniform float wfx_wet;       // 0 .. 1 wetness of the ground
 global uniform float wfx_ripples;   // 0 .. 1 rain on the ground now
+global uniform float wfx_blizzard; // temporary accumulation, independent of map snow
 global uniform float wfx_snow;      // 0 .. 1 snow cover
 global uniform float wfx_clouds;    // 0 .. 1 cloud shadow strength
 global uniform vec2 wfx_cloud_offset; // SAGE xy drift of the cloud noise (world units, wrapped by the script)
@@ -91,6 +92,16 @@ vec3 wfx_terrain(vec3 col, vec3 p, vec3 n, vec3 to_eye, vec3 sun, vec3 dark) {
 		vec3 snowcol = col * vec3(0.95, 1.0, 1.08) * clamp(0.72 / lum, 1.0, 1.6);
 		float sparkle = step(0.985, wfx_hash(floor(p.xy * 1.7))) * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 6.0);
 		col = mix(col, snowcol + sparkle * 0.25 * keep, cover * 0.7);
+	}
+	if (wfx_blizzard > 0.0) {
+		// Wind leaves some ground exposed. Preserve shading, fine detail,
+		// and bare steep faces. The water surface uses its own shader.
+		float drift = wfx_fbm(p.xy * 0.011 + vec2(3.7, 1.2));
+		float drift_mask = smoothstep(0.26, 0.66, drift + 0.38 * (wfx_blizzard - 1.0));
+		float amount = 0.55 * wfx_blizzard * drift_mask * smoothstep(0.60, 0.92, up);
+		float shade = dot(col, vec3(0.299, 0.587, 0.114));
+		vec3 frost = vec3(0.88, 0.94, 1.0) * (0.52 + 0.48 * shade) * keep;
+		col = mix(col, max(col, frost), amount);
 	}
 	if (wfx_clouds > 0.001) {
 		float c = wfx_fbm((p.xy + wfx_cloud_offset) * 0.0011);

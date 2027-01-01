@@ -34,6 +34,7 @@ bool WeatherClient::load(ArchiveFileSystem &fs, const std::string &mapDir, Weath
 	m_pendingSeconds = 0.0;
 	m_pendingMs = 0.0;
 	m_soundHandle = 1;
+	m_playingEvent = m_store.weatherData(0).weatherSound;
 	m_soundWeather = 0;
 	m_soundChanges = 0;
 	m_terrainDark[0] = m_terrainDark[1] = m_terrainDark[2] = 0.0f;
@@ -43,9 +44,10 @@ bool WeatherClient::load(ArchiveFileSystem &fs, const std::string &mapDir, Weath
 	return true;
 }
 
-void WeatherClient::followSound(int w)
+void WeatherClient::followSound(int w, const std::string *soundOverride)
 {
-	if (w == m_soundWeather)
+	const auto &sound = soundOverride ? *soundOverride : m_store.weatherData(w).weatherSound;
+	if (w == m_soundWeather && m_playingEvent == sound)
 	{
 		return;
 	}
@@ -57,14 +59,14 @@ void WeatherClient::followSound(int w)
 		m_audio.stop(m_soundHandle);
 	}
 	m_soundHandle = 1;
-	const std::string &sound = m_store.weatherData(w).weatherSound;
+	m_playingEvent = sound;
 	if (!sound.empty() && m_audio.start)
 	{
 		m_soundHandle = m_audio.start(sound);
 	}
 }
 
-WeatherClientFrame WeatherClient::advance(double seconds, int globalWeather, W3DDrawRandom &clientRandom)
+WeatherClientFrame WeatherClient::advance(double seconds, int globalWeather, W3DDrawRandom &clientRandom, const std::string *soundOverride)
 {
 	WeatherClientFrame out;
 	if (!m_loaded)
@@ -87,7 +89,7 @@ WeatherClientFrame WeatherClient::advance(double seconds, int globalWeather, W3D
 		m_pendingSeconds -= kClientFrameSeconds;
 		++frames;
 		++m_frame;
-		followSound(globalWeather);
+		followSound(globalWeather, soundOverride);
 		m_snow.clientFrame(s, globalWeather);
 		const std::string &fxName = m_cloud.settings().lightningFX;
 		const bool fxExists = !fxName.empty() && m_fxExists && m_fxExists(fxName);

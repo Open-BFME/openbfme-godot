@@ -55,11 +55,13 @@ public:
 		Node3D *terrainRoot, RandomAlgorithm randomAlgorithm, WeatherSettingStore::SoundValidator validSound, const TerrainLightScale::Lod &lod,
 		std::string *error);
 	// One render frame: `seconds` of game time (0 while paused), the logic's weather of the presented frame
-	void advance(double seconds, int globalWeather);
+	void advance(double seconds, int globalWeather, const std::string *casterSide = nullptr);
 	// the end of the game (the sound, the snow manager's reset); the node is freed with its parent
 	void shutdown();
 
 	bool loaded() const { return m_client.loaded(); }
+	// Presentation only. A blizzard can coat buildings without adding SNOW to their gameplay flags.
+	bool blizzardTextures() const { return m_blizzardSeconds >= 6.0; }
 	const WeatherClient &client() const { return m_client; }
 	// { loaded, map_weather (the store's files), snow {...}, cloud {...}, sound {...}, terrain_materials, stops }
 	Dictionary report() const;
@@ -107,6 +109,11 @@ private:
 	unsigned long long m_snowFrames = 0, m_fxPlayed = 0, m_relights = 0;
 	int m_lastCount = 0;
 	// lane WEATHERFX-1: the last advance, for fxState
+	std::string m_blizzardSide;
+	std::string m_blizzardSound;
+	bool m_blizzard = false;
+	double m_blizzardSeconds = 0.0;
+	float m_front = 0.0f;
 	int m_lastWeather = 0;
 	const WorldHeightMap *m_heightMap = nullptr; ///< the game's LoadedMap height map (the weather is destroyed before the game)
 	bool m_lastSnowDraw = false;

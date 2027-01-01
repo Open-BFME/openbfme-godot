@@ -24,9 +24,12 @@
 extends Node3D
 
 const EFFECTS := ["rain", "wet", "ripples", "snow", "snowcover", "storm", "clouds", "mist", "wind"]
-const GLOBALS := ["wfx_enabled", "wfx_time", "wfx_wet", "wfx_ripples", "wfx_snow", "wfx_clouds", "wfx_cloud_offset", "wfx_flash", "wfx_gloom"]
+const GLOBALS := ["wfx_enabled", "wfx_time", "wfx_wet", "wfx_ripples", "wfx_snow", "wfx_blizzard", "wfx_clouds", "wfx_cloud_offset", "wfx_flash", "wfx_gloom"]
 const RAIN_DROPS := 8000
 const SNOW_FLAKES := 4500
+const BLIZZARD_COVER_START := 6.0
+const BLIZZARD_COVER_PEAK := BLIZZARD_COVER_START + 19.0 / 1.5
+const STORM_CLEAR_TIME := 15.0
 const SNOW_OPACITY := 0.6
 const SNOW_GUST := 1.0
 const RENDER_PRIORITY := 48 # BatchOrder::kWeatherPriority (ParticleDraw.h): over the particles drawn at once, under the sorted ones
@@ -46,6 +49,13 @@ var effects := {} # effect name -> bool (all on by default)
 var globals := {} # the shader globals as last set (_set_global)
 var detail := 1.0 # 0 (Low: nothing) .. 1 (High)
 
+# GodotWeather shares one MultiMesh between the map's snow and spell rain.
+# It writes visible each frame. Preserve its layer mask while drawing our own rain.
+var _native: MultiMeshInstance3D
+var _saved_layers := 0
+var _masked := false
+var _map_flakes := false
+var _blizzard := 0.0
 var _world: Node3D
 var _camera: Camera3D
 var _audio: Node
@@ -58,6 +68,7 @@ var _cloud_offset := Vector2.ZERO
 var _rain := 0.0       # 0 .. 1 rain falling now (eased)
 var _snow := 0.0       # 0 .. 1 snow falling now (eased)
 var _wet := 0.0
+var _storm_cover := 0.0
 var _cover := 0.0
 var _gloom := 0.0
 var _storm := 0.0      # 0 .. 1 how stormy (rain with lightning)
@@ -149,6 +160,7 @@ func _particles(count: int, snow: bool) -> MultiMeshInstance3D:
 	quad.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
 	mm.mesh = quad
 	mm.instance_count = count
 	for i in count:
@@ -188,7 +200,22 @@ func _restore_sun() -> void:
 	_sun_energy = -1.0
 
 
+func _mask_native_rain(mask: bool) -> void:
+	if not is_instance_valid(_native):
+		_masked = false
+		if not is_instance_valid(_world):
+			return
+		_native = _world.get_node_or_null("Weather/Snow") as MultiMeshInstance3D
+	if _native == null or mask == _masked:
+		return
+	if mask:
+		_saved_layers = _native.layers
+	_native.layers = 0 if mask else _saved_layers
+	_masked = mask
+
+
 func _exit_tree() -> void:
+	_mask_native_rain(false)
 	_set_globals_off()
 	_restore_sun()
 	_apply_grade(0.0)
@@ -201,7 +228,7 @@ func is_active() -> bool:
 
 
 func drawing_snow() -> bool:
-	return _active and _snow_node.visible
+	return _active and (_map_flakes or _snow_node.visible)
 
 
 ## { active, rain, snow, wet, cover, gloom, storm, flash, strikes, frames, effects } for tests and captures
@@ -224,11 +251,38 @@ func _on(e: String) -> bool:
 	return effects.get(e, false) and detail > 0.0
 
 
+# Pin emission spacing and fall distance during a zoom. WeatherBox
+# switches to a new span only while the group is fully out of view.
+var _rain_height := 0.0
+var _rain_crowd := 0.0
+var _snow_crowd := 0.0
+var _snow_center := Vector2.ZERO
+var _snow_pan := Vector2.ZERO
+var _snow_scale := 1.0
+var _last_snow_age := 0.0
+var _snow_emitted := 0
+var _snow_fraction := 0.0
+var _rain_age := -1.0
+var _blizzard_age := -1.0
+
+
+# The shader inverts this curve to give each new instance its own birth time.
+static func _precipitation(amount: float, enabled: bool, age: float, seconds: float) -> float:
+	if not enabled:
+		return move_toward(amount, 0.0, seconds * 0.99 / 6.0)
+	if age < 1.0:
+		return age * 0.01
+	return minf(1.0, 0.01 + (age - 1.0) * 0.99 / 6.0)
+
+
 func _process(delta: float) -> void:
 	if not is_instance_valid(_world) or not is_instance_valid(_camera):
 		return
 	var st: Dictionary = _world.get_weather_fx_state() if look_enhanced and live() else {}
-	if not st.get("loaded", false) or detail <= 0.0:
+	# Low detail still needs a replacement for the native rain during a
+	# blizzard. Keep only the sparse snow pass, without the optional effects.
+	var basic_blizzard := detail <= 0.0 and bool(st.get("blizzard", false))
+	if not st.get("loaded", false) or (detail <= 0.0 and not basic_blizzard):
 		if _active:
 			_deactivate()
 		return
@@ -238,23 +292,43 @@ func _process(delta: float) -> void:
 	var dt := clampf(delta, 0.0, 0.1)
 	_time = fmod(_time + dt, 3600.0)
 	var weather := int(st.weather)
-	var raining: bool = (weather == W_RAINY or weather == W_CLOUDYRAINY) and bool(st.snow_draw)
+	var blizzard := bool(st.get("blizzard", false))
+	var raining := (weather == W_RAINY or weather == W_CLOUDYRAINY) and not blizzard
 	var snowing: bool = bool(st.map_snowing) and bool(st.snow_draw) and not raining
 	var dark: Color = st.darkening
-	var darkness := clampf((dark.r + dark.g + dark.b) / 3.0 / 0.35, 0.0, 1.0) if bool(st.cloud_active) and not raining else 0.0
-	_rain = move_toward(_rain, 1.0 if raining else 0.0, dt / 3.0)
-	_snow = move_toward(_snow, 1.0 if snowing else 0.0, dt / 4.0)
+	var darkness := clampf((dark.r + dark.g + dark.b) / 3.0 / 0.35, 0.0, 1.0) if bool(st.cloud_active) and weather == 1 else 0.0
+	# The spell owns its own clock. The native mesh can start later and linger
+	# after the spell, so never use its visibility to time the first drops.
+	var native_rain := not bool(st.map_snowing) and bool(st.snow_draw)
+	_mask_native_rain((raining or native_rain) and (_on("rain") or blizzard))
+	_map_flakes = snowing and is_instance_valid(_native)
+	_rain_age = (0.0 if _rain_age < 0.0 else _rain_age + delta) if raining or _rain > 0.0 else -1.0
+	_blizzard_age = (0.0 if _blizzard_age < 0.0 else _blizzard_age + delta) if blizzard or _blizzard > 0.0 else -1.0
+	_rain = _precipitation(_rain, raining, _rain_age, delta)
+	_blizzard = _precipitation(_blizzard, blizzard, _blizzard_age, delta)
+	_snow = move_toward(_snow, 1.0 if snowing or blizzard else 0.0, dt / 6.0)
 	_wet = move_toward(_wet, 1.0 if raining else 0.0, dt / (25.0 if raining else 90.0))
 	_cover = move_toward(_cover, 1.0 if snowing else 0.0, dt / (120.0 if snowing else 150.0))
+	# Preserve map and seasonal snow independently of the temporary spell.
+	if bool(st.get("winter_terrain", false)) or bool(st.map_snowing):
+		_storm_cover = 0.0
+	elif blizzard:
+		_storm_cover = maxf(_storm_cover, clampf(inverse_lerp(BLIZZARD_COVER_START, BLIZZARD_COVER_PEAK, _blizzard_age), 0.0, 1.0))
+	else:
+		_storm_cover = move_toward(_storm_cover, 0.0, delta / STORM_CLEAR_TIME)
 	_gloom = move_toward(_gloom, darkness, dt / 2.0)
-	_storm = move_toward(_storm, 1.0 if raining else 0.0, dt / 4.0) # RAINY is retail's lightning weather (WeatherData HasLightning)
+	_storm = maxf(_rain, _blizzard)
 	var wind2: Vector2 = st.wind
 	var wind := Vector2(wind2.x, -wind2.y) * 30.0 + Vector2(40.0, 25.0) * _storm # Godot x / z units per second
 	_cloud_offset = Vector2(fmod(_cloud_offset.x + dt * (14.0 + 30.0 * _storm), 100000.0), fmod(_cloud_offset.y + dt * (9.0 + 20.0 * _storm), 100000.0))
 	_update_view()
 	# lightning: every retail lightning start (the cloud effect's LightningFX) strikes here too
 	var flashes := int(st.flashes)
-	if _flashes >= 0 and flashes > _flashes and _on("storm"):
+	if blizzard:
+		_flash_t = -1.0
+		_bolt.visible = false
+		_restore_sun()
+	elif _flashes >= 0 and flashes > _flashes and _on("storm"):
 		_strike(st.flash_position)
 	_flashes = flashes
 	# RotWK's cloud effect rolls its lightning only in the dark phase of CLOUDY, whose WeatherData says HasLightning = No ("Bug #9644"), so the
@@ -280,7 +354,8 @@ func _process(delta: float) -> void:
 	_set_global("wfx_wet", _wet if _on("wet") else 0.0)
 	_set_global("wfx_ripples", _rain if _on("ripples") and _on("wet") else 0.0)
 	_set_global("wfx_snow", maxf(_cover if _on("snowcover") else 0.0, external_snow_cover))
-	_set_global("wfx_clouds", clampf(_rain * 0.45 + _gloom * 0.35, 0.0, 1.0) if _on("clouds") else 0.0)
+	_set_global("wfx_blizzard", _storm_cover if _on("snowcover") else 0.0)
+	_set_global("wfx_clouds", clampf(_storm * 0.45 + _gloom * 0.35, 0.0, 1.0) if _on("clouds") else 0.0)
 	_set_global("wfx_cloud_offset", _cloud_offset)
 	_set_global("wfx_flash", _flash)
 	_set_global("wfx_gloom", _gloom * 0.5 if _on("mist") else 0.0)
@@ -301,6 +376,8 @@ func _apply_grade(amount: float) -> void:
 
 
 func _deactivate() -> void:
+	_mask_native_rain(false)
+	_map_flakes = false
 	_active = false
 	_apply_grade(0.0)
 	_rain_node.visible = false
@@ -330,8 +407,71 @@ func _update_view() -> void:
 	_ground = g
 
 
+# Plane through the camera and the two rays just above the top row. Solve
+# for y at each birth position, so distant flakes start lower than near ones.
+func _entry_plane() -> Vector3:
+	var width := _camera.get_viewport().get_visible_rect().size.x
+	var left := _camera.project_ray_normal(Vector2(0.0, -2.0))
+	var right := _camera.project_ray_normal(Vector2(width, -2.0))
+	var normal := left.cross(right)
+	var eye := _camera.get_camera_transform().origin
+	if absf(normal.y) < 0.0001:
+		return Vector3(0.0, 0.0, eye.y)
+	return Vector3(-normal.x, -normal.z, eye.dot(normal)) / normal.y
+
+
+# Store only newly emitted instances. Existing drops keep their world-space
+# trajectories while the camera pans or zooms. Drift is integrated by WeatherBox.
+func _emit(mesh: MultiMesh, count: int, entering: bool, span: float, drift: Vector2) -> void:
+	var first := 0 if entering else maxi(0, mesh.visible_instance_count)
+	_seed(mesh, first, count, span, drift)
+	mesh.visible_instance_count = count
+
+
+func _seed(mesh: MultiMesh, first: int, end: int, span: float, drift: Vector2, capacity := 0, now := 0.0, rate := 0.0) -> void:
+	if end > first:
+		var plane := _entry_plane()
+		var center := Vector2(_look.x, _look.z)
+		var eye_y := _camera.get_camera_transform().origin.y
+		for i in range(first, end):
+			# A low-discrepancy sequence spreads even a small prefix over the box.
+			var uv := Vector2(fposmod(0.5 + i * 0.754877666, 1.0), fposmod(0.5 + i * 0.569840291, 1.0))
+			var pos := center + (uv - Vector2(0.5, 0.5)) * span
+			var y := minf(eye_y, plane.dot(Vector3(pos.x, pos.y, 1.0))) + 2.0
+			if rate > 0.0:
+				# Blizzard coordinates are in a fixed-size box. Transform the box
+				# with zoom rather than discarding all the flakes in flight.
+				pos = (pos - center) / _snow_scale + _snow_pan
+				y = (y - _ground) / _snow_scale
+			var birth := now - (end - i - 0.5) / rate if rate > 0.0 else 0.0
+			mesh.set_instance_custom_data(i % capacity if capacity else i, Color(pos.x - drift.x, y, pos.y - drift.y, birth))
+
+
+# Snow takes several seconds to fall. Refill the oldest slots at the same
+# rate as the linear ramp, continuously sampling the current viewport edge.
+func _emit_flakes(mesh: MultiMesh, population: int, count: int, entering: bool, span: float) -> void:
+	if entering:
+		_snow_emitted = 0
+		_snow_fraction = 0.0
+	var first := 0 if entering else maxi(0, mesh.visible_instance_count)
+	var rate := population * (0.01 if _blizzard_age <= 1.0 else 0.99 / 6.0)
+	if count > first:
+		_seed(mesh, first, count, span, _snow_box.drift, 0, _blizzard_age, rate)
+		_snow_emitted = count
+	elif count > 0 and first == population and count == population:
+		_snow_fraction += rate * maxf(0.0, _blizzard_age - _last_snow_age)
+		var births := int(_snow_fraction)
+		_snow_fraction -= births
+		var end := _snow_emitted + births
+		_seed(mesh, maxi(_snow_emitted, end - population), end, span, _snow_box.drift, population, _blizzard_age, rate)
+		_snow_emitted = end
+	_last_snow_age = _blizzard_age
+	mesh.visible_instance_count = count
+
+
 func _update_rain(dt: float, wind: Vector2, light: Vector3) -> void:
-	var show := _on("rain") and _rain > 0.01
+	var show := _on("rain") and _rain > 0.0
+	var entering := not _rain_node.visible
 	_rain_node.visible = show
 	if not show:
 		return
@@ -340,7 +480,10 @@ func _update_rain(dt: float, wind: Vector2, light: Vector3) -> void:
 	var top := minf(h * 0.6, 450.0) # not up to the camera: a drop close to it is a large, costly streak
 	_rain_box.step(clampf(h * 2.2, 700.0, 2600.0), top, wind * 2.0, dt)
 	var span := _rain_box.span
-	mat.set_shader_parameter("ceiling", _ground + top)
+	if entering or _rain_box.fade == 0.0:
+		_rain_height = _camera.global_position.y - _ground + 32.0
+		_rain_crowd = _rain_box.crowd
+	mat.set_shader_parameter("ceiling", _ground + _rain_height)
 	mat.set_shader_parameter("box_min", Vector3(_look.x - span * 0.5, _ground - 40.0, _look.z - span * 0.5))
 	mat.set_shader_parameter("box_size", Vector3(span, _rain_box.height + 40.0, span))
 	mat.set_shader_parameter("fall_speed", 650.0)
@@ -349,7 +492,14 @@ func _update_rain(dt: float, wind: Vector2, light: Vector3) -> void:
 	mat.set_shader_parameter("drop_length", 26.0)
 	mat.set_shader_parameter("drop_width", 0.45)
 	mat.set_shader_parameter("px_world", _px_world())
-	mat.set_shader_parameter("visible_fraction", _rain * detail * _rain_box.crowd)
+	# Instance IDs are spatially hashed. A longer prefix adds drops without
+	# disturbing existing trajectories or submitting the unused quads.
+	var mesh := _rain_node.multimesh
+	var full := roundi(mesh.instance_count * _rain_crowd)
+	var population := roundi(full * detail)
+	_emit(mesh, roundi(population * _rain), entering, span, _rain_box.drift)
+	mat.set_shader_parameter("population", float(population))
+	mat.set_shader_parameter("storm_age", _rain_age)
 	mat.set_shader_parameter("opacity", 0.42 * _rain_box.fade)
 	mat.set_shader_parameter("light", light)
 	mat.set_shader_parameter("flash", _flash)
@@ -357,25 +507,49 @@ func _update_rain(dt: float, wind: Vector2, light: Vector3) -> void:
 
 
 func _update_snow(dt: float, wind: Vector2, light: Vector3) -> void:
-	var show := _on("snow") and _snow > 0.01
+	var amount := _blizzard if is_instance_valid(_native) or _blizzard_age >= 0.0 else _snow
+	var show := (_on("snow") or (detail <= 0.0 and _blizzard > 0.0)) and amount > 0.0
+	var entering := not _snow_node.visible
 	_snow_node.visible = show
 	if not show:
 		return
 	var mat := _snow_node.material_override as ShaderMaterial
 	var h := clampf(_camera.global_position.y - _ground, 150.0, 2000.0)
-	var blow := wind + Vector2(12.0, 6.0)
+	var spell := _blizzard_age >= 0.0
+	var blow := wind * 0.45 + Vector2(6.0, 3.0) if spell else wind + Vector2(12.0, 6.0)
+	var gust := 0.3 if spell else SNOW_GUST
 	var top := minf(h * 0.9, 600.0)
-	_snow_box.step(clampf(h * 2.0, 600.0, 2400.0), top, blow * (1.0 + 3.0 * SNOW_GUST * 0.375), dt)
-	var span := _snow_box.span
-	mat.set_shader_parameter("ceiling", _ground + top)
+	_snow_box.step(clampf(h * 2.0, 600.0, 2400.0), top, blow * (1.0 + 3.0 * gust * 0.375), dt)
+	# Spell flakes are emitted continuously. Do not fade or restart the
+	# whole pool when crossing a zoom threshold.
+	var center := Vector2(_look.x, _look.z)
+	_snow_scale = h / 300.0
+	if not entering:
+		_snow_pan += (center - _snow_center) / _snow_scale
+	_snow_center = center
+	var span := 600.0 * _snow_scale if spell else _snow_box.span
+	mat.set_shader_parameter("snow_frame", Vector4(center.x, _ground, center.y, _snow_scale))
+	mat.set_shader_parameter("snow_pan", _snow_pan)
+	if entering or (not spell and _snow_box.fade == 0.0):
+		_snow_crowd = _snow_box.crowd
+	# The emitter moves with the frustum. Its upper clipping plane must
+	# follow the current camera too, or zooming out masks fresh flakes.
+	mat.set_shader_parameter("ceiling", _camera.global_position.y + 32.0 if spell else _ground + top)
 	mat.set_shader_parameter("box_min", Vector3(_look.x - span * 0.5, _ground - 20.0, _look.z - span * 0.5))
 	mat.set_shader_parameter("box_size", Vector3(span, _snow_box.height + 20.0, span))
 	mat.set_shader_parameter("wind", blow)
 	mat.set_shader_parameter("drift", _snow_box.drift)
-	mat.set_shader_parameter("opacity", SNOW_OPACITY * _snow_box.fade)
-	mat.set_shader_parameter("gust", SNOW_GUST)
+	mat.set_shader_parameter("opacity", SNOW_OPACITY if spell else SNOW_OPACITY * _snow_box.fade)
+	mat.set_shader_parameter("gust", gust)
 	mat.set_shader_parameter("px_world", _px_world())
-	mat.set_shader_parameter("visible_fraction", _snow * detail * _snow_box.crowd)
+	var mesh := _snow_node.multimesh
+	var population := roundi((SNOW_FLAKES if spell else mesh.instance_count * _snow_crowd) * maxf(detail, 0.25))
+	if _blizzard_age >= 0.0:
+		_emit_flakes(mesh, population, roundi(population * amount), entering, span)
+	else:
+		mesh.visible_instance_count = roundi(population * amount)
+	mat.set_shader_parameter("population", float(population))
+	mat.set_shader_parameter("storm_age", _blizzard_age)
 	mat.set_shader_parameter("light", light)
 	mat.set_shader_parameter("flash", _flash)
 	mat.set_shader_parameter("time", _time)

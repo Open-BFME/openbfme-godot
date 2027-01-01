@@ -5,6 +5,9 @@
 #include "GodotDevice/GodotShaderBudget.h"
 
 #include "Common/Audio/AudioEntryPoints.h"
+#include "Common/AsciiString.h"
+#include "Common/Audio/WeatherAudio.h"
+#include <godot_cpp/classes/project_settings.hpp>
 #include "GameClient/ParticleDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
 #include "GodotDevice/GodotFXPlayer.h"
@@ -205,6 +208,14 @@ bool GodotWeather::load(Node3D *parent, ArchiveFileSystem &fs, const std::string
 	{
 		return false;
 	}
+	// Enhanced-only: the caster's presentation profile is separate from retail WeatherData.
+	auto *settings = ProjectSettings::get_singleton();
+	const String side = settings->get_setting_with_override("openbfme/weather/blizzard_side");
+	const String sound = settings->get_setting_with_override("openbfme/weather/blizzard_sound");
+	m_blizzardSide = side.utf8().get_data();
+	m_blizzardSound = sound.utf8().get_data();
+	const String thunder = settings->get_setting_with_override("openbfme/weather/blizzard_replaced_sound");
+	WeatherAudio::bind(this, m_blizzardSide, thunder.utf8().get_data());
 	WeatherClient::Audio audio;
 	audio.start = [](const std::string &n) { return (std::uint32_t)AudioApi::playUiSound(n); };
 	audio.stop = [](std::uint32_t h) { AudioApi::stopSound((AudioHandle)h); };
@@ -423,7 +434,7 @@ void GodotWeather::applyLight(const WeatherClientFrame &f)
 	}
 }
 
-void GodotWeather::advance(double seconds, int globalWeather)
+void GodotWeather::advance(double seconds, int globalWeather, const std::string *casterSide)
 {
 	if (!m_client.loaded())
 	{
@@ -439,7 +450,35 @@ void GodotWeather::advance(double seconds, int globalWeather)
 			findTerrain(m_node->get_tree()->get_root());
 		}
 	}
-	const WeatherClientFrame f = m_client.advance(seconds, globalWeather, *m_random);
+	m_blizzard = casterSide && !casterSide->empty() && globalWeather == WEATHER_TYPE_RAINY &&
+		AsciiStringUtil::compareNoCase(*casterSide, m_blizzardSide) == 0;
+	m_blizzardSeconds = m_blizzard ? m_blizzardSeconds + std::max(0.0, seconds) : 0.0;
+	auto f = m_client.advance(seconds, globalWeather, *m_random, m_blizzard ? &m_blizzardSound : nullptr);
+	if (m_blizzard)
+	{
+		f.cloud.lightningIntensity = 0.0f;
+		for (float &channel : f.cloud.lightColor) channel = 0.0f;
+		f.fx.clear();
+	}
+	// Enhanced-only: apply half of this map's Darkness to both light paths.
+	// A previous Darkness can still be lifting. Never add the two amounts.
+	const bool storm = casterSide && !casterSide->empty() && globalWeather == WEATHER_TYPE_RAINY;
+	const float step = static_cast<float>(std::clamp(seconds, 0.0, 0.1) / 7.0);
+	m_front = std::clamp(m_front + (storm ? step : -step), 0.0f, 1.0f);
+	if (m_front > 0.0f)
+	{
+		const auto &color = m_client.cloud().settings().darkening;
+		const float channels[] = { color.red, color.green, color.blue };
+		const float amount = 0.5f * m_front * m_front * (3.0f - 2.0f * m_front);
+		for (int i = 0; i < 3; ++i)
+		{
+			const float floor = channels[i] * amount;
+			f.cloud.darkening[i] = std::max(f.cloud.active ? f.cloud.darkening[i] : 0.0f, floor);
+			f.terrainDarkening[i] = std::max(f.terrainDarkened ? f.terrainDarkening[i] : 0.0f, floor);
+		}
+		f.cloud.active = true;
+		f.terrainDarkened = true;
+	}
 	applySnow(f.snow);
 	applyLight(f);
 	m_lastWeather = globalWeather; // lane WEATHERFX-1
@@ -458,6 +497,7 @@ void GodotWeather::advance(double seconds, int globalWeather)
 
 void GodotWeather::shutdown()
 {
+	WeatherAudio::release(this);
 	if (m_client.loaded())
 	{
 		m_client.shutdown();
@@ -564,6 +604,8 @@ Dictionary GodotWeather::fxState() const
 	{
 		return d;
 	}
+	d["blizzard"] = m_blizzard;
+	d["blizzard_textures"] = blizzardTextures();
 	d["weather"] = m_lastWeather;
 	const bool haveSetting = m_client.store().hasWeatherSetting();
 	d["map_snowing"] = haveSetting && m_client.store().finalSetting().isSnowing;
@@ -577,7 +619,7 @@ Dictionary GodotWeather::fxState() const
 	d["darkening"] = Color(m_lastCloudFrame.darkening[0], m_lastCloudFrame.darkening[1], m_lastCloudFrame.darkening[2]);
 	d["lightning"] = m_lastCloudFrame.lightningIntensity;
 	d["lightning_on"] = m_client.cloud().lightningOn();
-	d["has_lightning"] = m_client.store().weatherData(m_lastWeather).hasLightning; // WeatherData HasLightning (RAINY / CLOUDYRAINY in Weather.ini)
+	d["has_lightning"] = !m_blizzard && m_client.store().weatherData(m_lastWeather).hasLightning; // WeatherData HasLightning (RAINY / CLOUDYRAINY in Weather.ini)
 	d["flashes"] = (int64_t)m_flashes;
 	d["flash_position"] = Vector3(m_lastFlashPos.x, m_lastFlashPos.z, -m_lastFlashPos.y);
 	return d;

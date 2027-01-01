@@ -2018,7 +2018,7 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	if (presented && !m_streakWeather)
 	{
 		const auto *rec = presented->find(d->getObjectID());
-		if (rec && rec->powerSnow) return false;
+		if (rec && (rec->powerSnow || (rec->structure && m_weather && m_weather->blizzardTextures()))) return false;
 	}
 	const bool fogHidden = d->isPlacementPhantom() || d->presentedLook(presented, m_shroudDrawn).hidden;
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogHidden != v.fogHidden;
@@ -2278,7 +2278,9 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	const bool fogChanged = fogHidden != v.fogHidden;
 	v.fogHidden = fogHidden;
 	v.fogLook = fogLook; // lane BLOBSHADOW-1
-	const bool snow = stealthRec && stealthRec->powerSnow && !ghost;
+	const bool blizzard = stealthRec && stealthRec->structure && !m_streakWeather && m_weather &&
+		m_weather->blizzardTextures() && !d->isPlacementPhantom();
+	const bool snow = stealthRec && (stealthRec->powerSnow || blizzard) && !ghost;
 	const float previousSnow = v.snowAmount;
 	v.snowAmount = std::clamp(v.snowAmount + float(snow ? m_snowStep : -m_snowStep), 0.0f, 1.0f);
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged ||
@@ -2387,8 +2389,22 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			{
 				const auto *state = e.draw->currentModelState();
 				static const int snowBit = ModelCondition::indexOf("SNOW");
-				if (snow && state && state->conditions.test(snowBit) && !f.textureSwaps->empty())
-					ev.spellSwaps = std::make_shared<std::vector<TextureSwap>>(*f.textureSwaps);
+				// A blizzard borrows only the texture list. Do not change the actual
+				// draw state, pose, model, FX, or gameplay modifiers. Snowbind wins
+				// on overlap, and either source can keep the existing blend alive.
+				const auto *swaps = snow && state && state->conditions.test(snowBit) ? f.textureSwaps : nullptr;
+				if (snow && blizzard && !swaps && f.model && f.textureSwaps->empty() && snowBit >= 0)
+				{
+					if (const auto *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data))
+					{
+						auto flags = d->getModelConditionFlags();
+						flags.set(snowBit, true);
+						const auto *winter = data->findBestInfo(flags);
+						if (winter && winter->conditions.test(snowBit)) swaps = &winter->textures;
+					}
+				}
+				if (swaps && !swaps->empty())
+					ev.spellSwaps = std::make_shared<std::vector<TextureSwap>>(*swaps);
 				else if (snow || v.snowAmount == 0.0f || !f.textureSwaps->empty() || !f.model || ev.rawModel != *f.modelName)
 					ev.spellSwaps.reset();
 			}
@@ -3093,7 +3109,7 @@ void GameWorld::advance(double delta)
 	{
 		// lane WEATHER-1: the weather follows the presented frame's TheGlobalWeatherSystem (never the live logic)
 		const std::shared_ptr<const LogicSnapshot> shown = m_game->presentedSnapshot();
-		m_weather->advance(dt, shown ? shown->globalWeather : 0);
+		m_weather->advance(dt, shown ? shown->globalWeather : 0, shown ? &shown->weatherCasterSide : nullptr);
 	}
 	const double tf = nowMs();
 	m_lastViewsMs = timing::spanMs(tf, tv);
@@ -7579,7 +7595,10 @@ Dictionary GameWorld::get_weather_report() const
 
 Dictionary GameWorld::get_weather_fx_state() const
 {
-	return m_weather ? m_weather->fxState() : Dictionary();
+	if (!m_weather) return {};
+	Dictionary state = m_weather->fxState();
+	state["winter_terrain"] = m_streakWeather != 0;
+	return state;
 }
 
 void GameWorld::set_weather_fx_sway(double scale)
