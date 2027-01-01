@@ -43,6 +43,7 @@
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "GameLogic/ScriptEngine/ScriptEngineEditionRules.h"
 
 #include <algorithm>
 
@@ -214,8 +215,13 @@ bool ScriptActions::executeCampaignAction(ScriptEngine &engine, const ScriptActi
 	if (name == "UNIT_CHANGE_OBJECT_STATUS") // RW 0x7C4360
 	{
 		Object *o = engine.getUnitNamed(param(a, 0).stringValue);
-		const int bit = param(a, 1).intValue;
-		if (o && bit >= 0 && bit < 128)
+		const int bit = ScriptEngineEditionRules::objectStatus(engine.logic().edition(), param(a, 1).intValue);
+		if (bit < 0)
+		{
+			engine.note("UNIT_CHANGE_OBJECT_STATUS: an unknown status name (retail's mask write RW 0x6267C7 goes out of bounds; nothing here)");
+			return true;
+		}
+		if (o && bit < 128)
 		{
 			o->setStatus((unsigned)bit, param(a, 2).intValue != 0); // RW 0x62684D
 		}

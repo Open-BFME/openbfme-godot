@@ -19,7 +19,7 @@
 // BFME2 1.06 (game.dat, the BFME2 decomp; xmap tier B "sim, edited"): the same functions, except the per-hit value. BFME2 adds the hit's ThingTemplate
 // ThreatLevel (template + 0x51C) with SSE (`total += obj->getTemplate()->m_threatLevel`: addss) instead of calling the threat value: Team BFME2 0x7A2DBB
 // (TeamRva003A2DBB.cpp:76-94) and Object BFME2 0x695844 (ObjectRva00295844.cpp:51-61). The cache sits at Object + 0x444 / + 0x448 there.
-// The edition is the game's (GameLogic::edition, Common/GameEdition.h); there is no other rule and no fallback between the two.
+// The edition is the game's (GameLogic::edition; the row is ScriptEngineEditionRules::threatSumUsesTemplateLevel); there is no other rule and no fallback between the two.
 // Saves: RotWK's Team::xfer (RW 0x7A5C06) writes + 0x120 (xferReal) and + 0x124 (xferUnsignedInt), as BFME2's (TeamXfer.cpp:196-197): Team::xfer
 // version 5 carries them. RotWK's Object::xfer (RW 0x697F28) does NOT write + 0x464 / + 0x468 (a retail load starts from the constructor's pair);
 // BFME2's does (+ 0x448 / + 0x444, ObjectDoXfer.cpp:715-716). OpenBFME's native object snapshot (version 3) keeps the pair in both editions, because
