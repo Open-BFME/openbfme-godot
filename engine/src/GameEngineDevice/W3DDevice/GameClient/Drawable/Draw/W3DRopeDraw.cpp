@@ -15,23 +15,25 @@ constexpr float kTwoPi = 6.283185307179586f; // BFME2 RVA 0x000CA9F1 / 0x000CACA
 void W3DRopeDraw::initRopeParms(float length, float width, const RGBColor &color, float wobbleLength, float wobbleAmplitude, float wobbleRate,
 	const std::vector<std::pair<float, float>> &wobbleAxes)
 {
-	m_maxLength = std::max(length, 1.0f);
-	m_curLength = 0.0f;
-	m_width = width;
-	m_color = color;
-	m_wobbleLength = std::min(wobbleLength, m_maxLength);
-	m_wobbleAmplitude = wobbleAmplitude;
-	m_wobbleRate = wobbleRate;
-	m_currentZOffset = 0.0f;
-	if (!(m_wobbleLength > 0.0f))
+	const float nextMaxLength = std::max(length, 1.0f);
+	const float nextWobbleLength = std::min(wobbleLength, nextMaxLength);
+	if (!(nextWobbleLength > 0.0f))
 	{
 		throw std::invalid_argument("W3DRopeDraw: WobbleLength must produce a positive retail segment count");
 	}
-	const size_t required = static_cast<size_t>(std::ceil(m_maxLength / m_wobbleLength));
+	const size_t required = static_cast<size_t>(std::ceil(nextMaxLength / nextWobbleLength));
 	if (wobbleAxes.size() != required)
 	{
 		throw std::invalid_argument("W3DRopeDraw: client wobble axes do not match the retail segment count");
 	}
+	m_maxLength = nextMaxLength;
+	m_curLength = 0.0f;
+	m_width = width;
+	m_color = color;
+	m_wobbleLength = nextWobbleLength;
+	m_wobbleAmplitude = wobbleAmplitude;
+	m_wobbleRate = wobbleRate;
+	m_currentZOffset = 0.0f;
 	m_wobbleAxes = wobbleAxes;
 }
 

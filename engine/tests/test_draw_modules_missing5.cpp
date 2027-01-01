@@ -342,6 +342,55 @@ TEST_CASE("DRAW missing5: client wake, debris, projectile stream, and rope state
 	CHECK(second[0].start.z == 31.0f);
 	CHECK(rope.zOffset() == 3.0f);
 	CHECK(rope.segmentCount() == 2u);
+	// Throwing initRopeParms must not partially mutate prior valid parameters.
+	CHECK_THROWS_AS(rope.initRopeParms(50.0f, 9.0f, { 1.0f, 0.0f, 0.0f }, 0.0f, 8.0f, 0.25f, {}), std::invalid_argument);
+	CHECK_THROWS_AS(rope.initRopeParms(50.0f, 9.0f, { 1.0f, 0.0f, 0.0f }, 10.0f, 8.0f, 0.25f, { { 1.0f, 0.0f } }), std::invalid_argument);
+	CHECK(rope.segmentCount() == 2u);
+	CHECK(rope.zOffset() == 3.0f);
+	const auto third = rope.drawStep({ 10.0f, 20.0f, 30.0f });
+	REQUIRE(third.size() == 2u);
+	CHECK(third[0].start.z == 33.0f);
+	CHECK(third[0].end.z == 28.0f);
+}
+
+TEST_CASE("DRAW missing5: BFME1 data parses matching draw module tables and Envelope uses retail case-sensitive strcmp")
+{
+	objtest::World bfme1(true);
+	W3DDrawModules::registerTypedDrawModuleData(bfme1.modules);
+	const std::string err = bfme1.load(
+		"Object Bfme1DrawProbe\n"
+		"  Draw = W3DDebrisDraw ModuleTag_Debris\n"
+		"  End\n"
+		"  Draw = W3DRopeDraw ModuleTag_Rope\n"
+		"  End\n"
+		"  Draw = W3DProjectileStreamDraw ModuleTag_Stream\n"
+		"    Texture = StreamTex.tga\n"
+		"    Width = 4.0\n"
+		"    TileFactor = 2.0\n"
+		"    ScrollRate = 1.5\n"
+		"    MaxSegments = 6\n"
+		"  End\n"
+		"  Draw = W3DLaserDraw ModuleTag_Laser\n"
+		"    NumBeams = 2\n"
+		"    Envelope = InitialOpacity 0.75 peakopacity 0.99\n"
+		"  End\n"
+		"End\n");
+	REQUIRE_MESSAGE(err.empty(), err);
+	const ThingTemplate *tmpl = bfme1.get("Bfme1DrawProbe");
+	REQUIRE(tmpl != nullptr);
+	CHECK(tmpl->bfme1Data());
+	const W3DLaserDrawModuleData *laser = nullptr;
+	for (const ThingTemplate::Nugget &n : tmpl->drawModules().nuggets())
+	{
+		if (n.name == "W3DLaserDraw")
+		{
+			laser = dynamic_cast<const W3DLaserDrawModuleData *>(n.data.get());
+		}
+	}
+	REQUIRE(laser != nullptr);
+	CHECK(laser->m_numBeams == 2u);
+	CHECK(laser->m_envelope.initialOpacity == 0.75f);
+	CHECK(laser->m_envelope.peakOpacity == 1.0f); // RW 0x0073A74B / BFME2 0x00738E52 use case-sensitive strcmp
 }
 
 TEST_CASE("DRAW missing5: retail templates parse in RotWK 2.01 and BFME2 1.06 when installs are available")

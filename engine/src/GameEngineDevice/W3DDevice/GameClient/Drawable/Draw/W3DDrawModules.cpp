@@ -74,11 +74,17 @@ void W3DDrawModules::registerTypedDrawModuleData(ModuleFactory &modules)
 	modules.bindTypedData<W3DSupplyDrawModuleData>("W3DSupplyDraw", MODULETYPE_DRAW);
 	modules.bindTypedData<W3DStreakDrawModuleData>("W3DStreakDraw", MODULETYPE_DRAW); // RENDER-1: RW 0x46473E / 0xBE39F8
 	modules.bindTypedData<W3DLightDrawModuleData>("W3DLightDraw", MODULETYPE_DRAW); // LOCAL-28, both editions: RW 0x464626 / 0x00BDBB08, BFME2 0x464E2F / 0x00BCD918
+	// BFME1 check across all five typed draw bindings:
+	// - W3DBoatWakeModelDraw: absent from BFME1 (Open-BFME-1 W3DModuleFactory has no boats/wakes; 0 rows in bfme1/ini_fields.txt).
+	// - W3DDebrisDraw: BFME1 (Open-BFME-1 W3DDebrisDrawModuleDataFactory.cpp) passes null FieldParse to initFromINI (same empty table).
+	// - W3DLaserDraw: BFME1 bfme1/ini_fields.txt matches all 16 fields verbatim.
+	// - W3DProjectileStreamDraw: unchanged 5-field Zero Hour table (Texture/Width/TileFactor/ScrollRate/MaxSegments); 0 rows in bfme1/ini_fields.txt.
+	// - W3DRopeDraw: BFME1 (Open-BFME-1 W3DRopeDrawModuleDataFactory.cpp) passes null FieldParse to initFromINI (same empty table).
 	modules.bindTypedData<W3DBoatWakeModelDrawModuleData>("W3DBoatWakeModelDraw", MODULETYPE_DRAW); // both editions: RW 0xBE3EC4 / BFME2 RVA 0x7CDEE4
-	modules.bindTypedData<W3DDebrisDrawModuleData>("W3DDebrisDraw", MODULETYPE_DRAW); // both editions: empty ModuleData table
-	modules.bindTypedData<W3DLaserDrawModuleData>("W3DLaserDraw", MODULETYPE_DRAW); // both editions: RW 0xBE1798 / BFME2 RVA 0x7CB840
-	modules.bindTypedData<W3DProjectileStreamDrawModuleData>("W3DProjectileStreamDraw", MODULETYPE_DRAW); // both editions: RW 0xBE3F90 / BFME2 RVA 0x7CDFB0
-	modules.bindTypedData<W3DRopeDrawModuleData>("W3DRopeDraw", MODULETYPE_DRAW); // both editions: empty ModuleData table
+	modules.bindTypedData<W3DDebrisDrawModuleData>("W3DDebrisDraw", MODULETYPE_DRAW); // both editions + BFME1: empty ModuleData table
+	modules.bindTypedData<W3DLaserDrawModuleData>("W3DLaserDraw", MODULETYPE_DRAW); // both editions + BFME1: RW 0xBE1798 / BFME2 RVA 0x7CB840
+	modules.bindTypedData<W3DProjectileStreamDrawModuleData>("W3DProjectileStreamDraw", MODULETYPE_DRAW); // both editions + ZH: RW 0xBE3F90 / BFME2 RVA 0x7CDFB0
+	modules.bindTypedData<W3DRopeDrawModuleData>("W3DRopeDraw", MODULETYPE_DRAW); // both editions + BFME1: empty ModuleData table
 }
 
 std::vector<std::string> W3DDrawModules::notDrawnClasses()

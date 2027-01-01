@@ -11,6 +11,9 @@
 
 namespace
 {
+// RW 0x0073A74B (calls RW 0x00A3CF40 -> msvcr71!strcmp on every token including "End" at RW 0x0073A985) and
+// BFME2 0x00738E52 (calls BFME2 0x00A291C6 -> msvcr71!strcmp): both retail binaries use case-sensitive strcmp
+// for Envelope sub-tokens.
 void parseLaserEnvelope(INI *ini, void *, void *store, const void *)
 {
 	auto *env = static_cast<OrnamentEnvelopeData *>(store);
