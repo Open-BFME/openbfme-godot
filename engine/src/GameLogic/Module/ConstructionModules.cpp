@@ -5,6 +5,7 @@
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"
 #endif
 
+#include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/SnapshotXfer.h"
 #include "GameLogic/Module/ConstructionModules.h"
@@ -127,30 +128,73 @@ FoundationAIUpdate::FoundationAIUpdate(Thing *thing, const FoundationAIUpdateMod
 	: UpdateModule(thing, data)
 	, m_foundationData(data)
 {
-	// RW 0x858246 -> 0x850C32: the module starts asleep (the plot has nothing to run each frame)
-	friend_setNextCallFrame((UnsignedInt)UPDATE_SLEEP_FOREVER);
+	// RW 0x85826C (ctor RW 0x858217 / BFME2 0x8551B3): setWakeFrame(object, 1). update never sleeps (it returns 1), so the module keeps its place in the
+	// logic's update list and with it in the order of the random draws
+	friend_setNextCallFrame(getObject()->logic().getFrame() + 1u);
 }
 
+// RW 0x8584DB / BFME2 0x855477
 UpdateSleepTime FoundationAIUpdate::update()
 {
-	// OpenBFME occupied-plot presentation: Construction::constructOnPlot wakes this module to restore the pad after its occupant is gone.
 	Object *plot = getObject();
-	if (!(plot->isKindOfName("BASE_FOUNDATION") || plot->isKindOfName("BASE_DEFENSE_FOUNDATION") || plot->isKindOfName("EXPANSION_PAD")))
+	CastleMemberBehavior *member = dynamic_cast<CastleMemberBehavior *>(plot->findModule("CastleMemberBehavior"));
+	GameLogic &logic = plot->logic();
+	if (m_firstUpdate) // RW 0x8584EB: + 0x2C
 	{
-		return UPDATE_SLEEP_FOREVER;
+		adoptStructureOnSite(); // RW 0x8584FB: slot 0x40
+		m_firstUpdate = false;
+		if (member && member->keepId() == INVALID_ID && member->castleId() != INVALID_ID) // RW 0x858543 / 0x858549
+		{
+			if (Object *castle = logic.findObjectByID(member->castleId()))
+			{
+				if (const CastleBehavior *behavior = dynamic_cast<const CastleBehavior *>(castle->findModule("CastleBehavior")))
+				{
+					member->setKeepId(behavior->keepId()); // RW 0x858573: the castle's + 0x38
+				}
+			}
+		}
 	}
-	auto *member = dynamic_cast<CastleMemberBehavior *>(plot->findModule("CastleMemberBehavior"));
-	Object *occupant = member ? plot->logic().findObjectByID(member->occupantId()) : nullptr;
-	if (occupant && !occupant->isDestroyed() && !occupant->isEffectivelyDead())
+	if (plot->isEffectivelyDead() && plot->isKindOfName("WALL_UPGRADE")) // RW 0x85857C / 0x858588 (the rest of the branch is the drawable's)
 	{
 		return UPDATE_SLEEP_NONE;
 	}
-	if (member) member->setOccupantId(INVALID_ID);
-	plot->setDrawableHidden(false);
-	const int unselectable = ObjectTemplateInfoBuilder::objectStatusIndex("UNSELECTABLE");
-	if (unselectable >= 0) plot->setStatus((unsigned)unselectable, false);
-	Construction::setModelConditions(*plot, { "CONSTRUCTION_COMPLETE" }, {});
-	return UPDATE_SLEEP_FOREVER;
+	if (!member || member->occupantId() == INVALID_ID || logic.findObjectByID(member->occupantId())) // RW 0x8585EC .. 0x858601
+	{
+		return UPDATE_SLEEP_NONE;
+	}
+	Construction::setFoundationOccupant(*plot, INVALID_ID); // RW 0x85860C
+	if (plot->isKindOfName("BASE_FOUNDATION") || plot->isKindOfName("BASE_DEFENSE_FOUNDATION") || plot->isKindOfName("EXPANSION_PAD"))
+	{
+		// OpenBFME occupied-plot presentation: Construction::constructOnPlot hid the pad; it is drawn again now that its occupant is gone
+		plot->setDrawableHidden(false);
+		const int unselectable = ObjectTemplateInfoBuilder::objectStatusIndex("UNSELECTABLE");
+		if (unselectable >= 0) plot->setStatus((unsigned)unselectable, false);
+		Construction::setModelConditions(*plot, { "CONSTRUCTION_COMPLETE" }, {});
+	}
+	return UPDATE_SLEEP_NONE;
+}
+
+// RW 0x8583E3 / BFME2 0x85537F: a structure the map (or a base file) placed on the plot becomes its occupant and the plot its producer
+void FoundationAIUpdate::adoptStructureOnSite()
+{
+	Object *plot = getObject();
+	const CastleMemberBehavior *member = dynamic_cast<const CastleMemberBehavior *>(plot->findModule("CastleMemberBehavior"));
+	if (!member || member->occupantId() != INVALID_ID) // RW 0x8583F3 (the occupant's home is the port's CastleMemberBehavior, S-952)
+	{
+		return;
+	}
+	const ThingTemplate &what = *static_cast<const ThingTemplate *>(plot->getTemplate())->getFinalOverride(); // RW 0x85840E: the template's geometry, not the object's own
+	ConstructionSite::GeometryFilter overlaps(*plot->getPosition(), ObjectGeometry::shapesOf(what), plot->getOrientation(), true); // RW 0x858425
+	PartitionFilterFn needsFoundation([](Object &o) { return o.isKindOfName("NEED_BASE_FOUNDATION"); });                     // RW 0x858436: KindOf 0x69
+	const float radius = SimMath::mulf32(ConstructionSite::templateBoundingSphereRadius(what), 1.1f); // RW 0x85846B: * RW 0xBE4398
+	Object *structure = plot->logic().partition().getClosestObject(*plot->getPosition(), radius, FROM_BOUNDINGSPHERE_2D, { &needsFoundation, &overlaps });
+	// RW 0x8584AF: a defence plot takes base defences only, any other plot anything else
+	if (!structure || plot->isKindOfName("BASE_DEFENSE_FOUNDATION") != structure->isKindOfName("FS_BASE_DEFENSE"))
+	{
+		return;
+	}
+	Construction::setFoundationOccupant(*plot, structure->getID()); // RW 0x8584BF
+	structure->setProducer(plot);                                   // RW 0x8584C7
 }
 
 void FoundationAIUpdate::onCapture(Player *oldOwner, Player *newOwner)
@@ -750,8 +794,26 @@ void GettingBuiltBehavior::checkCompletion()
 			return;
 		}
 	}
-	// RW 0x857DEA: an idle builder of a structure never completed is sent back to it (RW 0x5E6810 on its locomotor, and a model condition when it is more than 1.5
-	// bounding radii away): not ported (stop S-650); the port's dozer keeps its task
+	// RW 0x857DEA .. 0x857E63 / BFME2 0x854D6C .. 0x854DE5: the idle builder of a structure that was never completed (and whose builder is not released) is
+	// DEPLOYED (Object + 0x118 bit 4) when its edge is more than 1.5 of its bounding radii from the structure (the squares, x87 PC24), and turns towards the
+	// structure at its locomotor's rate
+	AIUpdateInterface *builderAI = builder && builder != obj ? builder->getAIUpdateInterface() : nullptr;
+	if (m_completedOnce || m_releaseBuilder || !builderAI || !builderAI->isIdle())
+	{
+		return;
+	}
+	const double reach = (double)SimMath::mulf32(CombatQueries::boundingCircleRadius(*builder), 1.5f); // RW 0xBDE8C8
+	if (CombatQueries::edgeDistanceSquared2D(*obj, *obj->getPosition(), *builder, *builder->getPosition()) > NumericState::pc24MulD(reach, reach)) // RW 0x66352C
+	{
+		setCondition(*builder, "DEPLOYED", true);
+	}
+	if (Locomotor *loco = builderAI->curLocomotor()) // retail calls it without a test
+	{
+		// RW 0x5E6810: the yaw of RW 0x5E60C7, then the locomotor's matrix (+ 0x68) becomes the builder's transform
+		LocomotorHost &host = builderAI->locomotorHost();
+		loco->rotateTowardsWrapper(host, *obj->getPosition(), nullptr);
+		host.setTransform(loco->matrix());
+	}
 }
 
 // RW 0x857818
@@ -771,24 +833,18 @@ void GettingBuiltBehavior::checkRestart()
 		{
 			return;
 		}
-		// RW 0x857873: the partition's objects within DisallowRebuildRange of the position (mode 1: centre distance in 3D) that the DisallowRebuildFilter allows for this
-		// object's owner (wrapper RW 0xBE4CC8, flag 1); one that is alive and not this object blocks the rebuild. The port walks the object list (the answer does not depend
-		// on the order). A template without the row has no filter here: nothing blocks (inference: RW's default filter at data + 0x40 was not read, S-654)
+		// RW 0x857873 / BFME2 0x8547F5: the partition's objects within DisallowRebuildRange of the position (distance type 1, RW 0xA3AE50: 2D, from the objects' bounding circles)
+		// that the DisallowRebuildFilter allows for this object's owner (wrapper RW 0xBE4CC8, flag 1); one that is alive and not this object blocks the rebuild
+		// (the answer does not depend on the order). A template without the row has no filter here: nothing blocks (inference: RW's default filter at data + 0x40
+		// was not read, S-654)
 		if (m_data->m_disallowRebuildFilter)
 		{
-			const Coord3D &p = *obj->getPosition();
-			const float range = m_data->m_disallowRebuildRange;
-			for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+			PartitionFilterFn blocks([&](Object &o) {
+				return &o != obj && !o.isEffectivelyDead() && ObjectFilterMatch::allows(logic, *m_data->m_disallowRebuildFilter, o, obj->getControllingPlayer());
+			});
+			if (!logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_disallowRebuildRange, FROM_BOUNDINGSPHERE_2D, { &blocks }, ITER_FASTEST).empty())
 			{
-				if (o == obj || o->isEffectivelyDead() || o->isDestroyed() || !o->isInWorld())
-				{
-					continue; // lane GARRISON-1: a contain's rider out of the world (RW 0x68C18F) is not in the partition
-				}
-				const float d = (float)SimMath::length3d(SimMath::subf32(o->getPosition()->x, p.x), SimMath::subf32(o->getPosition()->y, p.y), SimMath::subf32(o->getPosition()->z, p.z));
-				if (d <= range && ObjectFilterMatch::allows(logic, *m_data->m_disallowRebuildFilter, *o, obj->getControllingPlayer()))
-				{
-					return;
-				}
+				return;
 			}
 		}
 	}
@@ -996,7 +1052,21 @@ BuildingBehavior::BuildingBehavior(Thing *thing, const BuildingBehaviorModuleDat
 	: UpdateModule(thing, data)
 	, m_data(data)
 {
-	friend_setNextCallFrame((UnsignedInt)UPDATE_SLEEP_FOREVER);
+	// RW 0x8592BE (ctor RW 0x85927B / BFME2 0x856217): setWakeFrame(object, 1)
+	friend_setNextCallFrame(getObject()->logic().getFrame() + 1u);
+}
+
+// RW 0x85935C / BFME2 0x8562F8: the windows (night glow, fire) are the client's, but the module stays in the logic's update list: only a dead structure that is no
+// PHANTOM_STRUCTURE leaves it (RW 0x859374 .. 0x859398)
+UpdateSleepTime BuildingBehavior::update()
+{
+	static const int phantom = ObjectTemplateInfoBuilder::objectStatusIndex("PHANTOM_STRUCTURE"); // status 0x58
+	if (phantom < 0)
+	{
+		throw std::logic_error("BuildingBehavior: the object status PHANTOM_STRUCTURE is not in the table");
+	}
+	const Object *us = getObject();
+	return us->isEffectivelyDead() && !us->testStatus((unsigned)phantom) ? UPDATE_SLEEP_FOREVER : UPDATE_SLEEP_NONE;
 }
 
 void ConstructionModules::registerAll(ModuleFactory &modules)
@@ -1006,11 +1076,28 @@ void ConstructionModules::registerAll(ModuleFactory &modules)
 	bindRuntime<BuildingBehavior, BuildingBehaviorModuleData>(modules, "BuildingBehavior");
 }
 
+void FoundationAIUpdate::crc(StateHasher &h) const
+{
+	UpdateModule::crc(h);
+	h.addBool(m_firstUpdate);
+}
+
 // ---- lane SAVE-4b: the snapshots (OpenBFME native, S-4190: each class's fields in its crc's order) ---------------------------------------------------
 void FoundationAIUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	// saved: whether the first update is still to come (+ 0x2C, since version 2). A version 1 save was written by a module that had none: its plots keep the
+	// occupants and keeps they were saved with
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current >= 2)
+	{
+		x.xferBool(&m_firstUpdate);
+	}
+	else
+	{
+		m_firstUpdate = false;
+	}
 }
 
 void GettingBuiltBehavior::xfer(Xfer &x)

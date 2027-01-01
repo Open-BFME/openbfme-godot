@@ -13,6 +13,7 @@ python -m pytest -q -rs tools/test_gdscript.py
 
 | Script | Scheduling | Coverage |
 |---|---|---|
+| `godot/tests/buff_glow_follow_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/mission_script_presentation_test.gd` | Manual: mounted retail data; rendered capture optional | Opening reveal reaches terrain shroud; additive marker lifecycle |
 | `godot/tests/tutorial_builders_test.gd` | Manual: mounted retail data | Both authored porters create and complete tower construction |
 
@@ -147,6 +148,7 @@ scheduling/ownership decision; it is never automatically promoted to execution.
 | `launcher/tests/oauth_test.gd` | `tools/release/test_launcher.py` | Existing launcher fixture/arguments and platform prerequisites retained. |
 | `launcher/tests/replay_association_test.gd` | `tools/release/test_replay_open.py` | Existing launcher fixture/arguments and platform prerequisites retained. |
 | `launcher/tests/replay_open_test.gd` | `tools/release/test_replay_open.py` | Existing launcher fixture/arguments and platform prerequisites retained. |
+| `launcher/tests/self_restart_test.gd` | `tools/release/test_launcher_restart.py` | When an open launcher window may close itself for a newer launcher, and what keeps it open. A waiting process stands in for the update helper. |
 | `launcher/tests/social_client_test.gd` | `tools/release/test_launcher.py` | Delegates to test_launcher_social.py; loopback social fixture. |
 | `launcher/tests/social_launch_test.gd` | `tools/release/test_launcher.py` | Existing launcher fixture/arguments and platform prerequisites retained. |
 | `launcher/tests/social_ui_test.gd` | `tools/release/test_launcher.py` | Existing launcher fixture/arguments and platform prerequisites retained. |
@@ -195,8 +197,10 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/cah_awards_display_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/cah_camera_retail_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/cah_camera_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: camera geometry against synthetic bounds; headless, 20 s timeout. |
+| `godot/tests/cheat_panel_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: local Cheat Mode selections with a synthetic roster and temporary settings; headless, 20 s timeout. |
 | `godot/tests/camp2_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/bfme2camp1_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
+| `godot/tests/camera_distance_fade_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/campsave1_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/caster_director_test.gd` | `tools/caster/test_caster_godot.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
 | `godot/tests/caster_director_walk.gd` | `godot/scripts/game_replay.gd` | Support/opt-in walk, not an independently scheduled test. |
@@ -219,6 +223,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/floating_money_text_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/formation_placement_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/friends_walk.gd` | `godot/scripts/online_walk.gd` | Support/opt-in walk, not an independently scheduled test. |
+| `godot/tests/fx_batch_capacity_test.gd` | Manual only, headless or rendered | Requires private RotWK/BFME2 assets for FXPlayer setup. Checks capacity and visible counts through particle growth and decay. |
 | `godot/tests/fx_render_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/game_world_free_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/gamma_composite_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
@@ -231,6 +236,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/instance_tint_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/language_warning_test.gd` | `tools/release/test_language_warning.py` | The unchecked-language warning box (#77): text, Copy details, the per-install dismissal and hostile `%` sequences; headless. |
 | `godot/tests/menu_backdrop_resize_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and GPU/window/render readback; run both `BACKDROP_TEST_STYLE=rotwk` and `BACKDROP_TEST_STYLE=bfme2` explicitly. |
+| `godot/tests/menu_backdrop_return_test.gd` | Manual only, with RotWK and BFME2 installed | Checks that returning to the main menu keeps the backdrop through skipped renders and plays its fade. |
 | `godot/tests/menufix2_test.gd` | Existing CI Godot gate | Denied here: already scheduled by CI; use its existing asset/window setup. |
 | `godot/tests/menustyle_native_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/menustyle_settings_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: temporary Options.ini and shell/game spies; headless, 20 s timeout. |
@@ -302,6 +308,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/road_shader_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/road_shading_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/save4e_flow_test.gd` | `tools/save/test_save_flow.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
+| `godot/tests/save_route_game.gd` | `godot/tests/save_replay_test.gd` | Fixture of its runner; not scheduled separately by pytest. |
 | `godot/tests/save_route_game.gd` | `godot/tests/save_route_test.gd` | Fixture of its runner; not scheduled separately by pytest. |
 | `godot/tests/save_route_test.gd` | `tools/release/test_replay_open.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
 | `godot/tests/saveui1_test.gd` | Existing CI Godot gate | Denied here: already scheduled by CI; use its existing asset/window setup. |
@@ -321,6 +328,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/stealth_gate_test.gd` | Existing CI Godot gate | Denied here: already scheduled by CI; use its existing asset/window setup. |
 | `godot/tests/tangent_convention_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/terrain_lighting_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
+| `godot/tests/hero_notices_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: the hero notices go to the notification box, with a stub shell and HUD; headless, 20 s timeout. |
 | `godot/tests/timeline_markers_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: score timeline markers against a stub shell; headless, 20 s timeout. |
 | `godot/tests/unit_upgrade_visuals_test.gd` | Manual only; no generic pytest runner | Denied here: GPU readback of real unit upgrade materials and forged-blade visibility; needs the retail files. |
 | `godot/tests/wotr_preview_visibility_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: hidden War of the Ring preview rendering and reveal; synthetic shell, no retail assets or readback; headless, 20 s timeout. |
@@ -340,6 +348,8 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/w3d_fade_test.gd` | Manual only | Rendered RotWK with retail assets. Checks intermediate opacity against both endpoints, AA settings, sorting bounds and return to solid rendering. |
 | `godot/tests/w3d_shader_reuse_test.gd` | `godot/tests/w3d_shader_reuse_test.py` | Dedicated scratch native extension; real material factories, resource identity, sampler/permutation isolation, independent uniforms and owner lifetimes. Headless; no retail assets or GPU required. |
 | `godot/tests/draw_cull_test.gd` | Manual only; no generic pytest runner | GPU rendering and a frame_pre_draw; retail soldier models. |
+| `godot/tests/moving_texture_cull_test.gd` | Manual only; no generic pytest runner | A display (frame_pre_draw); a retail well with running water. Out of view its materials are left alone, in view again they hold what an instancer without culling holds. |
+| `godot/tests/shadow_caster_cull_test.gd` | Manual only; no generic pytest runner | GPU rendering; retail soldier models. The picture is byte for byte the same with and without the shadow casters `W3DInstancer.set_shadow_light_direction` leaves out. |
 | `godot/tests/standing_water_test.gd` | Manual only; no generic pytest runner | Private retail assets and GPU water rendering. |
 | `godot/tests/ini_error_in_extension_test.gd` | Manual only; no generic pytest runner | Private retail assets; a synthetic mod object INI over a retail map. |
 | `godot/tests/map_fog_cleared_test.gd` | Manual only; no generic pytest runner | Private retail assets; the hardware fog of a map ends with its game (`clear_game_data`); headless supported. |
@@ -349,6 +359,7 @@ runner is claimed. All paths below are relative to the repository root.
 
 | `godot/tests/fortress_exit_test.gd` | Manual only; no generic pytest runner | Private retail assets and a live skirmish. |
 | `godot/tests/edainfactions1_test.gd` | Manual only; no generic pytest runner | Needs the Edain 4.8.5.3 install (OPENBFME_EDAIN_INSTALL, OPENBFME_EDAIN_ASSETS_INSTALL); without them it only parses. Runs the Dwarven clan choices and the Dwarven AI in real skirmishes. |
+| `godot/tests/lan_start_clock_test.gd` | Manual only with `--headless --fixed-fps 10` | Private retail assets and fixed deltas across the LAN load barrier. |
 
 | `godot/tests/harlindon_creep_combat_test.gd` | Manual only; no generic pytest runner | Private retail assets and a live skirmish. |
 

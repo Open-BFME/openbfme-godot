@@ -96,6 +96,7 @@ struct ShellEnvironment
 	OnlineHubContext *onlineHub = nullptr;    // lane ONLINEHUB-1: the recorded games and the platform API the statistics, Quick Match and tournament pages
 	                                          // read (GUI/AptScreens/AptStats.h); null: they say so
 	CampaignMenuContext *campaignMenu = nullptr; // lane CAMPSAVE-1: what CampaignMenu.apt shows (GUI/AptScreens/AptCampaignMenu.h); null: it says so
+	std::vector<std::string> availableLinearCampaigns; // EDITION-1: value snapshot of mounted edition's campaign names (survives RetailObjectWorld reloadState)
 	// lane CAMPSAVE-1: TheGlobalData + 0xAF5, the main menu's MainMenuUnlockBonusCampaign (RW 0x91BBAD): Options.ini's "BCU" read at start
 	// (GlobalData::applyOptionPreferences RW 0x641DED -> RW 0x6E5E16: _strcmpi(value, "true") == 0), set by the campaign's end (RW 0x927F4C)
 	bool bonusCampaignUnlocked = false;

@@ -270,13 +270,18 @@ TEST_CASE("PORT-217 an immobile structure as the target is faced too: the turn d
 	Object *porter = w.porter(600.0f, 600.0f, 0.0f);
 	Object *building = w.site("P217Building", 600.0f, 900.0f); // due north: a quarter turn off the builder's facing
 	DozerAIUpdate *d = w.dozer(porter);
+	CHECK_FALSE(d->repair(*building)); // a whole structure is not repaired (RW 0x82D7F2 / BFME2 0x81CE99)
+	ActiveBody *body = dynamic_cast<ActiveBody *>(building->getBodyModule());
+	REQUIRE(body != nullptr);
+	body->internalChangeHealth(-1.0f); // the repair's first frame of work heals it
+	REQUIRE(body->getHealth() == body->getMaxHealth() - 1.0f);
 	REQUIRE(d->repair(*building));
 	REQUIRE(w.until(200, [&] { return d->getBuildSubTask() == DozerAIUpdate::DOZER_FACING_BUILD; }));
 	w.frames(1);
 	// state 36 turns the builder in place: the locomotor goal angle, not a move (RW 0x75638B)
 	CHECK(w.until(200, [&] { return w.angleTo(*porter, *building) < kFacedEnough; })); // tolerance: the retail turn threshold, RW 0xC2A1BC (the state 36 body ends the turn below 0.035 rad), not a measured value
-	// and the turn is what the work waits for: the structure was never damaged, so the repair task ends as soon as it reaches
-	// sub task 3 (RW 0x88DB8F: the health is full), which means the sub task 3 gate itself was reached
+	// and the turn is what the work waits for: the structure lacks one hit point, so the repair task ends as soon as sub task 3 worked (RW 0x88DB8F: the health
+	// is full), which means the sub task 3 gate itself was reached
 	CHECK(w.until(60, [&] { return !d->repairing(); }));
 	CHECK(w.angleTo(*porter, *building) < kFacedEnough); // tolerance: the retail turn threshold, RW 0xC2A1BC (the state 36 body ends the turn below 0.035 rad), not a measured value
 }

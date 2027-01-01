@@ -113,8 +113,7 @@ UpdateSleepTime AutoDepositUpdate::update()
 			bonus = NumericState::sseMul(m_data->m_upgradeBonusPercent, bonus); // RW 0x89DC83 mulss
 		}
 	}
-	const float amountF = NumericState::sseMul(NumericState::sseFromInt32(m_data->m_depositAmount), bonus);
-	const int amount = economy.applyIncomeMultipliers(*owner, amountF);
+	const int amount = economy.autoDepositAmount(*owner, m_data->m_depositAmount, bonus);
 	owner->depositMoney((std::uint32_t)amount, true); // RW 0x89DD08
 	if (!m_data->m_giveNoXP)
 	{

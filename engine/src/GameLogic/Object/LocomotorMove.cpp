@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Locomotor kinematics: the per-frame speed getters, moveForward, rotateTowardsPosition, the Legs / Wheels /
 // HORDE / OTHER movers, the dispatcher and handleBehaviorZ. Port of ZH Locomotor.cpp as it appears in RotWK
@@ -755,6 +756,12 @@ void Locomotor::rotateTowardsWrapper(LocomotorHost &host, const Coord3D &goal, f
 {
 	m_matrix = host.getTransform();
 	rotateTowardsPosition(host, goal, getMaxTurnRate(host), outRelAngle);
+}
+
+void Locomotor::turnTowardsPosition(LocomotorHost &host, const Coord3D &goal)
+{
+	rotateTowardsWrapper(host, goal, nullptr);
+	host.setTransform(m_matrix);
 }
 
 // ---- Legs (TWO_LEGS, FOUR_LEGS_HUGE, HUGE_TWO_LEGS; RW 0x5E63F3) ----------------------------------------------------
@@ -1524,17 +1531,16 @@ void Locomotor::locomotorMoveTowardsAngle(LocomotorHost &host, float angle)
 	Coord3D goal = pos;
 	if (v > 0.0f)
 	{
-		float dx = NumericState::pc24Mul(SimMath::cosDet(angle), v);
-		float dy = NumericState::pc24Mul(SimMath::sinDet(angle), v);
+		float dx = NumericState::pc24MulD(SimMath::cosd(angle), (double)v);
+		float dy = NumericState::pc24MulD(SimMath::sind(angle), (double)v);
 		goal.x = NumericState::pc24Add(NumericState::pc24Add(dx, dx), pos.x); // fadd st0, st0; fadd x
 		goal.y = NumericState::pc24Add(NumericState::pc24Add(dy, dy), pos.y);
 		locomotorMoveTowardsPosition(host, goal, 99999.0f, v); // RW 0xBF3C58
 		return;
 	}
-	goal.x = NumericState::pc24Add(NumericState::pc24Mul(SimMath::cosDet(angle), 1000.0f), pos.x); // RW 0xBD4388
-	goal.y = NumericState::pc24Add(NumericState::pc24Mul(SimMath::sinDet(angle), 1000.0f), pos.y);
-	rotateTowardsWrapper(host, goal, nullptr); // RW 0x5E6810: the turn ...
-	host.setTransform(m_matrix);               // ... then RW 0x70BA76
+	goal.x = NumericState::pc24Add(NumericState::pc24MulD(SimMath::cosd(angle), 1000.0), pos.x); // RW 0xBD4388
+	goal.y = NumericState::pc24Add(NumericState::pc24MulD(SimMath::sind(angle), 1000.0), pos.y);
+	turnTowardsPosition(host, goal);           // RW 0x5E6810
 	handleBehaviorZ(host, pos);                // RW 0x5E76AC(obj, obj + 0x38)
 }
 
@@ -1668,8 +1674,8 @@ void Locomotor::maintainCurrentPositionWings(LocomotorHost &host)
 	}
 	angle = NumericState::pc24Add(aim, angle);
 	Coord3D goal = m_maintainPosition;
-	goal.x = NumericState::pc24Add(NumericState::pc24Mul(SimMath::cosDet(angle), radius), goal.x);
-	goal.y = NumericState::pc24Add(NumericState::pc24Mul(SimMath::sinDet(angle), radius), goal.y);
+	goal.x = NumericState::pc24Add(NumericState::pc24MulD(SimMath::cosd(angle), (double)radius), goal.x);
+	goal.y = NumericState::pc24Add(NumericState::pc24MulD(SimMath::sind(angle), (double)radius), goal.y);
 	moveTowardsPositionOther(host, goal, 0.0f, getMinSpeed(host)); // RW 0x5E740D -> 0x5E6835
 }
 

@@ -234,8 +234,12 @@ TEST_CASE("play2 aiAttackPosition: a ContinueAttackRange weapon attacks the obje
 	// one shot asked: the redirect to the dummy (10 from the spot, within 60) keeps it
 	REQUIRE(ai->aiAttackPosition(spot, 1, CMD_FROM_PLAYER));
 	CHECK(w.state(archer) == (unsigned)AI_ATTACK_OBJECT);
-	CHECK(ai->currentVictimId() == foe->getID());
+	CHECK(ai->stateMachine().goalObjectID() == foe->getID());
 	CHECK(archer->getWeapons()->currentWeapon()->maxShotCount() == 1);
+	// pin: accuracy/attack-approach-move-ability: the AI's current victim (AI + 0x40) is written by the attack's update (RW 0x75131F), not by the order
+	CHECK(ai->currentVictimId() == 0u);
+	w.frames(1);
+	CHECK(ai->currentVictimId() == foe->getID());
 	w.runUntil([&] { return w.state(archer) != (unsigned)AI_ATTACK_OBJECT; }, 300);
 	CHECK(w.shots(archer) == 1);
 	CHECK(w.state(archer) == (unsigned)AI_IDLE);
@@ -280,8 +284,10 @@ TEST_CASE("play2 force attack ground: a busy group fires its PRIMARY weapon unde
 	CHECK(cat->getWeapons()->isCurWeaponLocked());
 }
 
-TEST_CASE("play2 force attack object: the player's own object is attacked by a weapon that can hurt it; a weapon whose warhead spares allies is not chosen and the attack ends (RW 0x6C8BF2)")
+TEST_CASE("play2 force attack object: an attack forced on the player's own object is taken and ends before the shot (RW 0x74C2A7); a weapon whose warhead spares allies is not even chosen (RW 0x6C8BF2)")
 {
+	// RW 0x74C2A7 .. 0x74C30C (BFME2 0x74A879, the same function): the attack machine's fire state refuses a victim of the attacker's own player, a forced attack
+	// too, unless the attacker is BLOODTHIRSTY or EMOTION_DISSIDENT or the victim is a MINE, WEBBED or a TREE; both goals are cleared and the attack is over
 	// INTEG-2 (the DECOMP-1 x PLAY-2 merge): RotWK's weapon choice (RW 0x6C8BF2 .. 0x6C8C07, lane DECOMP-1) skips a weapon that cannot damage the victim
 	// (Weapon::canDamage RW 0x6CDBF3 -> the warhead's RadiusDamageAffects, RW 0x90D77C) unless its DamageType is UNRESISTABLE; with no weapon chosen
 	// AIAttackState::onEnter fails (RW 0x74CF4F -> 0x74D0C9), so the forced order on one's own object ends at once and nothing is fired
@@ -301,18 +307,19 @@ TEST_CASE("play2 force attack object: the player's own object is attacked by a w
 	w.frames(1);
 	CHECK(w.aiCommands.stats().forceAttacks == 2);
 	CHECK(w.aiCommands.stats().attackOrdersAccepted == 2);
-	CHECK(w.state(both) == (unsigned)AI_FORCE_ATTACK_OBJECT);
-	CHECK(w.state(spare) != (unsigned)AI_FORCE_ATTACK_OBJECT);
-	w.runUntil([&] { return w.shots(both) >= 2; }, 400);
-	w.frames(30); // the boulders land
-	CHECK(w.shots(both) >= 2);
+	// pin: accuracy/attack-approach-move-ability: the own-player rule of the fire state above (was: two shots and the object dead)
+	CHECK(w.state(both) == (unsigned)AI_IDLE);
+	CHECK(w.state(spare) == (unsigned)AI_IDLE);
+	w.frames(60);
+	CHECK(w.shots(both) == 0);
 	CHECK(w.shots(spare) == 0);
-	CHECK(w.byId(idA) == nullptr); // ALLIES in RadiusDamageAffects: three boulders of 40 kill it
+	REQUIRE(w.byId(idA) != nullptr);
+	CHECK(w.health(w.byId(idA)) == 100.0f);
 	REQUIRE(w.byId(idB) != nullptr);
 	CHECK(w.health(w.byId(idB)) == 100.0f);
 }
 
-TEST_CASE("play2 force attack object: a plain attack order on one's own object is refused, a victim that is gone is ignored")
+TEST_CASE("play2 force attack object: a plain attack order on one's own object ends before the shot, a victim that is gone is ignored")
 {
 	ForceWorld w;
 	const int alice = w.playerIndex("Alice");
@@ -329,7 +336,10 @@ TEST_CASE("play2 force attack object: a plain attack order on one's own object i
 	w.send(gone);
 	w.frames(1);
 	CHECK(w.state(cat) == (unsigned)AI_IDLE);
-	CHECK(w.aiCommands.stats().attackOrdersAccepted == 0);
+	// pin: accuracy/attack-approach-move-ability: the order itself asks for no relationship (RW 0x66BD33; the client never sends one on its own object), the
+	// fire state refuses the shot (RW 0x74C2A7): accepted and over (was 0: refused by the order)
+	CHECK(w.aiCommands.stats().attackOrdersAccepted == 1);
+	CHECK(w.shots(cat) == 0);
 }
 
 TEST_CASE("play2 force attack object: an order naming a target destroyed before it runs, or already deleted, resolves the id at use and orders nothing")

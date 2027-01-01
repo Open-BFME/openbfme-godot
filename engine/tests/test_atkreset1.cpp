@@ -101,7 +101,7 @@ struct LockWorld : CombatWorld
 	{
 		REQUIRE(archer->getAIUpdateInterface()->aiAttackObject(first, CMD_FROM_PLAYER));
 		runUntil([&] { return bow(archer)->lastFireFrame() != 0; }, 200);
-		REQUIRE(bow(archer)->lastFireFrame() == 5); // the aim takes frames 3 and 4
+		REQUIRE(bow(archer)->lastFireFrame() == 4); // the aim starts with the order (the attack machine's first state, RW 0x7486FD)
 		frames(1);
 		REQUIRE(status(archer) == WEAPON_FIRING);
 	}
@@ -124,13 +124,13 @@ TEST_CASE("atkreset1 aiAttackObject: a new attack order ends the old shot's Firi
 	w.firstShot(archer, first);
 	Weapon *bow = w.bow(archer);
 	const std::uint32_t lockEnd = bow->whenFiringEnds();
-	REQUIRE(lockEnd == 35); // the shot at frame 5 + FiringDuration 30 frames (6000 ms at the test logic's 5 frames per second)
+	REQUIRE(lockEnd == 34); // the shot at frame 4 + FiringDuration 30 frames (6000 ms at the test logic's 5 frames per second)
 	REQUIRE(archer->getAIUpdateInterface()->aiAttackObject(second, CMD_FROM_PLAYER));
 	CHECK(bow->whenFiringEnds() == 0);
 	CHECK(w.status(archer) == WEAPON_READY_TO_FIRE);
 	// the second shot waits only for the turn and the aim, well before the old lock would have ended
 	w.framesToNextShot(archer);
-	CHECK(bow->lastFireFrame() == 10); // the old rule waited for the lock: frame 37
+	CHECK(bow->lastFireFrame() == 8); // a rule that kept the lock would wait for frame 34
 	CHECK(archer->getAIUpdateInterface()->currentVictimId() == second->getID());
 }
 
@@ -173,8 +173,8 @@ TEST_CASE("atkreset1: a shot delay longer than the FiringDuration still holds af
 	w.frames(2);
 	w.firstShot(archer, first);
 	const std::uint32_t canFireAgain = w.bow(archer)->whenWeCanFireAgain();
-	REQUIRE(canFireAgain == 35); // frame 5 + the 30-frame delay
-	REQUIRE(w.bow(archer)->whenFiringEnds() == 15); // frame 5 + the 10-frame FiringDuration
+	REQUIRE(canFireAgain == 34); // frame 4 + the 30-frame delay
+	REQUIRE(w.bow(archer)->whenFiringEnds() == 14); // frame 4 + the 10-frame FiringDuration
 	REQUIRE(archer->getAIUpdateInterface()->aiAttackObject(second, CMD_FROM_PLAYER));
 	CHECK(w.bow(archer)->whenFiringEnds() == 0);
 	CHECK(w.status(archer) == WEAPON_BETWEEN_FIRING_SHOTS);
@@ -218,7 +218,7 @@ TEST_CASE("atkreset1 direct attack move clears the lock and sets unlimited shots
 	w.frames(2);
 	w.firstShot(archer, first);
 	Weapon *bow = w.bow(archer);
-	REQUIRE(bow->whenFiringEnds() == 35);
+	REQUIRE(bow->whenFiringEnds() == 34);
 	bow->setMaxShotCount(2);
 	const Coord3D goal{ 400, 500, 17 };
 	w.logic->random().enableCallLog(true);
@@ -228,5 +228,9 @@ TEST_CASE("atkreset1 direct attack move clears the lock and sets unlimited shots
 	CHECK(bow->maxShotCount() == 0x7fffffff);
 	CHECK(archer->getAIUpdateInterface()->attackMoveActive());
 	CHECK(archer->getAIUpdateInterface()->stateMachine().goalPosition().z == 17);
-	CHECK(w.logic->random().callLog().size() == 0);
+	// the order draws once, for the idle state its attack machine starts in (RW 0x75060F -> 0x7489B6, AIStates.cpp line 0x94A)
+	REQUIRE(w.logic->random().callLog().size() == 1);
+	CHECK(w.logic->random().callLog()[0].line == 0x94A);
+	CHECK(w.logic->random().callLog()[0].lo == 0);
+	CHECK(w.logic->random().callLog()[0].hi == 10);
 }

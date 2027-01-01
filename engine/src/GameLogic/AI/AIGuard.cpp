@@ -119,8 +119,7 @@ bool hasAttackedMeAndICanReturnFire(Object &obj)
 	{
 		return false;
 	}
-	ObjectWeapons *w = obj.getWeapons();
-	return ableToAttack(obj) && w && w->canAttackObject(*target, CMD_FROM_AI, false); // RW 0x691269 / 0x68D6A6 (ObjectWeapons::canAttackObject stands in, as for the turret)
+	return ableToAttack(obj) && ObjectWeapons::possibleToAttack(obj, ATTACK_NEW_TARGET, target, CMD_FROM_AI); // RW 0x691269 / 0x68D6A6
 }
 
 // ---- the guard machine's states ----------------------------------------------------------------------------------------------------------------

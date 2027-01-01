@@ -1,5 +1,5 @@
-## Lane CAMP-1: the linear campaign flow of the game (scripts/game.gd owns this node). TheLinearCampaignManager's campaigns come from the retail INI
-## (GameWorld.get_campaigns: RotWK's legend loads Data\INI\LinearCampaignExpansion1.ini: ANGMAR_CAMPAIGN, ANGMAR_CAMPAIGN_DEMO, ANGMAR_BONUS_CAMPAIGN).
+## Lane CAMP-1: the linear campaign flow of the game (scripts/game.gd owns this node). TheLinearCampaignManager's campaign records come from the mounted
+## edition's subsystem legend: RotWK loads Data\INI\LinearCampaignExpansion1.ini; BFME2 loads Data\INI\LinearCampaign.ini.
 ##
 ##   the main menu's AptMainMenu::Expansion1Campaign (RW 0x91AF8C) starts ANGMAR_CAMPAIGN, AptMainMenu::BonusCampaign (RW 0x91AFAF) ANGMAR_BONUS_CAMPAIGN;
 ##   the command's first character is the difficulty (RW 0x91C108: 'E' easy, 'H' hard, else normal). A mission: the load screen with the mission's

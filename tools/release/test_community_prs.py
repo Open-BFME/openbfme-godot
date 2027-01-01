@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -616,14 +617,15 @@ def test_the_real_workflow_passes_the_policy():
     ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "actions/checkout@3d3c42e5", "an action not pinned"),
     ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "docker://alpine:3", "an action not pinned"),
     ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: self-hosted\n    timeout-minutes: 5", "a self-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04, gpu]\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: the-build-box\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5", "outside approved jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-2vcpu-windows-2025\n    timeout-minutes: 5", "outside approved jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-12vcpu-macos-15\n    timeout-minutes: 5", "outside approved jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-6vcpu-macos-15\n    timeout-minutes: 5", "outside approved jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", '"runs-on": blacksmith-6vcpu-macos-15\n    timeout-minutes: 5', "outside approved jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [blacksmith-6vcpu-macos-15]\n    timeout-minutes: 5", "outside approved jobs"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04, gpu]\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: the-build-box\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", '"runs-on": blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5', "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04]\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: ${{ inputs.runner }}\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: ubuntu-24.04-16core\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: macos-15-xlarge\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: the-build-box\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5", "the key 'runs-on' is written twice"),
 ])
 def test_each_workflow_rule_catches_its_mutation(old, new, why):
     assert old in PR_YML, old
@@ -647,6 +649,14 @@ def test_the_real_workflow_parses_and_the_old_unparsable_line_is_refused():
                      ("on:\n  push:\n\tx: 1\n", "not valid YAML"), ("a: [1\n", "not valid YAML")):
         probs = public_workflows.yaml_problems("w.yml", bad)
         assert len(probs) == 1 and why in probs[0], (bad, probs)
+
+
+@pytest.mark.parametrize("first,second,key", [("on", "true", "True"), ("yes", "on", "True"), ("null", "~", "None"), ("1", "true", "True"), ("build", "'build'", "'build'")])
+def test_two_jobs_whose_names_read_as_one_key_are_refused(first, second, key):
+    # PyYAML would keep the second job alone, and the first could name any runner
+    text = PR_YML + f"\n  {first}:\n    runs-on: macos-15-xlarge\n  {second}:\n    runs-on: ubuntu-24.04\n"
+    probs = public_workflows.workflow_problems(".github/workflows/pr.yml", text)
+    assert any(f"the key {key} is written twice" in p for p in probs), probs
 
 
 def test_without_pyyaml_the_yaml_check_fails_instead_of_skipping(monkeypatch):
@@ -714,7 +724,7 @@ def test_ci_builds_have_verified_audio_before_configure_and_test():
     generate = "python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures"
     for name, build in (("linux", "cmake -S engine"), ("windows", "tools/release/build_windows.sh")):
         job = jobs[name]
-        assert job.get("needs") == ["cirdan-gate", "changes"]
+        assert job.get("needs") == ["changes"]
         commands = [step.get("run", "") for step in job["steps"]]
         install = next(i for i, cmd in enumerate(commands) if "apt-get install" in cmd and {"lame", "mpg123"} <= set(cmd.split()))
         assert install < commands.index(generate) < next(i for i, cmd in enumerate(commands) if build in cmd)
@@ -724,9 +734,9 @@ def test_ci_builds_have_verified_audio_before_configure_and_test():
         job = jobs[name]
         downloads = [step["with"]["name"] for step in job["steps"] if step.get("uses", "").startswith("actions/download-artifact@")]
         if name == "windows-tests":
-            assert job["needs"] == ["windows", "changes"] and downloads == ["windows-binaries"]
+            assert job["needs"] == ["windows", "changes"] and downloads == ["windows-binaries-0", "windows-binaries-1"]
             upload = next(s for s in jobs["windows"]["steps"] if s.get("uses", "").startswith("actions/upload-artifact@"))
-            assert upload["with"]["name"] == "windows-binaries"
+            assert upload["with"]["name"] == "windows-binaries-${{ matrix.half }}"
             assert "workspace/audio_fixtures/*.mp3.bin" in upload["with"]["path"].splitlines()
             commands = [s.get("run", "") for s in job["steps"]]
             check = generate.replace("python3 ", "python ") + " --check-only"
@@ -736,23 +746,31 @@ def test_ci_builds_have_verified_audio_before_configure_and_test():
             assert job["needs"] == ["fixtures", "changes"] and downloads == ["mp3-reference-fixtures"]
 
 
-def test_ci_msvc_cache_migration_keeps_the_old_seed_and_push_only_writes():
+def _megabytes(limit: str) -> int:
+    return int(limit[:-1]) * {"M": 1, "G": 1000}[limit[-1]]
+
+
+def test_ci_compiler_caches_keep_the_old_seed_push_only_writes_and_fit():
     import yaml
     jobs = yaml.safe_load(PR_YML)["jobs"]
+    half = "h${{ matrix.half }}-"
     expected = {
-        "linux": ("ccache-linux-v3-", ["ccache-linux-v3-"], "github.event_name == 'push'"),
-        "windows": ("ccache-windows-v3-", ["ccache-windows-v3-"], "github.event_name == 'push'"),
-        "msvc": ("ccache-msvc-v4-", ["ccache-msvc-v4-", "ccache-msvc-v3-"], "github.event_name == 'push'"),
-        "macos": ("ccache-macos-v3-", ["ccache-macos-v3-"], "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"),
+        "linux": ("ccache-linux-v4-" + half, ["ccache-linux-v3-"], "github.event_name == 'push'"),
+        "windows": ("ccache-windows-v4-" + half, ["ccache-windows-v3-"], "github.event_name == 'push'"),
+        "msvc": ("ccache-msvc-v5-" + half, ["ccache-msvc-v4-"], "github.event_name == 'push'"),
+        "macos": ("ccache-macos-v3-", [], "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"),
     }
-    for name, (cur, restore_keys, trigger) in expected.items():
+    limits = 0
+    for name, (cur, seeds, trigger) in expected.items():
         job = jobs[name]
+        limits += _megabytes(job["env"]["CCACHE_MAXSIZE"]) * len(job.get("strategy", {}).get("matrix", {}).get("half", [0]))
         assert job["env"]["CCACHE_COMPILERCHECK"] == "content", name
         restore, save = [s for s in job["steps"] if s.get("uses", "").startswith("actions/cache/")]
         assert restore["with"]["key"] == save["with"]["key"] == f"{cur}${{{{ github.sha }}}}"
-        assert restore["with"]["restore-keys"].splitlines() == restore_keys
+        assert restore["with"]["restore-keys"].splitlines() == [cur, *seeds]
+        own = f"format('{cur.replace('${{ matrix.half }}', '{0}')}', matrix.half)" if half in cur else f"'{cur}'"
         assert save["if"] == (f"{trigger} && (steps.refresh.outputs.save == 'true' || "
-                              f"!startsWith(steps.{restore['id']}.outputs.cache-matched-key, '{cur}'))")
+                              f"!startsWith(steps.{restore['id']}.outputs.cache-matched-key, {own}))")
     san_text = (REPO / ".github/workflows/sanitizers.yml").read_text()
     assert public_workflows.workflow_problems(".github/workflows/sanitizers.yml", san_text) == []
     san = yaml.safe_load(san_text)["jobs"]["sanitize"]
@@ -760,6 +778,84 @@ def test_ci_msvc_cache_migration_keeps_the_old_seed_and_push_only_writes():
     s_restore, s_save = [s for s in san["steps"] if s.get("uses", "").startswith("actions/cache/")]
     assert s_restore["with"]["key"] == s_save["with"]["key"] == "ccache-${{ matrix.key }}-v3-${{ github.sha }}"
     assert s_restore["with"]["restore-keys"].splitlines() == ["ccache-${{ matrix.key }}-v3-"]
+    limits += _megabytes(san["env"]["CCACHE_MAXSIZE"]) * len(san["strategy"]["matrix"]["include"])
+    assert limits == 9400   # MB: one full set of snapshots at their limits fits into GitHub's 10 GB for the repository
+
+
+def test_the_cirdan_gate_decides_ci_but_holds_no_build_back():
+    import yaml
+    jobs = yaml.safe_load(PR_YML)["jobs"]
+    assert "cirdan-gate" in jobs["ci"]["needs"]   # and test_the_ci_script_fails_on_every_non_success: a FAIL there fails CI
+    assert [n for n, j in jobs.items() if n != "ci" and "cirdan-gate" in j.get("needs", [])] == []
+    gate = jobs["cirdan-gate"]
+    assert "if" not in gate and not gate.get("continue-on-error")
+    waited = int(re.search(r"time\.monotonic\(\) \+ (\d+)\n", gate["steps"][0]["run"]).group(1))
+    assert waited == 600 and gate["timeout-minutes"] * 60 > waited
+
+
+def test_the_cirdan_gate_fails_on_a_fail_verdict_only(tmp_path):
+    """the gate's own script against a faked GitHub answer: a FAIL fails it, any other finished verdict lets it pass"""
+    import yaml
+    script = yaml.safe_load(PR_YML)["jobs"]["cirdan-gate"]["steps"][0]["run"]
+    body = script.split("<<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
+    fake = ("import io, json, urllib.request\n"
+            "def _open(req, timeout):\n"
+            "    run = {'id': 1, 'status': 'completed', 'output': {'title': TITLE, 'summary': 'why'}}\n"
+            "    return io.BytesIO(json.dumps({'check_runs': [run]}).encode())\n"
+            "urllib.request.urlopen = _open\n")
+    env = {**os.environ, "EVENT_NAME": "pull_request", "REPO": "o/r", "HEAD_SHA": "0" * 40}
+    for title, code in (("Cirdan review: FAIL (1 finding, partial coverage)", 1), ("Cirdan review: PASS", 0), ("Cirdan review: INCOMPLETE", 0)):
+        f = tmp_path / "gate.py"
+        f.write_text(f"TITLE = {title!r}\n" + fake + body)
+        r = subprocess.run([sys.executable, str(f)], env=env, capture_output=True, text=True)
+        assert r.returncode == code and f"Cirdan check completed: {title}" in r.stdout, r.stdout + r.stderr
+
+
+HALVES = ("linux", "windows", "msvc")   # the jobs that build openbfme_tests as two halves
+
+
+def test_ci_builds_and_runs_both_test_halves():
+    import yaml
+    jobs = yaml.safe_load(PR_YML)["jobs"]
+    for name in HALVES:
+        assert jobs[name]["strategy"] == {"fail-fast": False, "matrix": {"half": [0, 1]}}, name
+        assert jobs[name]["env"]["OPENBFME_TEST_HALF"] == "${{ matrix.half }}", name
+        assert "${{ matrix.half }}" in jobs[name]["name"], name
+    assert {n for n, j in jobs.items() if "OPENBFME_TEST_HALF" in j.get("env", {})} == set(HALVES)
+    # half 0 builds the GDExtension, half 1 the tests alone; every half runs its own tests (the cross build's on windows-tests)
+    assert jobs["msvc"]["env"]["OPENBFME_CI_TARGETS"] == "${{ matrix.half == 0 && 'openbfme openbfme_tests' || 'openbfme_tests' }}"
+    assert any("tools/release/build_windows.sh ${{ matrix.half == 0 && '--no-export' || '--tests-only' }}" in s.get("run", "")
+               for s in jobs["windows"]["steps"])
+    for name in ("linux", "msvc"):
+        runs = [s for s in jobs[name]["steps"] if "run_doctest_parallel.py" in s.get("run", "")]
+        assert len(runs) == 1 and "if" not in runs[0], name
+    unit = next(s["run"] for s in jobs["windows-tests"]["steps"] if "run_doctest_parallel.py" in s.get("run", ""))
+    assert "for tests in build/windows/build/openbfme_tests.exe half1/build/windows/build/openbfme_tests.exe; do" in unit
+    paths = [s["with"]["path"] for s in jobs["windows-tests"]["steps"] if s.get("uses", "").startswith("actions/download-artifact@")]
+    assert paths == [".", "half1"]
+
+
+def test_every_test_file_is_in_exactly_one_half(tmp_path):
+    names = sorted(p.name for p in (REPO / "engine/tests").glob("*.cpp"))
+    script = tmp_path / "select.cmake"
+    script.write_text(f'include("{(REPO / "engine/cmake/TestProgram.cmake").as_posix()}")\n'
+                      'set(files ${FILES})\nopenbfme_select_test_half(files)\nforeach(f IN LISTS files)\nmessage(STATUS "${f}")\nendforeach()\n')
+
+    def half(value, files=names):
+        r = subprocess.run(["cmake", "-DFILES=" + ";".join("tests/" + n for n in files), "-P", str(script)], capture_output=True, text=True,
+                           env={**os.environ, "OPENBFME_TEST_HALF": value})
+        return r, [line.removeprefix("-- tests/") for line in r.stdout.splitlines()]
+    assert half("")[1] == names
+    first, second = half("0")[1], half("1")[1]
+    split = {n for n in names if n.startswith("test_") and n != "test_main.cpp"}
+    assert sorted(set(first) | set(second)) == names
+    assert set(first) & set(second) == set(names) - split
+    # neither half is much larger, and a new test moves no other file to the other half's compiler cache
+    # tolerance: the split is by a hash of the name, so the halves are equal only on average
+    assert abs(len(first) - len(second)) < len(split) // 5
+    assert [n for n in half("0", sorted([*names, "test_aaa_new.cpp"]))[1] if n != "test_aaa_new.cpp"] == first
+    r = half("2")[0]
+    assert r.returncode == 1 and "OPENBFME_TEST_HALF must be 0, 1 or empty, got '2'" in r.stderr
 
 
 def test_the_ci_script_fails_on_every_non_success(tmp_path):
@@ -796,14 +892,12 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
 
 
 def test_the_github_folder_holds_approved_files_only(repo):
-    actionlint_ok = (REPO / ".github/actionlint.yml").read_text()
     ok = {".github/workflows/pr.yml": PR_YML, ".github/pull_request_template.md": "x\n",
-          ".github/actionlint.yml": actionlint_ok,
           ".github/ISSUE_TEMPLATE/bug_report.yml": "name: Bug report\ndescription: File a bug\n",
           ".github/ISSUE_TEMPLATE/config.yml": "blank_issues_enabled: true\n",
           "README.md": "r\n"}
     assert public_workflows.tree_problems(str(repo), _tree_of(repo, ok)) == []
-    for extra in (".github/dependabot.yml", ".github/FUNDING.yml", ".github/CODEOWNERS", ".github/actionlint.yaml",
+    for extra in (".github/dependabot.yml", ".github/FUNDING.yml", ".github/CODEOWNERS", ".github/actionlint.yml",
                   ".github/workflows/x.yaml",
                   ".github/workflows/sub/y.yml", ".github/ISSUE_TEMPLATE/bug.md", ".github/ISSUE_TEMPLATE/Upper.yml",
                   ".github/ISSUE_TEMPLATE/sub/x.yml", ".github/workflows/Upper.yml"):
@@ -811,18 +905,6 @@ def test_the_github_folder_holds_approved_files_only(repo):
         assert probs == [f"{extra}: not an approved file of the public GitHub folder (public_workflows.py APPROVED)"], (extra, probs)
     probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/ISSUE_TEMPLATE/bad.yml": "name: [unclosed\n"}))
     assert len(probs) == 1 and probs[0].startswith(".github/ISSUE_TEMPLATE/bad.yml:") and "not valid YAML" in probs[0] and "issue template" in probs[0], probs
-    for bad_al in (
-        actionlint_ok + "    - '*'\n",
-        actionlint_ok + "    - blacksmith-12vcpu-macos-15\n",
-        actionlint_ok + "paths:\n  .github/workflows/pr.yml:\n    ignore:\n      - '.*'\n",
-        actionlint_ok + "config-variables:\n  - FOO\n",
-    ):
-        probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/actionlint.yml": bad_al}))
-        assert len(probs) == 1 and probs[0].startswith(".github/actionlint.yml: must be exactly"), (bad_al, probs)
-    probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/actionlint.yml": "self-hosted-runner: [unclosed\n"}))
-    assert len(probs) == 1 and "not valid YAML" in probs[0] and "actionlint config" in probs[0], probs
-    probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/actionlint.yml": b"\xff\xfe"}))
-    assert probs == [".github/actionlint.yml: not UTF-8 text"], probs
     probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/ISSUE_TEMPLATE/seq.yml": "- a\n- b\n"}))
     assert probs == [".github/ISSUE_TEMPLATE/seq.yml: the YAML is not a mapping (an issue template is one)"], probs
     probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/ISSUE_TEMPLATE/bin.yml": b"\xff\xfe"}))
@@ -983,8 +1065,8 @@ def test_a_candidate_that_fails_leaves_its_merges_and_the_next_run_credits_them(
 @pytest.mark.skipif(sys.platform == "win32", reason="the PR Python suite runs on Linux")
 @pytest.mark.parametrize("stats,save", [
     ("direct_cache_hit 0\npreprocessed_cache_hit 0\ncache_miss 100", True),
-    ("direct_cache_hit 90\npreprocessed_cache_hit 5\ncache_miss 5", True),
-    ("direct_cache_hit 90\r\npreprocessed_cache_hit 6\r\ncache_miss 4\r", False),
+    ("direct_cache_hit 90\npreprocessed_cache_hit 9\ncache_miss 1", True),
+    ("direct_cache_hit 190\r\npreprocessed_cache_hit 9\r\ncache_miss 1\r", False),
     ("direct_cache_hit 100\npreprocessed_cache_hit 0\ncache_miss 0", False),
     ("direct_cache_hit 0\npreprocessed_cache_hit 0\ncache_miss 0", True),
     ("direct_cache_hit 100\ncache_miss 0", True),
@@ -999,6 +1081,25 @@ def test_workflow_compiler_cache_refresh(tmp_path, stats, save):
     command = 'ccache() { test -n "$STATS" && echo "$STATS"; }; source "$1"'
     subprocess.run(["bash", "-c", command, "test", HERE / "ccache_save.sh"], check=True, env=env)
     assert output.read_text().splitlines() == ["save=" + str(save).lower()]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the PR Python suite runs on Linux")
+@pytest.mark.parametrize("stats,evicts", [
+    ("direct_cache_hit 190\ncache_miss 1\nstats_zeroed_timestamp {zeroed}\n", True),
+    ("direct_cache_hit 190\r\ncache_miss 1\r\nstats_zeroed_timestamp {zeroed}\r\n", True),
+    ("direct_cache_hit 190\ncache_miss 1\nstats_zeroed_timestamp 0\n", False),   # never zeroed: nothing says what this build used
+    ("direct_cache_hit 190\ncache_miss 1\n", False),
+])
+def test_the_saved_compiler_cache_holds_only_what_the_build_used(tmp_path, stats, evicts):
+    calls = tmp_path / "calls"
+    env = dict(os.environ, GITHUB_OUTPUT=str(tmp_path / "outputs"), STATS=stats.format(zeroed=int(time.time()) - 500), CALLS=str(calls))
+    command = 'ccache() { echo "$*" >> "$CALLS"; if [ "$1" = --print-stats ]; then printf %s "$STATS"; fi; }; source "$1"'
+    subprocess.run(["bash", "-c", command, "test", HERE / "ccache_save.sh"], check=True, env=env)
+    ages = [re.fullmatch(r"--evict-older-than (\d+)s", c) for c in calls.read_text().splitlines() if "evict" in c]
+    assert len(ages) == (1 if evicts else 0)
+    # the build started 500 s ago: everything it touched is younger than that
+    # tolerance: the script reads the clock itself, a few seconds after this test did
+    assert all(500 <= int(a.group(1)) <= 540 for a in ages)
 
 
 def test_release_halves_cover_odd_collections_once(tmp_path):

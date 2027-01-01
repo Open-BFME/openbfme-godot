@@ -4,6 +4,7 @@
 #include "GameLogic/Module/HordeAIUpdate.h"
 
 #include "Common/GameCommon.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
@@ -19,6 +20,10 @@ void HordeAIUpdate::updateBeforeBase()
 	if (!hc)
 	{
 		return;
+	}
+	if (m_hasStoredRally && marchToStoredRally(*contain, *hc))
+	{
+		return; // the formation refresh is skipped this time (BFME2 0x89AC28 clears bl, 0x89AC38 tests it)
 	}
 	// B1: `if (!isMoving() && refreshFrame < frame - 5) updateFormation(1)`
 	if (!isMoving())
@@ -54,6 +59,51 @@ void HordeAIUpdate::updateBeforeBase()
 			hc->updateFormation();
 		}
 	}
+}
+
+// BFME2 0x89ABA3 .. 0x89AC28 (RW 0x89E363 .. 0x89E3E8 is the same code, but RotWK's building never leaves a point to take, StructureEditionRules.h):
+// a horde that is not garrisoned, does not move and has not shot for a second waits until its men are out, then takes the stored point (slot 0x248, BFME2 0x868C7B),
+// has its men rejoin (slot 0x10 with 0) and moves there, source 2.
+// "Out": BFME2 keeps a produced man in the set of interface + 0x54 and only contains him once every man of the set stands still (slot 0x9C, BFME2 0x86C65C: the state idle, or
+// MOVE_TO without the condition MOVING); the horde is IS_LEAVING_FACTORY until the contained men are not (slot 0xA0, BFME2 0x86C71E). INFERENCE (S-222): the port
+// contains a man at the door and its member pass walks him to the place his exit path ends at, which takes IS_LEAVING_FACTORY off him, and then off the horde, at once.
+// So the men are asked themselves: none IS_LEAVING_FACTORY, and while they walk to their places none MOVING
+bool HordeAIUpdate::marchToStoredRally(ContainModuleInterface &contain, HordeContainInterface &horde)
+{
+	Object *self = getObject();
+	const ObjectWeapons *weapons = self->getWeapons();
+	const unsigned lastShot = weapons ? weapons->firingTracker().lastShotFrame() : 0u; // BFME2 0x68AF76
+	if (horde.isGarrisoned() || isMoving() || lastShot + (unsigned)LOGICFRAMES_PER_SECOND >= self->logic().getFrame())
+	{
+		return false;
+	}
+	static const int kMoving = AIUpdateInterface::modelConditionBit("MOVING");
+	const auto *members = contain.getContainedItemsList();
+	bool any = false;
+	if (members)
+	{
+		for (const Object *member : *members)
+		{
+			if (!member)
+			{
+				continue;
+			}
+			any = true;
+			if (member->testStatus(0x5A) || (m_rallyAfterWalk && member->testModelCondition(kMoving)))
+			{
+				return false;
+			}
+		}
+	}
+	if (!any)
+	{
+		return false; // BFME2 0x86C794: without a man the horde goes on waiting
+	}
+	self->setStatus(0x5A, false);
+	m_hasStoredRally = false;
+	horde.returnToFormation(false);
+	aiMoveToPosition(m_storedRally, CMD_FROM_AI);
+	return true;
 }
 
 // ---- lane MOVE-2 r2: the command hand-off (RW 0x89E169, read with Ghidra) ----
@@ -97,6 +147,7 @@ void HordeAIUpdate::commandAccepted(CommandSourceType source, int command, Objec
 	{
 		horde->setStatus((unsigned)leavingFactory, false); // RW 0x62684D(0x5A, 0)
 	}
+	m_hasStoredRally = false; // BFME2 0x89AA83 .. 0x89AA96: a horde that is not IS_LEAVING_FACTORY never takes the point; the port drops it here (marchToStoredRally)
 	endMelee(); // slot 0x14 starts with slot 0x138 (RW 0x86C0F9) when the horde melees: the port keeps the melee runtime in this AI
 	hc->prepareMembersForCommand(command == 0x0B || command == 0x0C ? target : nullptr);
 }

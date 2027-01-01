@@ -16,6 +16,7 @@
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/Module/ProjectileModules.h"
 #include "GameLogic/Module/SquishCollide.h"
+#include "GameLogic/Object/CollisionManager.h"
 #include "GameLogic/Weapon.h"
 
 #include <algorithm>
@@ -393,10 +394,9 @@ TEST_CASE("flank1 projectile: a stone meets its own side's wall in flight only w
 		ObjectWeapons::createAndFireTempWeaponAt(w.weapon(controlled ? "FlankLobControlled" : "FlankLobStructures"), shooter, *victim);
 		Object *stone = w.flyingProjectile("FlankStone");
 		REQUIRE(stone != nullptr);
-		CHECK(w.combat().flyingProjectileCount() == 1); // KindOf PROJECTILE without NO_COLLIDE: in the collision manager (RW 0x68E31F)
+		CHECK(w.logic->collision().isRegistered(*stone)); // KindOf PROJECTILE without NO_COLLIDE: in the collision manager (RW 0x68E31F)
 		w.frames(20);
 		CHECK(w.flyingProjectile("FlankStone") == nullptr);
-		CHECK(w.combat().flyingProjectileCount() == 0);
 		if (controlled)
 		{
 			CHECK(w.combat().counters().projectileContactHits == 1); // the wall; the stone is gone before it reaches the victim
@@ -442,7 +442,7 @@ TEST_CASE("flank1 projectile: a CrushStyle rock rolls through the enemies on its
 	CHECK(w.combat().counters().projectilesDetonated == 0);
 }
 
-// RW 0x85F31A .. 0x85F3F0: PreLandingStateTime frames before the end, every object within PreLandingEmotionRadius (centre distance in 3D, RW 0xA39340 type 1) of the
+// RW 0x85F31A .. 0x85F3F0: PreLandingStateTime frames before the end, every object within PreLandingEmotionRadius (2D distance to its bounding circle, RW 0xA39340 type 1) of the
 // path's end that is alive (RW 0xC10E20) and of any relationship (mask 7, RW 0xC11DC0) is asked for PreLandingEmotion, the projectile itself excepted
 TEST_CASE("flank1 projectile: PreLandingEmotion reaches every live object of any side within its radius of the landing point, once")
 {
@@ -452,13 +452,14 @@ TEST_CASE("flank1 projectile: PreLandingEmotion reaches every live object of any
 	// cell centres) the old line 510 / 518 / 525 left them overlapping, and the collisions pushed the first two out of the radius before the stone landed
 	w.unit("Dummy", 'B', 510, 300); // 10 from the landing point
 	w.unit("Dummy", 'A', 482, 300); // 18: an ally of the stone counts too
-	w.unit("Dummy", 'B', 500, 325); // 25: outside the radius 20
+	w.unit("Dummy", 'B', 500, 325); // 25, its circle of 8 reaches into the radius 20
+	w.unit("Dummy", 'B', 500, 270); // 30: its circle ends at 22, outside
 	w.frames(2);
 	const Coord3D target{ 500.0f, 300.0f, 0.0f };
 	ObjectWeapons::createAndFireTempWeapon(w.weapon("FlankScare"), shooter, target);
 	REQUIRE(w.flyingProjectile("FlankScareStone") != nullptr);
 	w.frames(30);
-	CHECK(w.combat().counters().projectilePreLandingEmotions == 2);
+	CHECK(w.combat().counters().projectilePreLandingEmotions == 3);
 	CHECK(w.combat().counters().projectileContactHits == 0); // ProjectileCollidesWith STRUCTURES: the units are not met
 }
 
@@ -471,8 +472,9 @@ TEST_CASE("flank1 projectile: a NO_COLLIDE arrow never enters the contact pass")
 	Object *victim = w.unit("Dummy", 'B', 500, 300);
 	w.frames(2);
 	ObjectWeapons::createAndFireTempWeaponAt(w.weapon("FlankBow"), shooter, *victim);
-	REQUIRE(w.flyingProjectile("Arrow") != nullptr);
-	CHECK(w.combat().flyingProjectileCount() == 0);
+	Object *arrow = w.flyingProjectile("Arrow");
+	REQUIRE(arrow != nullptr);
+	CHECK_FALSE(w.logic->collision().isRegistered(*arrow));
 	w.frames(20);
 	CHECK(w.combat().counters().projectileContacts == 0);
 	CHECK(w.health(victim) == 100.0f - 12.0f); // BowWarhead 15 PIERCE at 80%: through the wall
@@ -585,7 +587,8 @@ TEST_CASE("flank1 scatter: a miss on a structure draws its aim point and keeps t
 		b = b ? b : dynamic_cast<const BezierProjectileBehavior *>(m.get());
 	}
 	REQUIRE(b != nullptr);
-	CHECK(b->flightEnd().z == 30.0f); // the aim point: the wall's z + GeometryHeight 60 * 0.5 (S-362's centre); no AI: the z is kept
+	// pin: accuracy/attack-approach-move-ability: the aim point is the geometry's own (RW 0x690BD2 -> 0xAD25B0: 0.67 of the height, RW 0xBDD984), not the middle: 30 -> 60 * 0.67
+	CHECK(b->flightEnd().z == 60.0f * 0.67f); // no AI: the z is kept
 }
 
 // RW 0x6CC915, ScatterIndependently (+ 0x3C): every nugget goes through the position path and a miss scatters before each: the first with the victim (radius from its

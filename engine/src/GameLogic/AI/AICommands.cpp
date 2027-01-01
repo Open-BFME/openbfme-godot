@@ -2,6 +2,8 @@
 // See GameLogic/AI/AICommands.h.
 
 #include "GameLogic/AI/AICommands.h"
+#include "GameLogic/AI/BattleLine.h"
+#include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/RetailObjectWorld.h"
 #include "GameLogic/SimMath.h"
 
@@ -12,6 +14,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/PlayerCommands.h"
@@ -47,6 +50,17 @@ void AICommands::registerHandlers(GameLogicDispatch &d)
 	}
 	d.registerHandler(MSG_DO_FORCE_ATTACK_GROUND, "PLAY-2", [this](GameLogic &l, const GameMessage &m) { return forceAttackGround(l, m); });
 	d.registerHandler(MSG_DO_STOP, kLane, [this](GameLogic &l, const GameMessage &m) { return stop(l, m); });
+	d.registerHandler(MSG_DO_SCATTER, kLane, [this](GameLogic &logic, const GameMessage &m) {
+		// RW 0x77B42B / BFME2 0x7799C3: scatter the player's current group, with no target arguments.
+		if (!validPlayer(logic, m) || m.getArgumentCount() != 0)
+		{
+			++m_stats.rejected;
+			return false;
+		}
+		AIGroup group(logic, selection(logic, m.getPlayerIndex()));
+		group.groupScatter(CMD_FROM_PLAYER);
+		return true;
+	});
 	d.registerHandler(MSG_DO_GUARD_POSITION, "PLAY-4", [this](GameLogic &l, const GameMessage &m) { return guardPosition(l, m); });
 	d.registerHandler(MSG_DO_GUARD_OBJECT, "PLAY-4", [this](GameLogic &l, const GameMessage &m) { return guardObject(l, m); });
 	d.registerHandler(MSG_DO_ROTATE_FIRINGARC, kLane, [this](GameLogic &logic, const GameMessage &m) {
@@ -115,7 +129,10 @@ bool AICommands::move(GameLogic &logic, const GameMessage &m)
 			group.planningMoveToPosition(dest->location, type == MSG_DO_ATTACKMOVETO, CMD_FROM_PLAYER);
 			if (type == MSG_DO_ATTACKMOVETO)
 			{
-				group.cohereMoveSpeed(false); // RW 0x77AAEB .. 0x77AAEE, after either move order
+				if (CombatEditionRules::ordersMatchAndFreeGroupSpeeds(logic.edition()))
+				{
+					group.cohereMoveSpeed(false); // RW 0x77AAEB .. 0x77AAEE, after either move order; BFME2 1.06 has no such step (BFME2 0x778584)
+				}
 			}
 			else
 			{
@@ -127,7 +144,10 @@ bool AICommands::move(GameLogic &logic, const GameMessage &m)
 		{
 			// lane PORT-13: RW 0x77AAE6 -> AIGroup::groupAttackMoveToPosition (RW 0x774E2F) when PlanningModeEnabled (+ 0x11CA) is false
 			group.groupAttackMoveToPosition(dest->location, 0x7FFFFFFF, CMD_FROM_PLAYER);
-			group.cohereMoveSpeed(false); // RW 0x77AAEE, the group's speed matching without a leader
+			if (CombatEditionRules::ordersMatchAndFreeGroupSpeeds(logic.edition()))
+			{
+				group.cohereMoveSpeed(false); // RW 0x77AAEE, the group's speed matching without a leader; not in BFME2 1.06 (BFME2 0x778596)
+			}
 		}
 		else
 		{
@@ -288,6 +308,10 @@ bool AICommands::formationMove(GameLogic &logic, const GameMessage &m)
 	// An assistant set explicitly (setFormationAssistant: the unit tests' synthetic worlds) wins over the registered world's, so a retail
 	// world left registered by another test cannot replace it; the game sets none and uses the world's FormationAssistant.ini
 	const auto &assistant = m_formations ? *m_formations : world->formations();
+	if (m.getArgumentCount() > 4)
+	{
+		return battleLineMove(logic, m, assistant);
+	}
 	auto slots = assistant.layout(logic, ids, type->integer, dest->location);
 	if (slots.empty())
 	{
@@ -323,6 +347,43 @@ bool AICommands::formationMove(GameLogic &logic, const GameMessage &m)
 	{
 		group.cohereMoveSpeed(false);
 	}
+	++m_stats.formationMoves;
+	return true;
+}
+
+// Enhanced-only: battle lines (docs/BATTLE-LINES.md). MSG_DO_MOVETO_FORMATION with the width of the front the player drew as a fifth argument; the third is a BattleLine::Shape. The
+// original game sends four arguments, and a game that is not Enhanced refuses the fifth. formationMove checked the first four.
+bool AICommands::battleLineMove(GameLogic &logic, const GameMessage &m, const FormationAssistant &data)
+{
+	const GameMessageArgument *width = arg(m, 4, ARGUMENTDATATYPE_REAL);
+	if (!logic.uber() || m.getArgumentCount() != 5 || !width || !BattleLine::validWidth(width->real) || !BattleLine::validShape(m.getArgument(2)->integer))
+	{
+		++m_stats.rejected;
+		return false;
+	}
+	const std::vector<ObjectID> ids = selection(logic, m.getPlayerIndex());
+	const float angle = m.getArgument(1)->real;
+	const std::vector<BattleLine::Place> places = BattleLine::arrange(logic, data, ids, m.getArgument(0)->location, angle, width->real, m.getArgument(2)->integer);
+	if (places.empty())
+	{
+		++m_stats.rejected;
+		return false;
+	}
+	std::vector<AIGroup::FormationSlotGoal> goals;
+	goals.reserve(places.size());
+	for (const BattleLine::Place &p : places)
+	{
+		if (p.files > 0)
+		{
+			dynamic_cast<HordeContain &>(*logic.findObjectByID(p.object)->getContain()).standInFiles(p.files);
+		}
+		goals.push_back(AIGroup::FormationSlotGoal{ p.object, p.position, p.files > 0 });
+	}
+	// the battalions reserve their places first, the others find theirs around them
+	std::stable_partition(goals.begin(), goals.end(), [](const AIGroup::FormationSlotGoal &g) { return g.exact; });
+	AIGroup group(logic, ids);
+	group.groupMoveToFormationSlots(goals, CMD_FROM_PLAYER, angle, m.getArgument(3)->boolean);
+	group.cohereMoveSpeed(false);
 	++m_stats.formationMoves;
 	return true;
 }

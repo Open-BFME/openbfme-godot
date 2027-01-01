@@ -36,6 +36,7 @@
 #include "GameNetwork/LANLobby.h"
 #include "GameNetwork/NetGameSession.h"
 #include "GameNetwork/ProfileChoice.h"
+#include "GameClient/CameraDistanceFade.h" // S-096: EntryView::cameraFade
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DScriptedModelDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DStreakDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h" // lane HCKEY-1: EntryView::staticKeyPalette
@@ -134,7 +135,8 @@ public:
 	Dictionary prepare_new_game(const Dictionary &message);
 	// start_new_game(options): loads the prepared game: the map, the sides and players, the map's objects, every player's starting structure and units, the client
 	// terrain and the live scene under this node, calling options.progress (a Callable taking the percentage 0..100; the milestones of LiveGame::progressMilestones
-	// then 96 terrain, 97 object assets, 98 live objects, 100 done) synchronously.  options: progress: Callable, terrain_options: Dictionary (MapTerrainBuilder),
+	// then 96 terrain, 97 object assets, 98 live objects, 100 done) synchronously. With weighted_progress the callback
+	// receives (percent, stage) instead, and the caller presents 100 only after start_new_game succeeds.  options: progress: Callable, terrain_options: Dictionary (MapTerrainBuilder),
 	// animations / house_colors / texture_animation / max_frames_per_advance as load_map.  Returns load_map's report plus
 	// start: { slot_players, starting_objects: [{ template, id, x, y, z, structure }], errors, progress: [percent], local_player, local_start: Vector3 (Godot space, the
 	// local player's start structure or start waypoint) }.
@@ -192,7 +194,7 @@ public:
 	Dictionary set_asset_packs_used(bool used);
 	// GameLogic::clearGameData (RW 0x7792BC): keeps the score screen's data (when `show_score_screen`) and tears the game down (the worker stopped, the
 	// network session, audio, effects and objects released); a new game may start afterwards. { ok, score_screen: { type, frames, entries: [...] } }
-	Dictionary clear_game_data(bool show_score_screen);
+	Dictionary clear_game_data(bool show_score_screen, const Callable &restartFrame = Callable());
 	bool is_model_fog_enabled() const; // the hardware fog of a map (HardwareFogEnable) on the W3D models: clear_game_data switches it off
 	// lane END-2, the quit menu: what QuitMenu.apt asks of the game ({in_game, mode, kind, replay, local_defeated, allied_victory}), and the surrender /
 	// exit message (MSG_SELF_DESTRUCT with `transfer`, the local player's, on the lockstep command path)
@@ -545,7 +547,7 @@ public:
 	// lane GPUPERF-2: the draw culling of the live and the static objects' instancers (W3DInstancer::set_draw_culling) on / off (default on)
 	void set_draw_culling(bool enabled);
 	bool get_draw_culling() const { return m_drawCulling; }
-	// Horde members are drawn with the lighter versions of their model where its triangles are smaller than a pixel (W3DInstancer::Set_Level_Models, stop
+	// Horde members are drawn with the lighter versions of their model where its triangles are smaller than 4 pixels (W3DInstancer::Set_Level_Models, stop
 	// S-7777); default on, taken by the next load. Drawing only: nothing of the simulation reads it
 	void set_model_levels(bool enabled) { m_modelLevels = enabled; }
 	bool get_model_levels() const { return m_modelLevels; }
@@ -726,6 +728,8 @@ public:
 	bool onlineLimits(int &factions, int &colors) const;
 	// WOTR2 milestone 8: the regions of a War of the Ring scenario's region campaign (a LAN war's start positions), -1 when the stores have no such scenario
 	int warRegionCount(const std::string &scenario) const;
+	// RW 0x975D3F: a start position the game offers (NewGame::startPositionOffered)
+	bool startPositionValid(const SkirmishGameInfo &info, int position) const;
 	Dictionary prepare_replay(const String &path);
 	Dictionary start_replay(const Dictionary &options);
 	Dictionary replay_status() const;
@@ -796,17 +800,22 @@ private:
 		// update_decal_shadows: the entry's decal shadow (m_decalSpecs' row, or none) and the template, module data and model state it was looked up for
 		const DecalSpecCache *decalSpec = nullptr;
 		const void *decalTemplate = nullptr, *decalData = nullptr, *decalState = nullptr;
+		bool ghost = false;             ///< S-561: the instance is the ghost's (a model draw; a floor stays the live one)
 		bool posed = false;
 		float offsetZ = 0.0f;           ///< RENDER-2: the construction offset the instance's transform carries (DrawEntry::constructionOffsetZ)
+		float animationOpacity = 1.0f;  ///< S-561: the draw's own share of `opacity` (W3DModelDraw::animationOpacity), all a ghost keeps of it
 		float opacity = 1.0f;           ///< PROJ-2: the drawable's fade the instance shows (Drawable::drawOpacity)
 		Vector3 tint;                   ///< lane TINT-1: the drawable's tint the instance shows (Drawable::tintColor)
 		int64_t tintInstance = -1;      ///< the instance it was handed to
+		const void *cameraFadeSource = nullptr; ///< S-096: the module data cameraFade was read from
+		CameraDistanceFade::Settings cameraFade;
 		unsigned tireChanges = 0xFFFFFFFFu; ///< lane COMBAT-4: DrawEntry::tireChanges the instance's bone spins show
 		int64_t tireInstance = -1;          ///< the instance they were handed to
 		bool fogLook = false;               ///< lane VISUAL-2: the instance is drawn with the fogged light (a last-seen object in the fog)
 		int64_t fogLookInstance = -1;       ///< the instance it was handed to
 		int occlusion = 0;                  ///< lane OCCLUDE-1: the behind-building code the instance shows (occluder bit 0x100 | colour slot)
 		int64_t occlusionInstance = -1;     ///< the instance it was handed to
+		bool occlusionOutside = false;      ///< this frame it takes no place in the lists: nothing of it is in the camera's view
 		const void *shadowState = nullptr;  ///< S-3304: the model condition state and module data the shadow eligibility was made from
 		const void *shadowData = nullptr;
 		int64_t shadowInstance = -1;        ///< the instance it was handed to
@@ -831,6 +840,10 @@ private:
 		int animKeyKind = -1;
 		int animKeyGlow = 0;                      ///< lane GLOW-1: the poseView's glow flags (part of the key since the glow pass)
 		std::uint32_t animKeyColors[3] = { 0u, 0u, 0u };
+		bool animKeySwapped = false;              ///< the key names texture swaps
+		// Whether these inputs still make the same key. A change of state (`flagsChanged`: another animation, nearly always) that leaves them alike leaves
+		// it alike, so the entry stays local (view_is_local). A list of swaps is taken as changed then: an upgrade changes one in place
+		bool animKeyHolds(const W3DDrawPoseView &f, bool shown, bool houseColors, const HouseColorParams &palette, bool flagsChanged) const;
 		HouseColorParams staticKeyPalette; ///< and what it was made from (used when a new model is built)
 		bool staticKeyColored = false;
 		std::vector<TextureSwap> staticKeySwaps;
@@ -842,6 +855,7 @@ private:
 		Transform3D lastXf;
 		bool haveXf = false;
 		bool siteVisible = false; ///< owner-visible pending construction, drawn by the placement renderer
+		bool ghost = false;     ///< S-561: the picture is taken: entries with EntryView::ghost stand still until the place is seen again
 		bool fogHidden = false; ///< VIS-1: the local player cannot see the object (RW 0xB4E890 SHROUDED)
 		bool fogLook = false;   ///< lane BLOBSHADOW-1: drawn as fogged (a ghost of a structure seen before): retail draws its blob not (setFullyObscuredByShroud)
 		std::vector<EntryView> entries;
@@ -852,20 +866,21 @@ private:
 	};
 
 	Array m_commandErrors;
-	void clear_scene();
-	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops);
+	void clear_scene(const Callable &restartFrame = Callable());
+	using LoadWork = std::function<void(size_t, size_t)>;
+	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work);
 	// Lane PERF-4 (owner report 2026-11-10): every player's units / buildings, their player-coloured variants and the map's neutral
 	// objects, plus GameData's move hint, are built during the load, so the first one of each does not pay the W3D / texture /
 	// material cost in the middle of a game. The models stay in `m_dynamicModels` with no instance (nothing is drawn). The placement
 	// cursor is the ghost renderer's own cache and is not built here.
-	void prewarm_match_models(W3DInstancer &dyn, Dictionary &timings);
+	void prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, const LoadWork &work);
 	// lane PERF-4: the models the load pass did not build (the other model-condition states of the present factions
 	// and the map, i.e. upgrades, rubble, damage variants) are built one per wave while the game runs. A wave never
 	// starts on a busy main frame; the next one waits longer after an expensive model.
 	void prewarm_wave_tick();
 	// GodotShaderWarmup.h: every shader the match's models, effects and projectiles can use is drawn once behind the loading screen
 	// (within a time limit; `loadStartMs`: when this load began). Returns the load report's "shader_warmup": count, left, collect_ms, ms
-	Dictionary warm_shaders(W3DInstancer &dyn, const std::function<void()> &drawFrame, double loadStartMs);
+	Dictionary warm_shaders(W3DInstancer &dyn, const std::function<void(size_t, size_t)> &drawFrame, double loadStartMs);
 	// the model shaders of every match of this session, built: the instancer that made them goes with its match
 	std::set<std::shared_ptr<const Ref<Shader>>> m_sessionShaders;
 	std::vector<ShaderWarmupModel> m_warmModels; // from prewarm_match_models, for warm_shaders
@@ -880,12 +895,24 @@ private:
 	size_t m_prewarmCursor = 0;
 	double m_prewarmNextMs = 0.0;
 	int64_t m_prewarmBuilt = 0, m_prewarmFailed = 0;
-	void refresh_views(double deltaMs);
+	void refresh_views(double deltaMs, bool paused = false); ///< paused: the streaks record no points
 	// lane PERF-CLIENT: refresh_views' parts (one drawable's view; whether it may run on the job pool; the prefetch of the drawables ahead)
 	void refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *presented, W3DDrawPoseView &f, size_t &animated);
+	godot::Camera3D *update_view_eye(); ///< S-096: m_viewEye from the current camera; null: none
+	float camera_opacity(const Drawable &d, const DrawEntry &e, EntryView &ev) const; ///< S-096: the model's fade by the camera's distance
+	float model_opacity(const Drawable &d, const DrawEntry &e, EntryView &ev) const; ///< the opacity a model is drawn with (camera_opacity included)
+	bool camera_fades_changed(); ///< S-096: the camera moved so that a model's fade is another one (while paused)
 	bool view_is_local(size_t id, const W3DInstancer &dyn, const LogicSnapshot *presented, W3DDrawPoseView &f) const;
 	void prefetch_view(size_t id, size_t viewSlots) const;
-	std::vector<std::uint8_t> m_viewSerial; ///< per slot: refreshed by the serial pass (view_is_local said no)
+	enum : std::uint8_t
+	{
+		VIEW_SERIAL = 1,  ///< refreshed by the serial pass (view_is_local said no)
+		VIEW_ORDERED = 2, ///< refresh_views' last loop has something to do for it: a placement site, or a model that enters or leaves the occlusion lists
+	};
+	std::vector<std::uint8_t> m_viewSerial; ///< per slot: the bits above
+	/// lane OCCLUDE-1: tests a refreshed view's models against the camera (EntryView::occlusionOutside); true when the last loop must look at it. Only reads
+	/// and writes the view and its instances, so it runs where the view was refreshed
+	bool note_occlusion(DrawableView &v, const W3DInstancer &dyn, const std::vector<Plane> &frustum, const Transform3D &nodeXf) const;
 	bool m_parallelViews = std::getenv("OPENBFME_SERIAL_VIEWS") == nullptr; ///< OPENBFME_SERIAL_VIEWS set (any value): the job pool pass is off (A/B)
 	size_t m_lastViewsLocal = 0, m_lastViewsSerial = 0; ///< the last refresh_views' drawables refreshed by the job pool pass and by the serial pass
 	// VIS-1: the local player's shroud as a cell texture on the terrain materials (S-567)
@@ -1002,9 +1029,10 @@ private:
 	CampaignStart m_campaignStart, m_pendingCampaign;
 	// the identity a game of `profile` runs under (net_profile is the player's option's; a campaign mission always runs Faithful)
 	ProfileIdentity profileIdentityFor(SimulationProfile profile) const;
+	std::optional<GameEdition> profileEdition() const; // EDITION-1: the mounted data's edition (none without a file system)
 	std::string profileSimulationData() const; // lane PROFILE-2: the identity's simdata line ("error" when the mount's game data cannot be read)
 	void releaseLocalDrivers();
-	bool m_netLoaded = false, m_netScript = false;
+	bool m_netLoaded = false, m_netFirstStep = false, m_netScript = false;
 	bool m_netRejoining = false; ///< lane ONLINE-3: the rejoin's catch-up runs (NetGameSession::rejoinStep)
 	bool m_netSpectating = false; ///< lane ONLINE-3: a spectator START: NetGameSession::spectateStep runs the game, no Network
 	UnsignedInt m_netScriptFrame = 0xFFFFFFFFu;
@@ -1133,6 +1161,8 @@ private:
 	// lane FX-2
 	FXPlayer *m_fxPlayer = nullptr;            ///< child node, kept by clear_scene
 	ObjectID m_glowHost;                       ///< lane GLOW-1: the loaded game's glow pass host (a child, freed by clear_scene)
+	bool m_haveViewEye = false;                ///< S-096: refresh_views' camera, its position on the map
+	float m_viewEye[2] = { 0.0f, 0.0f };
 	int64_t m_effectsLod = 4;                  ///< lane GLOW-1: GameLODManager::kDetectedLevel until the options say otherwise
 	void releaseGameClients();
 	std::unique_ptr<LiveFX> m_liveFX;          ///< destroyed before m_game (it is the logic's FX sink and the drawables' FX host)
@@ -1140,7 +1170,8 @@ private:
 	// lane SPELL-4: the BuffNugget buffs (GameClient/BuffDraw.h) as instances of the live objects' instancer, by TBuff serial
 	std::map<uint64_t, int64_t> m_buffInstances;
 	unsigned long long m_buffsDrawn = 0;
-	void syncBuffs(double dt);
+	void syncBuffs(double dt);                 ///< the buffs' clock, their owners and their instances (reads the live logic: held only)
+	void placeBuffs();                         ///< the instances follow the presented drawables, in every refresh_views
 	Array m_fxSetupErrors;
 };
 

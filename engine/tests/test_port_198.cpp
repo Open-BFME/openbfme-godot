@@ -306,14 +306,15 @@ TEST_CASE("PORT-198 SpawnBehavior: slot 3 gives every guard the force-attack ord
 	si->orderSlavesToAttackTarget(victim, 7, CMD_FROM_PLAYER); // RW 0x8637BE, maxShots = 7, RW's source goes through unchanged
 	for (Object *g : guards)
 	{
-		CHECK(g->getAIUpdateInterface()->currentVictimId() == victim->getID());
+		// pin: accuracy/attack-approach-move-ability: the order sets the machine's goal; the attack's first update writes the current victim (RW 0x75131F)
+		CHECK(g->getAIUpdateInterface()->stateMachine().goalObjectID() == victim->getID());
 		CHECK(g->getAIUpdateInterface()->currentStateId() == (unsigned)AI_FORCE_ATTACK_OBJECT);
 		CHECK(g->getAIUpdateInterface()->lastCommandSource() == CMD_FROM_PLAYER);
 	}
 }
 
 // RW 0x862990 / 0x8629ED: the can-attack getters ask the spawns, not the spawner (which has no weapon). An UNATTACKABLE victim
-// (RW 0x6C91F7 .. 0x6C9229) makes every spawn answer NOT_POSSIBLE; a normal one is POSSIBLE through the guards' swords.
+// (RW 0x6C91F7 .. 0x6C9229) makes every spawn answer NOT_POSSIBLE to slot 5; a normal one is POSSIBLE through the guards' swords.
 TEST_CASE("PORT-198 SpawnBehavior: slots 5 / 6 ask the guards whether the spawner can shoot (RW 0x862990 / 0x8629ED)")
 {
 	ModEngineFeatures::reset();
@@ -334,12 +335,14 @@ TEST_CASE("PORT-198 SpawnBehavior: slots 5 / 6 ask the guards whether the spawne
 	// the lair owner's own unit is refused for SPAWN_ATTACK_NEW_TARGET and accepted for the forced types (1, 9)
 	Object *own = w.at("P198Victim", "Alice", 340.0f, 320.0f);
 	CHECK(si->canAnySlavesAttackSpecificTarget(SPAWN_ATTACK_NEW_TARGET, own, CMD_FROM_PLAYER) == SPAWN_ATTACKRESULT_NOT_POSSIBLE);
-	CHECK(si->canAnySlavesUseWeaponAgainstTarget(SPAWN_ATTACK_NEW_TARGET, own, nullptr, CMD_FROM_PLAYER) == SPAWN_ATTACKRESULT_NOT_POSSIBLE);
+	// pin: accuracy/attack-approach-move-ability: slot 6 asks the weapon question alone (RW 0x68B5FA -> 0x6C8652: range, pitch, damage): the relationship and UNATTACKABLE are
+	// refused before it, in RW 0x6C9147, which only slot 5 asks (RW 0x68D6A6)
+	CHECK(si->canAnySlavesUseWeaponAgainstTarget(SPAWN_ATTACK_NEW_TARGET, own, nullptr, CMD_FROM_PLAYER) == SPAWN_ATTACKRESULT_POSSIBLE);
 	CHECK(si->canAnySlavesAttackSpecificTarget(SPAWN_ATTACK_NEW_TARGET_FORCED, own, CMD_FROM_PLAYER) == SPAWN_ATTACKRESULT_POSSIBLE);
 	CHECK(si->canAnySlavesAttackSpecificTarget(SPAWN_ATTACK_CONTINUED_FORCED, own, CMD_FROM_PLAYER) == SPAWN_ATTACKRESULT_POSSIBLE);
 	CHECK(si->canAnySlavesAttackSpecificTarget(SPAWN_ATTACK_NEW_TARGET, victim, CMD_FROM_PLAYER) == SPAWN_ATTACKRESULT_POSSIBLE);
 	CHECK(si->canAnySlavesAttackSpecificTarget(SPAWN_ATTACK_NEW_TARGET_FORCED, unattackable, CMD_FROM_PLAYER) == SPAWN_ATTACKRESULT_NOT_POSSIBLE);
-	CHECK(si->canAnySlavesUseWeaponAgainstTarget(SPAWN_ATTACK_NEW_TARGET_FORCED, unattackable, nullptr, CMD_FROM_PLAYER) == SPAWN_ATTACKRESULT_NOT_POSSIBLE);
+	CHECK(si->canAnySlavesUseWeaponAgainstTarget(SPAWN_ATTACK_NEW_TARGET_FORCED, unattackable, nullptr, CMD_FROM_PLAYER) == SPAWN_ATTACKRESULT_POSSIBLE);
 }
 
 // Neighbour behaviour: the ground order the AIGroup already gave (RW 0x772369 -> slot 4 RW 0x863807) and the idle order

@@ -21,6 +21,7 @@
 #include "GameLogic/Object/ObjectGeometry.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/StructureEditionRules.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 
 #include <cstring>
@@ -47,6 +48,21 @@ float placementViewAngle(const ThingTemplate &tt)
 		}
 	}
 	return 0.0f;
+}
+
+// RW 0x644FD0 / BFME2 0x638954 (ZH normalizeAngle): into (-pi, pi]
+float normalizeAngle(float a)
+{
+	const float pi = 3.14159265f, twoPi = 6.2831853f;
+	while (a > pi)
+	{
+		a = SimMath::subf32(a, twoPi);
+	}
+	while (a <= -pi)
+	{
+		a = SimMath::addf32(a, twoPi);
+	}
+	return a;
 }
 
 Object::ModelConditionBits maskOf(const std::vector<const char *> &names)
@@ -272,6 +288,101 @@ void Construction::completeConstruction(Object &structure, Object *builder)
 	structure.flushDrawableModelConditions();
 }
 
+Object *Construction::constructOnFoundation(Object &plot, const FoundationAIUpdate &foundation, const ThingTemplate &what, const Coord3D &pos, float angle, Player &owner, bool instant)
+{
+	GameLogic &logic = plot.logic();
+	CastleMemberBehavior *member = dynamic_cast<CastleMemberBehavior *>(plot.findModule("CastleMemberBehavior"));
+	Object *obj = makeStructure(logic, what, owner, ObjectStatusMaskType{});
+	if (!obj)
+	{
+		return nullptr;
+	}
+	logic.friend_containLeaveWorld(*obj); // RW 0x8587DD -> 0x68C18F: out of the world until it stands at its place
+	obj->setProducer(&plot); // RW 0x8587E7
+	const bool needsBase = templateKindOf(logic, what, "NEED_BASE_FOUNDATION"), isBase = templateKindOf(logic, what, "BASE_FOUNDATION");
+	// RW 0x8587EC .. 0x8588FD / BFME2 0x855788 .. 0x855899: the angle
+	if (templateKindOf(logic, what, "FACE_AWAY_FROM_CASTLE_KEEP"))
+	{
+		// from the keep (the foundation's CastleMemberBehavior + 0x14) to the foundation, unless the castle (+ 0x18) has DisableStructureRotation (RW 0x85887E)
+		const Object *keep = member && member->keepId() != INVALID_ID ? logic.findObjectByID(member->keepId()) : nullptr;
+		const Object *castle = keep && member->castleId() != INVALID_ID ? logic.findObjectByID(member->castleId()) : nullptr;
+		const CastleBehavior *rules = castle ? dynamic_cast<const CastleBehavior *>(castle->findModule("CastleBehavior")) : nullptr;
+		if (keep && !(rules && rules->data()->m_disableStructureRotation))
+		{
+			const double a = SimMath::atan2d(SimMath::subf32(plot.getPosition()->y, keep->getPosition()->y), SimMath::subf32(plot.getPosition()->x, keep->getPosition()->x));
+			angle = SimMath::addf32(placementViewAngle(what), normalizeAngle((float)a)); // RW 0x8588C0 normalizeAngle, 0x8588D3
+		}
+	}
+	else if (needsBase)
+	{
+		angle = SimMath::addf32(placementViewAngle(what), plot.getOrientation());
+	}
+	const bool rises = !instant && needsBase && !isBase;
+	if (rises)
+	{
+		startRise(*obj); // RW 0x858924 ff
+		startAtOneHealth(*obj);
+	}
+	switch (foundation.foundationData()->m_buildVariation)
+	{
+		case 1: setModelConditions(*obj, {}, { "BUILD_VARIATION_ONE" }); break;
+		case 2: setModelConditions(*obj, {}, { "BUILD_VARIATION_TWO" }); break;
+		default: break;
+	}
+	const Coord3D p = pos;
+	obj->teleportTo(&p, false); // RW 0x8589C5: an object with an AI is sent idle, which draws its look-around delay
+	obj->setOrientation(angle);
+	obj->teleportTo(&p, false); // RW 0x8589DF
+	logic.friend_containEnterWorld(*obj); // RW 0x8589F4 -> 0x68E31F: the partition has it at its place at once (the push out after the build finds it)
+	onStructureCreated(owner, &plot, *obj); // RW 0x858A50, before the footprint enters the pathfinder's map
+	AIWorld *ai = logic.aiWorld();
+	if (instant)
+	{
+		obj->setStatus(OBJECT_STATUS_UNDER_CONSTRUCTION, false);
+		obj->setConstructionPercent(-1.0f);
+		// lane WALL-2: RW 0x858A82 .. 0x858A8B: an instant build enters the pathfinder's map whatever its kind, a WALK_ON_TOP_OF_WALL piece too (its wall
+		// top and ramps: the castles' walls)
+		if (ai)
+		{
+			ai->addObjectToPathfindMap(*obj);
+		}
+	}
+	obj->friend_onMapPlacement(nullptr); // lane WALL-2: RW 0x858A90 .. 0x858A94, Object RW 0x694692(null): the behaviour modules' slot 45
+	if (ai && !templateKindOf(logic, what, "WALK_ON_TOP_OF_WALL"))
+	{
+		ai->addObjectToPathfindMap(*obj); // RW 0x858AAD (an instant build a second time: the port's add is idempotent)
+	}
+	CastleMemberBehavior *theirs = dynamic_cast<CastleMemberBehavior *>(obj->findModule("CastleMemberBehavior"));
+	if (member && theirs)
+	{
+		theirs->setKeepId(member->keepId());     // RW 0x858ADF / BFME2 0x855A7B: + 0x14, which updateUpgradeModules below reads
+		theirs->setCastleId(member->castleId()); // RW 0x858AE5 / BFME2 0x855A81: + 0x18
+	}
+	if (!instant && member && theirs)
+	{
+		// lane BACKLOG2: RW 0x858AB3 .. 0x858AE8: the price is paid only when the new object and the plot both have a CastleMemberBehavior (the name key
+		// RW 0xDE8E50 = "CastleMemberBehavior", RW 0xC0BE84): a structure without one built on a castle (an economy plot's explicit unpack, RW 0x79B98B) was
+		// paid by the castle's unpack (RW 0x797B06)
+		const int cost = BuildAssistant::calcCostToBuild(what, &owner, &plot, -1);
+		owner.withdrawMoney((std::uint32_t)cost, true);
+		owner.getScoreKeeper().addMoneySpentByKind(logic, &what, cost); // RW 0x858B1E (lane END-2)
+		obj->setBuildCostPaid((float)cost);
+	}
+	obj->friend_orUpgradeMask(plot.getUpgradeMask()); // RW 0x858B67: the foundation's own upgrades pass to the structure
+	obj->updateUpgradeModules();                      // RW 0x858B6E
+	if (rises)
+	{
+		hasGettingBuilt(*obj, what);
+	}
+	if (instant)
+	{
+		// RW 0x858B7B. There is no Player::onStructureConstructionComplete here (RW 0x6AA72B is not among the calls): the structure's GettingBuiltBehavior,
+		// told by onStructureCreated above, finishes by itself (its worker leaves when it is idle)
+		obj->friend_onBuildComplete();
+	}
+	return obj;
+}
+
 Object *Construction::constructOnPlot(Object &plot, const ThingTemplate &what, const Coord3D &pos, float angle, Player &owner, bool instant)
 {
 	GameLogic &logic = plot.logic();
@@ -298,80 +409,14 @@ Object *Construction::constructOnPlot(Object &plot, const ThingTemplate &what, c
 	{
 		return nullptr; // RW 0x858787: the plot already holds a structure
 	}
-	Object *obj = makeStructure(logic, what, owner, ObjectStatusMaskType{});
+	Object *obj = constructOnFoundation(plot, *foundation, what, pos, angle, owner, instant);
 	if (!obj)
 	{
 		return nullptr;
 	}
-	obj->setProducer(&plot); // RW 0x8587E7
-	const bool needsBase = templateKindOf(logic, what, "NEED_BASE_FOUNDATION"), isBase = templateKindOf(logic, what, "BASE_FOUNDATION");
-	// RW 0x8587EC ff: the angle
-	if (templateKindOf(logic, what, "FACE_AWAY_FROM_CASTLE_KEEP"))
-	{
-		const Object *castle = member && member->castleId() != INVALID_ID ? logic.findObjectByID(member->castleId()) : nullptr;
-		if (castle)
-		{
-			const double a = SimMath::atan2d(SimMath::subf32(plot.getPosition()->y, castle->getPosition()->y), SimMath::subf32(plot.getPosition()->x, castle->getPosition()->x));
-			angle = SimMath::addf32((float)a, placementViewAngle(what));
-		}
-	}
-	else if (needsBase)
-	{
-		angle = SimMath::addf32(placementViewAngle(what), plot.getOrientation());
-	}
-	const bool rises = !instant && needsBase && !isBase;
-	if (rises)
-	{
-		startRise(*obj); // RW 0x858924 ff
-		startAtOneHealth(*obj);
-	}
-	switch (foundation->foundationData()->m_buildVariation)
-	{
-		case 1: setModelConditions(*obj, {}, { "BUILD_VARIATION_ONE" }); break;
-		case 2: setModelConditions(*obj, {}, { "BUILD_VARIATION_TWO" }); break;
-		default: break;
-	}
-	Coord3D p = pos;
-	obj->setPosition(&p);
-	obj->setOrientation(angle);
-	if (AIWorld *ai = logic.aiWorld())
-	{
-		if (!templateKindOf(logic, what, "WALK_ON_TOP_OF_WALL"))
-		{
-			ai->addObjectToPathfindMap(*obj); // RW 0x858AAD
-		}
-	}
-	onStructureCreated(owner, &plot, *obj);
-	if (instant)
-	{
-		obj->setStatus(OBJECT_STATUS_UNDER_CONSTRUCTION, false);
-		obj->setConstructionPercent(-1.0f);
-		// lane WALL-2: RW 0x858A82 .. 0x858A8B: an instant build enters the pathfinder's map whatever its kind, a WALK_ON_TOP_OF_WALL piece too (its wall
-		// top and ramps: the castles' walls); the other kinds were added above (RW adds them a second time at RW 0x858AAD: the port's add is idempotent)
-		AIWorld *ai = logic.aiWorld();
-		if (ai && templateKindOf(logic, what, "WALK_ON_TOP_OF_WALL"))
-		{
-			ai->addObjectToPathfindMap(*obj);
-		}
-	}
-	obj->friend_onMapPlacement(nullptr); // lane WALL-2: RW 0x858A90 .. 0x858A94, Object RW 0x694692(null): the behaviour modules' slot 45
-	if (!instant && member && obj->findModule("CastleMemberBehavior"))
-	{
-		// lane BACKLOG2: RW 0x858AB3 .. 0x858AE8: the price is paid only when the new object and the plot both have a CastleMemberBehavior (the name key
-		// RW 0xDE8E50 = "CastleMemberBehavior", RW 0xC0BE84): a structure without one built on a castle (an economy plot's explicit unpack, RW 0x79B98B) was
-		// paid by the castle's unpack (RW 0x797B06)
-		const int cost = BuildAssistant::calcCostToBuild(what, &owner, &plot, -1);
-		owner.withdrawMoney((std::uint32_t)cost, true);
-		owner.getScoreKeeper().addMoneySpentByKind(logic, &what, cost); // RW 0x858B1E (lane END-2)
-		obj->setBuildCostPaid((float)cost);
-	}
 	if (member)
 	{
 		member->setOccupantId(obj->getID());
-		if (CastleMemberBehavior *theirs = dynamic_cast<CastleMemberBehavior *>(obj->findModule("CastleMemberBehavior")))
-		{
-			theirs->setCastleId(member->castleId()); // RW 0x858ADE
-		}
 	}
 	// the plot's pad is drawn away once something stands on it (the pad's own CONSTRUCTION_COMPLETE model state is `Model = None`)
 	setModelConditions(plot, {}, { "CONSTRUCTION_COMPLETE" });
@@ -382,16 +427,7 @@ Object *Construction::constructOnPlot(Object &plot, const ThingTemplate &what, c
 		plot.setDrawableHidden(true);
 		const int unselectable = ObjectTemplateInfoBuilder::objectStatusIndex("UNSELECTABLE");
 		if (unselectable >= 0) plot.setStatus((unsigned)unselectable, true);
-		foundation->wakeFromInterface(UPDATE_SLEEP_NONE);
-	}
-	if (rises)
-	{
-		hasGettingBuilt(*obj, what);
-	}
-	if (instant)
-	{
-		obj->friend_onBuildComplete(); // RW 0x858B79
-		onStructureConstructionComplete(owner, &plot, *obj, false);
+		foundation->wakeFromInterface(UPDATE_SLEEP_NONE); // awake already, but in a game loaded from a save written while the module slept
 	}
 	return obj;
 }
@@ -549,8 +585,9 @@ Object *Construction::buildObjectNow(GameLogic &logic, Object *builder, const Th
 	// InitialPayload only for an object that has no producer (RW 0x871BAB .. 0x871BB3, else RW 0x871BBB -> RW 0x86A1FA), so a horde built here stands with
 	// all its members when this function returns. The port kept the producer set, the horde started empty and its banner carrier (RW 0x89ACE4, one member
 	// per IdleSpawnRate) filled it one soldier at a time: the Thrall Master's summon (RW 0x8B2302 calls this function, BuildAssistant slot 0x38).
-	// DONOR BFME2 0x003952D8 (Open-BFME-2 Code/GameEngine/Source/Common/System/BuildAssistant.cpp, buildObjectNow) has no such step: it is RotWK's own.
-	const bool horde = templateKindOf(logic, *obj->getTemplate(), "HORDE");
+	// DONOR BFME2 0x7952D8 (Open-BFME-2 Code/GameEngine/Source/Common/System/BuildAssistant.cpp, buildObjectNow) has no such step: it is RotWK's own, so BFME2 1.06
+	// completes the horde with its producer (StructureEditionRules.h).
+	const bool horde = StructureEditionRules::buildCompletesHordeWithoutProducer(logic.edition()) && templateKindOf(logic, *obj->getTemplate(), "HORDE");
 	if (horde)
 	{
 		obj->setProducer(nullptr); // RW 0x7979E4 .. 0x7979E8
@@ -571,8 +608,8 @@ std::vector<std::string> Construction::stopLines()
 		"MaxHealth * 100, damage sets it back and pauses the build for 4 s), else spawns the worker, whose dozer AI adds 100 / calcTimeToBuild per frame of work (RW 0x88DE43), as does a Porter; "
 		"what is still open is listed in S-650 .. S-656 (the build-up animation is drawn: S-461)",
 		"[S-650] GettingBuiltBehavior (RW 0x857E77 and its interface RW 0xC56BF0) is ported with these gaps (lane PLAY-4 found the writer of module + 0x36, RW 0x6AAF3B, and the production slot 0x60, setFactoryDisabled); "
-		"the recent-damage test asks the body only (RW 0x68C933 asks the module at Object + 0x258 first); a castle member's + 0x24 byte is taken as 0 (RW 0x8561C0); an idle builder of an "
-		"unfinished structure is not sent back to it (RW 0x857DEA); the player notification that counts a self-built structure's command points is inferred (BUILD-1's completion); RotWK's "
+		"the recent-damage test asks the body only (RW 0x68C933 asks the module at Object + 0x258 first); a castle member's + 0x24 byte is taken as 0 (RW 0x8561C0); the player "
+		"notification that counts a self-built structure's command points is inferred (BUILD-1's completion); RotWK's "
 		"dozer makes its structure an inert phantom and places it on arrival with 1 hit point (RW 0x88D272 / 0x88D44F, lane FBSIM-1); "
 		"BUILD-1's dozer completion sets CONSTRUCTION_COMPLETE, which RW 0x88DEE0 does not",
 		"[S-652] Object::attemptHealingFromSoleBenefactor (RW 0x690584): the tail behind the template byte + 0x642 (RUBBLE cleared, a dead object revived) is not ported: the field is not identified",
@@ -581,7 +618,7 @@ std::vector<std::string> Construction::stopLines()
 		"lane PLAY-4): noted at runtime where reached. Lane BACKLOG2 ported BuildAssistant::moveObjectsForConstruction RW 0x797465 (the rebuild's start RW 0x85679D, a "
 		"wall segment crossing 20 % health RW 0x85805E, buildObjectNow RW 0x797807 with clearRemovableForConstruction RW 0x796576 for the plots' builds); its "
 		"inference: an object's own geometry is its template's shapes with its active flags",
-		"[S-654] RebuildWhenDead: the DisallowRebuildFilter scan (RW 0x857873) is ported over the object list (3D centre distance, any match blocks); a template without the "
+		"[S-654] RebuildWhenDead: the DisallowRebuildFilter scan (RW 0x857873) asks the partition manager (distance type 1, any match blocks); a template without the "
 		"filter row blocks nothing (RW's default filter at data + 0x40 was not read: inference); what keeps a dead structure in the world is its own die modules (KeepObjectDie)",
 		"[S-656] repair: MSG_DO_REPAIR sends the selected dozers to repair (DozerAIUpdate::repair, the heal of RW 0x88DC46, free). RotWK's MSG_START_SELF_REPAIR "
 		"(RW 0x77C3CF) starts a paid repair through GettingBuiltBehavior slot 4 without force. The separate neighborhood repair commands and BFME2 edition's self-repair are unverified",

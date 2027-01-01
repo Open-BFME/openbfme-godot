@@ -724,6 +724,8 @@ Dictionary PlacementGhostRenderer::state() const
 	Array formation;
 	for(const auto &slot:m_formationSlots) {
 		Dictionary item;item["id"]=(int64_t)slot.object;item["x"]=slot.position.x;item["y"]=slot.position.y;item["angle"]=slot.angle;
+		PackedVector2Array figures;for(const auto &f:slot.figures)figures.push_back(Vector2(f.x,f.y));
+		item["figures"]=figures;
 		formation.push_back(item);
 	}
 	s["formation_slots"]=formation;
@@ -815,7 +817,10 @@ void PlacementGhostRenderer::updateFormation(LiveGame &game, const InGameUI &ui,
  for(const auto &slot:ui.formationSlots) {
   auto *object=game.logic().findObjectByID(slot.object);
   auto *horde=object?dynamic_cast<HordeContain *>(object->getContain()):nullptr;
-  if(horde) {
+  if(!slot.figures.empty()) { // a battle line: where the soldiers will stand, which is not how they stand now
+   const float c=std::cos(slot.angle),s=std::sin(slot.angle);
+   for(const auto &f:slot.figures)add(slot.preview,slot.position.x+f.x*c-f.y*s,slot.position.y+f.x*s+f.y*c,slot.angle+1.5707964f);
+  } else if(horde) {
    const auto positions=FormationAssistant::rankOffsets(*object);
    const auto center=FormationAssistant::rankCenter(*object);
    const float c=std::cos(slot.angle),s=std::sin(slot.angle);

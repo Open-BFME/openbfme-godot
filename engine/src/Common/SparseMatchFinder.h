@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // SparseMatchFinder: port of ZH GameEngine/Include/Common/SparseMatchFinder.h (DONOR). The BFME2 binary instantiates it as
 // SparseMatchFinder<ModelConditionInfo, BitFlags<N>> (BFME2 symbol findBestInfo 0x0033D46A, countInverseIntersection 0x0033AE53,

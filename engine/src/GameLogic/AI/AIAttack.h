@@ -4,21 +4,20 @@
 // The attack states of the AI (lane COMBAT-1): AIAttackState and the sub machine it runs (ZH AIStates.cpp AIAttackState / AttackStateMachine, B1 AttackStateMachineCtor.cpp),
 // the horde attack machine of the horde object (B1 Rva001812B0AIHordeMachineCtor.cpp) and the dead state.
 //
-// TARGET FACTS (RotWK game.dat, caveat S-001; B1 = Open-BFME-1; RW addresses from scratch/weapon1/timing.md 2.7 and the horde spec 2.7):
-//   * the attack sub machine (B1 AttackStateMachineCtor.cpp:253-297): Pursue 0x64 (success -> 0x65), Approach 0x65 (success Aim, failure exit), Aim 0x66 (success Fire, failure exit),
-//     Fire 0x67 (success Wait, failure Pursue), Wait 0x68 (success Aim, failure exit); the exit ids are 0x270E (success) and 0x270F (failure);
-//   * AIAttackFireWeaponState (vtable 0xC27858): onEnter RW 0x74C258, update RW 0x74C4A7; AIWaitUntilFinishedFiringState (vtable 0xC27780): RW 0x7479B7 / 0x742CEF / 0x742D42; the
-//     decisions are WEAPON-1's WeaponWaitUntilFinishedFiring* and the status of the current weapon;
-//   * the state ids of the parent machine are B1's (AIStateMachineConstructor.cpp:563-567): 50 attack object, 51 force attack object (the 10 / 11 start states are folded in: S-325).
-// DONOR: ZH AIStates.cpp AIAttackState (5358-5700), AIAttackApproachTargetState (2555-2790), AIAttackAimAtTargetState (4904-5133), AIAttackFireWeaponState (5161-5330).
+// TARGET FACTS (RotWK 2.01 `RW` and BFME2 1.06 `BFME2` virtual addresses; B1 = Open-BFME-1; the same rules in both games unless a line says otherwise):
+//   * the attack sub machines (RW 0x7486FD object, 0x7452CE position / BFME2 0x746D17, 0x7438C7), their Pursue and Approach states and their conditions:
+//     AIAttackApproach.h; the exit ids are 0x270E (success) and 0x270F (failure);
+//   * AIAttackFireWeaponState (RW vtable 0xC27858): onEnter RW 0x74C258, update RW 0x74C4A7; AIWaitUntilFinishedFiringState (RW vtable 0xC27780): RW 0x7479B7 /
+//     0x742CEF / 0x742D42 (BFME2 0x74133E / 0x741391, the last two); the decisions are WEAPON-1's WeaponWaitUntilFinishedFiring* and the current weapon's status;
+//   * the ids of the unit's own machine: 10 / 11 choose the weapon (RW 0x747A3A / BFME2 0x746017) and go on to 50 attack object / 51 force attack object.
+// DONOR: ZH AIStates.cpp AIAttackState (5358-5700), AIAttackAimAtTargetState (4904-5133), AIAttackFireWeaponState (5161-5330).
 //
-// WHAT IS INFERENCE / NOT PORTED (stop S-325): the Pursue state (a fleeing victim is chased by the Approach state's re-path), turrets, stealth, view blocking, garrison fire points,
-// guard / hunt / retaliation, attack area and attack squad. Lane APPROACHGIVEUP-1 ported the approach's give-up paths (RW 0x749D46: the chase limit of an auto-acquired
-// fleeing victim, the wait-then-fail of an unreachable one, the raised StandGround wait; S-7162). The attack on a position
-// (state 9, lane PLAY-2) is ZH's AIAttackState(follow false, object false, force false) (AIStates.cpp:710; the BFME2 constructor row is not read).
+// WHAT IS INFERENCE / NOT PORTED (stop S-325): view blocking and attack area. The attack on a position (state 9, lane PLAY-2) is ZH's AIAttackState(follow false,
+// object false, force false) (AIStates.cpp:710); its constructor row is not read.
 
 #pragma once
 
+#include "Common/GameEdition.h"
 #include "GameLogic/AI/AIStateMachine.h"
 
 #include <memory>
@@ -31,6 +30,8 @@ enum
 	// lane PLAY-2: privateAttackPosition RW 0x66DE02 enters state 9 (RW 0x66E02D) and tests it (RW 0x66DFB7); ZH AI_ATTACK_POSITION
 	AI_ATTACK_POSITION = 9,
 	AI_DEAD = 13,
+	AI_CHOOSE_WEAPON_ATTACK_OBJECT = 10,       // RW 0x7538A2 (state 0xA, ctor RW 0x740CB3): the weapon choice, then 0x32
+	AI_CHOOSE_WEAPON_FORCE_ATTACK_OBJECT = 11, // state 0xB: the same, then 0x33
 	AI_ATTACK_OBJECT = 50,
 	AI_FORCE_ATTACK_OBJECT = 51
 };
@@ -49,6 +50,7 @@ enum AttackSubStateId
 	HORDE_FIRE = 0xCA,
 	HORDE_WAIT = 0xCB,
 	HORDE_WAIT_PATH = 0xCC,
+	HORDE_WAIT_AND_LEAVE = 0xCD, // RW 0x744F44: the ranged battalion that cannot go on finishes its shots, then the machine ends
 	// lane PHYS-1: the per-unit melee machine (RW 0x744B71, AIAttackMelee.h)
 	MELEE_APPROACH = 0xE1,
 	MELEE_ENGAGE = 0xE2,
@@ -77,6 +79,7 @@ public:
 	virtual void notifyNewVictimChosen(Object *victim) = 0;
 	virtual bool isWeaponSlotOkToFire(int slot) const = 0;
 	virtual bool isAttackingObject() const = 0;
+	virtual const Coord3D *originalVictimPos() const { return nullptr; } // slot 0x10: a turret has none
 };
 
 // ZH AttackExitConditionsInterface (lane PLAY-4, the guard machine's exit conditions): AIAttackState::update ends with STATE_SUCCESS first thing when it says so
@@ -108,9 +111,12 @@ public:
 	bool isForceAttacking() const { return m_isForceAttacking; }
 	bool follows() const { return m_follow; } ///< lane SAVE-4c: the constructor's `follow` (a holder that made the state makes it again at a load)
 	AIStateMachine *attackMachine() const { return m_attackMachine.get(); }
-	const Coord3D &originalVictimPos() const { return m_originalVictimPos; }
+	const Coord3D *originalVictimPos() const override { return &m_originalVictimPos; }
 	void notifyFired() override { ++m_shotsFired; }
 	unsigned shotsFired() const { return m_shotsFired; }
+	// Edition rule (AGENTS.md): RotWK's update (RW 0x75110F .. 0x7511D7) frees a human player's unit from its group's speed near the target; BFME2 1.06's
+	// (BFME2 0x74F758) has no such step
+	static constexpr bool leavesGroupSpeedNearTarget(GameEdition edition) { return edition != GameEdition::BFME2_106; }
 	// lane PHYS-1: the sub machine is the melee machine RW 0x744B71 (attack kind 2)
 	bool usesMeleeMachine() const { return m_meleeMachine; }
 
@@ -128,7 +134,7 @@ public:
 
 private:
 	bool chooseWeapon();
-	std::unique_ptr<AIStateMachine> createAttackMachine();
+	std::unique_ptr<AIStateMachine> createAttackMachine(Object *victim);
 	std::unique_ptr<AIStateMachine> makeGenericAttackMachine();
 	int m_machineMade = MADE_NONE;
 	std::unique_ptr<AIStateMachine> m_attackMachine;
@@ -138,9 +144,20 @@ private:
 	ObjectID m_victimTeam = 0;
 	int m_lockedSlotOnEnter = -1;
 	unsigned m_shotsFired = 0;
+	bool m_weaponWasMelee = false; ///< RW + 0x48: the weapon chosen on entry is a MeleeWeapon; another kind restarts the state (RW 0x7514A2)
 	bool m_meleeMachine = false;
 	bool m_victimWasEnemyOnEnter = false; ///< ATKSTATE-1a: BFME2 + 0x49, the victim was an enemy at onEnter (BFME2 0x74B692 / 0x74B6E5)
 	const AttackExitConditions *m_exitConditions = nullptr; ///< ZH m_attackParameters
+};
+
+// RW 0x740CB3 (vtable 0xC274A8; ids 0xA / 0xB of the unit's machine): the weapon for the goal object is chosen and the attack state follows
+class AIChooseWeaponState : public AIState
+{
+public:
+	explicit AIChooseWeaponState(AIStateMachine &m) : AIState(m, "AIChooseWeaponState") {}
+	StateReturnType onEnter() override; // RW 0x747A3A
+	StateReturnType update() override { return STATE_CONTINUE; } // RW 0x851E97
+	void xfer(class Xfer &x) override { xferNoFields(x); }
 };
 
 // ZH AIDeadState: the unit is dead; it does nothing (the die modules finish the job)
@@ -155,43 +172,11 @@ public:
 };
 
 // the sub machine's states (ZH AIStates.cpp; ids above)
-class AIAttackApproachState : public AIState
-{
-public:
-	AIAttackApproachState(AIStateMachine &m, AIAttackState *parent, bool follow);
-	// lane GARRISON-2: RW 0x74E6CE (the approach's onEnter) aims the turret that holds the current weapon at the victim before the path (ZH AIStates.cpp:2638)
-	StateReturnType onEnter() override;
-	StateReturnType update() override;
-	void onExit(StateExitType status) override;
-	void crc(class StateHasher &hasher) const override;
-	void xfer(class Xfer &x) override;
-
-private:
-	bool inRange() const;
-	// the path request and the move toward `goal` (RW 0x749A3E computePath, then the move's onEnter)
-	StateReturnType startMove(const Coord3D &goal, Object *victim);
-	std::unique_ptr<class AIMoveToState> m_move;
-	AIAttackState *m_att;
-	bool m_follow;
-	Coord3D m_prevVictimPos{ 0.0f, 0.0f, 0.0f };
-	unsigned m_approachFrame = 0;
-	// an owner that cannot move waits (RW 0x74E6CE, + 0x68 / + 0x71; BFME2 decomp AIAttackApproachTargetState::onEnter retail 0x0034CD3A)
-	bool m_waiting = false;
-	unsigned m_waitFrame = 0;
-	// lane APPROACHGIVEUP-1: RW state + 0x58, the owner's position when the approach began (RW 0x74E6CE's first store; BFME2 decomp
-	// AIAttackApproachTargetState::onEnter m_ownerPosition): the give-up test after the move (RW 0x74A11F) asks whether the owner moved more than 10 since
-	Coord3D m_ownerPosition{ 0.0f, 0.0f, 0.0f };
-	// lane APPROACHGIVEUP-1: RW 0x749FB2 .. 0x74A0DF, the chase limit of an auto-acquired fleeing victim (true: the approach fails)
-	bool chaseLimitExceeded(Object &source, Object &victim);
-	// RW 0x6FB754 (Pathfinder::CanApproachToTarget) from the owner to `pos` with the current weapon, stopAtFirstMiss false (RW 0x74A1EF: its 4th argument 0)
-	bool canApproachVictim(const Coord3D &pos);
-};
-
 class AIAttackAimState : public AIState
 {
 public:
-	// `approachId`: the state a victim out of reach sends the machine to (the generic machine's Approach 0x65, the melee machine's 0xE1)
-	AIAttackAimState(AIStateMachine &m, AIAttackState *parent, unsigned approachId = ATTACK_APPROACH);
+	// `approachId`: the state a victim out of reach sends the melee machine to (0xE1); the generic machine's conditions do it (AIAttackApproach.h)
+	AIAttackAimState(AIStateMachine &m, AIAttackState *parent, unsigned approachId = INVALID_STATE_ID);
 	StateReturnType onEnter() override;
 	StateReturnType update() override;
 	void onExit(StateExitType status) override;
@@ -219,6 +204,9 @@ public:
 	void xfer(class Xfer &x) override;
 
 private:
+	void turnTowardsVictim(const Object &victim, const class WeaponTemplate &t);
+	void continueWithNextVictim(const Object &victim, float range);
+
 	AttackFireNotify *m_att;
 	bool m_deferred = false; ///< a horde member on an odd frame waits one frame (RW 0x74C258)
 };

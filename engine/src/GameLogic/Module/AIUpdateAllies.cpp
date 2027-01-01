@@ -47,7 +47,7 @@ namespace
 const char *const kStopAllies =
 	"[S-785] allied clearing: moveAllies (RW 0x6F503B), the move-away handler (RW 0x66DA5F), getMoveAwayFromPath (RW 0x6FB231) and AI_MOVE_OUT_OF_THE_WAY (26) are ported; "
 	"the AI vslots 0x1B0 / 0x1B8 / 0x1BC are true / isIdle / isAttack (subclass overrides not ported); lane BACKLOG-1: the repeated-requester collision timer "
-	"(AI + 0x178), RW 0x5E39CE and RW 0x741675 with RotWK's temporary state RW 0x74168E, state 26's exit RW 0x74949C (the path destroyed); INFERENCE: state 26's update is the port's own (RW: the internal move's), RW 0x67C81E is ZH's LineInRegion, command 0x34 is a direct call";
+	"(AI + 0x178), RW 0x5E39CE and RW 0x741675 with RotWK's temporary state RW 0x74168E, state 26 (vtable RW 0xC28AF0); INFERENCE: RW 0x67C81E is ZH's LineInRegion, command 0x34 is a direct call";
 
 int kindIndex(const char *name)
 {
@@ -96,7 +96,9 @@ bool canBeCleared(const AIUpdateInterface &ai)
 	return ai.isIdle();
 }
 
-// AI_MOVE_OUT_OF_THE_WAY (26): the installed move-away path, followed to its end
+// AI_MOVE_OUT_OF_THE_WAY (26), RW vtable 0xC28AF0: AIInternalMoveToState with the path the move-away handler installed. onEnter RW 0x74E328 takes the path's
+// end as the goal and adjusts it like any move (which reserves it), computePath RW 0x741AA6 asks for no path, update RW 0x749497 is the internal move's. The
+// goal cell stays reserved after the move: the next unit asked to move away does not choose the same place.
 class AIMoveOutOfTheWayState : public AIState
 {
 public:
@@ -106,54 +108,76 @@ public:
 	}
 	StateReturnType onEnter() override
 	{
-		AIMover &mv = ai().mover();
-		if (mv.path() == nullptr)
+		if (!makeMove())
 		{
 			return STATE_FAILURE;
 		}
-		mv.setGoalOnPath();
-		mv.setDesiredSpeed(AI_FAST_SPEED);
-		mv.startingMove();
-		return STATE_CONTINUE;
+		return m_move->onEnter();
 	}
 	StateReturnType update() override
 	{
-		AIMover &mv = ai().mover();
-		if (mv.path() == nullptr)
+		if (!m_move && !makeMove()) // a snapshot of version 1 kept no move
 		{
-			return STATE_SUCCESS;
+			return STATE_FAILURE;
 		}
-		// RW state 26 delegates to the internal move update (0x749497 ->
-		// 0x748E46); BFME2 does the same. Keep its animation conditions even
-		// though this port follows the already installed clearing path directly.
-		const float dist = mv.locomotorDistanceToGoal();
-		mv.updateMoveConditions(dist);
-		if (dist < ai().closeEnoughDist())
-		{
-			mv.setGoalNone();
-			return STATE_SUCCESS;
-		}
-		return STATE_CONTINUE;
+		return m_move->update();
 	}
-	// RW 0x74949C (lane BACKLOG-1; state 26's vtable RW 0xC28AF0: onEnter RW 0x74E328, update RW 0x749497 = the internal move's, onExit here; ZH
-	// AIMoveOutOfTheWayState::onExit): the internal move's onExit (RW 0x748D8A), then the path is destroyed (RW 0x66276B), the two remembered requesters are
-	// forgotten (AI + 0x198 / + 0x19C) and the unit no longer paths through units (+ 0x3BA). Without the path the move state under a temporary state asks
-	// for a new one to its own goal (RW 0x748E46: no path forces the recompute) and the unit goes on to where it was going
+	// RW 0x74949C (ZH AIMoveOutOfTheWayState::onExit): the internal move's onExit (RW 0x748D8A), then the path is destroyed (RW 0x66276B), the two remembered
+	// requesters are forgotten (AI + 0x198 / + 0x19C) and the unit no longer paths through units (+ 0x3BA). Without the path the move state under a temporary
+	// state asks for a new one to its own goal (RW 0x748E46: no path forces the recompute) and the unit goes on to where it was going
 	void onExit(StateExitType) override
 	{
 		if (!ai().isDestroying())
 		{
-			for (const char *condition : {"MOVING", "BACKING_UP", "CLIMBING", "RAPPELLING"})
-			{
-				ai().mover().setMoveCondition(condition, false);
-			}
-			ai().mover().endingMove();
+			exitMove(ai().mover(), m_move, Coord3D{ 0.0f, 0.0f, 0.0f });
 			ai().mover().destroyPath();
 			ai().clearMoveOutOfWay();
 			ai().setCanPathThroughUnits(false);
 		}
 	}
-	void xfer(Xfer &x) override { xferNoFields(x); } // lane SAVE-4c: the state keeps nothing (the path is the mover's)
+	// RW 0x740C97: the internal move's slot 0x1C
+	void onTemporaryStateEnded() override
+	{
+		if (m_move)
+		{
+			m_move->clearWaitingForPath();
+		}
+	}
+	void crc(StateHasher &h) const override
+	{
+		h.addBool(m_move != nullptr);
+		if (m_move)
+		{
+			m_move->crc(h);
+		}
+	}
+	void xfer(Xfer &x) override
+	{
+		XferVersion v{ 1, 2 }; // 2: the internal move
+		x.xferVersion(v);
+		if (v.current >= 2)
+		{
+			xferMove(x, ai().mover(), m_move);
+		}
+	}
+
+private:
+	bool makeMove()
+	{
+		const Path *path = ai().mover().path();
+		if (path == nullptr || path->getLastNode() == nullptr)
+		{
+			return false;
+		}
+		m_move = std::make_unique<AIMoveToState>(ai().mover(), *path->getLastNode()->getPosition(), true);
+		m_move->setInstalledPath(true);
+		if (machine().haveGoalAngle())
+		{
+			m_move->setFinalAngle(machine().goalAngle()); // RW 0x748E46 reads the machine's (+ 0x30)
+		}
+		return true;
+	}
+	std::unique_ptr<AIMoveToState> m_move;
 };
 } // namespace
 

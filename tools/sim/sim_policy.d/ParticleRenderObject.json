@@ -1,0 +1,10 @@
+[
+ {
+  "glob": "src/GameClient/ParticleRenderObject.cpp",
+  "reason": "where the client's DRAWABLE particles put their models: it reads the particle system manager (client random stream) and the simulation never sees the result"
+ },
+ {
+  "glob": "src/GodotDevice/GodotParticleObjects.cpp",
+  "reason": "Godot device layer: draws those models through the W3D instancer"
+ }
+]

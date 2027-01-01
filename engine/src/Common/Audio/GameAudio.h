@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // AudioManager: the device independent core of TheAudio (event instances, selection, priorities, limits, interrupts, delays, loops,
 // volumes, distance attenuation, 2D / 3D classification, shroud and player filtering, music, ambient streams, EVA-facing API).
@@ -8,11 +9,11 @@
 // findLowestPrioritySound, killLowestPrioritySoundImmediately, processPlayingList, processFadingList, startNextLoop), with what the RotWK
 // binary does differently (RW addresses, caveat S-001). The sound itself is made by an IAudioDevice.
 //
-// TARGET FACTS (RW), each read from the disassembly (the spec lines are in workspace/rebuild/specs/audio.md):
+// TARGET FACTS (RW), each read from the disassembly (the implementation notes track the audio evidence):
 //   * the play request processor RW 0x46154D: PlayPercent: for sound effects (type 2) a request plays only when
 //     GetGameAudioRandomValueReal(0, 1) <= info.PlayPercent (RW 0x461655-0x461687, AudioEventRTS.cpp line 0x1B98); then positional events
-//     take a 3D sample, others a 2D sample; when no sample is free a looping event is queued again (RW 0x461786-0x4617A9) instead of
-//     being dropped.
+//     take a 3D sample, others a 2D sample; a no-free-sample loop is queued again (RW 0x461786-0x4617A9). At the due-time play check,
+//     RotWK retries a refused loop (RW 0x461A83) while BFME2 drops it (BFME2 0x46236D).
 //   * getEffectiveVolume RW 0x4591D4: the event must belong to the manager's current view (tactical / Living World, RW +0x678); volume =
 //     event volume * shifts; positional: * linear distance factor (RW 0x453227: 1 inside MinRange, (max - d) / (max - min) between,
 //     0 at MaxRange; Global events use AudioSettings GlobalMinRange / GlobalMaxRange), floored by MinVolume, off-screen fade by the zoom
@@ -33,12 +34,14 @@
 #include "Common/Audio/AudioEventRTS.h"
 #include "Common/Audio/AudioIni.h"
 #include "Common/Audio/AudioLog.h"
+#include "Common/GameEdition.h"
 
 #include <cstdint>
 #include <functional>
 #include <list>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -137,7 +140,8 @@ public:
 	static double tickIntervalMs() { return (double)kTickIntervalNumerator / (double)kTickIntervalDenominator; }
 
 	// `ini` and `cache` and `device` outlive the manager. `algorithm` names the generator of the AUDIO random stream explicitly (S-080).
-	AudioManager(AudioIniState &ini, AudioAssetCache &cache, IAudioDevice &device, RandomAlgorithm algorithm, std::uint32_t seed);
+	AudioManager(AudioIniState &ini, AudioAssetCache &cache, IAudioDevice &device, RandomAlgorithm algorithm, std::uint32_t seed,
+		std::optional<GameEdition> edition = std::nullopt);
 	~AudioManager();
 
 	void setWorldQueries(const AudioWorldQueries &q) { m_queries = q; m_queriesOwner = nullptr; }
@@ -367,6 +371,7 @@ private:
 	const std::list<std::unique_ptr<PlayingAudio>> &listFor(VoiceKind kind) const;
 
 	AudioIniState &m_ini;
+	std::optional<GameEdition> m_edition; ///< absent for BFME1; retain its legacy RotWK-era audio behavior
 	AudioAssetCache &m_cache;
 	IAudioDevice &m_device;
 	GameLogicRandom m_random;

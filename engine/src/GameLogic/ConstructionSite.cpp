@@ -350,6 +350,11 @@ int ConstructionSite::clearRemovableForConstruction(GameLogic &logic, const Thin
 	return clearSite(logic, what, pos, angle, false);
 }
 
+float ConstructionSite::templateBoundingSphereRadius(const ThingTemplate &what)
+{
+	return templateGeometry(what).sphere;
+}
+
 int ConstructionSite::clearSiteForFoundation(GameLogic &logic, const ThingTemplate &what, const Coord3D &pos, float angle)
 {
 	return clearSite(logic, what, pos, angle, true);

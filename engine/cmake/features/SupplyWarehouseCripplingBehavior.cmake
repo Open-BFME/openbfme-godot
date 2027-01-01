@@ -1,0 +1,4 @@
+list(APPEND OPENBFME_SIM_SOURCES
+  src/GameLogic/Module/SupplyWarehouseCripplingBehavior.cpp
+)
+openbfme_logic_module(SupplyWarehouseCripplingBehavior GameLogic/Module/SupplyWarehouseCripplingBehavior.h)

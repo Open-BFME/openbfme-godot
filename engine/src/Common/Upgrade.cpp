@@ -12,6 +12,7 @@
 #include "Common/AsciiString.h"
 #include "Common/BuildAssistant.h"
 #include "Common/INIException.h"
+#include "Common/IniEditionRules.h"
 #include "Common/Player.h"
 #include "Common/Thing/ThingFactory.h"
 #include "GameLogic/SimMath.h"
@@ -94,14 +95,15 @@ void parseNameKey(INI *ini, void *, void *store, const void *)
 	*static_cast<std::string *>(store) = ini->getNextAsciiString();
 }
 
-// RW 0x8E02AF: the index of the next string in RW 0xDB4F44 (AsciiString::compare: case sensitive), -1 when no name matches (no error)
+// RW 0x8E02AF (BFME2 0x8DBFF1, over its 4 names): the index of the next string in RW 0xDB4F44 (AsciiString::compare: case sensitive), -1 when no name
+// matches (no error)
 void parseHeuristic(INI *ini, void *, void *store, const void *)
 {
 	const std::string name = ini->getNextAsciiString();
 	int index = -1;
 	for (int i = 0; i < 8; ++i)
 	{
-		if (name == kHeuristicNames[i])
+		if (name == kHeuristicNames[i] && IniEditionRules::loadHasListName(kHeuristicNames[0], kHeuristicNames[i]))
 		{
 			index = i;
 			break;

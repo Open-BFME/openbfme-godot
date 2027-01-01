@@ -437,7 +437,7 @@ func online_resume_tick(game: Node) -> void:
 		else:
 			var original: Dictionary = session.lobby.slots[saved_slot]
 			var spec := {"slot": own_slot, "team": int(original.get("team", -1)), "color": int(original.get("color", -1)),
-				"handicap": int(original.get("handicap", 0))}
+				"handicap": int(original.get("handicap", 0)), "preorder": bool(original.get("preorder", false))}
 			var pt := int(original.get("player_template", -1))
 			var names: PackedStringArray = game._wotr.data.get("faction_names", PackedStringArray())
 			if pt >= 0 and pt < names.size():
@@ -489,7 +489,8 @@ func lan_load_war(game: Node, path: String) -> String:
 		if state < 2:
 			slots.append({"slot": i, "state": 1}) # closed: no player of the saved war sat there (lan_host_set_resume closes it in the game too)
 			continue
-		var entry := {"slot": i, "start_region": int(ls.get("start_pos", -1)), "team": int(ls.get("team", -1)), "color": int(ls.get("color", -1))}
+		var entry := {"slot": i, "start_region": int(ls.get("start_pos", -1)), "team": int(ls.get("team", -1)), "color": int(ls.get("color", -1)),
+			"preorder": bool(ls.get("preorder", false))}
 		var pt := int(ls.get("player_template", -1))
 		if pt >= 0 and pt < names.size():
 			entry["faction"] = names[pt]

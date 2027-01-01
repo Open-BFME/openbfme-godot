@@ -300,7 +300,7 @@ TEST_CASE("ai5 upgrade builder: the structures' upgrades and the plots' expansio
 	});
 }
 
-TEST_CASE("ai5 heuristics: none answers 1, IMPORTANT and BOILINGOIL 0 (RW 0xC8EAF0 / 0xC8EAE8), FORTRESS waits (7 - phase) * 5 seconds and draws 1 in 10 or 1 in 5 (RW 0x9ED374), the summon ones are a stop")
+TEST_CASE("ai5 heuristics: none answers 1, IMPORTANT and BOILINGOIL 0 (RW 0xC8EAF0 / 0xC8EAE8), FORTRESS waits (7 - phase) * 5 seconds and draws 1 in 10 or 1 in 5 (RW 0x9ED374), the summon ones need an object (RW 0x9ECFA1)")
 {
 	OPENBFME_REQUIRE_START(s);
 	withVersusGame(*s, "FactionMen", "FactionMordor", 2, [&](LiveGame &game, GameLogic &logic) {
@@ -319,12 +319,6 @@ TEST_CASE("ai5 heuristics: none answers 1, IMPORTANT and BOILINGOIL 0 (RW 0xC8EA
 		CHECK(AIUpgrade::evaluate(logic, r, player) == 0);
 		r.heuristicType = AIUpgrade::HEURISTIC_SUMMON_ANTICAVALRY;
 		CHECK(AIUpgrade::evaluate(logic, r, player) == 3);
-		bool stopped = false;
-		for (const std::string &st : logic.report().stops)
-		{
-			stopped = stopped || st.rfind("[S-1876]", 0) == 0;
-		}
-		CHECK(stopped);
 
 		// FORTRESS (RW 0x9ED351: 3, next frame -1)
 		AIBuildRequest f;
@@ -378,6 +372,43 @@ TEST_CASE("ai5 heuristics: none answers 1, IMPORTANT and BOILINGOIL 0 (RW 0xC8EA
 		}
 		ai.build.phase = savedPhase;
 		logic.random().enableCallLog(false);
+	});
+}
+
+TEST_CASE("ai5 summon: a computer's Thrall Master calls a battalion (the SUMMON heuristics RW 0x9ECF7F .. 0x9EC539; its four upgrades are bought by nothing else)")
+{
+	OPENBFME_REQUIRE_START(s);
+	withVersusGame(*s, "FactionAngmar", "FactionMen", 2, [&](LiveGame &game, GameLogic &logic) {
+		game.advance(0.2);
+		const PlayerTemplate *angmar = s->world->playerTemplates().getNthPlayerTemplate(factionIndex(s->world->playerTemplates(), "FactionAngmar"));
+		Player *owner = nullptr;
+		for (const AISkirmishPlayer *ai : ais(logic))
+		{
+			Player *p = logic.players().getNthPlayer(ai->playerIndex);
+			owner = p->getPlayerTemplate() == angmar ? p : owner;
+		}
+		REQUIRE(owner != nullptr);
+		const std::vector<ObjectID> &houses = logic.skirmishAI().record(owner->getPlayerIndex())->structures();
+		REQUIRE_FALSE(houses.empty());
+		Coord3D at = *logic.findObjectByID(houses.front())->getPosition();
+		at.x += 250.0f;
+		std::string err;
+		const Object *master = game.createObject("AngmarThrallMaster", owner->getPlayerIndex(), at, 0.0f, &err);
+		REQUIRE_MESSAGE(master != nullptr, err);
+		const ObjectID id = master->getID();
+		owner->getMoney()->deposit(5000, false);
+		for (int i = 0; i < 600 && logic.findObjectByID(id); ++i)
+		{
+			game.advance(0.2);
+		}
+		CHECK(logic.findObjectByID(id) == nullptr); // the battalion has taken his place (SummonReplacementSpecialAbilityUpdate, test_summon1.cpp)
+		const std::set<std::string> battalions = { "AngmarOrcWarriors", "AngmarWolfRiders", "AngmarRhudaurSpearmen", "AngmarRhudaurSlingers" };
+		int called = 0;
+		for (const Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+		{
+			called += o->getProducerID() == id && battalions.count(o->getTemplate()->getName()) ? 1 : 0;
+		}
+		CHECK(called == 1);
 	});
 }
 

@@ -152,6 +152,13 @@ TEST_CASE("deselect dying: the client's selection change carries the event's fra
 	w.logic->runLogicFrame();
 	w.logic->runLogicFrame();
 	REQUIRE(w.logic->getFrame() == died + 2);
+	std::vector<ObjectID> told; // the selection's listener (the claim outlines) hears of it as of any other deselection
+	ui.setSelectionHandler([&](ObjectID object, bool selected) {
+		if (!selected)
+		{
+			told.push_back(object);
+		}
+	});
 
 	ArchiveW3DFileSource source(w.w.fx.fsys);
 	WW3DAssetManager assets(source);
@@ -168,6 +175,7 @@ TEST_CASE("deselect dying: the client's selection change carries the event's fra
 	dm.applyEvents(events);
 	CHECK(frames == std::vector<UnsignedInt>{ died, died });
 	CHECK(ui.selected().empty());
+	CHECK(told == std::vector<ObjectID>{ id, secondId });
 	CHECK(ui.getFrameSelectionChanged() == died);
 
 	// a selection made after the event's frame stays the last change; an object that was not selected changes nothing
@@ -177,8 +185,10 @@ TEST_CASE("deselect dying: the client's selection change carries the event's fra
 	ui.deselectObject(id, died);
 	CHECK(ui.selected().empty());
 	CHECK(ui.getFrameSelectionChanged() == later);
+	REQUIRE(told.size() == 3);
 	ui.deselectObject(id, later + 5);
 	CHECK(ui.getFrameSelectionChanged() == later);
+	CHECK(told.size() == 3);
 }
 
 TEST_CASE("deselect dying retail: a selected barracks that begins to collapse leaves the HUD's selection and its buttons go, while it still stands")

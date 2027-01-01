@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DProjectileStreamDraw.cpp",
+  "reason": "Client-only W3DProjectileStreamDraw segmentation of presentation points; does not mutate simulation state or consume simulation RNG"
+ }
+]

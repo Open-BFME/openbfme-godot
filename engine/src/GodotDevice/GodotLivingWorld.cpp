@@ -120,6 +120,7 @@ void LivingWorldGame::_bind_methods()
 	ClassDB::bind_method(D_METHOD("order_build", "player", "region", "building", "plot"), &LivingWorldGame::order_build, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("disband_army_member", "player", "army", "key"), &LivingWorldGame::disband_army_member);
 	ClassDB::bind_method(D_METHOD("can_disband_army_member", "army", "key"), &LivingWorldGame::can_disband_army_member);
+	ClassDB::bind_method(D_METHOD("cancel_disband_army_member", "player", "army", "key"), &LivingWorldGame::cancel_disband_army_member);
 	ClassDB::bind_method(D_METHOD("order_upgrade_army_member", "player", "army", "key"), &LivingWorldGame::order_upgrade_army_member);
 	ClassDB::bind_method(D_METHOD("cancel_upgrade_army_member", "player", "army", "key"), &LivingWorldGame::cancel_upgrade_army_member);
 	ClassDB::bind_method(D_METHOD("can_upgrade_army_member", "army", "key"), &LivingWorldGame::can_upgrade_army_member);
@@ -194,6 +195,7 @@ Dictionary LivingWorldGame::army_panel(Object *game_world, int64_t army_id) cons
 		int count = 1;
 		int home = 0;
 		int mark = 0; // WOTR2 milestone 5: the entry's upgrade mark (+0xCC)
+		bool disbanding = false; // BFME2: marked to leave at the turn's end (BFME2 + 0xC4)
 		UnitInfo info;
 	};
 	// WOTR2 milestone 4: one icon per ArmySummary entry (its key: the member moves name it), its quantity the entry count (x a horde's members)
@@ -208,6 +210,7 @@ Dictionary LivingWorldGame::army_panel(Object *game_world, int64_t army_id) cons
 		e.count = m.quantity;
 		e.home = m.homeArmy;
 		e.mark = m.upgradeBuilding;
+		e.disbanding = m.disbanding;
 		e.info = m_units(m.thingTemplate);
 		entries.push_back(e);
 	}
@@ -233,6 +236,7 @@ Dictionary LivingWorldGame::army_panel(Object *game_world, int64_t army_id) cons
 		d["key"] = e.key;
 		d["home"] = e.home;
 		d["upgrade_marked"] = e.mark != 0;
+		d["disbanding"] = e.disbanding;
 		const int rank = e.info.levelForExperience(e.experience);
 		d["rank"] = rank;
 		float progress = -1.0f;
@@ -378,6 +382,7 @@ Dictionary LivingWorldGame::setup(Object *game_world)
 		m_ranks = std::move(ranks.ranks);
 		m_rankTemplates = std::move(ranks.rankTemplates);
 	}
+	m_edition = isBfme2Data(world->fileSystem()) ? GameEdition::BFME2_106 : GameEdition::RotWK201; // as LiveGame sets the battles' (GameLogic::setEdition)
 	{
 		EconomySettings economy; // GameData's ResourceMultiplierLimit (the HUD's resource multiplier clamp, RW 0x6E1F2F)
 		std::string economyError;
@@ -644,7 +649,7 @@ Dictionary LivingWorldGame::setup(Object *game_world)
 		}
 	}
 	out["army_templates"] = armyTemplates;
-	out["stops"] = strings(stopLines());
+	out["stops"] = strings(stopLines(m_edition));
 	out["ok"] = true;
 	return out;
 }
@@ -684,6 +689,7 @@ Dictionary LivingWorldGame::start(const Dictionary &setup)
 	gs.ranks = m_ranks;
 	gs.rankTemplates = m_rankTemplates;
 	gs.resourceMultiplierLimit = m_resourceMultiplierLimit;
+	gs.edition = m_edition;
 	detachNetwork(); // WOTR2 milestone 8 (Sol wotr2m8s2b): a new war never inherits the last one's network session
 	m_logic = std::make_unique<LivingWorldLogic>(*m_stores, m_units);
 	m_messageLog.clear(); // WOTR2 milestone 8: a new war, a new command stream
@@ -752,6 +758,7 @@ std::string LivingWorldGame::loadChecked(const PackedByteArray &state, int64_t s
 	data.ranks = m_ranks;
 	data.rankTemplates = m_rankTemplates;
 	data.resourceMultiplierLimit = m_resourceMultiplierLimit;
+	data.edition = m_edition;
 	const std::vector<std::uint8_t> bytes(state.ptr(), state.ptr() + state.size());
 	auto logic = std::make_unique<LivingWorldLogic>(*m_stores, m_units);
 	std::string error;
@@ -1417,6 +1424,14 @@ bool LivingWorldGame::can_disband_army_member(int64_t army, int64_t key) const
 	return m_logic && m_logic->canDisbandArmyMember((int)army, (int)key);
 }
 
+Dictionary LivingWorldGame::cancel_disband_army_member(int64_t player, int64_t army, int64_t key)
+{
+	GameMessage m(MSG_LW_CANCEL_ARMY_MEMBER_DISBAND, (int)player);
+	m.appendIntegerArgument((int)army);
+	m.appendIntegerArgument((int)key);
+	return post(m, (int)player);
+}
+
 Dictionary LivingWorldGame::order_upgrade_army_member(int64_t player, int64_t army, int64_t key)
 {
 	GameMessage m(MSG_LW_MARK_UNIT_FOR_UPGRADE, (int)player);
@@ -1515,7 +1530,8 @@ Array LivingWorldGame::take_notices()
 	{
 		Dictionary d;
 		d["kind"] = n.kind;
-		d["region"] = n.region; // WOTR2 milestone 8: RTS_DEMOTED [S-1342]
+		d["region"] = n.region; // WOTR2 milestone 8: RTS_DEMOTED [S-1342]; HERO_CUT_OFF: where the army goes
+		d["home"] = n.home;      // HERO_CUT_OFF (BFME2): it is the player's home region
 		d["player"] = n.player;
 		d["hero"] = s(n.hero);
 		d["defeated"] = n.defeated;

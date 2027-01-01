@@ -1,6 +1,7 @@
 // OpenBFME unit tests. GPL-3.0.
 // PORT-10 (issue #65) tests: FlammableUpdate / RunToWater — a burning object whose burning anim ended
 // searches the water nearest to it and runs there; with no water within reach the burning goes on unchanged.
+// The underwater cleanup case verifies Object::setEnraged(false) -> EnragedBehavior::stopEnraged() on both editions (RW 0x88FFF2 / BFME2 0x88C97C).
 //
 // RotWK 2.01 (addresses of the RunToWater search in FlammableUpdate::update RW 0x890738):
 //   * the anim end reached with RunToWater set (RW 0x890779): the search RW 0x890782 starts; the object's AI is required
@@ -18,9 +19,9 @@
 //     only with PanicLocomotorWhileAflame, RW 0x890993), the move to the point with source 1 (CMD_FROM_SCRIPT, RW 0x66C4CA), the
 //     run flag (module + 0x40), the deselection for every player (RW 0x625759), statuses UNSELECTABLE (0x3) and NO_ATTACK (0x5)
 //     (RW 0x62684D) and the ent's EntEnragedUpdate told to stay calm (RW 0x8B64B8) instead of enraged; no -> the rage is forced
-//     (RW 0x8B649F, RW 0x890A15), the burning goes on unchanged (the object does not move). EntEnragedUpdate is not ported in this
-//     tree (the module's stop line names it), so its flag is not read here: what a test sees is the move, the statuses, the
-//     locomotor set and the burn.
+//     (RW 0x8B649F, RW 0x890A15), the burning goes on unchanged (the object does not move). The EntEnragedUpdate port now
+//     receives both the forced-rage and stay-calm hooks; the tests assert its enraged state alongside movement, statuses,
+//     locomotor selection and burn state.
 //   * under water with an AI that is not moving (RW 0x890A22 .. 0x890A88; the RW 0x664485 test = AIMover::isMoving, ported as
 //     AIUpdateInterface::isMoving): the aflame end is shortened to now + 3 * LOGICFRAMES_PER_SECOND (3 * 5 frames, RW 0xD9F608 = 5,
 //     an unsigned min over the aflame end, RW 0x890A76 .. 0x890A84) and the run flag is cleared (RW 0x890A86). A SHIP is never asked
@@ -44,6 +45,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/EnrageChargeModules.h"
 #include "GameLogic/Module/FlammableUpdate.h"
 #include "GameLogic/Object/Object.h"
 
@@ -99,6 +101,11 @@ const char kPort10Objects[] =
 	"  End\n"
 	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
 	"  End\n"
+	"  Behavior = EntEnragedUpdate ModuleTag_Enrage\n"
+	"  End\n"
+	"  Behavior = EnragedBehavior ModuleTag_Enraged\n"
+	"    EnragedLifeTimer = 1000\n"
+	"  End\n"
 	"  Behavior = FlammableUpdate ModuleTag_Flame\n"
 	"    AflameDuration = 0\n"
 	"    AflameDamageDelay = 500\n"
@@ -121,6 +128,11 @@ const char kPort10Objects[] =
 	"    Locomotor = EntPanicLoco\n"
 	"    Condition = SET_PANIC\n"
 	"    Speed = 80\n"
+	"  End\n"
+	"  LocomotorSet\n"
+	"    Locomotor = EntLoco\n"
+	"    Condition = SET_ENRAGED\n"
+	"    Speed = 22\n"
 	"  End\n"
 	"End\n"
 	"Object BurningEntPanicNo\n"
@@ -197,6 +209,11 @@ FlammableUpdate *flameOf(Object *o)
 	return dynamic_cast<FlammableUpdate *>(o->findModule("FlammableUpdate"));
 }
 
+EntEnragedUpdate *enrageOf(Object *o)
+{
+	return dynamic_cast<EntEnragedUpdate *>(o->findModule("EntEnragedUpdate"));
+}
+
 } // namespace
 
 TEST_CASE("PORT-10 burning RunToWater object with water within reach runs to it: unselected, statuses UNSELECTABLE and NO_ATTACK, the panic locomotor (RW 0x89098C .. 0x890A1A)")
@@ -208,7 +225,9 @@ TEST_CASE("PORT-10 burning RunToWater object with water within reach runs to it:
 	mw.buildMap();
 	Object *ent = mw.spawn("BurningEnt", 190.0f, 190.0f, 0.0f);
 	FlammableUpdate *fl = flameOf(ent);
+	EntEnragedUpdate *enrage = enrageOf(ent);
 	REQUIRE(fl);
+	REQUIRE(enrage);
 	mw.frames(1);
 	fl->tryToIgnite(); // ignite after frame 0: the custom-anim end is `now`, and the update's anim-end branch (RW 0x89076E) is skipped when it is 0
 	REQUIRE(ent->testStatus((unsigned)kStatusAflame));
@@ -218,7 +237,7 @@ TEST_CASE("PORT-10 burning RunToWater object with water within reach runs to it:
 	CHECK(ent->testStatus((unsigned)kStatusUnselectable)); // RW 0x8909ED: status 3 (TheObjectStatusNames[3] UNSELECTABLE)
 	CHECK(ent->testStatus((unsigned)kStatusNoAttack));     // RW 0x8909F7: status 5 (TheObjectStatusNames[5] NO_ATTACK)
 	CHECK(ai->curLocomotorSet() == LOCOMOTORSET_PANIC);    // RW 0x890A7: AI vslot 0x238(4)
-	// RW 0x890A04 tells the ent's EntEnragedUpdate to stay calm; the module is not ported in this tree, so there is no flag to read here
+	CHECK_FALSE(enrage->isEnraged()); // RW 0x890A04 -> EntEnragedUpdate::setForceCalm (RW 0x8B64B8)
 	// the search happened: the report carries no "not ported" line about the RunToWater search
 	bool runToWaterStop = false;
 	for (const std::string &line : mw.logic->report().stops)
@@ -230,45 +249,56 @@ TEST_CASE("PORT-10 burning RunToWater object with water within reach runs to it:
 
 TEST_CASE("PORT-10 the burning ent reaches the water and the burning ends there (RW 0x890A22 .. 0x890A88): the aflame end is shortened once it is under water and still")
 {
-	MoveWorld mw(100, 100);
-	const std::string err = mw.w.load(std::string(kPort10Locomotors) + kPort10Objects, INI_LOAD_OVERWRITE, "port10.ini"); // one file: locomotors and objects together
-	REQUIRE_MESSAGE(err.empty(), err);
-	mw.terrain.water.push_back({ 300.0f, 100.0f, 500.0f, 300.0f, 3.0f });
-	mw.buildMap();
-	Object *ent = mw.spawn("BurningEnt", 190.0f, 190.0f, 0.0f);
-	FlammableUpdate *fl = flameOf(ent);
-	REQUIRE(fl);
-	mw.frames(1);
-	fl->tryToIgnite(); // ignite after frame 0: the custom-anim end is `now`, and the update's anim-end branch (RW 0x89076E) is skipped when it is 0
-	const unsigned aflame = (unsigned)kStatusAflame;
-	int entered = -1;
-	int quenched = -1;
-	for (int f = 0; f < 400 && quenched < 0; ++f)
+	for (GameEdition edition : { GameEdition::RotWK201, GameEdition::BFME2_106 })
 	{
+		CAPTURE(std::string(gameEditionName(edition)));
+		MoveWorld mw(100, 100);
+		mw.logic->setEdition(edition);
+		const std::string err = mw.w.load(std::string(kPort10Locomotors) + kPort10Objects, INI_LOAD_OVERWRITE, "port10.ini"); // one file: locomotors and objects together
+		REQUIRE_MESSAGE(err.empty(), err);
+		mw.terrain.water.push_back({ 300.0f, 100.0f, 500.0f, 300.0f, 3.0f });
+		mw.buildMap();
+		Object *ent = mw.spawn("BurningEnt", 190.0f, 190.0f, 0.0f);
+		FlammableUpdate *fl = flameOf(ent);
+		EntEnragedUpdate *enrage = enrageOf(ent);
+		EnragedBehavior *enraged = dynamic_cast<EnragedBehavior *>(ent->findModule("EnragedBehavior"));
+		REQUIRE(fl);
+		REQUIRE(enrage);
+		REQUIRE(enraged);
+		enraged->startEnraged();
 		mw.frames(1);
-		const Coord3D *p = ent->getPosition();
-		if (entered < 0 && mw.terrain.isUnderwater(p->x, p->y, nullptr, nullptr))
+		fl->tryToIgnite(); // ignite after frame 0: the custom-anim end is `now`, and the update's anim-end branch (RW 0x89076E) is skipped when it is 0
+		const unsigned aflame = (unsigned)kStatusAflame;
+		int entered = -1;
+		int quenched = -1;
+		for (int f = 0; f < 400 && quenched < 0; ++f)
 		{
-			entered = f;
+			mw.frames(1);
+			const Coord3D *p = ent->getPosition();
+			if (entered < 0 && mw.terrain.isUnderwater(p->x, p->y, nullptr, nullptr))
+			{
+				entered = f;
+			}
+			if (!ent->testStatus(aflame))
+			{
+				quenched = f;
+			}
 		}
-		if (!ent->testStatus(aflame))
+		std::printf("port10 quench (%s): entered water at frame %d, aflame cleared at frame %d\n", gameEditionName(edition), entered, quenched);
+		CHECK(entered >= 0); // tolerance: the frame the walk wades in is data- and turn-time-dependent (movement, not logic)
+		CHECK(quenched >= 0); // tolerance: the frame the burning ends depends on the walk and the 15-frame shortening (RW 0x890A62 .. 0x890A84); AflameDuration = 0, so without the shortening it never ends
+		CHECK(enraged->enragedFramesLeft() == 0.0f); // both editions: stopBurning calls Object::setEnraged(false) (RW 0x88FFF2 / BFME2 0x88C97C)
+		if (entered >= 0 && quenched >= 0)
 		{
-			quenched = f;
+			CHECK(quenched - entered <= 60); // tolerance: 3 * LOGICFRAMES_PER_SECOND = 15 frames (RW 0x890A62 .. 0x890A84) plus the arrival and the scheduler's frames
 		}
+		const AIUpdateInterface *ai = mw.aiOf(ent);
+		REQUIRE(ai);
+		CHECK(ai->curLocomotorSet() == LOCOMOTORSET_NORMAL);       // RW 0x8900F0 .. 0x890119: the panic locomotor ended in stopBurning
+		CHECK_FALSE(ent->testStatus((unsigned)kStatusUnselectable)); // RW 0x88FFB3: stopBurning cleared the run-to-water statuses
+		CHECK_FALSE(ent->testStatus((unsigned)kStatusNoAttack));
+		CHECK(mw.terrain.isUnderwater(ent->getPosition()->x, ent->getPosition()->y, nullptr, nullptr)); // it is still standing in the water
 	}
-	std::printf("port10 quench: entered water at frame %d, aflame cleared at frame %d\n", entered, quenched);
-	CHECK(entered >= 0); // tolerance: the frame the walk wades in is data- and turn-time-dependent (movement, not logic)
-	CHECK(quenched >= 0); // tolerance: the frame the burning ends depends on the walk and the 15-frame shortening (RW 0x890A62 .. 0x890A84); AflameDuration = 0, so without the shortening it never ends
-	if (entered >= 0 && quenched >= 0)
-	{
-		CHECK(quenched - entered <= 60); // tolerance: 3 * LOGICFRAMES_PER_SECOND = 15 frames (RW 0x890A62 .. 0x890A84) plus the arrival and the scheduler's frames
-	}
-	const AIUpdateInterface *ai = mw.aiOf(ent);
-	REQUIRE(ai);
-	CHECK(ai->curLocomotorSet() == LOCOMOTORSET_NORMAL);       // RW 0x8900F0 .. 0x890119: the panic locomotor ended in stopBurning
-	CHECK_FALSE(ent->testStatus((unsigned)kStatusUnselectable)); // RW 0x88FFB3: stopBurning cleared the run-to-water statuses
-	CHECK_FALSE(ent->testStatus((unsigned)kStatusNoAttack));
-	CHECK(mw.terrain.isUnderwater(ent->getPosition()->x, ent->getPosition()->y, nullptr, nullptr)); // it is still standing in the water
 }
 
 TEST_CASE("PORT-10 water only beyond RunToWaterSearchRadius: no water found (RW 0x890A15), the object does not move")
@@ -280,14 +310,17 @@ TEST_CASE("PORT-10 water only beyond RunToWaterSearchRadius: no water found (RW 
 	mw.buildMap();
 	Object *ent = mw.spawn("BurningEnt", 190.0f, 190.0f, 0.0f);
 	FlammableUpdate *fl = flameOf(ent);
+	EntEnragedUpdate *enrage = enrageOf(ent);
 	REQUIRE(fl);
+	REQUIRE(enrage);
 	mw.frames(1);
 	fl->tryToIgnite(); // ignite after frame 0: the custom-anim end is `now`, and the update's anim-end branch (RW 0x89076E) is skipped when it is 0
 	mw.frames(10);
-	// RW 0x890A15 forces the ent's rage; EntEnragedUpdate is not ported in this tree, so the no-water branch shows only as the object staying put
+	CHECK(enrage->isEnraged()); // RW 0x890A15 -> EntEnragedUpdate::setForceEnraged (RW 0x8B649F)
 	CHECK_FALSE(ent->testStatus((unsigned)kStatusUnselectable));
 	CHECK_FALSE(ent->testStatus((unsigned)kStatusNoAttack));
-	CHECK(mw.aiOf(ent)->curLocomotorSet() == LOCOMOTORSET_NORMAL);
+	CHECK(ent->testStatus((unsigned)CombatNames::status("ENRAGED")));
+	CHECK(mw.aiOf(ent)->curLocomotorSet() == LOCOMOTORSET_ENRAGED);
 	const Coord3D *p = ent->getPosition();
 	CHECK(p->x == 190.0f); // it never ran anywhere
 	CHECK(p->y == 190.0f);
@@ -303,14 +336,17 @@ TEST_CASE("PORT-10 water at or below RunToWaterDepth: no water found (RW 0x89083
 	mw.buildMap();
 	Object *ent = mw.spawn("BurningEnt", 190.0f, 190.0f, 0.0f);
 	FlammableUpdate *fl = flameOf(ent);
+	EntEnragedUpdate *enrage = enrageOf(ent);
 	REQUIRE(fl);
+	REQUIRE(enrage);
 	mw.frames(1);
 	fl->tryToIgnite(); // ignite after frame 0: the custom-anim end is `now`, and the update's anim-end branch (RW 0x89076E) is skipped when it is 0
 	mw.frames(10);
-	// RW 0x890A15 forces the ent's rage; EntEnragedUpdate is not ported in this tree
+	CHECK(enrage->isEnraged()); // RW 0x890A15 -> EntEnragedUpdate::setForceEnraged (RW 0x8B649F)
 	CHECK_FALSE(ent->testStatus((unsigned)kStatusUnselectable));
 	CHECK_FALSE(ent->testStatus((unsigned)kStatusNoAttack));
-	CHECK(mw.aiOf(ent)->curLocomotorSet() == LOCOMOTORSET_NORMAL);
+	CHECK(ent->testStatus((unsigned)CombatNames::status("ENRAGED")));
+	CHECK(mw.aiOf(ent)->curLocomotorSet() == LOCOMOTORSET_ENRAGED);
 	const Coord3D *p = ent->getPosition();
 	CHECK(p->x == 190.0f);
 	CHECK(p->y == 190.0f);
@@ -335,7 +371,7 @@ TEST_CASE("PORT-10 PanicLocomotorWhileAflame = No: the object still runs to the 
 	CHECK(ent->testStatus((unsigned)kStatusUnselectable)); // RW 0x8909ED: the statuses are set regardless of the panic flag
 	CHECK(ent->testStatus((unsigned)kStatusNoAttack));     // RW 0x8909F7
 	CHECK(ai->curLocomotorSet() == LOCOMOTORSET_NORMAL);   // RW 0x890993: the PANIC locomotor is chosen only with the flag (data + 0x48)
-	// RW 0x890A04 suppresses the ent either way; EntEnragedUpdate is not ported in this tree
+	// This fixture variant has no EntEnragedUpdate instance, so the RW 0x890A04 notification has no receiver.
 	// and the run ends in the water the same way (the under-water branch RW 0x890A22 does not ask about the panic flag)
 	int quenched = -1;
 	for (int f = 0; f < 700 && quenched < 0; ++f)
@@ -370,7 +406,7 @@ TEST_CASE("PORT-10 RunToWater = No (the neighbor of the RunToWater path): the bu
 	mw.frames(1);
 	fl->tryToIgnite(); // ignite after frame 0: the custom-anim end is `now`, and the update's anim-end branch (RW 0x89076E) is skipped when it is 0
 	mw.frames(10);
-	// RW 0x89077C: the RunToWater clear jumps to return 1, the ent is never told (and has no EntEnragedUpdate in this tree)
+	// RW 0x89077C: the RunToWater clear jumps to return 1; this fixture variant has no EntEnragedUpdate instance.
 	CHECK_FALSE(ent->testStatus((unsigned)kStatusUnselectable));
 	CHECK_FALSE(ent->testStatus((unsigned)kStatusNoAttack));
 	CHECK(mw.aiOf(ent)->curLocomotorSet() == LOCOMOTORSET_NORMAL);

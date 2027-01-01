@@ -32,6 +32,7 @@
 //     the unit (TheTerrainLogic vslot 0x90, ZH getClosestWaypointOnPath), then the AI's waypoint path command (RW 0x770FA8 / 0x77100D / 0x754A3C).
 //   * NAMED_FACE_NAMED RW 0x7CA4A6 / TEAM_FACE_NAMED RW 0x7CA565: the AI's face-object command (AI command 0x26, RW 0x7C81B9).
 //   * TEAM_CHANGE_OBJECT_STATUS (team, status, value) RW 0x7C4385: every member: RW 0x62684D -> Object::setStatus(the status bit, value).
+//   * WAREHOUSE_SET_VALUE (unit, value) RW 0x7C191A / BFME2 0x7C0E87: the unit's SupplyWarehouseDockUpdate::setCashValue (RW 0x8AB64E); no retail script uses it.
 //   * UNIT_SET_MAX_LEVEL RW 0x7BD450: the experience tracker's + 0x28 (the level cap) = the value.
 //   * UNIT_GIVE_EXPERIENCE_POINTS RW 0x7BD3E4 / TEAM_GIVE_EXPERIENCE_POINTS RW 0x7C291F (every member, RW 0x688DF0):
 //     ExperienceTracker::addExperiencePoints((float)value, 1, 1, 1, 0) (RW 0x79D833).
@@ -90,6 +91,7 @@
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Damage.h"
+#include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -101,6 +103,7 @@
 #include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/StancesBehavior.h"
+#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
 #include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/WeaponSetToggle.h"
 #include "Common/SpecialPower.h"
@@ -118,6 +121,7 @@
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "GameLogic/ScriptEngine/ScriptEngineEditionRules.h"
 #include "GameLogic/ScriptEngine/ScriptTemplates.h"
 #include "GameLogic/SimMath.h"
 
@@ -507,7 +511,7 @@ void createReinforcements(ScriptEngine &engine, const char *action, const std::s
 // upgrade (+ 4 == 1), one the player has in production (RW 0x6AB2E1) or completed (RW 0x6AC2AF), or one it cannot afford (UpgradeCenter::canAffordUpgrade
 // RW 0x66F492(player, upgrade, 0, 0)) is ignored with a script debug message (RW 0x604D85, not kept here). Else over the object list (RW 0x97338F, next
 // + 0x8C): an object of the player (RW 0x68B678) that is neither UNDER_CONSTRUCTION (status 2) nor SOLD (0x13), whose command set (RW 0x69156B -> 0x71EFA2)
-// has in its 33 slots (RW 0x80C837) a named button (+ 0x10) whose upgrade (+ 0x24) is this one (the names compared, + 8): its ProductionUpdate (RW
+// has in its 33 slots (RW 0x80C837; BFME2 32) a named button (+ 0x10) whose upgrade (+ 0x24) is this one (the names compared, + 8): its ProductionUpdate (RW
 // 0x68C327(0)) queues the upgrade (vslot 0xC, RW 0x8A0FDA); the first that accepts ends the search. INFERENCE: the AIPlayer exists for a computer player
 // (setPlayerType RW 0x6AA450: type 1, or a skirmish slot with the global flag [0xDE4938] + 0x96C, read as clear)
 void aiBuildUpgrade(GameLogic &logic, Player &player, const std::string &upgradeName)
@@ -536,7 +540,7 @@ void aiBuildUpgrade(GameLogic &logic, Player &player, const std::string &upgrade
 			continue;
 		}
 		bool found = false;
-		for (int i = 0; i < CommandSet::MAX_BUTTONS; ++i)
+		for (int i = 0; i < ScriptEngineEditionRules::commandSetSlots(logic.edition()); ++i)
 		{
 			const CommandButton *b = set->getCommandButton(i);
 			if (b && !b->m_name.empty() && !b->m_upgradeName.empty() && Player::resolveUpgrade(b->m_upgradeName, false) == upgrade)
@@ -644,7 +648,9 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		Player *p = ScriptConditions::firstPlayer(engine, param(a, 1).stringValue);
 		if (o && p && p->getDefaultTeam())
 		{
+			Player *from = o->getControllingPlayer();
 			o->setTeam(p->getDefaultTeam());
+			engine.logic().economy().handOverCommandPoints(from, p, *o); // BFME2 0x7BD8E6 .. 0x7BD8F9
 		}
 		return true;
 	}
@@ -659,6 +665,7 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		if (from->getControllingPlayer() != to->getControllingPlayer())
 		{
 			engine.note("[S-1180] TEAM_MERGE_INTO_TEAM between players: the team's player change (RW 0x7A00DA) is not ported; the members change team");
+			engine.logic().economy().handOverTeamCommandPoints(from->getControllingPlayer(), to->getControllingPlayer(), ScriptConditions::members(*from));
 		}
 		for (int pass = 0; pass < 3; ++pass)
 		{
@@ -795,8 +802,7 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		{
 			if (AIUpdateInterface *ai = o->getAIUpdateInterface())
 			{
-				ai->aiMoveToPosition(w->location, CMD_FROM_SCRIPT); // lane SCRIPT-3: the march starts at once, as the players' attack-move (AICommands.cpp)
-				ai->armAttackMove(w->location, CMD_FROM_SCRIPT);
+				ai->aiAttackMoveToPosition(w->location, CMD_FROM_SCRIPT); // RW 0x7C858F
 			}
 		}
 		return true;
@@ -951,7 +957,7 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 	}
 	if (name == "TEAM_CHANGE_OBJECT_STATUS")
 	{
-		const int bit = param(a, 1).intValue;
+		const int bit = ScriptEngineEditionRules::objectStatus(logic.edition(), param(a, 1).intValue);
 		if (bit < 0 || bit >= 128)
 		{
 			engine.note("TEAM_CHANGE_OBJECT_STATUS: an unknown status name (retail's mask write RW 0x6267C7 goes out of bounds; nothing here)");
@@ -963,6 +969,16 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 			{
 				o->setStatus((unsigned)bit, param(a, 2).intValue != 0);
 			}
+		}
+		return true;
+	}
+	if (name == "WAREHOUSE_SET_VALUE")
+	{
+		// RW 0x7C191A (BFME2 0x7C0E87): the named unit's SupplyWarehouseDockUpdate takes the value as boxes; no unit or no such module: nothing
+		Object *o = engine.getUnitNamed(param(a, 0).stringValue);
+		if (auto *warehouse = o ? dynamic_cast<SupplyWarehouseDockUpdate *>(o->findModule("SupplyWarehouseDockUpdate")) : nullptr)
+		{
+			warehouse->setCashValue(param(a, 1).intValue);
 		}
 		return true;
 	}
@@ -1501,7 +1517,7 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		{
 			AutoAbilityBehavior *aa = AutoAbilityBehavior::first(*o);
 			const CommandSet *set = aa ? TheCommandStore->findCommandSet(o->getCommandSetName()) : nullptr;
-			for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i)
+			for (int i = 0; set && i < ScriptEngineEditionRules::commandSetSlots(logic.edition()); ++i)
 			{
 				if (set->getCommandButton(i) == button)
 				{
@@ -2108,7 +2124,7 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 			return true;
 		}
 		const std::string &buttonName = param(a, 0).stringValue;
-		const int maxSlot = logic.edition() == GameEdition::BFME2_106 ? 32 : CommandSet::MAX_BUTTONS; // RW 0x7C67FE: 0x21 (33); BFME2 0x7C5D64 / 0x7C5DF1: 0x20 (32)
+		const int maxSlot = ScriptEngineEditionRules::commandSetSlots(logic.edition());
 		auto removeFrom = [&](const std::string &setName) {
 			const CommandSet *set = TheCommandStore->findCommandSet(setName); // RW 0x71EFA2
 			for (int i = 0; set && i < maxSlot; ++i)                          // also under a 64-slot mod (retail leaves the scan at 33)
@@ -2139,7 +2155,7 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		const ThingTemplate *tt = logic.things().findTemplate(param(a, 1).stringValue); // RW 0x6D1305
 		const CommandButton *b = tt && TheCommandStore ? TheCommandStore->findCommandButton(param(a, 0).stringValue) : nullptr;
 		const int slot = param(a, 2).intValue; // checked before the - 1, so no map value overflows
-		const int maxSlot = logic.edition() == GameEdition::BFME2_106 ? 32 : CommandSet::MAX_BUTTONS; // RW 0x7BD68A: 0x21 (33); BFME2 0x7BCBA9: 0x20 (32)
+		const int maxSlot = ScriptEngineEditionRules::commandSetSlots(logic.edition());
 		if (b && slot >= 1 && slot <= maxSlot)
 		{
 			const FieldValue *v = tt->findField("CommandSet");

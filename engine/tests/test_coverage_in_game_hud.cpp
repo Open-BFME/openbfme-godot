@@ -4,6 +4,7 @@
 #include "IniTestUtil.h"
 #include "MapTestUtil.h"
 
+#include "GameClient/GUI/GameTextSource.h"
 #include "GameClient/InGameHud.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/LiveGame.h"
@@ -120,8 +121,19 @@ std::string tinyMap()
  return std::string(map.begin(), map.end());
 }
 
+struct NoticeText : GameTextSource
+{
+ bool fetch(const std::string &label, std::u16string &out) const override
+ {
+  if (label != "HUD:Arrived" && label != "HUD:Fallen" && label != "OBJECT:Someone") return false;
+  out = label == "HUD:Arrived" ? u"%s has arrived" : label == "HUD:Fallen" ? u"%s has fallen" : u"Someone";
+  return true;
+ }
+};
+
 struct HudFx
 {
+ NoticeText text;
  initest::Fixture files;
  RetailObjectWorld world;
  ArchiveW3DFileSource w3dSource;
@@ -148,7 +160,9 @@ struct HudFx
    { "Data\\INI\\GameData.ini", kGameData },
    { "Data\\INI\\Default\\AIData.ini", kAIData },
    { "Data\\INI\\Multiplayer.ini", kMultiplayer },
-   { "Data\\INI\\InGameUI.ini", "InGameUI\n SelectNearestBuilderCycleTimeOut = 1000\nEnd\n" },
+   { "Data\\INI\\InGameUI.ini", "InGameUI\n SelectNearestBuilderCycleTimeOut = 1000\n HeroInitialSpawnNotificationMessage = HUD:Arrived\n"
+    " HeroInitialSpawnNotificationTimeout = 2.0\n HeroRespawnNotificationMessage = HUD:NoSuchText\n HeroRespawnNotificationTimeout = 2.0\n"
+    " HeroDeathNotificationMessage = HUD:Fallen\n HeroDeathNotificationTimeout = 0.5\nEnd\n" },
    { "Data\\Scripts\\Scripts.lua", "-- Synthetic map: no scripted events.\n" },
    { "Data\\Scripts\\ScriptEvents.xml", "<SageLuaScriptSection>\n</SageLuaScriptSection>\n" } });
   if (!world.load(&error)) return;
@@ -190,7 +204,9 @@ struct HudFx
   // store-button frame until boot has installed the real HUD callbacks.
   windows.setMinimumFrameTime(false);
   windows.update(0);
-  hud = std::make_unique<InGameHud>(InGameHud::Config{ game, world, files.fsys, services, view, MouseSettings{}, meta, nullptr, &windows, &shell });
+  InGameHud::Config config{ game, world, files.fsys, services, view, MouseSettings{}, meta, nullptr, &windows, &shell };
+  config.gameText = &text;
+  hud = std::make_unique<InGameHud>(config);
  }
  bool ready() const { return hud != nullptr; }
  bool boot() { return hud->boot(&error); }
@@ -424,28 +440,39 @@ TEST_CASE("coverage1: HUD update builds decals once then reuses them until state
  CHECK(f.hud->skippedUpdates() == 0);
 }
 
-TEST_CASE("AnnounceBirthAndDeathBehavior: the HUD of the hero's own player notes the notice it cannot show")
+TEST_CASE("hero notices: the HUD composes the notice of the local player's own hero (RW 0x6A03A9)")
 {
  HudFx f;
  REQUIRE_MESSAGE(f.ready(), f.error);
  REQUIRE_MESSAGE(f.boot(), f.error);
  const Player *local = f.hud->input().context().localPlayer();
  REQUIRE(local != nullptr);
- const size_t before = f.hud->errors().size();
+ ThingTemplate hero;
  ClientEvent notice;
  notice.kind = ClientEvent::HERO_NOTICE;
  notice.name = "HeroInitialSpawn";
+ notice.tmpl = &hero;
+ notice.heroName = u"Aldor"; // the player's created hero (RW 0x68FA0F)
+ notice.heroImage = "BHero";
  notice.ownerIndex = local->getPlayerIndex() + 1; // another player's hero (RW 0x6A03D6)
  f.game.drawables().applyEvents({ notice });
  notice.ownerIndex = -1; // nobody's
  f.game.drawables().applyEvents({ notice });
- CHECK(f.hud->errors().size() == before);
+ CHECK(f.hud->takeHeroNotices().empty());
 
  notice.ownerIndex = local->getPlayerIndex();
- f.game.drawables().applyEvents({ notice, notice }); // noted once
- notice.name = "HeroDeath";
- f.game.drawables().applyEvents({ notice });
- REQUIRE(f.hud->errors().size() == before + 2);
- CHECK(f.hud->errors()[before] == "[S-7773] the notification box notice HeroInitialSpawn is not shown (RW 0x6A03A9)");
- CHECK(f.hud->errors()[before + 1] == "[S-7773] the notification box notice HeroDeath is not shown (RW 0x6A03A9)");
+ ClientEvent respawn = notice, death = notice;
+ respawn.name = "HeroRespawn"; // its label has no text: nothing (RW 0x6A042C)
+ death.name = "HeroDeath";
+ f.game.drawables().applyEvents({ notice, respawn, death });
+ const std::vector<HeroNotice> got = f.hud->takeHeroNotices();
+ REQUIRE(got.size() == 2u);
+ CHECK(got[0].type == "HeroInitialSpawn");
+ CHECK(got[0].message == u"Aldor has arrived");
+ CHECK(got[0].image == "BHero");
+ CHECK(got[0].timeoutMs == 2000u);
+ CHECK(got[1].type == "HeroDeath");
+ CHECK(got[1].message == u"Aldor has fallen");
+ CHECK(got[1].timeoutMs == 500u);
+ CHECK(f.hud->takeHeroNotices().empty());
 }

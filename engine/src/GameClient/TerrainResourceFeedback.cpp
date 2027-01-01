@@ -15,6 +15,7 @@
 #include "GameLogic/System/ShroudManager.h"
 #include "GameLogic/System/TerrainResourceManager.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -358,25 +359,15 @@ std::string TerrainResourceFeedback::stopLine()
 	return "[S-5030] resource claim feedback (lanes OWNERFIX-2, ECOCIRCLE-1/2): the placement's claimable percentage, colour and masked decal (RW 0x75B561 / "
 		   "0x75C02D / 0x75C1A9), the selected resource building's claim decals (TerrainResourceClaimFeedback) and the placement's claim circles (RW 0x6A2CC1 .. "
 		   "0x6A2CFC with the collector RW 0xDE483C: mask 3 = the local player and allies only, the arcs RW 0x8E99EE and the TerrainClaimSegment shadows RW "
-		   "0x8E9744) are ported; INFERENCE: the claim decals show while a selected object of the local player lists a TerrainResourceClientBehavior (retail's "
-		   "select path into slot 17 not read), the claim segments are additive decals in the selection decals' grid (SHADOW_ADDITIVE_DECAL's texel x colour "
+		   "0x8E9744), also of a selected resource building (TerrainResourceClientBehavior, RW 0x8EC1D6), are ported; INFERENCE: retail calls the per-frame update of "
+		   "the claim decals (RW 0x8EC660) from nowhere we found, so they may never show there, the claim segments are additive decals in the selection decals' grid (SHADOW_ADDITIVE_DECAL's texel x colour "
 		   "x alpha added, not a projected shadow; they are the newest of RotWK's addDecal list, so they are drawn first), shrouded segments are dropped and "
 		   "fogged ones dimmed by the shroud display level, the vertex alphas are bilinear across a terrain quad, the text uses the fallback font at the INI's size";
 }
 
-bool TerrainResourceFeedback::hasClientBehavior(const ThingTemplate &tt)
+namespace
 {
-	for (const ThingTemplate::Nugget &n : tt.moduleList(MODULETYPE_CLIENT_BEHAVIOR).nuggets())
-	{
-		if (n.name == "TerrainResourceClientBehavior")
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
-void TerrainResourceFeedback::buildClaimCircles(const GameLogic &logic, int localPlayer)
+std::vector<ResourceClaimCircle> collectCircles(const GameLogic &logic, int localPlayer)
 {
 	std::vector<ResourceClaimCircle> next;
 	const TerrainResourceManager &grid = logic.economy().resources();
@@ -403,6 +394,13 @@ void TerrainResourceFeedback::buildClaimCircles(const GameLogic &logic, int loca
 			next.push_back(std::move(circle));
 		}
 	}
+	return next;
+}
+} // namespace
+
+void TerrainResourceFeedback::buildClaimCircles(const GameLogic &logic, int localPlayer)
+{
+	std::vector<ResourceClaimCircle> next = collectCircles(logic, localPlayer);
 	std::uint32_t signature = 2166136261u;
 	mixCircleSignature(signature, (std::uint32_t)localPlayer);
 	mixCircleSignature(signature, (std::uint32_t)next.size());
@@ -449,15 +447,15 @@ int TerrainResourceFeedback::claimSegmentCount(float length, float circumference
 	return count > 0 ? count : 0;
 }
 
-void TerrainResourceFeedback::buildClaimArcs(const GameLogic &logic, int localPlayer)
+void TerrainResourceFeedback::buildArcs(const GameLogic &logic, int localPlayer, const std::vector<ResourceClaimCircle> &circles, std::vector<ResourceClaimArc> &arcs)
 {
-	m_claimArcs.clear();
+	arcs.clear();
 	if (localPlayer < 0)
 	{
 		return;
 	}
 	const ShroudManager *shroud = logic.shroud();
-	for (const ResourceClaimCircle &c : m_claimCircles)
+	for (const ResourceClaimCircle &c : circles)
 	{
 		if (!(c.radius > 0.0f))
 		{
@@ -498,19 +496,34 @@ void TerrainResourceFeedback::buildClaimArcs(const GameLogic &logic, int localPl
 				{
 					continue;
 				}
-				m_claimArcs.push_back(arc);
+				arcs.push_back(arc);
 			}
 		}
 	}
 }
 
-void TerrainResourceFeedback::updateSelection(const GameLogic &logic, int localPlayer, int selectionUsers)
+void TerrainResourceFeedback::collectSelection(const GameLogic &logic, int localPlayer)
+{
+	m_selectionCircles = collectCircles(logic, localPlayer); // RW 0x8EC1D6: the collector at + 0x1C cleared and filled
+	computeUncoveredRanges(m_selectionCircles);              // RW 0x8E9B34
+}
+
+void TerrainResourceFeedback::clearSelection()
 {
 	m_claimed.clear();
+	m_selectionCircles.clear();
+	m_selectionArcs.clear();
+}
+
+void TerrainResourceFeedback::updateSelection(const GameLogic &logic, int localPlayer, int selectionUsers)
+{
 	if (selectionUsers <= 0)
 	{
-		return; // ResourceEntryOwner::rva004E7CEF: no user left, every decal goes
+		clearSelection(); // RW 0x8EC41B / BFME2 0x4E7CEF: no user left, every decal goes
+		return;
 	}
+	buildArcs(logic, localPlayer, m_selectionCircles, m_selectionArcs); // the set stays, the shroud over it changes
+	m_claimed.clear();
 	// ResourceEntryOwner RW twin of BFME2 0x4E7E3A: the claimants in the manager's order (front = high priority)
 	for (const TerrainResourceManager::Claimant &c : logic.economy().resources().claimants())
 	{
@@ -548,9 +561,9 @@ TerrainResourceDecalCounts TerrainResourceFeedback::appendDecals(const std::stri
 	// -> RW 0x4E9958 -> RW 0x4E9744), whose TerrainClaimSegment shadows enter the same addDecal list (RW 0x8E98AE, [0xDD1D14] vslot + 8) as the placement
 	// decal (RW 0x8EAD58): they are inserted at the head, ahead of the placement decal the constructor just made. The segments all share one texture and do
 	// not overlap each other, so their own order is moot.
+	// The selection's arcs share that texture and are older, so they follow the placement's.
 	TerrainResourceDecalCounts counts;
-	for (const ResourceClaimArc &a : m_claimArcs)
-	{
+	auto appendArc = [&](const ResourceClaimArc &a) {
 		SelectionDecal d;
 		d.object = a.id;
 		d.position = a.position;
@@ -562,7 +575,9 @@ TerrainResourceDecalCounts TerrainResourceFeedback::appendDecals(const std::stri
 		d.terrainOnly = true;
 		out.push_back(std::move(d));
 		++counts.arcs;
-	}
+	};
+	std::for_each(m_claimArcs.begin(), m_claimArcs.end(), appendArc);
+	std::for_each(m_selectionArcs.begin(), m_selectionArcs.end(), appendArc);
 	const ResourcePlacementFeedback &p = m_placement;
 	if (p.active && p.maskW > 0 && p.maskH > 0 && p.decalSize > 0.0f)
 	{
@@ -620,7 +635,7 @@ void TerrainResourceFeedback::updatePlacement(const GameLogic &logic, int localP
 	}
 	// the collector of the placement start (RW 0x6A2CC1 .. 0x6A2CFC): the own / allied Visible claimants stay while the ghost waits for its site
 	buildClaimCircles(logic, localPlayer);
-	buildClaimArcs(logic, localPlayer);
+	buildArcs(logic, localPlayer, m_claimCircles, m_claimArcs);
 	ResourcePlacementFeedback f;
 	f.active = true;
 	f.templateName = pending->getName();

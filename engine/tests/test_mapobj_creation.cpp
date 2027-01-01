@@ -670,14 +670,22 @@ TEST_CASE("mapobj creation: every stop line is registered in docs/STOPS.md and c
 		REQUIRE(line.compare(0, 3, "[S-") == 0);
 		const std::string id = line.substr(1, 5);
 		ids.insert(id);
-		CHECK_MESSAGE(doc.find("| " + id + " |") != std::string::npos, "docs/STOPS.md has no row for " << id);
+		bool registered = doc.find("| " + id + " |") != std::string::npos;
+		if (!registered)
+		{
+			std::ifstream detail(std::string(OPENBFME_DOCS_DIR) + "/stops/" + id + ".md");
+			std::stringstream detailText;
+			detailText << detail.rdbuf();
+			registered = detailText.str().find("| " + id + " |") != std::string::npos;
+		}
+		CHECK_MESSAGE(registered, "no stop file registers " << id);
 	}
 	// the lane's range: S-110 .. S-119
 	for (int n = 110; n <= 119; ++n)
 	{
 		CHECK_MESSAGE(ids.count("S-" + std::to_string(n)) == 1, "report lacks S-" << n);
 	}
-	CHECK(MapObjectCreation::stopLines().size() == 10);
+	CHECK(MapObjectCreation::stopLines().size() == 11); // S-7860 added for the five remaining effect draw geometry gaps
 }
 
 TEST_CASE("mapobj creation: side colours come from playerColor, else from the PreferredColor of a faction PlayerTemplate (S-119)")

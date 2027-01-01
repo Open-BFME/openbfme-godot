@@ -994,6 +994,7 @@ TEST_CASE("ownerfix1 campaign powers played: the first Angmar mission's intro en
 		return;
 	}
 	SharedWorld &s = shared();
+	auto worldCtx = s.world->enterContext();
 	CampaignHud c(s);
 	auto ctx = c.hud->enterContext();
 	Player *me = c.local();
@@ -1132,11 +1133,12 @@ TEST_CASE("ownerfix1 campaign powers played: the first Angmar mission's intro en
 // (SpellStore/Buttons/Spell%d, RW 0x822B23), e.g. Command_PurchaseSpellHeal's SBGood_Heal (data\ini\mappedimages\aptimages\spellbook.ini)
 TEST_CASE("b2spell1 campaign powers played: MAP GOOD Rivendell's Powers screen shows the Good campaign store's powers with their pictures, Heal is bought by clicks and the spell book shows it")
 {
-	if (!haveWorld("b2spell1 good campaign powers"))
+	if (!haveBfme2World("b2spell1 good campaign powers"))
 	{
 		return;
 	}
-	SharedWorld &s = shared();
+	SharedWorld &s = bfme2Shared();
+	auto worldCtx = s.world->enterContext();
 	CampaignHud c(s, "GOOD_CAMPAIGN", 0);
 	auto ctx = c.hud->enterContext();
 	Player *me = c.local();
@@ -1193,11 +1195,12 @@ TEST_CASE("b2spell1 campaign powers played: MAP GOOD Rivendell's Powers screen s
 // sends SetLayout("_campaignEvil") (RW 0x822E43); EvilSpellStoreCommandSet's first power (Command_PurchaseSpellCaveBats) costs the rank 1 points
 TEST_CASE("b2spell1 campaign powers played: the Evil campaign's first mission's Powers screen shows its powers, and the first one is bought by a click")
 {
-	if (!haveWorld("b2spell1 evil campaign powers"))
+	if (!haveBfme2World("b2spell1 evil campaign powers"))
 	{
 		return;
 	}
-	SharedWorld &s = shared();
+	SharedWorld &s = bfme2Shared();
+	auto worldCtx = s.world->enterContext();
 	CampaignHud c(s, "EVIL_CAMPAIGN", 0);
 	auto ctx = c.hud->enterContext();
 	Player *me = c.local();

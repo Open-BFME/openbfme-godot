@@ -63,10 +63,32 @@ int WeaponSetModelCondition(int weaponSetBit);
 // lane PLAY-4 r1: stop S-3806, noted when a melee reach test (RW 0x6ED843) meets a SIEGE_TOWER target outside the footprint boxes
 const char *meleeReachStopLine();
 
+// The answers of RW 0x68D6A6 / 0x6C9147 / 0x6C8652 (Combat/AttackAbility.cpp)
+enum CanAttackResult
+{
+	ATTACKRESULT_NOT_POSSIBLE = 0,
+	ATTACKRESULT_INVALID_SHOT = 1,
+	ATTACKRESULT_POSSIBLE_AFTER_MOVING = 2,
+	ATTACKRESULT_POSSIBLE = 3
+};
+
+// the bits of their attack type (a new target: 0)
+enum AttackTypeBits : unsigned
+{
+	ATTACK_NEW_TARGET = 0,
+	ATTACK_FORCED = 1,
+	ATTACK_CONTINUED = 2,             // RW 0xC29DBC / 0xC29DD4 / 0xC29E04 / 0x8DD243; BFME2 0xC1375C / 0xC1378C / 0xC137B0 / 0x8D8F49 (ZH _ATTACK_CONTINUED)
+	ATTACK_TUNNEL_NETWORK_GUARD = 4,  // RW 0x94CBA7 (ZH _ATTACK_TUNNELNETWORK_GUARD)
+	ATTACK_SKIP_CONTESTING_CHECK = 8, // RW 0x6C86AB / BFME2 0x6C7960: testb $0x8 skips the CONTESTING_BUILDING container check
+	ATTACK_BY_THE_HORDE_ITSELF = 0x10 // RW 0x68D719 / BFME2 0x68D0C4: testb $0x10 (ActionManager::bfmeGetCanAttackContained)
+};
+
 class ObjectWeapons
 {
 public:
-	explicit ObjectWeapons(Object &owner);
+	explicit ObjectWeapons(Object &owner); ///< no weapon yet
+	void initWeapons();                    ///< the owner's weapon set and crush weapons are made (Object::initObject, RW 0x693E0D .. 0x693E79)
+	static std::unique_ptr<ObjectWeapons> makeStandalone(Object &owner); ///< for a module that fires on its own: made with its weapons
 	~ObjectWeapons();
 	ObjectWeapons(const ObjectWeapons &) = delete;
 	ObjectWeapons &operator=(const ObjectWeapons &) = delete;
@@ -128,6 +150,17 @@ public:
 	static unsigned victimAntiMask(const Object &victim);
 	// ZH Object::getAbleToAttackSpecificObject, the part that does not depend on the AI: the victim can be shot at by SOME weapon of this set
 	bool canAttackObject(const Object &victim, CommandSourceType source, bool forced) const;
+	// RW 0x68D6A6 Object::getAbleToAttackSpecificObject: a HORDE answers through one of its members
+	static CanAttackResult ableToAttackObject(const Object &self, unsigned attackType, const Object *target, CommandSourceType source);
+	// RW 0x660CA4, the filter "possible to attack" (vtable 0xC0F368): possible, or possible after moving
+	static bool possibleToAttack(const Object &self, unsigned attackType, const Object *target, CommandSourceType source)
+	{
+		return ableToAttackObject(self, attackType, target, source) >= ATTACKRESULT_POSSIBLE_AFTER_MOVING;
+	}
+	// RW 0x6C9147 WeaponSet::getAbleToAttackSpecificObject
+	CanAttackResult ableToAttack(unsigned attackType, const Object &victim, CommandSourceType source) const;
+	// RW 0x6C8652 WeaponSet::getAbleToUseWeaponAgainstTarget (RW 0x68B5FA): `pos` without a victim
+	CanAttackResult ableToUseWeaponAgainst(unsigned attackType, const Object *victim, const Coord3D *pos, CommandSourceType source) const;
 
 	// ---- range ---------------------------------------------------------------------------------------------------------------------
 	// RW 0x6CC653: Weapon::isWithinAttackRange(source, victim, extra, checkMinRange) for the current weapon; the AI passes extra 0 and checkMin true
@@ -135,6 +168,9 @@ public:
 	bool isWithinAttackRange(const Coord3D &pos) const;
 	// lane GARRISON-2: RW 0x6CC653 for the weapon in `slot` (TurretAI::isAnyWeaponInRangeOf, RW 0x8DC626)
 	bool isSlotWithinAttackRange(int slot, const Object &victim, float extra = 0.0f, bool checkMin = true) const;
+	bool isSlotWithinAttackRange(int slot, const Coord3D &pos) const; // RW 0x6CC622
+	// RW 0x6CBFF1 for the weapon in `slot`: from `firePoint` (a garrison point) at the victim, or at the point without one
+	bool isSlotWithinAttackRangeFromPoint(int slot, const Coord3D &firePoint, const Object *victim, const Coord3D &targetPos) const;
 	// isWithinAttackRange with the current weapon's bonus computed by the caller (currentWeaponBonus): the bonus is the attacker's alone, so a loop over many
 	// victims computes it once (performance, the same answers and the same melee reach left in the range host). False without a current weapon
 	bool currentWeaponBonus(WeaponBonus &out) const;
@@ -224,6 +260,7 @@ public:
 	// slots whose condition changed (the model conditions: ordered client events), in the pass, in list order. update is compute then apply
 	void computeWeaponStatusConditions(std::array<int, WEAPONSLOT_COUNT> &cond);
 	void applyWeaponStatusConditions(const std::array<int, WEAPONSLOT_COUNT> &cond);
+	bool weaponStatusConditionsChange(const std::array<int, WEAPONSLOT_COUNT> &cond) const; ///< lane UBER-MT: applyWeaponStatusConditions would do something
 	// RW 0x69036C Object::setFiringConditionForCurrentWeapon (lane PROJ-2): the current slot's FIRING conditions (RW 0x6C83FD(slot, 1), the slot's other weapon
 	// conditions cleared, RW 0x6C84C9) set at once, without touching the cached condition of RW 0x68E197; the fire state calls it right before the shot
 	void setFiringConditionForCurrentWeapon();

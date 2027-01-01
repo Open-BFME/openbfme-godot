@@ -13,8 +13,8 @@
 //     then the weapon set's lock RW 0x6C97F9).
 //   * InheritUpgradeCreate (create RW 0x650A25, constructor RW 0x8BD587, create vtable RW 0xC7039C; table RW 0xC703E0: Radius (+8, parseReal), Upgrade (+0xC,
 //     the upgrade mask RW 0x66F603), ObjectFilter (+0x9C, RW 0x76392F)). onCreate is a no-op; onBuildComplete RW 0x8BD80E: when the flag (slot 3) is set, it
-//     is cleared and RW 0x8BD701 runs: ThePartitionManager iterates the objects within Radius of the object's position (RW 0xA39340, distance type 1 = from
-//     centre 3D) through a filter of the ObjectFilter with the object's controlling player; for every object found whose controlling player is the object's own
+//     is cleared and RW 0x8BD701 runs: ThePartitionManager iterates the objects within Radius of the object's position (RW 0xA39340, distance type 1 = the
+//     2D bounding circle) through a filter of the ObjectFilter with the object's controlling player; for every object found whose controlling player is the object's own
 //     and whose upgrade mask holds ALL the Upgrade bits (RW 0x6AACB3), every bit of the Upgrade mask (0 .. 0x47F) is given to the object (Object::giveUpgrade
 //     RW 0x69388B of TheUpgradeCenter->findUpgradeByMaskBit RW 0x66F218).
 // WHAT IS INFERENCE / NOT PORTED (stop S-981, reported per use):

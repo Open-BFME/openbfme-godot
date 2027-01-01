@@ -1,4 +1,4 @@
-// OpenBFME unit tests: lane BFME2CAMP1, the BFME2 campaigns under RotWK: the script pieces MAP GOOD Rivendell needs on the way to its first objective.
+// OpenBFME unit tests: BFME2 1.06 edition campaigns and the script pieces MAP GOOD Rivendell needs on the way to its first objective.
 // GPL-3.0.
 //
 // Expected values follow the RotWK functions cited at each check (GameLogic.h, ScriptActionsUnits.cpp), never the engine's own output.
@@ -461,10 +461,10 @@ bool objectiveMarked(const campaigntest::Mission &m, int n)
 }
 } // namespace
 
-TEST_CASE("bfme2camp1 retail: BFME2's GOOD_CAMPAIGN (data\\ini\\linearcampaign.ini through BFME2's legend) follows RotWK's campaigns: eight missions from "
+TEST_CASE("bfme2camp1 retail: BFME2 1.06's GOOD_CAMPAIGN (data\\ini\\linearcampaign.ini from its own legend) has eight missions from "
 		  "Rivendell to Dol Guldur, EVIL_CAMPAIGN eight from Lothlorien to Rivendell")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	const LinearCampaignManager &m = s->world->linearCampaigns();
 	const LinearCampaign *good = m.find("good_campaign"); // RW 0x5EB010: compareNoCase
 	const LinearCampaign *evil = m.find("EVIL_CAMPAIGN");
@@ -489,7 +489,7 @@ TEST_CASE("bfme2camp1 retail: BFME2's GOOD_CAMPAIGN (data\\ini\\linearcampaign.i
 TEST_CASE("bfme2camp1 retail: MAP GOOD Rivendell plays from its start to its first objective (Glorfindel and his elves at the gate of Rivendell) by its own "
 		  "scripts, the player's units walking there")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	campaigntest::Mission m;
 	m.loadCampaignMission(*s, "GOOD_CAMPAIGN", 0);
 	REQUIRE(m.game->mapScriptsRunning());
@@ -668,7 +668,7 @@ GameMessage trainMessage(int player, const ThingTemplate &t)
 TEST_CASE("bfme2camp1 retail: MAP GOOD Rivendell plays from its start to its victory by its own scripts (the gate, Elrond's house, the two goblin waves "
 		  "and Arwen, the ride out, the Wyrm), the player's units walking and attacking")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	campaigntest::Mission m;
 	m.loadCampaignMission(*s, "GOOD_CAMPAIGN", 0);
 	REQUIRE(m.game->mapScriptsRunning());
@@ -920,7 +920,7 @@ TEST_CASE("bfme2camp1 retail: MAP GOOD Rivendell plays from its start to its vic
 TEST_CASE("bfme2camp1 retail: a won MAP GOOD Rivendell carries Glorfindel (with his experience) and the heroes it held back to MAP GOOD High Pass, whose "
 		  "intro scripts spawn them at their waypoints (HAS_DELAYED_CARRYOVER_UNIT_OF_TYPE, CREATE_DELAYED_CARRYOVER_UNIT_AT_WAYPOINT)")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	float experience = 0.0f;
 	const CampaignCarryover::State carry = rivendellWon(*s, 600.0f, &experience);
 	// the records Rivendell left (its delayed heroes, in CarryoverUnit order) come first, then the objects it kept
@@ -978,7 +978,7 @@ TEST_CASE("bfme2camp1 retail: a won MAP GOOD Rivendell carries Glorfindel (with 
 TEST_CASE("bfme2camp1 retail: MAP GOOD High Pass after a won Rivendell plays to its first objective (the base: a Mallorn Tree, barracks, pasture, battle "
 		  "tower, arrow tower, archers and lancers) by its own tutorial scripts, the player's Porter building and the buildings training")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	const CampaignCarryover::State carry = rivendellWon(*s, 0.0f, nullptr);
 	campaigntest::Mission hp;
 	hp.loadCampaignMission(*s, "GOOD_CAMPAIGN", 1, 1, &carry);
@@ -1213,7 +1213,7 @@ void printUnported(campaigntest::Mission &m, const char *map)
 TEST_CASE("bfme2camp1 retail: MAP GOOD High Pass after a won Rivendell plays to its victory by its own scripts (the goblin camp, Haldir's rescue, the "
 		  "Watcher): the player's Glorfindel enters each act's area, the test destroys the teams the objectives name")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	const CampaignCarryover::State carry = rivendellWon(*s, 0.0f, nullptr);
 	campaigntest::Mission hp;
 	hp.loadCampaignMission(*s, "GOOD_CAMPAIGN", 1, 1, &carry);
@@ -1295,7 +1295,7 @@ TEST_CASE("bfme2camp1 retail: MAP GOOD High Pass after a won Rivendell plays to 
 TEST_CASE("bfme2camp1 retail: MAP GOOD Ettenmoors after won Rivendell and High Pass gets Glorfindel and Gloin from the carry-over and plays to its first "
 		  "objective (the player's units at the encampment) by its own scripts")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	CampaignCarryover::State carry = rivendellWon(*s, 0.0f, nullptr);
 	{
 		campaigntest::Mission hp;
@@ -1351,7 +1351,7 @@ TEST_CASE("bfme2camp1 retail: MAP GOOD Ettenmoors after won Rivendell and High P
 		  "cleared, the Entmoot freed, the Goblin King and his fortress destroyed): the player's Glorfindel reaches each area, the test destroys what the "
 		  "objectives name")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	CampaignCarryover::State carry = rivendellWon(*s, 0.0f, nullptr);
 	{
 		campaigntest::Mission hp;
@@ -1447,7 +1447,7 @@ struct TutorialView : ScriptLocalView
 TEST_CASE("bfme2camp1 retail: MAP BEGINNER TUTORIAL (mode 6) plays its first lessons by its own scripts: the player scrolls the camera, selects and moves "
 		  "the fighters, wins the fights, opens and closes the objectives screen, and the scripts mark each lesson's objective")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	campaigntest::Mission m;
 	m.loadTutorial(*s, "map beginner tutorial");
 	CHECK(m.logic().economy().context().gameMode == EconomyContext::MODE_TUTORIAL);
@@ -2008,7 +2008,7 @@ TEST_CASE("bfme2camp1 retail: a destroyed creep lair leaves its hole and is rebu
 		  "MAP BEGINNER TUTORIAL's Spider Pit 01 (SpiderLair) leaves a SpiderLairHole with its name and HoleMaxHealth 500, the hole counts WorkerRespawnDelay "
 		  "(120 s = 600 frames) down and rebuilds the lair through the build assistant, then goes when the lair stands")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	campaigntest::Mission m;
 	m.loadTutorial(*s, "map beginner tutorial");
 	m.step(2);
@@ -2071,7 +2071,7 @@ TEST_CASE("bfme2camp1 retail: a destroyed creep lair leaves its hole and is rebu
 TEST_CASE("bfme2camp1 retail: a defeated player's structures leave no holes (Player + 0x754 is set before killPlayer's kill pass, RW 0x6ABE7C; "
 		  "RebuildHoleExposeDie's live-player test RW 0x889AF6): the creeps' GoblinCave and Spider Pits die without a hole, and nothing is rebuilt")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	campaigntest::Mission m;
 	m.loadTutorial(*s, "map beginner tutorial");
 	m.step(2);
@@ -2116,7 +2116,7 @@ TEST_CASE("bfme2camp1 retail: a hole with a WorkerObjectName rebuilds through it
 		  "DozerAIUpdate::construct RW 0x88C217 with the rebuild flag): a GoblinCave leaves a WildCaveHole whose MordorWorkerNoSelect builds the cave again, "
 		  "unpaid, and the hole goes when it stands")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	campaigntest::Mission m;
 	m.loadTutorial(*s, "map beginner tutorial");
 	m.step(2);
@@ -2193,7 +2193,7 @@ TEST_CASE("bfme2camp1 retail: MAP BEGINNER TUTORIAL's setup: CREATE_UNIT_REVIVAL
 		  "of level 7 (its rank and RequiredExperience), HUMAN_IMPASSABLE_AREA (RW 0x7C4040 -> RW 0x934D51) marks the area's ground cells impassable to "
 		  "players (bit 18)")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	campaigntest::Mission m;
 	m.loadTutorial(*s, "map beginner tutorial");
 	m.step(2);
@@ -2267,7 +2267,7 @@ TEST_CASE("bfme2camp1 retail: MAP BEGINNER TUTORIAL's setup: CREATE_UNIT_REVIVAL
 // The snapshot round trip must give the saved game back exactly (AIFollowWaypointPathState xfer version 2)
 TEST_CASE("stableqa1: Evil Erebor's porters marching on a team path in formation keep their group offset through a save and load")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	campaigntest::Mission m;
 	m.loadCampaignMission(*s, "EVIL_CAMPAIGN", 6);
 	const auto countMarching = [&]() {

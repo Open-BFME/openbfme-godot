@@ -1,0 +1,6 @@
+{
+ "GameLogic/Object/CollisionManager.cpp::CollisionManager::xfer::group#1": "open: an object's id or kImmobileGroup, only compared with other groups; the next update of a dirty record takes it again",
+ "GameLogic/Object/CollisionManager.cpp::CollisionManager::xfer::i#1": "checked by loadPostProcess in GameLogic/Object/CollisionManager.cpp: an index of the dirty list or an end of an axis list below the record count (twice it for ends), each named once",
+ "GameLogic/Object/CollisionManager.cpp::CollisionManager::xfer::low#1": "checked by loadPostProcess in GameLogic/Object/CollisionManager.cpp: a record's index, of a lower id than high's",
+ "GameLogic/Object/CollisionManager.cpp::CollisionManager::xfer::high#1": "checked by loadPostProcess in GameLogic/Object/CollisionManager.cpp: a record's index, of a higher id than low's"
+}

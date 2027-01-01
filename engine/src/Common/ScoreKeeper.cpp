@@ -8,6 +8,7 @@
 #include "Common/PlayerTemplate.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/CoreEditionRules.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Object/Object.h"
@@ -524,18 +525,19 @@ void ScoreKeeper::addMoneySpentByKind(GameLogic &logic, const ThingTemplate *tmp
 	m_spentTotal += amount; // + 0x1E0
 }
 
-// RW 0x79E3A8 -> 0x79E2A8 with the mask of RW 0x9CDF8B (RW 0x9CD60C: HORDE, HERO, MONSTER, MACHINE, SHIP, MINE)
+// RW 0x79E3A8 -> 0x79E2A8 with the mask of RW 0x9CDF8B (RW 0x9CD60C: HORDE, HERO, MONSTER, MACHINE, SHIP, MINE); BFME2 0x79BDB8: no mines (CoreEditionRules.h)
 std::string ScoreKeeper::favoriteUnit(GameLogic &logic) const
 {
-	auto inMask = [](const KindOfMaskType &k) {
-		for (unsigned bit : { KINDOF_HORDE, KINDOF_HERO, KINDOF_MONSTER, KINDOF_MACHINE, KINDOF_SHIP, KINDOF_MINE })
+	const bool mines = CoreEditionRules::favoriteUnitCountsMines(logic.edition());
+	auto inMask = [mines](const KindOfMaskType &k) {
+		for (unsigned bit : { KINDOF_HORDE, KINDOF_HERO, KINDOF_MONSTER, KINDOF_MACHINE, KINDOF_SHIP })
 		{
 			if (MaskTest(k, bit))
 			{
 				return true; // RW 0x661359: any common bit
 			}
 		}
-		return false;
+		return mines && MaskTest(k, KINDOF_MINE);
 	};
 	std::string best;
 	int bestCount = 0; // RW 0x79E2B2: [ebp - 4] = 0, then a strictly higher count wins
@@ -548,8 +550,9 @@ std::string ScoreKeeper::favoriteUnit(GameLogic &logic) const
 		}
 		// RW 0x79E2E3 .. 0x79E313: HERO, STRUCTURE, MONSTER, MACHINE, HORDE, SHIP or MINE; RW 0x79E315 .. 0x79E32D: not DEPLOYED_MINE, not HORDE_MONSTER
 		const bool kind = MaskTest(*k, KINDOF_HERO) || MaskTest(*k, KINDOF_STRUCTURE) || MaskTest(*k, KINDOF_MONSTER) || MaskTest(*k, KINDOF_MACHINE) ||
-			MaskTest(*k, KINDOF_HORDE) || MaskTest(*k, KINDOF_SHIP) || MaskTest(*k, KINDOF_MINE);
-		if (kind && !MaskTest(*k, KINDOF_DEPLOYED_MINE) && !MaskTest(*k, KINDOF_HORDE_MONSTER) && bestCount < kv.second)
+			MaskTest(*k, KINDOF_HORDE) || MaskTest(*k, KINDOF_SHIP) || (mines && MaskTest(*k, KINDOF_MINE));
+		const bool leftOut = mines && (MaskTest(*k, KINDOF_DEPLOYED_MINE) || MaskTest(*k, KINDOF_HORDE_MONSTER));
+		if (kind && !leftOut && bestCount < kv.second)
 		{
 			best = kv.first;
 			bestCount = kv.second;

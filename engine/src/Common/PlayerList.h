@@ -40,6 +40,7 @@ struct SkirmishPlayer
 	// lane HERO-2: the player's Create-a-Hero from the setup (the game slot's record, GameInfo.h SkirmishGameSlot::createAHero), installed at the game start
 	bool hasCreateAHero = false;
 	CreateAHeroHero createAHero;
+	bool isPreorder = false;
 };
 
 struct SkirmishSetup

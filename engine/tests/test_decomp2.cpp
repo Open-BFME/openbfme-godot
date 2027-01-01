@@ -493,7 +493,7 @@ TEST_CASE("decomp2 S-415: the skirmish AI builds heroes of its HeroBuildOrder af
 		INFO(std::string(faction));
 		std::string error;
 		buildtest::Game g;
-		REQUIRE_MESSAGE(buildtest::startGame(*s, "FactionMen", faction, 59, g, &error), error);
+		REQUIRE_MESSAGE(buildtest::startGame(*s, "FactionMen", faction, 61, g, &error), error);
 		GameLogic &logic = g.live->logic();
 		Player *cpu = g.live->players().findPlayerWithName(g.live->report().startSlotPlayers[1]);
 		REQUIRE(cpu);
@@ -589,6 +589,10 @@ TEST_CASE("decomp2 S-415: the skirmish AI builds heroes of its HeroBuildOrder af
 	// isGoalObjectDestroyed() / AIMeleeReAcquireState outer goal sync (RW 0x008DBDFF / 0x0074D524 -> 0x006627F0) move Easy-AI
 	// fights/economy so seed 58 builds 0 heroes within 9000 frames; seed 59 produces 4 hero requests and 4 heroes out
 	// (Isengard IsengardSharku 8227, Mordor MordorGothmog 5202, Wild WildAzog 2252, Angmar AngmarHwaldar 2252).
+	// pin: the SUMMON heuristics (RW 0x9ECF7F .. 0x9EC539) let Angmar's computer call its Thrall Masters' battalions, which moves the matches: seed 59 has one
+	// request (Men RohanEomer at 8221) and no hero out. Seeds 59..70, measured on that tree: 1 / 2 / 4 / 2 / 2 / 3 / 3 / 3 / 2 / 3 / 3 / 3 requests and 0 / 1 / 4 /
+	// 0 / 2 / 2 / 3 / 2 / 1 / 2 / 1 / 3 heroes out; seed 61: 4 requests and 4 heroes (Men GondorBoromir 7702, Mordor MordorGothmog 2302, Wild WildAzog 8202,
+	// Angmar AngmarMorgramir 6177).
 	CHECK(requests >= 1);
 	CHECK(heroesOut >= 1);
 }

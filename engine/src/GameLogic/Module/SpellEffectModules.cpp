@@ -186,7 +186,7 @@ ObjectWeapons &FireWeaponUpdate::weaponHost()
 	}
 	if (!m_ownHost)
 	{
-		m_ownHost = std::make_unique<ObjectWeapons>(*getObject()); // S-924
+		m_ownHost = ObjectWeapons::makeStandalone(*getObject()); // S-924
 	}
 	return *m_ownHost;
 }
@@ -477,7 +477,7 @@ void FireWeaponUpdate::xfer(Xfer &x)
 		m_ownHost.reset();
 		if (ownHost)
 		{
-			m_ownHost = std::make_unique<ObjectWeapons>(*getObject());
+			m_ownHost = ObjectWeapons::makeStandalone(*getObject());
 		}
 	}
 	if (m_ownHost)
@@ -521,6 +521,6 @@ void FloodUpdate::xfer(Xfer &x)
 		x.xferObjectID(&r.id);
 		SnapshotXfer::coords(x, r.path);
 		x.xferInt(&r.index);
-		SnapshotXfer::checkRange(r.index, 0, r.path.size(), "a flood member's path index");
+		SnapshotXfer::checkRange(r.index, 0, 0x7FFFFFFF, "a flood member's path index"); // past the path's end it counts on until the killed member is gone (update)
 	});
 }

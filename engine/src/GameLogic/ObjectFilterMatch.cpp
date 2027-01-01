@@ -349,19 +349,25 @@ bool ObjectFilterMatch::allows(GameLogic &logic, const ObjectFilter &f, const Th
 			return false;
 		}
 	}
+	return allowsTemplate(logic, f, *tmpl);
+}
+
+// steps 3 to 6 of RW 0x763543, unchanged: `allows` ends with them. An entry point of their own for a thing that is not built yet (Commander v2; OpenBFME, not a port)
+bool ObjectFilterMatch::allowsTemplate(GameLogic &logic, const ObjectFilter &f, const ThingTemplate &tmpl)
+{
 	const ThingFactory &things = logic.things();
 	const ObjectFilter::ResolvedNames &resolved = resolve(things, f);
 	// 3. the S: names
 	for (const std::string &n : f.includeNames)
 	{
-		if (isSName(n) && n.compare(2, std::string::npos, tmpl->getName()) == 0)
+		if (isSName(n) && n.compare(2, std::string::npos, tmpl.getName()) == 0)
 		{
 			return true;
 		}
 	}
 	for (const std::string &n : f.excludeNames)
 	{
-		if (isSName(n) && n.compare(2, std::string::npos, tmpl->getName()) == 0)
+		if (isSName(n) && n.compare(2, std::string::npos, tmpl.getName()) == 0)
 		{
 			return false;
 		}
@@ -370,25 +376,25 @@ bool ObjectFilterMatch::allows(GameLogic &logic, const ObjectFilter &f, const Th
 	// lists read once for all of them (lane EDAINMAPS-3)
 	if (!resolved.include.empty() || !resolved.exclude.empty())
 	{
-		const std::vector<std::string> *eq = listField(*tmpl, kEquivalentTo);
-		const std::vector<std::string> *variations = listField(*tmpl, kBuildVariations);
+		const std::vector<std::string> *eq = listField(tmpl, kEquivalentTo);
+		const std::vector<std::string> *variations = listField(tmpl, kBuildVariations);
 		for (const ObjectFilter::ResolvedNames::Entry &e : resolved.include)
 		{
-			if (equivalentWithLists(tmpl, eq, variations, e.tmpl, e.equivalentTo, e.buildVariations))
+			if (equivalentWithLists(&tmpl, eq, variations, e.tmpl, e.equivalentTo, e.buildVariations))
 			{
 				return true;
 			}
 		}
 		for (const ObjectFilter::ResolvedNames::Entry &e : resolved.exclude)
 		{
-			if (equivalentWithLists(tmpl, eq, variations, e.tmpl, e.equivalentTo, e.buildVariations))
+			if (equivalentWithLists(&tmpl, eq, variations, e.tmpl, e.equivalentTo, e.buildVariations))
 			{
 				return false;
 			}
 		}
 	}
 	// 5. the exclude mask
-	const KindOfMaskType &kindOf = logic.templateInfo(tmpl->getFinalOverride()).kindOf;
+	const KindOfMaskType &kindOf = logic.templateInfo(tmpl.getFinalOverride()).kindOf;
 	if (nonEmpty(f.excludeKindOf) && anyBit(f.excludeKindOf, kindOf))
 	{
 		return false;

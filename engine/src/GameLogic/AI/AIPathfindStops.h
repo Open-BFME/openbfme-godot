@@ -20,7 +20,7 @@ const char *const kShoreScanStaleEdge =
 	"for the first row, the port starts it at 0 (INFERENCE)";
 // S-161 layers
 const char *const kLayers =
-	"S-161 the raised layers 2 .. 15 of the bridge kind (BridgeBehavior: cells of their own, ClassifyBridgeCells RW 0x768AE9 and its cell types 5 / 6, the "
+	"S-161 the raised layers 2 .. 15 of the bridge kind (a bridge's cells of their own, ClassifyBridgeCells RW 0x768AE9 and its cell types 5 / 6, the "
 	"bridge part of getLayerForDestination RW 0x680A75) are not modelled: the port never makes a CELL_IMPASSABLE cell; the RaisedWallMesh walkways are (lane "
 	"WALL-2, S-4856), the ground grid's wall tops (0x11 .. 0x40) and ramps (0x10) are (lane WALL-1, S-4840), and so are the portals (lane WALL-2, S-4857)";
 // lane MOVE-3: the blocked unit's path patch (S-1830)
@@ -33,16 +33,9 @@ const char *const kZoneProfiles =
 const char *const kHierarchical =
 	"S-162 the hierarchical block search of findPath (RW 0x6F9829) compares block zones (RW 0x9389A6) with its raised links (RW 0x9389CE) and block "
 	"portals (RW 0x937F2D / 0x937F7F); the mineshaft network's intermediate goal (RW 0x77559F, type 8 waypoints) is not ported, and the block-edge passability "
-	"(RW 0x938240) is the port's zone pair test (INFERRED equal); "
-	"a goal inside the obstacle the unit ignores (a builder's own site) gets no corridor (INFERENCE: the port's builders aim inside the footprint)";
+	"(RW 0x938240) is the port's zone pair test (INFERRED equal)";
 // S-163 search
-const char *const kLargeRectGoal =
-	"S-163 the LARGE_RECTANGLE_PATHFIND goal offset of internalFindPath (RW 0x6FD1FE .. 0x6FD29D: 20 behind the goal along the goal slot's angle + pi, the goal itself as "
-	"the fallback, RW 0x6FD2CD / 0x6FD3F8) is read but not applied: it was ported and a horde ordered north while facing east ended 20 west of its goal, because the goal slot's "
-	"angle is renewed only by the group move (test_move_horde: the final position and the 90 degree reform; test_camp1_missions moved too); the next step is S-166's: port the "
-	"binary-backed callers of the angle update RW 0x68B3CF, not a refresh on every direct order";
-const char *const kClosestCellThirdTest =
-	"S-163 the closest cell's third test (RW 0x6EF3C3) and the search-free path of an object whose + 0x4AC flag is set (RW 0x6FD66D) are not ported";
+const char *const kSearchFreePath = "S-163 the search-free path of an object whose + 0x4AC flag is set (RW 0x6FD66D) is not ported";
 const char *const kGroupDestination =
 	"S-163 adjustDestination with a group destination: the group tighten / path cost check (RW 0x6FDDE5, 0x6F70D5) is not ported";
 // S-164 footprints, reservations, queue
@@ -86,15 +79,13 @@ const char *const kRaisedLayers =
 	"ramp's edge cell joins a walkway by BFME2's rule (RotWK's not compared), the walkway zones are numbered after the ground zones, a unit's layer on a walkway "
 	"follows the walkway's cells (UpdateLayer / AdjustLayer inferred) and the ground cells beside a ramp between two raised levels are not made type 2 (RW 0x9356DF's last pass)";
 const char *const kRaisedLayerCount = "S-4856 more than 14 raised walkway heights: the walkway is left out (RW: layers 2 .. 15)";
-const char *const kLargeRectReservation =
-	"S-164 a horde's LARGE_RECTANGLE_PATHFIND reservation keeps its full size: RW 0x8E231B shrinks it with the horde's fill, as the destination check does (RW 0x6F18A0)";
 const char *const kQueueFull = "S-164 pathfind request queue full (512 entries): the request is refused";
 const char *const kQueueTime =
 	"S-164 processPathfindQueue ignores the wall-clock frame-time budget of RW 0x6F2364 (GameData +0x11C0, 0x6ED163 when exceeded): the cell budget alone decides, so the port stays deterministic";
 // S-165 path
 const char *const kPath =
-	"S-165 path nodes carry the waypoint ids of the portals the search crossed (RW 0x6EF591, lane WALL-2), the backward optimiser's dot >= 0.9 rule is ported as read from RW 0x7661A3 without an independent oracle; the path rebuild RW 0x767B0E is ported (lane PATH-REBUILD) with SimMath's trigonometry and the IEEE inverse square root, not retail's CRT and fast rsqrt (S-167)";
+	"S-165 path nodes carry the waypoint ids of the portals the search crossed (RW 0x6EF591, lane WALL-2), the backward optimiser's dot >= 0.9 rule is ported as read from RW 0x7661A3 without an independent oracle; the path rebuild RW 0x767B0E is ported (lane PATH-REBUILD) with deterministic SimMath trigonometry and WWMath's retail fast inverse square root (S-167)";
 // S-167 numerics
 const char *const kNumerics =
-	"S-167 float32 operations are plain C++ float with no fused multiply-add, square roots are the IEEE sqrt and footprint rotation uses SimMath::sinCosDet (deterministic, not libm): Windows and Linux agree, but RW mixes x87 and SSE and calls the x87 / CRT trigonometry, so bit parity with retail is not established";
+	"S-167 float32 operations are plain C++ float with no fused multiply-add, general square roots are the IEEE sqrt and footprint rotation uses deterministic SimMath sin/cos; path rebuild uses WWMath's retail fast inverse square root with explicit PC24 operations. Windows and Linux agree, but RW mixes x87 and SSE and calls the x87 / CRT trigonometry, so bit parity with retail is not established";
 } // namespace pathstops
