@@ -163,6 +163,7 @@ public:
 	// WOTR2 milestone 8 (tests): `slot`'s start region set directly (the scripted LAN war: each player its own slot; retail's preview click goes to the
 	// next slot without a start, clickRegion); the change goes to the host / the players as any slot change. False when the region is not selectable
 	bool pickStartRegion(int slot, int region);
+	bool setSlotPreorder(int slot, bool preorder);
 	GameWindow *scenarioCombo() const { return m_scenarioCombo; }
 	// lane WOTR-2: the strategic setup's map preview (AptMapPreview's LivingWorld gadget, + 0x68). A strategic slot's start position is a region index of
 	// the selected scenario's region campaign (RW 0x60E8DB(startPos)). The device draws the map in the gadget's rectangle and reports the region under

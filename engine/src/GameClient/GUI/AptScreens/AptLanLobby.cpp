@@ -1052,7 +1052,7 @@ void AptLanLobby::lobbyChanged()
 		return;
 	}
 	const SkirmishGameSlot &s = model->info().slots[m_lan->localSlot()];
-	m_lan->requestSlotOptions(s.playerTemplate, s.color, s.teamNumber, s.startPos, s.handicap); // lane OWNERFIX-2: the handicap through the host too
+	m_lan->requestSlotOptions(s.playerTemplate, s.color, s.teamNumber, s.startPos, s.handicap, s.isPreorder ? 1 : 0); // lane OWNERFIX-2 + protocol 11 preorder
 }
 
 bool AptLanLobby::lobbyEditable(int slot) const

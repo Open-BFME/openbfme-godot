@@ -3847,6 +3847,17 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 				errors.push_back(toGodot("slot " + std::to_string(slot) + ": the start region " + std::to_string((int)(int64_t)sd["start_region"]) + " cannot be picked"));
 			}
 		}
+		if (sd.has("preorder"))
+		{
+			if (sd["preorder"].get_type() != Variant::BOOL)
+			{
+				errors.push_back(toGodot("slot " + std::to_string(slot) + ": preorder must be a bool"));
+			}
+			else if (!screen->setSlotPreorder(slot, (bool)sd["preorder"]))
+			{
+				errors.push_back(toGodot("slot " + std::to_string(slot) + ": preorder could not be set"));
+			}
+		}
 		if (sd.has("hero"))
 		{
 			// lane CAH-1: the Hero combo (RW 0x842C93): a hero's unique id, "-" (none) or "random"

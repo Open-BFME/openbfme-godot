@@ -1215,6 +1215,7 @@ TEST_CASE("mp2 lan (review): every field of a slot request is kKeep, -1 or withi
 			w.u32((std::uint32_t)v);
 		}
 		w.u32((std::uint32_t)K); // lane OWNERFIX-2 (protocol 3): the handicap, kept
+		w.u32((std::uint32_t)K); // protocol 11: preorder, kept
 		toHost(w);
 		INFO(c.what);
 		CHECK(host.errors().size() == errors + 1);
@@ -1228,7 +1229,7 @@ TEST_CASE("mp2 lan (review): every field of a slot request is kKeep, -1 or withi
 	// a request within the ranges is applied
 	NetByteWriter good = header(LANMessageType::GAME_OPTIONS);
 	good.u8(1);
-	for (int v : { 11, 9, 3, 7, K })
+	for (int v : { 11, 9, 3, 7, K, K })
 	{
 		good.u32((std::uint32_t)v);
 	}
@@ -2040,7 +2041,34 @@ TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts 
 	fiveFields.i32(-40);
 	errors = host.errors().size();
 	deliver(fiveFields);
+	REQUIRE(host.errors().size() == errors + 1);
+	CHECK(host.errors().back().rfind("a malformed slot request from ", 0) == 0);
+	CHECK(host.currentGame()->info.slots[1] == before);
+	NetByteWriter badPreorder = header(LANAPI::kProtocolVersion, LANMessageType::GAME_OPTIONS);
+	badPreorder.u8(1);
+	badPreorder.i32(2);
+	badPreorder.i32(LANAPI::kKeep);
+	badPreorder.i32(LANAPI::kKeep);
+	badPreorder.i32(LANAPI::kKeep);
+	badPreorder.i32(-40);
+	badPreorder.i32(2);
+	errors = host.errors().size();
+	deliver(badPreorder);
+	REQUIRE(host.errors().size() == errors + 1);
+	CHECK(host.errors().back().rfind("a slot request from ", 0) == 0);
+	CHECK(host.currentGame()->info.slots[1] == before);
+	NetByteWriter sixFields = header(LANAPI::kProtocolVersion, LANMessageType::GAME_OPTIONS);
+	sixFields.u8(1);
+	sixFields.i32(2);
+	sixFields.i32(LANAPI::kKeep);
+	sixFields.i32(LANAPI::kKeep);
+	sixFields.i32(LANAPI::kKeep);
+	sixFields.i32(-40);
+	sixFields.i32(1);
+	errors = host.errors().size();
+	deliver(sixFields);
 	CHECK(host.errors().size() == errors);
 	CHECK(host.currentGame()->info.slots[1].playerTemplate == 2);
 	CHECK(host.currentGame()->info.slots[1].handicap == -40);
+	CHECK(host.currentGame()->info.slots[1].isPreorder == true);
 }
