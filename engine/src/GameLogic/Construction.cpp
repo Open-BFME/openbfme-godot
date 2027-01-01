@@ -21,6 +21,7 @@
 #include "GameLogic/Object/ObjectGeometry.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/StructureEditionRules.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 
 #include <cstring>
@@ -584,8 +585,9 @@ Object *Construction::buildObjectNow(GameLogic &logic, Object *builder, const Th
 	// InitialPayload only for an object that has no producer (RW 0x871BAB .. 0x871BB3, else RW 0x871BBB -> RW 0x86A1FA), so a horde built here stands with
 	// all its members when this function returns. The port kept the producer set, the horde started empty and its banner carrier (RW 0x89ACE4, one member
 	// per IdleSpawnRate) filled it one soldier at a time: the Thrall Master's summon (RW 0x8B2302 calls this function, BuildAssistant slot 0x38).
-	// DONOR BFME2 0x003952D8 (Open-BFME-2 Code/GameEngine/Source/Common/System/BuildAssistant.cpp, buildObjectNow) has no such step: it is RotWK's own.
-	const bool horde = templateKindOf(logic, *obj->getTemplate(), "HORDE");
+	// DONOR BFME2 0x7952D8 (Open-BFME-2 Code/GameEngine/Source/Common/System/BuildAssistant.cpp, buildObjectNow) has no such step: it is RotWK's own, so BFME2 1.06
+	// completes the horde with its producer (StructureEditionRules.h).
+	const bool horde = StructureEditionRules::buildCompletesHordeWithoutProducer(logic.edition()) && templateKindOf(logic, *obj->getTemplate(), "HORDE");
 	if (horde)
 	{
 		obj->setProducer(nullptr); // RW 0x7979E4 .. 0x7979E8

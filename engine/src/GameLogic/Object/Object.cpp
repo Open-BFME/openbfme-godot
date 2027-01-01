@@ -40,6 +40,7 @@
 #include "GameLogic/ObjectFilter.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/StructureEditionRules.h"
 
 #include "Common/Player.h"
 #include "Common/PlayerTemplate.h"
@@ -1669,9 +1670,10 @@ void Object::teleportTo(const Coord3D *pos, bool keepAI)
 	}
 	if (AIUpdateInterface *ai = getAIUpdateInterface())
 	{
-		// RW 0x696EE3 .. 0x696EF9: aiIdle from source 2 with the status 0x5A (IS_LEAVING_FACTORY), else 0
+		// RW 0x696EE3 .. 0x696EF9: aiIdle from source 2 with the status 0x5A (IS_LEAVING_FACTORY), else 0; BFME2 1.06 always 2 (BFME2 0x69668B)
 		static const int leavingFactory = ObjectTemplateInfoBuilder::objectStatusIndex("IS_LEAVING_FACTORY");
-		ai->aiIdle(leavingFactory >= 0 && testStatus((unsigned)leavingFactory) ? CMD_FROM_AI : CMD_FROM_PLAYER);
+		const bool fromAI = StructureEditionRules::teleportIdleIsAlwaysTheAIs(m_logic.edition()) || (leavingFactory >= 0 && testStatus((unsigned)leavingFactory));
+		ai->aiIdle(fromAI ? CMD_FROM_AI : CMD_FROM_PLAYER);
 		ai->mover().destroyPath(); // RW 0x66276B
 	}
 }

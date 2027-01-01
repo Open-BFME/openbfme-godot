@@ -404,7 +404,8 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 void HordeAIUpdate::xferAIStateBody(Xfer &x)
 {
 	AIUpdateInterface::xferAIStateBody(x);
-	XferVersion v{ 1, 1 };
+	// version 2: the stored rally point (BFME2 1.06 buildings, StructureEditionRules.h), last, written only by a horde that has one
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_hasStoredRally ? 2 : 1) };
 	x.xferVersion(v);
 	AIXfer::objectId(x, m_engagedTarget, "horde ai: the object id engagedTarget");
 	AIXfer::objectId(x, m_cacheTarget, "horde ai: the object id cacheTarget");
@@ -435,6 +436,16 @@ void HordeAIUpdate::xferAIStateBody(Xfer &x)
 	AIXfer::u64(x, m_contactRefreshes);
 	x.xferBool(&m_newTarget);
 	AIXfer::u64(x, m_swarmTicks);
+	if (v.current >= 2)
+	{
+		x.xferBool(&m_hasStoredRally);
+		x.xferBool(&m_rallyAfterWalk);
+		AIXfer::coord(x, m_storedRally);
+	}
+	else if (x.isLoading())
+	{
+		m_hasStoredRally = false;
+	}
 }
 
 void DozerAIUpdate::xferAIStateBody(Xfer &x)

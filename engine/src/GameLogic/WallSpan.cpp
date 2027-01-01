@@ -543,6 +543,9 @@ std::vector<std::string> WallSpan::stopLines()
 		"codes the plan acts on (5 / 6 cliff cap, 8 blocked mid-way, 10 rebuild of a dead equivalent segment: RW 0x797A96 is not read); INFERENCE: fork terrain termination maps restricted/uneven terrain to the configured cliff cap with a preceding legal hub, retaining collision/shroud/buildout/payment checks; the end-hub link "
 		"path (RW 0x793DB9 then slot 0x58), the filter of the end-hub search (the port takes the owner's WALL_HUBs), the consumers of the linked-piece list (RW 0x856E1F / 0x856E5C), "
 		"CANCEL_NEIGHBORHOOD, WallUpgradeUpdate and CastleUpgrade",
+		"[S-7910] walls: the span between two standing hubs (RW 0x796117 / BFME2 0x79321C: the plan RW 0x79586E calls it at RW 0x795EE2 for a span that ends on a hub) is not ported, so its edition "
+		"difference is not either: at every tile RotWK looks at all objects within a quarter of the tile (a dead segment of the kind marks the tile for a rebuild and the search goes on to the first "
+		"standing object, RW 0x796344 .. 0x79637A), BFME2 1.06 only at the closest object (BFME2 0x793433 .. 0x79345D)",
 	};
 }
 
