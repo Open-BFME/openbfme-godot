@@ -87,3 +87,67 @@ TEST_CASE("KEYBIND-4: held camera keys and plain/Shift press keys conflict with 
 	entries.clear();
 	CHECK(k.hotKeyConflicts(entries).empty());
 }
+
+TEST_CASE("KEYBIND-4: layout character mapping handles non-US layouts (e.g. AZERTY) with US fallback")
+{
+	const std::vector<HotKeyTranslator::Entry> entries = {
+		makeEntry(U'A', 1, false, HotKeyTranslator::Availability::Enabled),
+		makeEntry(U'F', 2, false, HotKeyTranslator::Availability::Enabled),
+	};
+
+	// On AZERTY, physical KEY_Q produces 'a' and physical KEY_A produces 'q'; KEY_F still falls back to 'f'.
+	auto azertyCharOf = [](int scanCode) -> char32_t {
+		if (scanCode == KEY_Q) return U'a';
+		if (scanCode == KEY_A) return U'q';
+		return 0;
+	};
+
+	KeyBindings k;
+	REQUIRE(k.parse(
+		"CameraScrollUp = KEY_Q\n"
+		"CameraScrollDown = KEY_A\n"
+		"ObserveNextPlayer = KEY_F\n",
+		nullptr));
+
+	const std::vector<KeyBindings::HotKeyConflict> conflicts = k.hotKeyConflicts(entries, azertyCharOf);
+	REQUIRE(conflicts.size() == 2);
+	CHECK(conflicts[0].action == KeyBindings::CameraScrollUp);
+	CHECK(conflicts[0].hotkey == U'A');
+	CHECK(conflicts[0].slot == 1);
+	CHECK(conflicts[1].action == KeyBindings::ObserveNextPlayer);
+	CHECK(conflicts[1].hotkey == U'F');
+	CHECK(conflicts[1].slot == 2);
+}
+
+TEST_CASE("KEYBIND-4: resolution mirrors HotKeyTranslator::find (lower before upper, first registration shadows)")
+{
+	// 1) Lower-case 'f' (slot 5) wins over earlier upper-case 'F' (slot 1).
+	// 2) Hidden 'g' (slot 2) shadows later Enabled 'g' (slot 3), so no conflict for 'g'.
+	// 3) Disabled 'b' (slot 4) yields to Enabled 'B' (slot 6).
+	const std::vector<HotKeyTranslator::Entry> entries = {
+		makeEntry(U'F', 1, false, HotKeyTranslator::Availability::Enabled),
+		makeEntry(U'f', 5, false, HotKeyTranslator::Availability::Enabled),
+		makeEntry(U'g', 2, false, HotKeyTranslator::Availability::Hidden),
+		makeEntry(U'g', 3, false, HotKeyTranslator::Availability::Enabled),
+		makeEntry(U'b', 4, false, HotKeyTranslator::Availability::Disabled),
+		makeEntry(U'B', 6, false, HotKeyTranslator::Availability::Enabled),
+	};
+
+	KeyBindings k;
+	REQUIRE(k.parse(
+		"CameraScrollUp = KEY_F\n"
+		"CameraScrollDown = KEY_G\n"
+		"ObserveNextPlayer = KEY_B\n",
+		nullptr));
+
+	const std::vector<KeyBindings::HotKeyConflict> conflicts = k.hotKeyConflicts(entries);
+	REQUIRE(conflicts.size() == 2);
+
+	CHECK(conflicts[0].action == KeyBindings::CameraScrollUp);
+	CHECK(conflicts[0].hotkey == U'f');
+	CHECK(conflicts[0].slot == 5);
+
+	CHECK(conflicts[1].action == KeyBindings::ObserveNextPlayer);
+	CHECK(conflicts[1].hotkey == U'B');
+	CHECK(conflicts[1].slot == 6);
+}

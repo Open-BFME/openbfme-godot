@@ -41,6 +41,7 @@
 
 #include "GameClient/MessageStream/HotKey.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -135,9 +136,16 @@ public:
 	int refusedCount() const { return m_refused; }
 	// lane KEYBIND-3: every action in Action order with its binding now
 	std::vector<Row> rows() const;
-	// lane KEYBIND-4: non-default bindings that overlap an active (non-Hidden) command button hotkey (in Action order, at most one per action)
-	std::vector<HotKeyConflict> hotKeyConflicts(const std::vector<HotKeyTranslator::Entry> &entries) const;
-	std::vector<HotKeyConflict> hotKeyConflicts(const HotKeyTranslator &hotKeys) const { return hotKeyConflicts(hotKeys.entries()); }
+	// lane KEYBIND-4: non-default bindings that overlap an active (non-Hidden) command button hotkey (in Action order, at most one per action).
+	// Mirrors HotKeyTranslator::translate: `layoutCharOf` maps a DirectInput scan code to the active keyboard layout's character (e.g. AZERTY/QWERTZ);
+	// when null or returning 0, falls back to HotKeyTranslator::usCharOf (US QWERTY layout). Resolution checks lower case before upper case, with the
+	// first registration per exact case standing for that key (RW 0x75AEFA).
+	std::vector<HotKeyConflict> hotKeyConflicts(
+		const std::vector<HotKeyTranslator::Entry> &entries, std::function<char32_t(int)> layoutCharOf = nullptr) const;
+	std::vector<HotKeyConflict> hotKeyConflicts(const HotKeyTranslator &hotKeys, std::function<char32_t(int)> layoutCharOf = nullptr) const
+	{
+		return hotKeyConflicts(hotKeys.entries(), std::move(layoutCharOf));
+	}
 	static std::string hotKeyConflictMessage(const HotKeyConflict &conflict, const Binding &binding);
 	// lane KEYBIND-3: the bindings the game will use: the CommandMap the HUD loads read from `fs` (Data\INI\CommandMap.ini, then CommandMap.ini except
 	// on BFME1 data: GodotInGameHud attach, ListCommandMap), then the file at `path` over `keys` against it (load). False + *error when the CommandMap
