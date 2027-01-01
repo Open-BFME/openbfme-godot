@@ -90,6 +90,7 @@ std::vector<std::uint8_t> ClientSaveState::encode() const
 		put(w, s.pos);
 		put(w, s.lastPos);
 		w.f32(s.sizeBonus);
+		w.f32(s.cylinderRadius);
 		w.u8(s.hasTarget ? 1 : 0);
 		put(w, s.target);
 		put(w, s.wind);
@@ -197,6 +198,8 @@ bool ClientSaveState::parse(const std::vector<std::uint8_t> &bytes, ClientSaveSt
 		finite = take(r, s.lastPos) && finite;
 		s.sizeBonus = r.f32();
 		finite = std::isfinite(s.sizeBonus) && finite;
+		s.cylinderRadius = r.f32();
+		finite = std::isfinite(s.cylinderRadius) && finite;
 		s.hasTarget = r.flag();
 		finite = take(r, s.target) && finite;
 		finite = take(r, s.wind) && finite;

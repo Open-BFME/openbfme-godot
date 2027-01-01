@@ -154,6 +154,35 @@ TEST_CASE("client save particles: a system with its slave, wind and event comes 
 	CHECK(loaded.mgr->findParticleSystemByID(ids[1]) == nullptr); // its 40 frames are over
 }
 
+TEST_CASE("client save particles: a cylinder volume goes on with the radius it had grown to, not the template's (RW 0x9686E2)")
+{
+	const std::string text = systemText("Spread", "    Lifetime = 4 4\n    BurstCount = 1 1\n    BurstDelay = 0 0\n",
+		"  EmissionVolume = CylinderEmissionVolume\n    Radius = 3\n    RadiusRate = 2\n  End\n  EmissionVelocity = OrthoEmissionVelocity\n  End\n");
+	Sim played(text);
+	played.spawn("Spread");
+	for (int i = 0; i < 5; ++i)
+	{
+		played.step();
+	}
+	const ClientSaveState saved = reread(stateOf(*played.mgr));
+	REQUIRE(saved.systems.size() == 1u);
+	CHECK(saved.systems[0].cylinderRadius == 13.0f);
+
+	Sim loaded(text);
+	restoreAll(*loaded.mgr, saved);
+	for (Sim *sim : { &played, &loaded })
+	{
+		for (const float radius : { 13.0f, 15.0f })
+		{
+			CAPTURE(radius);
+			sim->env.rng.calls.clear();
+			sim->step();
+			REQUIRE(sim->env.rng.calls.size() > 2u); // tolerance: the burst count, the angle, then the radius
+			CHECK(sim->env.rng.calls[2].hi == radius);
+		}
+	}
+}
+
 TEST_CASE("client save particles: a destroyed system, one its owner makes again, one that follows a particle and one of an object that is gone are not saved")
 {
 	Sim sim(testSystems());
@@ -201,12 +230,12 @@ TEST_CASE("client save particles: a slave that is not one before or is another's
 	s.systems[0].thing.clear();
 	CHECK(refusal(s) == "particle system 0 names no template");
 	const float bad = std::numeric_limits<float>::quiet_NaN();
-	for (int field = 0; field < 7; ++field)
+	for (int field = 0; field < 8; ++field)
 	{
 		CAPTURE(field);
 		s = good;
 		ClientSaveState::System &x = s.systems[2];
-		float *const values[] = { &x.local[11], &x.transform[0], &x.pos[1], &x.lastPos[2], &x.sizeBonus, &x.target[0], &x.wind[3] };
+		float *const values[] = { &x.local[11], &x.transform[0], &x.pos[1], &x.lastPos[2], &x.sizeBonus, &x.target[0], &x.wind[3], &x.cylinderRadius };
 		*values[field] = bad;
 		CHECK(refusal(s) == "particle system 2 has a value that is not a finite number");
 	}

@@ -15,7 +15,7 @@
 // that is destroyed (+ 0x1A4) or not saveable (+ 0x1A6, cleared by RW 0x5F3C2D for the ParticleSysBone systems at RW 0x4C6B35 and other draw modules' own)
 // has an empty name instead. A load makes the system from the template without its slave (RW 0x5F526A) and reads it (ParticleSystem::xfer RW 0x5FA976, version 3):
 // drawable, object and bone, the local and the world transform, the delays, the start frame, the lifetime left, the next particle's id, position, target,
-// slave and master. Of the particles only the number is written and dropped again (RW 0x7B095A): the systems come back empty and emit on.
+// slave and master; before them its modules' own values (RW 0x5F9F84: a cylinder volume's present radius, RW 0x9686E2). Of the particles only the number is written and dropped again (RW 0x7B095A): the systems come back empty and emit on.
 //
 // OpenBFME DIFFERENCES: a native layout; kept is what cannot be derived (visible, position and scale come from the drawable, the model from the template; the glow
 // outline is never made, S-4642). A buff whose object or template is not there is left out and named (retail refuses the whole save, RW 0x76462F).
@@ -69,6 +69,7 @@ struct ClientSaveState
 		bool firstPos = true;     ///< + 0x1A5
 		std::array<float, 3> pos{}, lastPos{}; ///< + 0x144, + 0x150
 		float sizeBonus = 0.0f;   ///< + 0x180
+		float cylinderRadius = 0.0f; ///< CylinderEmissionVolume + 0x24, which its RadiusRate moves
 		bool hasTarget = false;   ///< + 0x194
 		std::array<float, 3> target{}; ///< + 0x188
 		std::array<float, 4> wind{}; ///< DefaultWind: the angle, its rate, the lower and the upper end

@@ -76,7 +76,12 @@ ParticleSystemID LaserUpdate::makeSystem(Client &client, const std::string &name
 		return INVALID_PARTICLE_SYSTEM_ID; // RW 0x765331: an unknown name makes none, without a word
 	}
 	m_systems = &client.laserParticleSystems();
-	return m_systems->createParticleSystem(t, true);
+	const ParticleSystemID id = m_systems->createParticleSystem(t, true);
+	if (FXParticleSystem::ParticleSystem *s = m_systems->findParticleSystemByID(id))
+	{
+		s->setSaveable(false); // OpenBFME: retail saves them, and their ids with the laser (RW 0x764C4D); here a load gives no laser back (S-5011) to end them
+	}
+	return id;
 }
 
 void LaserUpdate::placeSystems(Client &client)

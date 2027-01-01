@@ -1916,6 +1916,7 @@ std::vector<std::pair<ParticleSystemID, ClientSaveState::System>> ParticleSystem
 		o.pos = triple(s.m_pos);
 		o.lastPos = triple(s.m_lastPos);
 		o.sizeBonus = s.m_accumulatedSizeBonus;
+		o.cylinderRadius = s.m_cylinderRadius;
 		o.hasTarget = s.m_hasTarget;
 		o.target = triple(s.m_target);
 		o.wind = { s.m_windState.angle, s.m_windState.rate, s.m_windState.lower, s.m_windState.upper };
@@ -1966,6 +1967,7 @@ ParticleSystemID ParticleSystemManager::restoreSystem(const ClientSaveState::Sys
 	s.m_pos = coord(saved.pos);
 	s.m_lastPos = coord(saved.lastPos);
 	s.m_accumulatedSizeBonus = saved.sizeBonus;
+	s.m_cylinderRadius = saved.cylinderRadius;
 	s.m_hasTarget = saved.hasTarget;
 	s.m_target = coord(saved.target);
 	s.m_windState.angle = saved.wind[0];
