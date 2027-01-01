@@ -96,6 +96,13 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 | INI data | names RotWK added to 14 name lists (`IniEditionRules.h`, 47 names) | in the list (KindOf has 222 names, RW `0xDA0E68`) | not a member of the list (218 names, `0xDBBE18`): the list's own error, no value for the two AI lists that have none, an object's name in an object filter | the same test |
 | INI data | the module class `SummonReplacementSpecialAbilityUpdate` | registered (RW `0x659991`) | not registered: the unknown module error (S-075) | the same test |
 | client drawing | the subtractive shadow decal (type `0x10000`) and the frozen animation | drawn and held (RW `0x50977A`, `0x4BF62A`) | no such code (`0x509E11`, `0x4BFDFE`): only the rows and names above ask for them, so a BFME2 game never does | the same test |
+| script engine | the map script action `NAMED_STOP_FLUSH` (599) (`ScriptEngineEditionRules.h`, as all the script engine rows) | stops the unit (RW `0x7C9CA2`; dispatch bound RW `0x7CAFCA`) | does not exist: the record does nothing (`0x7CA4E3`, `0x7B5FA8`) | `test_bfme2_script_engine_parity.cpp` |
+| script engine | the map script condition `PLAYER_HAS_UNIT_TYPE_IN_TRIGGER_AREA_UNDER_ATTACK` (202) | exists (RW `0x7EA042`; the engine does not evaluate it yet and reports it) | does not exist: always false, even with NOT (`0x7EA9BD`, `0x7B6E07`) | the same test |
+| script engine | command set slots the scripts walk (button edits, auto abilities, hunts, use-button actions, castle unpack test, computer upgrades) | 33 (for example RW `0x7C62B3`, `0x7C47AC`, `0x7E5248`) | 32 (`0x7C5819`, `0x7C3D16`, `0x7E466B`) | the same test |
+| script engine | an object status named in a map script (`UNIT_CHANGE_OBJECT_STATUS`, `UNIT_HAS_OBJECT_STATUS` and the three for teams) | 106 names (RW `0x68CE4F`, `0xD8AFF0`) | the first 101 of them (`0x68C819`, `0xDA5F30`): `USER_DEFINED_1` and four more are unknown names | the same test |
+| script engine | what a unit counts for in `SKIRMISH_VALUE_IN_AREA` and the threat level scripts | its own threat, by rank and health (RW `0x7E7EDB`, `0x69609F`, `0x7A5B03`) | its template's `ThreatLevel` (`0x7E7303`, `0x695844`, `0x7A2DBB`) | the same test; `test_script_threat.cpp` |
+| script engine | a team whose units are all `SUPPORT` | joins its owner's default team (RW `0x7A2508 .. 0x7A2560`) | stays as it is (`0x79F0E3`) | the same test |
+| script engine | a team's order list and threat order | written and expired every frame (RW `0x7A2567 .. 0x7A2577`) | no such list (`0x7A3C1E`) | the same test |
 | combat | a SUICIDE weapon that hits its own shooter (`CombatEditionRules.h`, as all the combat rows without a name) | kills it, whatever the damage (RW `0x90E603 .. 0x90E61A`) | deals it the damage, no more (`0x908493 .. 0x908497`) | `test_bfme2_combat_weapons_parity.cpp` |
 | combat | `MetaImpactNugget`'s `AffectHordes` | a shock wave also takes the battalion object (RW `0x9100A3`, `0x910128`, `0x9109A9 .. 0x9109EC`) | no such row: the men alone (`0x909E76 .. 0x909E81`) | the same test |
 | combat | `AffectHordeMembers` of `AttributeModifierNugget` and `ParalyzeNugget` | the nugget goes on to every man (RW `0x90EB15`, `0x90F193`) | no such row: the object that was hit (`0x908987`, `0x908FA8`). A battalion still hands modifiers that are not `LEVEL` to its men, in both games (RW `0x870EB5`, `0x86DBD8`) | the same test |
@@ -137,7 +144,12 @@ The parsers themselves, and all other field rows, behave the same.
 Two readers outside this step still know RotWK's names in a BFME2 game: the
 building nugget type `IncreaseTreasury` of the living world (its only field,
 `TreasureAmount`, is refused, so it adds nothing), and the object status names
-in map scripts and Lua. BFME2's own data uses none of them.
+of Lua's status events, which never fire yet (`S-129`). BFME2's own data uses
+none of them.
+
+Every function the script engine cites was compared in both files as well. The
+ones that only look different in the census (struct sizes, folded accessors,
+line numbers) are listed at the top of `test_bfme2_script_engine_parity.cpp`.
 
 What still plays by RotWK's rules in a BFME2 game is everything else,
 including the other divergent functions below.
@@ -241,7 +253,7 @@ check, and no game file goes to a hosted runner.
    - engine core 107
    - combat 45 (**done** but BFME2's siege and base tactics, `S-7940`; see the
      `combat` variants above)
-   - script engine 35
+   - script engine 35 (**done**, see the variants above)
    - horde 27
    - INI 20 (**done**, see the variants above; the client's drawing too)
    - castles 15 (**done** but the wall between two hubs, `S-7910`; see the

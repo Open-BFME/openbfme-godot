@@ -533,6 +533,7 @@ private:
 	bool evaluateConditionsNoContext(const Script &s);    // the OR of ANDs itself
 	bool teamReady(const Team &t) const;                  // lane CAMP-1H: RW 0x7A09E4
 	void handTeamToDefault(Team &t);                      // lane CAMP-1H: RW 0x7A12F4
+	void noteOtherEdition(const struct ScriptTemplate *t);
 	void executeActions(const std::vector<ScriptActionRec> &actions, RScript &s);
 	void updateSequentialScripts(); // RW 0x60C441
 	bool startSequentialScript(RScript &s); // RW 0x609C3A's record
