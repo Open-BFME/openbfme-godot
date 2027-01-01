@@ -161,7 +161,9 @@ enum ConditionType
 	IS_GAME_MODE_ACTIVE = 201,
 	HAS_FINISHED_AUDIO = 50,
 	PLAYER_TRIGGERED_SPECIAL_POWER = 61,              // lane BACKLOG4
+	PLAYER_COMPLETED_SPECIAL_POWER = 62,
 	PLAYER_TRIGGERED_SPECIAL_POWER_FROM_NAMED = 64,   // lane BACKLOG4
+	PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED = 65,
 	CAN_BUILD_AT_BASE = 127,
 	NAMED_BASE_UNPACKABLE_FOR_PLAYER = 121,           // lane CASTLE-UNPACK
 	PLAYER_HAS_N_OR_FEWER_BASES = 131,                // lane CASTLE-UNPACK
@@ -2456,6 +2458,30 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		for (Player *p : players(engine, param(c, 0).stringValue))
 		{
 			if (engine.isUpgradeCompleted(p->getPlayerIndex(), param(c, 1).stringValue, true, source))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+	case PLAYER_COMPLETED_SPECIAL_POWER:
+	case PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED:
+	{
+		// RW 0x007E4EF4 -> RW 0x00758D83 (list +0x1A408, written by RW 0x007599EA);
+		// BFME2 0x007E4317 -> BFME2 0x0075727C: identical evaluation in both editions.
+		ObjectID source = INVALID_ID;
+		if (c.resolved == PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED)
+		{
+			const Object *unit = engine.getUnitNamed(param(c, 2).stringValue);
+			if (!unit)
+			{
+				return false;
+			}
+			source = unit->getID();
+		}
+		for (Player *p : players(engine, param(c, 0).stringValue))
+		{
+			if (engine.isSpecialPowerCompleted(p->getPlayerIndex(), param(c, 1).stringValue, true, source))
 			{
 				return true;
 			}

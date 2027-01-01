@@ -115,7 +115,7 @@ RetailObjectWorld::State::State(ArchiveFileSystem &fs)
 		"LinearCampaign", // CAMP-1: TheLinearCampaignManager (RW 0x5ECCB9)
 		"MissionObjectiveList", // CAMPUI-1: TheMissionObjectiveTracker's block (RW 0x836497)
 		"AerialPathfindNoFlyZone", // TheAerialPathfinder's block (RW 0x60095C -> RW 0x777F76)
-		"GlowEffect" }; // GLOW-1: RW 0x70B734 (GlowEffectStore)
+		"GlowEffect", "CrateData" }; // GLOW-1: RW 0x70B734 (GlowEffectStore); CrateData is parsed by ThingFactory
 	// AUDIO-1: the audio blocks (AudioEvent, DialogEvent, MusicTrack, ..., EvaEvent, AudioSettings, MiscAudio) are parsed for real
 	skip.insert(skip.end(), AudioIniState::blockKeywords().begin(), AudioIniState::blockKeywords().end());
 	// AI-1: the skirmish AI blocks are parsed for real (GameLogic/SkirmishAI/SkirmishAIData.h)

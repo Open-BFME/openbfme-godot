@@ -609,6 +609,22 @@ bool hasSpecialPowerOfType(const Object &obj, int type)
 
 namespace ActionManager
 {
+bool canGetHealedAt(const Object *obj, const Object *healDest, CommandSourceType source)
+{
+	static const int kSold = ObjectTemplateInfoBuilder::objectStatusIndex("SOLD");
+	static const int kInfantry = ObjectTemplateInfoBuilder::kindOfIndex("INFANTRY");
+	static const int kHealPad = ObjectTemplateInfoBuilder::kindOfIndex("HEAL_PAD");
+	if (!obj || !healDest || obj->getRelationship(*healDest) != ALLIES || healDest->isEffectivelyDead() || obj->isUnderConstruction() ||
+	    healDest->isUnderConstruction() || (kSold >= 0 && healDest->testStatus((unsigned)kSold)) ||
+	    !obj->isKindOf((unsigned)kInfantry) || !healDest->isKindOf((unsigned)kHealPad) ||
+	    (ShroudManager::isShroudedForAction(*obj, *healDest) && source != CMD_FROM_SCRIPT))
+	{
+		return false;
+	}
+	const BodyModuleInterface *body = obj->getBodyModule();
+	return !body || body->getHealth() != body->getMaxHealth();
+}
+
 Stats &stats()
 {
 	static thread_local Stats s;

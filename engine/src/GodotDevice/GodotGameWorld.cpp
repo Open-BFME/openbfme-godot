@@ -1148,6 +1148,7 @@ Dictionary GameWorld::load_map(const String &map_name, const Dictionary &options
 			sp.team = (int)optInt(sd, "team", -1);
 			sp.color = (std::uint32_t)optInt(sd, "color", 0);
 			sp.startIndex = (int)optInt(sd, "start_index", (int64_t)i);
+			sp.isPreorder = optBool(sd, "preorder", false);
 			if (sd.has("create_a_hero"))
 			{
 				// lane HERO-2: the slot's Create-a-Hero record (get_create_a_hero_record at the setup), installed by the game start (LiveGame::load)

@@ -2,6 +2,7 @@
 // AIUpdateInterface, lane COMBAT-1 part: the attack commands, the victim, the mood scan, death. See GameLogic/Module/AIUpdate.h and GameLogic/AI/AIAttack.h.
 
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/ActionManager.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 
 #include "Common/GameCommon.h"
@@ -353,6 +354,21 @@ bool AIUpdateInterface::aiAttackObject(Object *victim, CommandSourceType source,
 	}
 	wakeUpNow();
 	return true;
+}
+
+// RW 0x0077158B -> 0x0066E078 / BFME2 0x0076F265 -> 0x0066DD89: aiGetHealed dispatches command 0x15 through aiDoCommand
+// (running acceptCommand before privateGetHealed), then validates the heal pad (RW 0x0082C798 / BFME2 0x0081BE93) and
+// enters it via aiEnter (RW 0x0066C5A4 / BFME2 0x0066C347).
+void AIUpdateInterface::aiGetHealed(Object *healDepot, CommandSourceType source)
+{
+	if (!acceptCommand(source, 0x15, healDepot))
+	{
+		return;
+	}
+	if (ActionManager::canGetHealedAt(getObject(), healDepot, source))
+	{
+		aiEnter(healDepot, source);
+	}
 }
 
 bool AIUpdateInterface::aiForceAttackObject(Object *victim, CommandSourceType source, int maxShotsToFire)

@@ -315,7 +315,14 @@ void DeployStyleAIUpdate::dispatch(const RoutedCommand &c)
 		aiAttackPosition(c.position, c.maxShots, c.source);
 		return;
 	case 0xF:
-		armAttackMove(c.position, c.source);
+		if (c.target)
+		{
+			aiAttackMoveToObject(c.target, c.source);
+		}
+		else
+		{
+			armAttackMove(c.position, c.source);
+		}
 		return;
 	case 0x10:
 	case 0x11:

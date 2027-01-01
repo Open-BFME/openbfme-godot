@@ -135,6 +135,7 @@ public:
 	// B1 aiAttackObject (AIUpdate.cpp privateAttackObject): clears the machine and enters AI_ATTACK_OBJECT with the victim as the goal; false when this object cannot attack it
 	// `maxShotsToFire`: the command's shot limit (AICommandParms m_intValue, RW 0x66C536), set on the current weapon once the state is entered
 	bool aiAttackObject(Object *victim, CommandSourceType source, int maxShotsToFire = 0x7FFFFFFF);
+	void aiGetHealed(Object *healDepot, CommandSourceType source);
 	bool aiForceAttackObject(Object *victim, CommandSourceType source, int maxShotsToFire = 0x7FFFFFFF); // retail callers pass NO_MAX_SHOTS_LIMIT or forward one
 	// lane PLAY-2: aiAttackPosition (RW 0x6961F1, AICommandType 0xE) -> privateAttackPosition (RW 0x66DE02; BFME2 decomp
 	// AIUpdateInterfacePrivateCommands.cpp:AIUpdateInterface::privateAttackPosition, tier B "edited": the RotWK differences are offsets and branch targets).
@@ -157,6 +158,9 @@ public:
 	// lane MODULES-3 r2: the attack-move order passes aiDoCommand's gate (RW 0x667174) before anything changes: a refused order arms nothing (false)
 	// RW 0x696266: direct command 0xF, with the unlimited shot count used by targetless tactics.
 	bool aiAttackMoveToPosition(const Coord3D &goal, CommandSourceType source);
+	// RW 0x007C80EF / BFME2 0x007C7653 (AICommandInterface::aiAttackMoveToObject, command 0x49 with m_obj = goal).
+	// INFERENCE: routed through RoutedCommand type 0xF with target populated so existing subclass deferral paths handle it.
+	bool aiAttackMoveToObject(Object *goal, CommandSourceType source);
 	bool armAttackMove(const Coord3D &goal, CommandSourceType source = CMD_FROM_PLAYER);
 	bool attackMoveActive() const { return m_attackMoveActive; }
 	Object *attackMoveTarget();

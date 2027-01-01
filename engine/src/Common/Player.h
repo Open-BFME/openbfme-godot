@@ -75,6 +75,8 @@ public:
 	PlayerType getPlayerType() const { return m_type; }
 	bool isSkirmishAI() const { return m_skirmish; }
 	bool isObserver() const { return m_observer; }
+	bool didPlayerPreorder() const { return m_isPreorder; }
+	void setPlayerPreorder(bool value) { m_isPreorder = value; }
 	// RW Player + 0x35A / + 0x754 (the victory lane's): a defeated player is not counted among the live players
 	bool isDefeated() const { return m_defeated; }
 	void setDefeated(bool defeated) { m_defeated = defeated; }
@@ -417,6 +419,7 @@ private:
 	PlayerType m_type = PLAYER_COMPUTER;
 	bool m_skirmish = false;
 	bool m_observer = false;
+	bool m_isPreorder = false;
 	bool m_defeated = false;
 	unsigned m_defeatFrame = 0;
 	float m_bountyPercent = 0.0f;

@@ -1620,6 +1620,17 @@ bool AptSkirmish::pickStartRegion(int slot, int region)
 	return true;
 }
 
+bool AptSkirmish::setSlotPreorder(int slot, bool preorder)
+{
+	if (!m_setup || !slotGadgetsEnabled(slot) || !m_setup->setSlotPreorder(slot, preorder))
+	{
+		return false;
+	}
+	lobbyChanged();
+	refreshLobby();
+	return true;
+}
+
 bool AptSkirmish::clickRegion(int region, bool left)
 {
 	// a pick on the preview: RW 0x845830's start position branch (0x4008 left: a free region goes to RW 0x975C3A(0), a held one passes to the next

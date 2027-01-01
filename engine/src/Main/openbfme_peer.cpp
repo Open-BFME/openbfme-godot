@@ -1419,8 +1419,8 @@ int runReplay(const Args &a, World &w)
 			return 2;
 		}
 		NetByteWriter ours, theirs;
-		NetPacket::writeNewGameMessage(ours, load.log().header.game, false, true);
-		NetPacket::writeNewGameMessage(theirs, replay.header.game, false, true);
+		NetPacket::writeNewGameMessage(ours, load.log().header.game, false, true, true);
+		NetPacket::writeNewGameMessage(theirs, replay.header.game, false, true, true);
 		if (ours.data() != theirs.data() || load.log().header.profile != replay.header.profile || replay.finalFrame <= save.header.frame)
 		{
 			std::fprintf(stderr, "openbfme_peer: the save and the replay are not the same game (or the replay ends at the save)\n");

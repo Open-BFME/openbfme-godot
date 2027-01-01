@@ -230,7 +230,7 @@ TEST_CASE("mp2 lan: discovery identifies a process across addresses, not games b
 			w.wstr(u"Same name");
 			w.u8(0);
 			w.str(profileFor("").digest);
-			NetPacket::writeGameInfo(w, hostedGame(), true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
+			NetPacket::writeGameInfo(w, hostedGame(), true, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints; protocol 11: slotPreorder
 		}
 		REQUIRE(socket.sendTo(NetAddress{ 0x7F000001u, observer.lobbyPort() }, w.data().data(), w.data().size()));
 		lan.run(10);
@@ -1016,12 +1016,12 @@ TEST_CASE("mp2 lan (review): a flag byte other than 0 / 1 is an error in every m
 	announce.wstr(u"Fake");
 	announce.u8(7); // in progress
 	announce.str(profile.digest);
-	NetPacket::writeGameInfo(announce, g, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
+	NetPacket::writeGameInfo(announce, g, true, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints; protocol 11: slotPreorder
 	refusedByClient(announce, "announcement in-progress flag 7");
 	CHECK(client.games().empty());
 	// a GameInfo whose slot carries accepted = 7: write it, then patch the byte after slot 0's name
 	NetByteWriter info;
-	NetPacket::writeGameInfo(info, g, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
+	NetPacket::writeGameInfo(info, g, true, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints; protocol 11: slotPreorder
 	std::vector<std::uint8_t> patched = info.data();
 	const size_t acceptedAt = 4 + 4 + 2 * g.slots[0].name.size(); // i32 state, u32 name length, UTF-16 units (NetByteWriter::wstr)
 	REQUIRE(patched.size() > acceptedAt);
@@ -1045,7 +1045,7 @@ TEST_CASE("mp2 lan (review): a flag byte other than 0 / 1 is an error in every m
 	NetByteWriter options = header(LANMessageType::GAME_OPTIONS, u"Fake");
 	options.u8(0); // OPT_FULL
 	options.wstr(u"Fake");
-	NetPacket::writeGameInfo(options, g, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
+	NetPacket::writeGameInfo(options, g, true, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints; protocol 11: slotPreorder
 	for (int s = 0; s < g.serializedSlotCount(); ++s)
 	{
 		options.u32(fakeAddress.ip);
@@ -1215,6 +1215,7 @@ TEST_CASE("mp2 lan (review): every field of a slot request is kKeep, -1 or withi
 			w.u32((std::uint32_t)v);
 		}
 		w.u32((std::uint32_t)K); // lane OWNERFIX-2 (protocol 3): the handicap, kept
+		w.u32((std::uint32_t)K); // protocol 11: preorder, kept
 		toHost(w);
 		INFO(c.what);
 		CHECK(host.errors().size() == errors + 1);
@@ -1228,7 +1229,7 @@ TEST_CASE("mp2 lan (review): every field of a slot request is kKeep, -1 or withi
 	// a request within the ranges is applied
 	NetByteWriter good = header(LANMessageType::GAME_OPTIONS);
 	good.u8(1);
-	for (int v : { 11, 9, 3, 7, K })
+	for (int v : { 11, 9, 3, 7, K, K })
 	{
 		good.u32((std::uint32_t)v);
 	}
@@ -1266,7 +1267,7 @@ TEST_CASE("mp2 lan (review): every field of a slot request is kKeep, -1 or withi
 	NetByteWriter options = header(LANMessageType::GAME_OPTIONS);
 	options.u8(0); // OPT_FULL
 	options.wstr(u"Mallory");
-	NetPacket::writeGameInfo(options, g, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
+	NetPacket::writeGameInfo(options, g, true, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints; protocol 11: slotPreorder
 	for (int s = 0; s < g.serializedSlotCount(); ++s)
 	{
 		options.u32(fakeAddress.ip);
@@ -1955,8 +1956,8 @@ TEST_CASE("ownerfix2 lan: a joiner's handicap reaches the host and every player 
 
 TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts (LANAPI 3, LANLobby 4); the previous versions and the four-field slot request are refused by name")
 {
-	CHECK(LANAPI::kProtocolVersion == 10); // 10: a join deny names the host's game edition; 9: MTU-safe LAN message fragmentation; 8: Command Point Scaling; WOTR2: 7 the save answers' request serial; milestone 8 step 4: 6 / 10 the resume fields
-	CHECK(LANLobby::kVersion == 14); // (5, 7, 9, 11, and 13 were extended STARTs: never a lobby version)
+	CHECK(LANAPI::kProtocolVersion == 11); // 11: per-slot preorder flags; 10: a join deny names the host's game edition; 9: MTU-safe LAN message fragmentation; 8: Command Point Scaling; WOTR2: 7 the save answers' request serial; milestone 8 step 4: 6 / 10 the resume fields
+	CHECK(LANLobby::kVersion == 16); // (5, 7, 9, 11, 13, and 15 were extended STARTs: never a lobby version)
 	// a START of the previous lobby version (3: the GameInfo without the handicaps) is refused by its version byte, before any GameInfo is read
 	LobbyStart start;
 	start.game.game = hostedGame();
@@ -1972,7 +1973,7 @@ TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts 
 	CHECK(out.game.game.slots[0].handicap == -30);
 	bytes[3] = 3;
 	CHECK_FALSE(LANLobby::decodeStart(bytes, out, &error));
-	CHECK(error == "lobby START version 3 (this build speaks 14, 15 for a 16-slot map)");
+	CHECK(error == "lobby START version 3 (this build speaks 16, 17 for a 16-slot map)");
 	// a lobby message of protocol 2 and a protocol 3 slot request in the four-field layout of protocol 2: refused, the host's setup unchanged
 	LANAPI::Options o;
 	o.playerTemplateCount = 16;
@@ -2012,7 +2013,7 @@ TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts 
 	size_t errors = host.errors().size();
 	deliver(oldJoin);
 	REQUIRE(host.errors().size() == errors + 1);
-	CHECK(host.errors().back().rfind("a LAN lobby message of version 2 (this build speaks 10) from ", 0) == 0);
+	CHECK(host.errors().back().rfind("a LAN lobby message of version 2 (this build speaks 11) from ", 0) == 0);
 	CHECK_FALSE(host.currentGame()->info.slots[1].isHuman());
 	NetByteWriter join = header(LANAPI::kProtocolVersion, LANMessageType::REQUEST_JOIN);
 	join.str(profile.digest);
@@ -2040,7 +2041,34 @@ TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts 
 	fiveFields.i32(-40);
 	errors = host.errors().size();
 	deliver(fiveFields);
+	REQUIRE(host.errors().size() == errors + 1);
+	CHECK(host.errors().back().rfind("a malformed slot request from ", 0) == 0);
+	CHECK(host.currentGame()->info.slots[1] == before);
+	NetByteWriter badPreorder = header(LANAPI::kProtocolVersion, LANMessageType::GAME_OPTIONS);
+	badPreorder.u8(1);
+	badPreorder.i32(2);
+	badPreorder.i32(LANAPI::kKeep);
+	badPreorder.i32(LANAPI::kKeep);
+	badPreorder.i32(LANAPI::kKeep);
+	badPreorder.i32(-40);
+	badPreorder.i32(2);
+	errors = host.errors().size();
+	deliver(badPreorder);
+	REQUIRE(host.errors().size() == errors + 1);
+	CHECK(host.errors().back().rfind("a slot request from ", 0) == 0);
+	CHECK(host.currentGame()->info.slots[1] == before);
+	NetByteWriter sixFields = header(LANAPI::kProtocolVersion, LANMessageType::GAME_OPTIONS);
+	sixFields.u8(1);
+	sixFields.i32(2);
+	sixFields.i32(LANAPI::kKeep);
+	sixFields.i32(LANAPI::kKeep);
+	sixFields.i32(LANAPI::kKeep);
+	sixFields.i32(-40);
+	sixFields.i32(1);
+	errors = host.errors().size();
+	deliver(sixFields);
 	CHECK(host.errors().size() == errors);
 	CHECK(host.currentGame()->info.slots[1].playerTemplate == 2);
 	CHECK(host.currentGame()->info.slots[1].handicap == -40);
+	CHECK(host.currentGame()->info.slots[1].isPreorder == true);
 }
