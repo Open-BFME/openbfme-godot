@@ -225,8 +225,13 @@ void BridgeBehavior::destroyTowersOnDelete()
 void BridgeBehavior::onDamage(const DamageInfo &info)
 {
 	Object *us = getObject();
+	BodyModuleInterface *ourBody = us->getBodyModule();
+	if (!ourBody)
+	{
+		return;
+	}
 	GameLogic &logic = us->logic();
-	const float share = SimMath::pc24Div(info.m_input.m_amount, us->getBodyModule()->getMaxHealth());
+	const float share = SimMath::pc24Div(info.m_input.m_amount, ourBody->getMaxHealth());
 	const Object *source = logic.findObjectByID(info.m_input.m_sourceID);
 	if (source && source->isKindOfName("BRIDGE_TOWER"))
 	{
@@ -236,8 +241,14 @@ void BridgeBehavior::onDamage(const DamageInfo &info)
 	{
 		if (Object *tower = logic.findObjectByID(id))
 		{
+			BodyModuleInterface *towerBody = tower->getBodyModule();
+			if (!towerBody)
+			{
+				logic.reportError("BridgeBehavior of " + us->getTemplate()->getName() + ": tower " + std::to_string(id) + " has no Body");
+				continue;
+			}
 			DamageInfo passed;
-			passed.m_input.m_amount = SimMath::pc24Mul(tower->getBodyModule()->getMaxHealth(), share);
+			passed.m_input.m_amount = SimMath::pc24Mul(towerBody->getMaxHealth(), share);
 			passed.m_input.m_sourceID = us->getID();
 			passed.m_input.m_damageType = info.m_input.m_damageType;
 			passed.m_input.m_deathType = info.m_input.m_deathType;
@@ -249,8 +260,13 @@ void BridgeBehavior::onDamage(const DamageInfo &info)
 void BridgeBehavior::onHealing(const DamageInfo &info)
 {
 	Object *us = getObject();
+	BodyModuleInterface *ourBody = us->getBodyModule();
+	if (!ourBody)
+	{
+		return;
+	}
 	GameLogic &logic = us->logic();
-	const float share = SimMath::pc24Div(info.m_input.m_amount, us->getBodyModule()->getMaxHealth());
+	const float share = SimMath::pc24Div(info.m_input.m_amount, ourBody->getMaxHealth());
 	const Object *source = logic.findObjectByID(info.m_input.m_sourceID);
 	if (source && source->isKindOfName("BRIDGE_TOWER"))
 	{
@@ -260,7 +276,13 @@ void BridgeBehavior::onHealing(const DamageInfo &info)
 	{
 		if (Object *tower = logic.findObjectByID(id))
 		{
-			tower->attemptHealing(SimMath::pc24Mul(tower->getBodyModule()->getMaxHealth(), share), us);
+			BodyModuleInterface *towerBody = tower->getBodyModule();
+			if (!towerBody)
+			{
+				logic.reportError("BridgeBehavior of " + us->getTemplate()->getName() + ": tower " + std::to_string(id) + " has no Body");
+				continue;
+			}
+			tower->attemptHealing(SimMath::pc24Mul(towerBody->getMaxHealth(), share), us);
 		}
 	}
 }
@@ -639,9 +661,22 @@ void BridgeBehavior::xfer(Xfer &x)
 {
 	SnapshotXfer::version(x, 1, 1);
 	xferUpdateModule(x);
-	for (ObjectID &id : m_towerID)
+	ObjectID towers[BRIDGE_MAX_TOWERS];
+	for (int i = 0; i < BRIDGE_MAX_TOWERS; ++i)
 	{
-		x.xferObjectID(&id);
+		towers[i] = m_towerID[i];
+		x.xferObjectID(&towers[i]);
+		if (x.isLoading() && towers[i] != INVALID_ID)
+		{
+			if (const Object *tower = getObject()->logic().findObjectByID(towers[i]); tower && !tower->getBodyModule())
+			{
+				throw XferException("BridgeBehavior::xfer: tower object " + std::to_string(towers[i]) + " has no Body");
+			}
+		}
+	}
+	for (int i = 0; i < BRIDGE_MAX_TOWERS; ++i)
+	{
+		m_towerID[i] = towers[i];
 	}
 	x.xferBool(&m_scaffoldPresent);
 	SnapshotXfer::ids(x, m_scaffoldIDs);

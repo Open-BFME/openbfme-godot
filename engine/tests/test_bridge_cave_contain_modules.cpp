@@ -1731,6 +1731,52 @@ TEST_CASE("bridge: a bridge without a roads.ini block still syncs curDamageState
 		XferLoad l(bad);
 		CHECK_THROWS_WITH_AS(f.logic->bridges().xfer(l), doctest::Contains("is not a tower object with a Body"), XferException);
 	}
+	// BridgeBehavior::xfer and BridgeTowerBehavior::xfer also reject snapshots naming a body-less tower or bridge object
+	{
+		BridgeBehavior *freshSpan = BridgeBehavior::of(f.make("TestBridge", f.teamA()));
+		REQUIRE(freshSpan != nullptr);
+		XferSave s;
+		XferVersion v{ 1, 1 };
+		for (int i = 0; i < 5; ++i)
+		{
+			s.xferVersion(v);
+		}
+		UnsignedInt next = 0;
+		s.xferUnsignedInt(&next);
+		ObjectID badTowers[BRIDGE_MAX_TOWERS] = { bodyless->getID(), INVALID_ID, INVALID_ID, INVALID_ID };
+		for (ObjectID &t : badTowers)
+		{
+			s.xferObjectID(&t);
+		}
+		bool scaf = false;
+		s.xferBool(&scaf);
+		std::uint32_t scafCount = 0;
+		s.xferUnsignedInt(&scafCount);
+		UnsignedInt death = 0;
+		s.xferUnsignedInt(&death);
+		bool resolved = false;
+		s.xferBool(&resolved);
+		const std::vector<std::uint8_t> bad = s.data();
+		XferLoad l(bad);
+		CHECK_THROWS_WITH_AS(freshSpan->xfer(l), doctest::Contains("has no Body"), XferException);
+	}
+	{
+		BridgeTowerBehavior *freshTower = BridgeTowerBehavior::of(f.make("TestTower", f.teamA()));
+		REQUIRE(freshTower != nullptr);
+		XferSave s;
+		XferVersion v{ 1, 1 };
+		for (int i = 0; i < 4; ++i)
+		{
+			s.xferVersion(v);
+		}
+		ObjectID badBridge = bodyless->getID();
+		s.xferObjectID(&badBridge);
+		std::int32_t type = BRIDGE_TOWER_FROM_LEFT;
+		s.xferInt(&type);
+		const std::vector<std::uint8_t> bad = s.data();
+		XferLoad l(bad);
+		CHECK_THROWS_WITH_AS(freshTower->xfer(l), doctest::Contains("has no Body"), XferException);
+	}
 	// A crafted cave TunnelTracker whose m_tunnelCount disagrees with m_tunnelIds.size() is rejected on load
 	{
 		ModuleWorld c;
