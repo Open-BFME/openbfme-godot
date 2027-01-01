@@ -688,8 +688,9 @@ public:
 		{
 			return true;
 		}
-		// the AI's + 0x3C1 byte (written by no ported code) and the charge order (Locomotor + 0x251 for the object) are not modelled here: false (S-326)
-		return !m_me.getAIUpdateInterface();
+		// the charge order (Locomotor + 0x251 for the object) is not modelled here: false (S-326)
+		const AIUpdateInterface *ai = m_me.getAIUpdateInterface();
+		return !ai || ai->isAllowedToChase(); // AI + 0x3C1
 	}
 
 private:
@@ -941,7 +942,7 @@ Object *AIUpdateInterface::getNextMoodTarget(bool calledByAI, bool calledDuringI
 // ZH groupAttackMoveToPosition (stop S-328)
 bool AIUpdateInterface::armAttackMove(const Coord3D &goal, CommandSourceType source)
 {
-	if (!acceptCommand(source, 0xF))
+	if (!acceptCommand(source, 0xF, nullptr, &goal))
 	{
 		return false; // lane MODULES-3 r2: RW 0x667174 refuses the order before it changes anything
 	}

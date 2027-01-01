@@ -301,6 +301,8 @@ public:
 	std::string logicFailure() const;
 	// the exception's what(), or a name for one that is no std::exception
 	static std::string describeWorkerFailure(std::exception_ptr failure);
+	// Load roads.ini Bridge blocks into logic.bridges(); fatal on RotWK / BFME2, reported under S-5017 on BFME1.
+	static bool loadBridgeTemplates(ArchiveFileSystem &fs, GameLogic &logic, std::string *error);
 	// diagnostic (tests, --crash-test-logic): the worker's next frame throws std::runtime_error(text)
 	void setWorkerFrameFailure(const std::string &text);
 	struct ClientWindowStats

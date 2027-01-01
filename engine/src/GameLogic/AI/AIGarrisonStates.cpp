@@ -225,7 +225,11 @@ bool GarrisonRules::canEnterObject(Object &obj, Object *container, CommandSource
 			return true;
 		}
 	}
-	// RW 0x82CD6D: the heal contain's full-health test (slot 0x18: false for the contains of this lane)
+	// RW 0x82CD6D .. 0x82CD9D (BFME2 0x81C2D0): a heal contain (slot 0x18) takes nobody at full health (body slots 0x10 and 0x1C, compared for equality)
+	if (contain->isHealContain() && obj.getBodyModule() && obj.getBodyModule()->getHealth() == obj.getBodyModule()->getMaxHealth())
+	{
+		return false;
+	}
 	if (mode == 2)
 	{
 		return !isFactionStructure(*container); // RW 0x82CDA8

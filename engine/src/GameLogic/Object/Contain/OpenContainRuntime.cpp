@@ -96,6 +96,11 @@ OpenContain::OpenContain(Thing *thing, const ModuleData *data, const OpenContain
 
 OpenContain::~OpenContain() = default;
 
+void OpenContain::resetContainEnabled()
+{
+	m_enabled = m_open->m_enabled;
+}
+
 const ObjectStatusMaskType *OpenContain::getObjectStatusOfContained() const
 {
 	return &openData().m_objectStatusOfContained.mask; // RW 0x865C15: data + 0x58
@@ -292,7 +297,7 @@ bool OpenContain::openContainAdd(Object *obj)
 	// - the rider is no longer listed: the container's own death path took it out (OpenContain::onDie with EjectPassengersOnDeath -> removeAllContained)
 	//   and ran the exit already; linking it now would point it at a dead container;
 	// - the rider or the container is destroyed: link it, then the container's own removal (contain slot 0xA4), as onDestroy's step would with + 0x27C set.
-	if (!isContainedHere(*obj))
+	if (!isEntryListed(*obj))
 	{
 		return false;
 	}

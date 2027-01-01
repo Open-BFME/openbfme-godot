@@ -20,7 +20,9 @@ The target validity checks the common crate rules, death/height, positive level
 award, trainability, accepting XP and AffectsUpToLevel. getLevelsToGain at RW
 0x8C1025 (BFME2 RVA 0x4BCEDC) returns zero for AddsOwnerVeterancy, otherwise one:
 refusing AddsOwnerVeterancy therefore implements the native zero-level gate.
-The shared native contact pass excludes the HORDE collision record (RW 0x68E31F); a battalion pickup therefore awards the touching individual member, not an unconditional level to the horde.
+The collector is the object that touches the shield first. In Original mode the CollisionManager holds the HORDE object too, because AIData
+HordesWaitForHordes is Yes in both games' data (RW 0x68E3E2 .. 0x68E3FB, BFME2 0x68DCC4), and its shape is a box as large as the formation, which
+reaches a shield before a soldier does: a battalion's pickup gives the level to the horde object. Enhanced mode's own crate pass leaves hordes out, so there the touching soldier gets it.
 Zero EffectRange promotes the collector; a nonzero range promotes other objects
 of its controlling player. The target's IsPilot path additionally checks owner,
 airborne locomotion and transfers the script name after promotion.

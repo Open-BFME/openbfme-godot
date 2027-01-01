@@ -13,12 +13,17 @@
 #include "Common/Team.h"
 #include "GameClient/EvaAnnounceClientCreate.h"
 #include "GameClient/MapObjectRuntime.h"
+#include "GameClient/ModelConditionAudioLoopClientBehavior.h"
+#include "GameClient/SoundSelectorClientBehavior.h"
+#include "GameClient/Radar.h"
+#include "GameClient/RadarMarkerClientUpdate.h"
 #include "GameClient/SwayClientUpdate.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
 
 #include <algorithm>
+#include <typeinfo>
 
 DrawableManager::DrawableManager(WW3DAssetManager &assets, GameLogic &logic)
 	: m_services(assets, logic.modules(), hostOptions(m_scriptFrame))
@@ -169,13 +174,26 @@ void DrawableManager::bindObject(ObjectID object, DrawableID id)
 	m_byObject[object] = id;
 }
 
-Drawable *DrawableManager::createClientDrawable(const ThingTemplate &tt)
+Drawable *DrawableManager::createClientDrawable(const ThingTemplate &tt, const ModuleFactory *modules)
 {
 	const ThingTemplate *final = tt.getFinalOverride();
+	std::vector<ClientEvent::ClientModule> clientModules;
 	for (ModuleType type : { MODULETYPE_CLIENT_UPDATE, MODULETYPE_CLIENT_BEHAVIOR })
 	{
-		if (!final->moduleList(type).nuggets().empty())
+		for (const ThingTemplate::Nugget &n : final->moduleList(type).nuggets())
 		{
+			ClientEvent::ClientModule cm;
+			cm.name = n.name;
+			cm.data = n.data.get();
+			if (modules)
+			{
+				cm.resolved = modules->findClientModule(n.name, type);
+			}
+			if (cm.resolved.mt)
+			{
+				clientModules.push_back(std::move(cm));
+				continue;
+			}
 			const std::string error = final->getName() + ": client-only drawable requires client module resolution";
 			if (std::find(m_sink.errors.begin(), m_sink.errors.end(), error) == m_sink.errors.end())
 			{
@@ -186,7 +204,7 @@ Drawable *DrawableManager::createClientDrawable(const ThingTemplate &tt)
 	}
 	const DrawableID id = (DrawableID)m_slots.size();
 	std::vector<std::string> problems;
-	std::unique_ptr<Drawable> d(new Drawable(m_services, final, id, INVALID_ID, {}, problems));
+	std::unique_ptr<Drawable> d(new Drawable(m_services, final, id, INVALID_ID, clientModules, problems));
 	for (const std::string &p : problems)
 	{
 		m_sink.message(final->getName(), std::string(), p);
@@ -261,6 +279,11 @@ void DrawableManager::created(const ClientEvent &ev)
 			m_pendingEvaAnnounces.push_back(id);
 			break;
 		}
+	}
+	const auto &modules = m_slots[id]->clientModules();
+	if (std::any_of(modules.begin(), modules.end(), [](const auto &m) { return dynamic_cast<RadarMarkerClientUpdate *>(m.get()) != nullptr; }))
+	{
+		m_radarMarkerDrawables.push_back(id);
 	}
 }
 
@@ -486,38 +509,14 @@ std::vector<DrawableManager::Event> DrawableManager::takeEvents()
 	return out;
 }
 
-void DrawableManager::prefetchAhead(size_t i) const
+namespace
 {
-	const size_t n = m_slots.size();
-	if (i + 12 < n && m_slots[i + 12])
-	{
-		OPENBFME_PREFETCH(&m_slots[i + 12]->entries());
-	}
-	if (i + 8 < n && m_slots[i + 8])
-	{
-		const Drawable &b = *m_slots[i + 8];
-		if (!b.entries().empty())
-		{
-			OPENBFME_PREFETCH(&b.entries()[0].draw);
-		}
-		if (!b.clientModules().empty())
-		{
-			OPENBFME_PREFETCH(&b.clientModules()[0]);
-		}
-	}
-	if (i + 4 < n && m_slots[i + 4])
-	{
-		const Drawable &c = *m_slots[i + 4];
-		if (!c.entries().empty() && c.entries()[0].draw)
-		{
-			OPENBFME_PREFETCH(c.entries()[0].draw.get());
-		}
-		if (!c.clientModules().empty())
-		{
-			OPENBFME_PREFETCH(c.clientModules()[0].get());
-		}
-	}
-}
+enum AdvanceWork : std::uint8_t
+{
+	ADVANCE_ANIMATION = 1, ///< the animations: a state selection or a script
+	ADVANCE_LOOKS = 2,     ///< the fade or the stealth look
+};
+} // namespace
 
 void DrawableManager::advance(double elapsedMs)
 {
@@ -532,20 +531,25 @@ void DrawableManager::advance(double elapsedMs)
 		for (size_t i = begin; i < end; ++i)
 		{
 			Drawable *d = i > 0 ? m_slots[i].get() : nullptr;
-			m_advancedScratch[i] = 0;
+			m_advancedScratch[i] = d ? ADVANCE_ANIMATION | ADVANCE_LOOKS : 0;
 			if (d && m_parallelSync && d->advanceIsLocal())
 			{
 				d->advanceAnimationLocal(elapsedMs);
-				m_advancedScratch[i] = 1;
+				// the looks do not change in this pass, so what is idle here is idle in the loop below too
+				const bool idle = d->clientStepIsIdle(d->stealthParentId() != INVALID_ID ? findByObject(d->stealthParentId()) : nullptr);
+				m_advancedScratch[i] = idle ? 0 : ADVANCE_LOOKS;
 			}
 		}
 	});
 	for (size_t i = 1; i < slots; ++i)
 	{
-		prefetchAhead(i); // lane PERF-3
+		if (!m_advancedScratch[i])
+		{
+			continue;
+		}
 		if (Drawable *d = m_slots[i].get())
 		{
-			if (!m_advancedScratch[i])
+			if (m_advancedScratch[i] & ADVANCE_ANIMATION)
 			{
 				d->advanceAnimation(elapsedMs);
 			}
@@ -557,6 +561,43 @@ void DrawableManager::advance(double elapsedMs)
 
 	advanceClientFrame(elapsedMs); // LOCAL-25: DrawablePhysics.cpp (client only)
 }
+
+namespace
+{
+// the client modules that have no reaction to a new transform (DrawableModule's own does nothing); one that is not named here is asked
+bool ignoresTransform(const DrawableModule &module)
+{
+	const std::type_info &type = typeid(module);
+	return type == typeid(SwayClientUpdate) || type == typeid(SoundSelectorClientBehavior) || type == typeid(ModelConditionAudioLoopClientBehavior) ||
+		type == typeid(EvaAnnounceClientCreate);
+}
+
+// Who hears of a drawable's new transform (Drawable::reactToTransformChange): `listener` is its footstep module, `full` is set when anything else might
+// (a light, a second footstep module, a module not known here) and the drawable has to be asked itself
+void findTransformListener(const Drawable &d, AnimationSoundClientBehavior *&listener, bool &full)
+{
+	for (const DrawEntry &e : d.entries())
+	{
+		full = full || e.lightDraw != nullptr;
+	}
+	for (const std::unique_ptr<DrawableModule> &m : d.clientModules())
+	{
+		DrawableModule &module = *m;
+		if (typeid(module) == typeid(AnimationSoundClientBehavior) && !listener)
+		{
+			listener = static_cast<AnimationSoundClientBehavior *>(&module);
+		}
+		else if (!ignoresTransform(module))
+		{
+			full = true;
+		}
+	}
+	if (full)
+	{
+		listener = nullptr;
+	}
+}
+} // namespace
 
 void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate)
 {
@@ -659,6 +700,7 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 	if (m_syncScratch.size() < slots)
 	{
 		m_syncScratch.resize(slots + slots / 2);
+		m_orderedScratch.resize(m_syncScratch.size());
 	}
 	// below m_parallelSyncMinimum slots (512) the work is one chunk, run on this thread (waking the pool would cost more than it saves)
 	JobSystem::client().parallelFor(slots, slots < m_parallelSyncMinimum ? slots : 64, [&](size_t, size_t begin, size_t end) {
@@ -666,6 +708,8 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 		{
 			Drawable::SyncPrep &prep = m_syncScratch[i];
 			prep.rec = nullptr;
+			OrderedSync &ordered = m_orderedScratch[i];
+			ordered = OrderedSync();
 			Drawable *d = i > 0 ? m_slots[i].get() : nullptr;
 			if (!d)
 			{
@@ -679,33 +723,59 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 				// lane PERF-HD: without a projectile record startProjectileFade returns at once, so the commit writes this drawable and, through the
 				// transform's reaction, its client modules (the animation sound's toDirty, the only one: shared lists). The transform is set here with
 				// the reaction held back; the ordered pass below then makes the reaction, once (toDirty is idempotent), in slot order as before
-				prep.committed = false;
+				prep.committed = prep.physicsApplied = false;
+				prep.stealthSynced = d->syncStealthLookLocal(*rec);
 				if (!rec->projectile)
 				{
 					d->setReactionMuted(true);
 					d->commitSync(prep);
 					d->setReactionMuted(false);
 					prep.committed = true;
+					prep.physicsApplied = d->applyPhysicsXformLocal(*rec, prep.pose);
+				}
+				ordered.full = !prep.stealthSynced || !prep.committed || !prep.physicsApplied;
+				if (!ordered.full)
+				{
+					findTransformListener(*d, ordered.listener, ordered.full);
 				}
 			}
 		}
 	});
+	constexpr size_t kAhead = 8;
 	for (size_t i = 1; i < slots; ++i)
 	{
-		prefetchAhead(i); // lane PERF-3
+		if (i + kAhead < slots && m_orderedScratch[i + kAhead].listener)
+		{
+			OPENBFME_PREFETCH(m_orderedScratch[i + kAhead].listener);
+		}
+		if (m_orderedScratch[i].listener)
+		{
+			m_orderedScratch[i].listener->reactToTransformChange(nullptr, 0.0f); // it ignores the old transform
+			continue;
+		}
+		if (!m_orderedScratch[i].full)
+		{
+			continue;
+		}
 		Drawable *d = m_slots[i].get();
 		const Drawable::SyncPrep &prep = m_syncScratch[i];
 		if (d && prep.rec)
 		{
 			// lane STEALTHLOOK-1: RW 0x6760F9 when the snapshot's look changed; the ordered pass because the setter draws the phase from the shared client random
-			d->syncStealthLook(*prep.rec);
+			if (!prep.stealthSynced)
+			{
+				d->syncStealthLook(*prep.rec);
+			}
 			if (prep.committed)
 			{
 				if (!d->clientModules().empty())
 				{
 					d->reactToTransformChange(d->getPosition(), d->getOrientation()); // the modules ignore the old transform (AnimationSoundClientBehavior)
 				}
-				d->applyPhysicsXform(*prep.rec, prep.pose); // LOCAL-25: the ordered pass (the step draws the shared client random), once per client frame
+				if (!prep.physicsApplied)
+				{
+					d->applyPhysicsXform(*prep.rec, prep.pose); // LOCAL-25: the ordered pass (the step draws the shared client random), once per client frame
+				}
 				continue;
 			}
 			d->startProjectileFade(*prep.rec, snapshot); // lane PROJ-2: RW 0x85EE00 for a launch the drawable has not seen (DrawableFade.cpp)
@@ -765,6 +835,22 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			else
 			{
 				++it;
+			}
+		}
+	}
+}
+
+void DrawableManager::updateRadarMarkers(Radar &radar)
+{
+	auto &ids = m_radarMarkerDrawables;
+	ids.erase(std::remove_if(ids.begin(), ids.end(), [this](DrawableID id) { return !find(id); }), ids.end());
+	for (DrawableID id : ids)
+	{
+		for (const std::unique_ptr<DrawableModule> &m : find(id)->clientModules())
+		{
+			if (auto *marker = dynamic_cast<RadarMarkerClientUpdate *>(m.get()))
+			{
+				marker->clientUpdate(radar);
 			}
 		}
 	}

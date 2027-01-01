@@ -376,7 +376,7 @@ const CastleBehavior *findCastleBehavior(const Object &o)
 
 // RW 0x82E2DE .. 0x82E541 / BFME2 0x81D94A .. 0x81DBB0 (building powers 0x52, 0x61, 0x67, 0x6A):
 // CYLINDER (height 20.0f RW 0xBDBC6C, radii r = RadiusCursorRadius) at loc, angle 0; STRUCTURE objects (no alive filter in retail) within r + 500.0f
-// (RW 0xBDD97C, FROM_CENTER_3D): with a CastleBehavior (RW 0x68BDA5 / 0x797ED7) reject if MaxCastleRadius + r > dist3D (x87 PC24), else reject if
+// (RW 0xBDD97C, FROM_BOUNDINGSPHERE_2D): with a CastleBehavior (RW 0x68BDA5 / 0x797ED7) reject if MaxCastleRadius + r > dist3D (x87 PC24), else reject if
 // GeometryInfo::collidesWith (RW 0xAD2CE0); then the 0.2*r thirdPlane/cliff grid scan; finally shroud status is CLEAR (0).
 bool buildingSpotClear(Object &obj, const Coord3D &loc, const SpecialPowerTemplate &t)
 {
@@ -390,7 +390,7 @@ bool buildingSpotClear(Object &obj, const Coord3D &loc, const SpecialPowerTempla
 	cylShape.minorRadius = r;
 	const std::vector<ObjectGeometry::Shape> cyl{ cylShape };
 	PartitionFilterFn structure([](Object &o) { return hasKindBit(o, kStructure); });
-	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(loc, SimMath::addf32(r, 500.0f), FROM_CENTER_3D, { &structure }, ITER_FASTEST))
+	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(loc, SimMath::addf32(r, 500.0f), FROM_BOUNDINGSPHERE_2D, { &structure }, ITER_FASTEST))
 	{
 		const Object &c = *h.object;
 		if (const CastleBehavior *castle = findCastleBehavior(c))
@@ -840,7 +840,7 @@ bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialP
 		const ObjectFilter &f = filterOrDefault(t.m_forbiddenObjectFilter);
 		PartitionFilterFn pass([&](Object &o) { return ObjectFilterMatch::allows(logic, f, o, player); });
 		PartitionFilterFn alive([](Object &o) { return !o.isEffectivelyDead(); });
-		if (logic.partition().getClosestObject(loc, t.m_forbiddenObjectRange, FROM_CENTER_3D, { &pass, &alive }))
+		if (logic.partition().getClosestObject(loc, t.m_forbiddenObjectRange, FROM_BOUNDINGSPHERE_2D, { &pass, &alive }))
 		{
 			return false;
 		}
@@ -870,11 +870,11 @@ bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialP
 	case 0x41:
 	{
 		// RW 0x82E252 .. 0x82E2B9 / BFME2 0x81D8BE .. 0x81D928: moduleAllows (already checked above), no STRUCTURE (no alive filter in retail) within obj
-		// boundingCircleRadius (Object + 0xB8, FROM_CENTER_3D), and TheTerrainLogic->getLayerForDestination(nullptr, &loc) == LAYER_GROUND; then falls through
+		// boundingCircleRadius (Object + 0xB8, FROM_BOUNDINGSPHERE_2D), and TheTerrainLogic->getLayerForDestination(nullptr, &loc) == LAYER_GROUND; then falls through
 		// to finalTestOf(0x41) (FINAL_CLEAR).
 		static const int kStructure = kindBit("STRUCTURE");
 		PartitionFilterFn structure([](Object &o) { return hasKindBit(o, kStructure); });
-		if (logic.partition().getClosestObject(loc, CombatQueries::boundingCircleRadius(obj), FROM_CENTER_3D, { &structure }))
+		if (logic.partition().getClosestObject(loc, CombatQueries::boundingCircleRadius(obj), FROM_BOUNDINGSPHERE_2D, { &structure }))
 		{
 			return false;
 		}

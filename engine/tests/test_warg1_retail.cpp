@@ -255,10 +255,11 @@ TEST_CASE("warg1 retail: Isengard warg riders trained at a level 2 warg pit and 
 	CHECK(t.knockbacks == 11); // the horde's CrushKnockback 40 (parseVelocityReal: 8 per frame)
 	CHECK(t.ramHits == 11);    // the member's RamPower 30
 	CHECK(t.victimsEnd == 0);
-	// FindClosestPath (RW 0x6FB869) toward the point on the cliff: the path ends at x 1255 (the stepped, corridor-adjusted destination), not in the cell next
-	// to the horde (x 965 before)
+	// FindClosestPath (RW 0x6FB869) toward the point on the cliff: the path ends at x 1275 (was 1255 before RW 0x6F1A31 removed ZH's step back out of a pinched
+	// goal cell in buildActualPath), not in the cell next to the horde (x 965 before)
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, RW 0x6F1A31): buildActualPath ends in the pinched cliff-edge goal cell instead of stepping back to its parent: 1255 -> 1275
 	REQUIRE(t.closestPathFound);
-	CHECK(t.closestPathEndX == 1255.0f);
+	CHECK(t.closestPathEndX == 1275.0f);
 }
 
 TEST_CASE("warg1 retail: Rohirrim trained at a level 2 stable and sent with a player's attack order trample a Mordor orc horde")
@@ -273,6 +274,9 @@ TEST_CASE("warg1 retail: Rohirrim trained at a level 2 stable and sent with a pl
 	// x 1015 (955): crushes 17 -> 16, shots 34 -> 32, knockbacks 17 -> 16. The warg riders' numbers hold
 	// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b):
 	// crushes 16 -> 17, shots 32 -> 34, knockbacks 16 -> 17. The warg riders' numbers hold
+	// pin: accuracy/collision-manager: units meet when their real shapes touch (RW 0xAD2CE0), and a critter emitter without an AI touches what it stands in and draws its
+	// FX (RW 0x8CD297): crushes 17 -> 16, shots 34 -> 32, knockbacks 17 -> 16 on pre-merge base; on merged main c118a8217 (#928 PATHFIND-RECT-SEARCH-UNITS), the
+	// Rohirrim charge is 17 / 34 / 17 again. The warg riders' numbers hold.
 	CHECK(t.victimsStart == 20);
 	CHECK(t.crushes == 17);
 	CHECK(t.shots == 34);

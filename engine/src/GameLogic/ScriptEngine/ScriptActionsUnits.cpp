@@ -32,6 +32,7 @@
 //     the unit (TheTerrainLogic vslot 0x90, ZH getClosestWaypointOnPath), then the AI's waypoint path command (RW 0x770FA8 / 0x77100D / 0x754A3C).
 //   * NAMED_FACE_NAMED RW 0x7CA4A6 / TEAM_FACE_NAMED RW 0x7CA565: the AI's face-object command (AI command 0x26, RW 0x7C81B9).
 //   * TEAM_CHANGE_OBJECT_STATUS (team, status, value) RW 0x7C4385: every member: RW 0x62684D -> Object::setStatus(the status bit, value).
+//   * WAREHOUSE_SET_VALUE (unit, value) RW 0x7C191A / BFME2 0x7C0E87: the unit's SupplyWarehouseDockUpdate::setCashValue (RW 0x8AB64E); no retail script uses it.
 //   * UNIT_SET_MAX_LEVEL RW 0x7BD450: the experience tracker's + 0x28 (the level cap) = the value.
 //   * UNIT_GIVE_EXPERIENCE_POINTS RW 0x7BD3E4 / TEAM_GIVE_EXPERIENCE_POINTS RW 0x7C291F (every member, RW 0x688DF0):
 //     ExperienceTracker::addExperiencePoints((float)value, 1, 1, 1, 0) (RW 0x79D833).
@@ -101,6 +102,7 @@
 #include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/StancesBehavior.h"
+#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
 #include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/WeaponSetToggle.h"
 #include "Common/SpecialPower.h"
@@ -963,6 +965,16 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 			{
 				o->setStatus((unsigned)bit, param(a, 2).intValue != 0);
 			}
+		}
+		return true;
+	}
+	if (name == "WAREHOUSE_SET_VALUE")
+	{
+		// RW 0x7C191A (BFME2 0x7C0E87): the named unit's SupplyWarehouseDockUpdate takes the value as boxes; no unit or no such module: nothing
+		Object *o = engine.getUnitNamed(param(a, 0).stringValue);
+		if (auto *warehouse = o ? dynamic_cast<SupplyWarehouseDockUpdate *>(o->findModule("SupplyWarehouseDockUpdate")) : nullptr)
+		{
+			warehouse->setCashValue(param(a, 1).intValue);
 		}
 		return true;
 	}

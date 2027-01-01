@@ -39,6 +39,7 @@
 #include "GameLogic/Module/GiantBirdAIUpdate.h"
 #include "GameLogic/Module/HordeAIUpdate.h"
 #include "GameLogic/Module/InvisibilityModules.h"
+#include "GameLogic/Module/MineshaftPortalBehaviour.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
@@ -987,6 +988,14 @@ void AIUpdateInterface::doMovementCompleteBookkeeping()
 	pf.updatePos(*m_adapter);
 }
 
+void AIUpdateInterface::onCollide(Object *other, const Coord3D *, const Coord3D *)
+{
+	if (AIUpdateInterface *ai = other->getAIUpdateInterface())
+	{
+		onCollide(ai->adapter());
+	}
+}
+
 bool AIUpdateInterface::reactToTransformChange()
 {
 	return m_world->mapReady() && m_world->pathfinder().updatePos(*m_adapter);
@@ -1107,7 +1116,7 @@ void AIUpdateInterface::aiMoveToPositionEvenIfSleeping(const Coord3D &pos, Comma
 // Execution still uses the existing march representation (S-328), but must replace a busy unit's march.
 bool AIUpdateInterface::aiAttackMoveToPosition(const Coord3D &pos, CommandSourceType source)
 {
-	if (!acceptCommand(source, 0xF)) return false;
+	if (!acceptCommand(source, 0xF, nullptr, &pos)) return false;
 	RoutedCommand command;
 	command.type = 0xF;
 	command.position = pos;
@@ -1275,7 +1284,7 @@ void AIUpdateInterface::aiMoveToObject(Object *target, CommandSourceType source)
 // B1 AIUpdate.cpp:4722
 void AIUpdateInterface::aiIdle(CommandSourceType source)
 {
-	if (!acceptCommand(source, -1))
+	if (!acceptCommand(source, kCommandIdle))
 	{
 		return; // lane MODULES-3: RW 0x667174
 	}
@@ -1876,7 +1885,18 @@ LocomotorHost &AIUpdateInterface::locomotorHost()
 	return *m_locoHost;
 }
 
-PathfindLocomotorInfo AIUpdateInterface::locomotorInfo() const
+void AIUpdateInterface::prefetchUpdate() const
+{
+	getObject()->prefetch();
+	const char *mover = reinterpret_cast<const char *>(m_mover.get()), *machine = reinterpret_cast<const char *>(m_machine.get());
+	for (int line = 0; line < 3; ++line)
+	{
+		OPENBFME_PREFETCH(mover + 64 * line);
+		OPENBFME_PREFETCH(machine + 64 * line);
+	}
+}
+
+PathfindLocomotorInfo AIUpdateInterface::locomotorInfo(bool withSpeed) const
 {
 	PathfindLocomotorInfo info;
 	if (m_curLocomotor)
@@ -1894,7 +1914,7 @@ PathfindLocomotorInfo AIUpdateInterface::locomotorInfo() const
 		info.present = true;
 		info.fastTurnRadius = t.m_fastTurnRadius;
 		info.slowTurnRadius = t.m_slowTurnRadius;
-		info.fasterThanQuarterSpeed = m_curLocomotor->isFasterThanQuarterSpeed(*m_locoHost); // the host is made with the module (the constructor)
+		info.fasterThanQuarterSpeed = withSpeed && m_curLocomotor->isFasterThanQuarterSpeed(*m_locoHost); // the host is made with the module (the constructor)
 		info.canReverse = t.m_appearance == LOCO_WHEELS_FOUR && t.m_canMoveBackwards != 0;
 		info.maxTurnWithoutReform = t.m_maxTurnWithoutReform;
 		info.turnThresholdHS = t.m_turnThresholdHighSpeed;
@@ -2254,6 +2274,19 @@ void AIUpdateInterface::idleFromAI()
 	aiIdle(CMD_FROM_AI);
 }
 
+void AIUpdateInterface::expectAtMineshaft(PathfindObjectID exit)
+{
+	if (MineshaftPortalBehaviour *portal = MineshaftPortalBehaviour::of(getObject()->logic().findObjectByID((ObjectID)exit)))
+	{
+		portal->addObjectToExit(*getObject());
+	}
+}
+
+void AIUpdateInterface::enterContainerFromAI(PathfindObjectID container)
+{
+	aiEnter(getObject()->logic().findObjectByID((ObjectID)container), CMD_FROM_AI);
+}
+
 bool AIUpdateInterface::setModelCondition(const char *name, bool on)
 {
 	if (m_destroying)
@@ -2433,6 +2466,10 @@ void AIUpdateInterface::crc(StateHasher &h) const
 	{
 		h.addU32(0x3C7u);
 	}
+	if (m_allowedToChase) // RW AI + 0x3C1, hashed while set
+	{
+		h.addU32(0x3C1u);
+	}
 	if (m_completedWaypoint >= 0) // RW AI + 0x13C, hashed while set (one AI update at most)
 	{
 		h.addU32(0x13Cu);
@@ -2513,7 +2550,7 @@ void AIUpdateInterface::registerClasses(ModuleFactory &modules)
 			continue;
 		}
 		const bool horde = name == "HordeAIUpdate";
-		modules.bindModuleProc(name, MODULETYPE_BEHAVIOR, [horde, name](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &info) -> std::unique_ptr<Module> {
+		modules.bindModuleProc(name, MODULETYPE_BEHAVIOR, [horde](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &info) -> std::unique_ptr<Module> {
 			// a logic without an AIWorld (the LOGIC-1 fixtures) has no pathfinder to move on: the class is then the explicit unported module of S-140, as before
 			if (!thing->asObject() || !thing->asObject()->logic().aiWorld())
 			{
@@ -2522,10 +2559,6 @@ void AIUpdateInterface::registerClasses(ModuleFactory &modules)
 			if (horde)
 			{
 				return std::make_unique<HordeAIUpdate>(thing, data);
-			}
-			if (name == "WanderAIUpdate")
-			{
-				return std::make_unique<AmbientAIUpdate>(thing, data, false);
 			}
 			return std::make_unique<AIUpdateInterface>(thing, data);
 		});

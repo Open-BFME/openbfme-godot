@@ -82,6 +82,11 @@ BezierProjectileBehavior *flyingBezier(Object &o)
 
 void CombatState::noteFlyingProjectile(std::uint32_t objectId)
 {
+	if (!m_logic.uber())
+	{
+		m_flyingValid = false; // the collision manager meets it; the list is made from the objects when the game changes to the Uber profile
+		return;
+	}
 	const std::vector<std::uint32_t>::iterator it = std::lower_bound(m_flying.begin(), m_flying.end(), objectId);
 	if (it == m_flying.end() || *it != objectId)
 	{
@@ -94,7 +99,7 @@ void CombatState::noteFlyingProjectile(std::uint32_t objectId)
 // both ways (RW 0xB6D060). A BezierProjectileBehavior's collide interface (RW vtable 0xC585C8, slot 0 RW 0x85E52B) asks canCollideWith (RW 0x85EF6A) and hands an
 // accepted contact to handleCollision (RW 0x85FDB7; BFME2 decomp BezierProjectileBehavior.cpp rva0045B4C0 / rva0045BF06 / rva0045CD6E).
 // INFERENCE (stop S-780): the pairs of a flying projectile are the objects ThePartitionManager returns within its bounding sphere (distance type 3) whose shapes
-// overlap (RW 0xAD2CE0, NotifyCrushModules::geometriesOverlap), met in id order; retail's broad phase and its contact table order were not ported. Lane SIEGE-1 read
+// overlap (RW 0xAD2CE0, NotifyCrushModules::geometriesOverlap), met in id order (Enhanced mode only; Original mode: CollisionManager.h). Lane SIEGE-1 read
 // the contact test (vslot 0x20 = RW 0x68C7B2): it runs from the pair's lower ObjectID's side with each object's own GeometryInfo (see the test below). Only the
 // projectile's side of a contact is dispatched here: a flying unit (a thrown or leaping infantry template) already meets the AI units through
 // AIWorld's pass, and the other object's collide modules are not called for a projectile (a ported module reacting to one: none that changes a 2.01 fight is known).

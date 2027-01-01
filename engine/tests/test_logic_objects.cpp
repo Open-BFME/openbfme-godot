@@ -348,7 +348,18 @@ TEST_CASE("logic stops: every stop line of the lane is registered in docs/STOPS.
 		}
 		const std::string id = line.substr(1, end - 1); // "S-151", "S-1140" (lane SMOOTH-2: four-digit ids), "S-320" of "[S-320..S-328 counters]"
 		ids.insert(id);
-		CHECK_MESSAGE(doc.find("| " + id + " |") != std::string::npos, "docs/STOPS.md has no row for " << id);
+		bool found = doc.find("| " + id + " |") != std::string::npos;
+		if (!found)
+		{
+			std::ifstream drop(std::string(OPENBFME_DOCS_DIR) + "/stops/" + id + ".md");
+			if (drop)
+			{
+				std::stringstream dropSs;
+				dropSs << drop.rdbuf();
+				found = dropSs.str().find("| " + id + " |") != std::string::npos;
+			}
+		}
+		CHECK_MESSAGE(found, "docs/STOPS.md and docs/stops/" << id << ".md have no row for " << id);
 	}
 	// S-148 (DisabledType names) is a code comment + row with no runtime line: an opaque mask has nothing to report
 	for (int n = 140; n <= 152; ++n)

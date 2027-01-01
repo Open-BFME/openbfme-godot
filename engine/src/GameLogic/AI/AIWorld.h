@@ -26,6 +26,7 @@
 
 #pragma once
 
+#include "Common/StateHashRuns.h"
 #include "GameLogic/AI/AICommandSink.h"
 #include "GameLogic/AI/AIMove.h"
 #include "GameLogic/AI/AIPathfind.h"
@@ -236,8 +237,8 @@ public:
 	// ---- per frame ----
 	// RW 0x6F2364 through AIMoveWorld::processQueues (each engine tick)
 	void processPathfindQueue();
-	// the overlap pass of the collision manager for mobile units: every pair of AI units whose footprints overlap meets in
-	// AIUpdateInterface::onCollide (RW 0x66E233), both ways, in id order (phase 2, RW 0x62E93B)
+	// Enhanced mode only, as the two passes below (Original mode: CollisionManager.h): the overlap pass for mobile units: every pair of AI units whose
+	// footprints overlap meets in AIUpdateInterface::onCollide (RW 0x66E233), both ways, in id order (phase 2, RW 0x62E94E)
 	void processCollisions();
 	// lane MODCOMPAT-MOD1 (S-260 / S-780): RotWK's collision manager also holds the objects without an AI (every object whose KindOf has no NO_COLLIDE and no
 	// HORDE, RW 0x68E31F -> 0xB6C470); the overlap pass above has only the AI units, so the crates (objects with a crate collide, CrateCollide::isCrate) get
@@ -271,6 +272,7 @@ public:
 	// ---- PathfindWorld ----
 	PathfindObject *findObjectByID(PathfindObjectID id) const override;
 	unsigned getFrame() const override;
+	void prepareParallelSearches() const override; // lane UBER-MT: a view with its template's movement info for every object
 	// lane WALL-2: RW 0x6E8454 (see PathfindWorld): the logic's objects in list order, each AI whose path names a waypoint that is gone is told
 	void onPathsLostPortals() const override; // const: the pathfinder holds its world const
 	std::function<bool(const PathfindObject &)> portalFilterOf(PathfindObjectID owner) const override; // lane WALL-2: the owner's DynamicPortalBehaviour's
@@ -317,6 +319,16 @@ private:
 	bool m_mapReady = false;
 	int m_nextFormationId = 1; ///< AI + 0x20 (hashed once a formation was made)
 	bool m_attached = false;
+	struct HashRuns : StateHashRuns // lane UBER-MT: the pathfinder's cells
+	{
+		explicit HashRuns(const AIWorld &w)
+			: world(w)
+		{
+		}
+		const AIWorld &world;
+		size_t beginHashRuns() const override { return world.m_pathfinder->beginHashRuns(); }
+		void hashRun(size_t run) const override { world.m_pathfinder->hashRun(run); }
+	} m_hashRuns{ *this };
 	int m_hooksToken = 0, m_hashToken = 0; // the logic's removable registrations of the world hooks and the hash contributor
 	unsigned long long m_collisionPairs = 0;
 	// lane PERF-1: processCollisions' working arrays, kept between frames so the pass allocates nothing once they have grown
@@ -364,6 +376,7 @@ private:
 	unsigned long long m_gateContacts = 0;
 	PathfindWallMeshSource *m_wallMeshes = nullptr; // lane WALL-1
 	int m_moveAlliesDepth = 0; // lane PHYS-1: RW pathfinder + 0x1C1BC, the recursion guard of moveAllies
+	mutable PathfindObjectID m_searchViewsTo = 0; // lane UBER-MT: prepareParallelSearches made the views of the objects below this id (not state)
 	int m_peakTickCells = 0;
 	size_t m_peakQueued = 0;
 };

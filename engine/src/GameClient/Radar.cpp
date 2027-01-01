@@ -463,7 +463,6 @@ std::vector<std::string> Radar::acceptanceStops()
 		"(A8R8G8B8), so the copy happens; an art TGA other than uncompressed 24/32-bit is refused with an error (retail's texture loader takes it)",
 		"[S-2450] radar objects (RADAR-1): INFERENCE: within a radar list and priority the newer object (the higher id) is drawn first (RW 0x6D9042 inserts a new "
 		"object before the older ones of its priority); re-adds by capture, disguise or the map boundary are not tracked",
-		"[S-2451] radar markers (RADAR-1): RadarMarkerClientUpdate (crates: PingOneRing / PingBeacon) and the marker list TheRadar moves (RW 0x44EDAE) are not ported",
 		"[S-2452] radar events (RADAR-1, narrowed): the 64 events (RW 0x6D93EB, tryEvent RW 0x6D9B4D, expiry RW 0x6D8E2B), the attacks of the local player's "
 		"objects (RW 0x67B4B7 -> tryUnderAttackEvent RW 0x6D9BF3) and the Palantir pings (RW 0x44DE58: CreateRadarPing / MoveRadarPing / FadeOutRadarPing) are "
 		"ported; lane BACKLOG3: the scripts' radar event actions (RW 0x7BC221 / 0x7BC250 / 0x7C0B61, with TheEva's position RW 0x5DD1F3 for the Space jump), "
@@ -476,9 +475,8 @@ std::vector<std::string> Radar::acceptanceStops()
 		"validation difference: retail hands it on), a huge finite one lands in cell 0 as retail's CVTTSS2SI does; the messages reach InGameUI's list, which "
 		"the game does not draw yet (S-283)",
 		"[S-2453] radar gate (RADAR-1): W3DRadar::draw (RW 0x44FE0B) and the radar's clicks draw / work when Player::hasRadar or TheRadar + 0x11; every radar update "
-		"(RW 0x6D8E41, once a client frame) sets + 0x11, the reset clears it: the radar shows from the first client frame of a game. Not ported: Player::hasRadar "
-		"and the RadarUpgrade / RadarUpdate modules (no retail object has one; it never matters while + 0x11 is set), the hidden flag + 0x10 (RW 0x7BCEE2's script "
-		"actions)",
+		"(RW 0x6D8E41, once a client frame) sets + 0x11, the reset clears it: the radar shows from the first client frame of a game. Player::hasRadar is "
+		"ported with RadarUpgrade (no retail object has one; it never matters while + 0x11 is set). Not ported: the hidden flag + 0x10 (RW 0x7BCEE2's script actions)",
 		"[S-2454] radar stealth blink (RADAR-1): RW 0x44DFBA and RW 0x694C0D are ported; not ported: the behaviour modules' slot 0xF0 RW 0x694C0D asks first (a "
 		"module that answers no makes the object not stealthed; which one does was not read)",
 		"[S-2455] radar view box (RADAR-1): INFERENCE: the corners are projected at every draw (retail rebuilds the shape when the zoom or angle changed and moves "
@@ -1497,6 +1495,31 @@ bool Radar::picture(int out[4]) const
 	return m_picture[2] > 0 && m_picture[3] > 0;
 }
 
+int Radar::makePing(const std::string &name)
+{
+	Ping p;
+	p.id = m_nextPingId++;
+	if (m_nextPingId >= 0xFFFF) // RW 0x6D4D43
+	{
+		m_nextPingId = 0;
+	}
+	p.name = name;
+	m_pings.push_back(p);
+	return (int)m_pings.size() - 1;
+}
+
+std::shared_ptr<RadarMarker> Radar::createMarker(const std::string &type)
+{
+	auto marker = std::make_shared<RadarMarker>();
+	m_markers.push_back(MarkerRecord{ marker, makePing(type) });
+	return marker;
+}
+
+bool Radar::hasMarker(const RadarMarker &marker) const
+{
+	return std::any_of(m_markers.begin(), m_markers.end(), [&marker](const MarkerRecord &r) { return r.marker.lock().get() == &marker; });
+}
+
 void Radar::drawEvents(int ulx, int uly, int width, int height, std::vector<PingCall> &calls)
 {
 	const unsigned now = m_clientFrame;
@@ -1512,6 +1535,23 @@ void Radar::drawEvents(int ulx, int uly, int width, int height, std::vector<Ping
 				calls.push_back(c);
 			}
 			p.faded = true;
+		}
+	};
+	auto move = [&calls](Ping &p, float px, float py) {
+		// RW 0x6D5B28 .. 0x6D5B65: only when x moved half a pixel (the second test reads fabs(0): y alone never moves it)
+		if (std::fabs((double)(px - p.x)) >= 0.5)
+		{
+			if (p.created)
+			{
+				PingCall c;
+				c.kind = PingCall::Move;
+				c.id = p.id;
+				c.x = px;
+				c.y = py;
+				calls.push_back(c);
+			}
+			p.x = px;
+			p.y = py;
 		}
 	};
 	for (RadarEventRecord &e : m_radarEvents)
@@ -1535,15 +1575,7 @@ void Radar::drawEvents(int ulx, int uly, int width, int height, std::vector<Ping
 			// RW 0x44DEEB .. 0x44DF33: the type's ping (AptPalantir RW 0x6D60BF -> RW 0x6D600F: a new RadarPing in the Palantir's list)
 			if (const char *name = pingName(e.type))
 			{
-				Ping p;
-				p.id = m_nextPingId++;
-				if (m_nextPingId >= 0xFFFF) // RW 0x6D4D43
-				{
-					m_nextPingId = 0;
-				}
-				p.name = name;
-				e.ping = (int)m_pings.size();
-				m_pings.push_back(p);
+				e.ping = makePing(name);
 			}
 		}
 		if (e.ping < 0)
@@ -1553,27 +1585,36 @@ void Radar::drawEvents(int ulx, int uly, int width, int height, std::vector<Ping
 		Ping &p = m_pings[(size_t)e.ping];
 		// RW 0x44DF56: radarToPixel (RW 0x44D3D8, integers), then the ping's DoMove (vtable + 8, RW 0x6D5B23)
 		const float px = (float)(e.radarX * width / kCells + ulx), py = (float)((kCells - 1 - e.radarY) * height / kCells + uly);
-		// RW 0x6D5B28 .. 0x6D5B65: only when x moved half a pixel (the second test reads fabs(0): y alone never moves it)
-		if (std::fabs((double)(px - p.x)) >= 0.5)
-		{
-			if (p.created)
-			{
-				PingCall c;
-				c.kind = PingCall::Move;
-				c.id = p.id;
-				c.x = px;
-				c.y = py;
-				calls.push_back(c);
-			}
-			p.x = px;
-			p.y = py;
-		}
+		move(p, px, py);
 		// RW 0x44DF79 .. 0x44DF8C: after the fade frame, the ping's fade (vtable + 0xC)
 		if (now > e.fadeFrame)
 		{
 			fade(p);
 		}
 	}
+	// RW 0x44EDAE (BFME2 0x44F515): every marker's ping goes where the marker is; unlike an event's, its place is not rounded to a cell
+	for (MarkerRecord &r : m_markers)
+	{
+		const std::shared_ptr<RadarMarker> marker = r.marker.lock();
+		if (!marker)
+		{
+			m_pings[(size_t)r.ping].released = true; // BFME2 0x44EFE9
+			r.ping = -1;
+			continue;
+		}
+		if (!m_ready)
+		{
+			continue; // no map rectangle yet
+		}
+		// RW 0x6D8882: the position over the cell's size, 0 below 0 and 127 from 128 on; then RW 0x44D41B
+		const auto cell = [](float world, float sample) {
+			const float v = world / sample;
+			return v < 0.0f ? 0.0f : v >= (float)kCells ? (float)(kCells - 1) : v;
+		};
+		const float x = cell(marker->position().x, (m_maxX - m_minX) / (float)kCells), y = cell(marker->position().y, (m_maxY - m_minY) / (float)kCells);
+		move(m_pings[(size_t)r.ping], x * (float)width / (float)kCells + (float)ulx, ((float)(kCells - 1) - y) * (float)height / (float)kCells + (float)uly);
+	}
+	m_markers.erase(std::remove_if(m_markers.begin(), m_markers.end(), [](const MarkerRecord &r) { return r.ping < 0; }), m_markers.end());
 	// the Palantir's update (RW 0x6D7B00 .. 0x6D7B16: every ping of its list): a new ping is created at its last position (RW 0x6D5A9D)
 	for (Ping &p : m_pings)
 	{
@@ -1619,5 +1660,9 @@ void Radar::drawEvents(int ulx, int uly, int width, int height, std::vector<Ping
 		{
 			e.ping = moved[(size_t)e.ping];
 		}
+	}
+	for (MarkerRecord &r : m_markers)
+	{
+		r.ping = moved[(size_t)r.ping];
 	}
 }

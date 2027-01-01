@@ -19,6 +19,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/AI/AICommandSink.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/EnrageChargeModules.h"
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/ContainParseHooks.h"
 #include "GameLogic/Combat/CombatNames.h"
@@ -262,7 +263,10 @@ void FlammableUpdate::runToWaterSearch()
 	{
 		// without a map there is no water to find (the port cannot answer RW 0x89096A's slot 0x4C): today's behavior, RW 0x890A15's no-water branch, reported
 		noteStop(*obj, "FlammableUpdate: RunToWater's water search (RW 0x890782) needs a map; without one the burning object takes RW 0x890A15's no-water branch");
-		// RW 0x890A15 forces the ent's rage; EntEnragedUpdate is not ported in this tree (the module's stop line names it), so the branch only reports
+		if (auto *enrage = dynamic_cast<EntEnragedUpdate *>(obj->findModule("EntEnragedUpdate")))
+		{
+			enrage->setForceEnraged(true, false); // RW 0x890A15 -> EntEnragedUpdate::setForceEnraged (RW 0x8B649F)
+		}
 		return;
 	}
 	const Coord3D *pos = obj->getPosition();
@@ -333,8 +337,11 @@ void FlammableUpdate::runToWaterSearch()
 	// the final test (RW 0x89096A .. 0x890989): the point found must be under water (TerrainLogic slot 0x4C)
 	if (!terrain->isUnderwater(bestX, bestY, nullptr, nullptr))
 	{
-		// RW 0x890A0B .. 0x890A1A: the no-water branch: the rage is forced (RW 0x890A15, once 0), the burning goes on unchanged; EntEnragedUpdate is not
-		// ported in this tree (the module's stop line names it), so the branch only reports
+		// RW 0x890A0B .. 0x890A1A: no water found, so the rage is forced (RW 0x890A15, once 0).
+		if (auto *enrage = dynamic_cast<EntEnragedUpdate *>(obj->findModule("EntEnragedUpdate")))
+		{
+			enrage->setForceEnraged(true, false); // RW 0x890A15 -> RW 0x8B649F
+		}
 		return;
 	}
 	// the RunToWater branch (RW 0x89098C .. 0x890A1A)
@@ -358,7 +365,11 @@ void FlammableUpdate::runToWaterSearch()
 	}
 	obj->setStatus(3, true);                     // RW 0x8909ED: UNSELECTABLE (TheObjectStatusNames[3])
 	obj->setStatus(5, true);                     // RW 0x8909F7: NO_ATTACK (TheObjectStatusNames[5])
-	// RW 0x890A04 tells the ent's EntEnragedUpdate to stay calm (RW 0x8B64B8(1)); the module is not ported in this tree, so there is nothing to tell
+	// RW 0x890A04: the ent stays calm while it runs to water (RW 0x8B64B8(1)).
+	if (auto *enrage = dynamic_cast<EntEnragedUpdate *>(obj->findModule("EntEnragedUpdate")))
+	{
+		enrage->setForceCalm(true);
+	}
 }
 
 // RW 0x8904B8
@@ -435,7 +446,7 @@ void FlammableUpdate::tryToIgnite()
 		spread->startFireSpreading(); // reads the object's AFLAME status, set above
 	}
 	m_status = FS_AFLAME; // RW 0x890251
-	noteStop(*obj, "FlammableUpdate: the ignition's client parts (burning sound), the body slot 0x2C, the script event 10 and EntEnragedUpdate are not run");
+	noteStop(*obj, "FlammableUpdate: the ignition's client parts (burning sound), the body slot 0x2C and the script event 10 are not run");
 	const unsigned now = logic.getFrame();
 	m_aflameEndFrame = m_data->m_aflameDuration > 0 ? now + m_data->m_aflameDuration : (unsigned)UPDATE_SLEEP_FOREVER;
 	m_burnedEndFrame = m_data->m_burnedDelay ? now + m_data->m_burnedDelay : 0;
@@ -515,6 +526,17 @@ void FlammableUpdate::stopBurning()
 	obj->setStatus(kStatusAflame, false);
 	static const int kAflame = CombatNames::modelCondition("AFLAME");
 	obj->setModelConditionState(kAflame, false);
+	// Both editions call Object::setEnraged(false) (RW 0x88FFF2 -> 0x68F2F1(0) -> EnragedBehavior::stopEnraged RW 0x85C154;
+	// BFME2 0x88C97C -> 0x68EBDA(0)) and then clear EntEnragedUpdate (RW 0x89003B/0x890044; BFME2 0x88C9C5/0x88C9CE).
+	if (auto *enraged = dynamic_cast<EnragedBehavior *>(obj->findModule("EnragedBehavior")))
+	{
+		enraged->stopEnraged();
+	}
+	if (auto *enrage = dynamic_cast<EntEnragedUpdate *>(obj->findModule("EntEnragedUpdate")))
+	{
+		enrage->setForceEnraged(false, false); // RW 0x89003B -> RW 0x8B649F(0)
+		enrage->setForceCalm(false);            // RW 0x890044 -> RW 0x8B64B8(0)
+	}
 	// RW 0x8900F0 .. 0x890119: the panic locomotor ends (only the one started while aflame, only with PanicLocomotorWhileAflame and an AI)
 	if (m_data->m_panicLocomotorWhileAflame && m_panicLocomotorWhileAflameActive)
 	{
@@ -524,7 +546,7 @@ void FlammableUpdate::stopBurning()
 			m_panicLocomotorWhileAflameActive = false;   // RW 0x890119 (the AI + 0x3C9 byte is write-only in RotWK 2.01, not carried)
 		}
 	}
-	noteStop(*obj, "FlammableUpdate: the quench's RW 0x68F2F1(0), script event 11, sound stop and body slot 0x2C are not run");
+	noteStop(*obj, "FlammableUpdate: the quench's script event 11, sound stop and body slot 0x2C are not run");
 }
 
 // RW 0x88FB79
@@ -667,13 +689,13 @@ UpdateSleepTime FireSpreadUpdate::update()
 	}
 	if (m_data->m_spreadTryRange != 0.0f) // RW 0x88EEB9: ucomiss, jnp on equal
 	{
-		// RW 0x88EEF1: ThePartitionManager's closest object within SpreadTryRange, distance type 2 (FROM_BOUNDINGSPHERE_2D), with the one filter RW 0xC627A0
+		// RW 0x88EEF1: ThePartitionManager's closest object within SpreadTryRange, distance type 2 (FROM_CENTER_3D), with the one filter RW 0xC627A0
 		// (RW 0x88ED46: the object has a FlammableUpdate (RW 0x68BDA5) whose RW 0x88FBE6 says it would ignite); the burning object itself fails that filter (lane MODULES-2)
 		PartitionFilterFn wouldIgnite([](Object &o) {
 			FlammableUpdate *f = findModule<FlammableUpdate>(o);
 			return f && f->wouldIgnite();
 		});
-		Object *closest = logic.partition().getClosestObject(*obj->getPosition(), m_data->m_spreadTryRange, FROM_BOUNDINGSPHERE_2D, { &wouldIgnite });
+		Object *closest = logic.partition().getClosestObject(*obj->getPosition(), m_data->m_spreadTryRange, FROM_CENTER_3D, { &wouldIgnite });
 		FlammableUpdate *best = closest ? findModule<FlammableUpdate>(*closest) : nullptr; // RW 0x88EF7F
 		if (best)
 		{

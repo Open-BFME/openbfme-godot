@@ -39,6 +39,9 @@ struct Run
 	                                            ///< GameLogic::Report::weaponStatusSerialFrames)
 	std::uint64_t weaponStatusPooledFrames = 0; ///< lane PERF-WS: of the measured frames, those whose weapon status conditions were computed on the
 	                                            ///< pool and applied by the pass (Report::weaponStatusPooledFrames); every one with more than one thread
+	// lane UBER-MT: over the measured frames, the path searches solved in batches on the pool and those of them that answered a request, and the module
+	// updates prepared on the pool
+	std::uint64_t searchesSolved = 0, searchesTaken = 0, modulesPrepared = 0;
 	std::vector<double> wallMs;        ///< wall time of each logic frame (the parallel parts count once, as the player waits for them)
 	std::vector<double> cpuMs;         ///< the calling thread's CPU time of each frame
 	std::vector<PhaseTimes> phases;    ///< per frame, the wall time of each of the six phases

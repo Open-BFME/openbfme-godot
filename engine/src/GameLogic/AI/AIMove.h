@@ -130,6 +130,10 @@ public:
 	// RW 0x662A0E (a type 7 portal, after destroyPath RW 0x66276B): the AI's vslot 0x60 with CMD_FROM_AI (RW 0x66D8F5, the AI's private idle: INFERENCE S-4857,
 	// the port's aiIdle(CMD_FROM_AI)); default nothing
 	virtual void idleFromAI() {}
+	// RW 0x669F8A .. 0x669FA5 (a mineshaft's portal): the mineshaft `exit` lets this unit out once it is inside (MineshaftPortalBehaviour::addObjectToExit)
+	virtual void expectAtMineshaft(PathfindObjectID exit) { (void)exit; }
+	// RW 0x669FDE .. 0x66A017: an AI group of this unit alone enters `container` (RW 0x774EDF) with CMD_FROM_AI
+	virtual void enterContainerFromAI(PathfindObjectID container) { (void)container; }
 	// RW 0x66606E .. 0x66607C: computePath made the exit-production straight path: the AI's path-through-units flag is dropped (AI + 0x3BA = 0, RW 0x666079) and
 	// the machine's goal becomes the destination (RW 0x6654AD with CMD_FROM_AI: no clip, then RW 0x8DB810: unless the machine is locked, angle FLT_MAX); default nothing
 	virtual void finishExitQuickPath(const Coord3D &destination) { (void)destination; }
@@ -214,6 +218,8 @@ public:
 	void requestPath(const Coord3D &dest, bool isFinalGoal);
 	// the queue handler of Pathfinder::processPathfindQueue
 	void doPathfind();
+	// lane UBER-MT (Enhanced only, AIMovePlan.cpp): the search doPathfind would ask the pathfinder for now, nothing changed; false: none, or one that is not planned
+	bool planSearch(PathfindSearchPlan &plan) const;
 	// lane MODULES-3: RW requestSafePath 0x663C6B (AIMoveSafe.cpp): `repulsor` becomes the first repulsor (+ 0x18C; the previous one, when different, the second,
 	// + 0x190), the other requests are dropped, the safe flag (+ 0x3B5) is set; within two frames of the last path the queue waits 2 * LOGICFRAMES_PER_SECOND frames
 	// and the path is destroyed, else the unit queues with its own position as the requested destination; doPathfind then calls findSafePath
@@ -297,7 +303,8 @@ private:
 	bool isDoingGroundMovement() const;
 	bool pointAheadIsPortal() const;
 	// lane WALL-2: RW 0x669E8F .. 0x66A27E, the portal branch of doLocomotor: the unit walks (is put on) the point ahead of its path, by the waypoint's type
-	void moveThroughPortal(Locomotor &loco, const PathfindWaypoint &portal, float speed, const LocomotorPathPoint &first);
+	// `firstNode`: the waypoint id of the node of `first` (RW [ebp - 0x5C] + 0x20)
+	void moveThroughPortal(Locomotor &loco, const PathfindWaypoint &portal, float speed, const LocomotorPathPoint &first, int firstNode);
 public:
 	bool onPortal() const { return m_onPortal; } // RW AI + 0x3BB
 private:
@@ -435,6 +442,7 @@ public:
 	}
 	void doPathfind(PathfindObjectID id) override;
 	void doBlockedRepath(PathfindObjectID id) override;
+	bool planPathfind(PathfindObjectID id, PathfindSearchPlan &plan) override; // lane UBER-MT (AIMovePlan.cpp)
 	// RW 0x6F2364: Pathfinder::processPathfindQueue with this world as the handler (blocked repaths to half the cell budget, then requests)
 	void processQueues();
 

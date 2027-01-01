@@ -373,9 +373,9 @@ TEST_CASE("fire weapon collide: the snapshot round-trips mid-state, ever-fired i
 	CHECK_THROWS_AS(fw->xfer(lt), XferException);
 }
 
-// the contact path: AIWorld::processCollisions meets the overlapping fire and unit, ObjectCollide::onCollide calls the module (S-581); not burning: the
-// pair is met and nothing fires
-TEST_CASE("fire weapon collide: a unit standing in a burning fire is hit through the AI overlap pass every frame of the contact")
+// the contact path: the CollisionManager meets the overlapping fire and unit and calls the module (Original mode, CombatWorld's); not burning: the pair is
+// met and nothing fires
+TEST_CASE("fire weapon collide: a unit standing in a burning fire is hit every frame of the contact")
 {
 	for (const bool burning : { false, true })
 	{
@@ -450,27 +450,35 @@ TEST_CASE("fire weapon collide: the own weapon host of an object without a Weapo
 	CHECK(resaved.data() == saved.data());
 }
 
-// S-7591's inference: only the port's own passes make contacts; a fire without an AI, or an IMMOBILE one, is in no pair of AIWorld::processCollisions and
-// never fires on contact (retail's collision manager RW 0xB6D060 would meet both). Moves on purpose when the collision manager is ported (S-780)
-TEST_CASE("fire weapon collide: a fire without an AI or with IMMOBILE meets nothing in the port's contact pass (S-7591)")
+// RW 0x68E31F registers every object without INERT / NO_COLLIDE with the collision manager, with or without an AI, and RW 0xB6D730 leaves out only the pairs of
+// two IMMOBILE objects: a fire without an AI, or an IMMOBILE one, hits who stands in it at every contact. The Enhanced mode keeps the port's own passes, in
+// which neither is in a pair (S-7591 / S-780)
+TEST_CASE("fire weapon collide: a fire without an AI or with IMMOBILE hits who stands in it, and meets nothing in Enhanced mode's own pass (S-7591)")
 {
 	const std::string withAi = fire("FwcImmobile", "    CollideWeapon = FwcBurn\n");
 	std::string immobile = withAi;
 	immobile.replace(immobile.find("KindOf = STRUCTURE SELECTABLE"), std::strlen("KindOf = STRUCTURE SELECTABLE"), "KindOf = STRUCTURE SELECTABLE IMMOBILE");
 	std::string noAi = fire("FwcNoAi", "    CollideWeapon = FwcBurn\n");
 	noAi.erase(noAi.find("  Behavior = AIUpdateInterface ModuleTag_AI\n  End\n"), std::strlen("  Behavior = AIUpdateInterface ModuleTag_AI\n  End\n"));
+	for (const bool uber : { false, true })
 	for (const char *name : { "FwcImmobile", "FwcNoAi" })
 	{
+		CAPTURE(uber);
+		CAPTURE(std::string(name));
 		FwcWorld f(immobile + noAi);
+		if (uber)
+		{
+			f.logic->setSimulationProfile(SimulationProfile::Uber);
+		}
 		Object *p = f.unit(name, 'B', 400, 300);
 		Object *v = f.unit("FwcVictim", 'A', 410, 300); // overlapping
 		FireWeaponCollide *fw = fwcOf(p);
 		REQUIRE(fw);
 		CHECK((p->getAIUpdateInterface() != nullptr) == (std::string(name) == "FwcImmobile"));
 		f.frames(3);
-		CHECK(f.ai->collisionPairsLastFrame() == 0);
-		CHECK(fw->shots() == 0);
-		CHECK(f.health(v) == 100.0f);
+		CHECK(f.ai->collisionPairsLastFrame() == (uber ? 0u : 1u));
+		CHECK(fw->shots() == (uber ? 0u : 3u));
+		CHECK(f.health(v) == (uber ? 100.0f : 79.0f)); // FwcBurn: 7 a hit
 	}
 }
 

@@ -305,6 +305,8 @@ public:
 		bool sameBasis = false; ///< a rotation about Z already set on this basis: no new orientation
 		float c = 0.0f, s = 0.0f;
 		bool committed = false; ///< lane PERF-HD: commitSync ran on the job pool with the reaction held back (DrawableManager::syncTransforms)
+		bool stealthSynced = false;  ///< syncStealthLookLocal ran on the job pool
+		bool physicsApplied = false; ///< applyPhysicsXformLocal ran on the job pool
 	};
 	// lane PERF-HD: while muted, a transform change does not reach the client modules (syncTransforms makes the reaction afterwards, in slot order)
 	void setReactionMuted(bool muted) { m_reactionMuted = muted; }
@@ -315,6 +317,9 @@ public:
 	bool calcPitchRoll(const Coord3D &pos, const Coord3D &dir, const LocomotorTemplate *loco, float &pitch, float &roll);
 	bool calcPhysicsXform(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose, PhysicsXformInfo &info);
 	void applyPhysicsXform(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose);
+	// The same where it touches nothing but this drawable (no locomotor, no step due, or a locomotor without a physics part: every soldier on foot), so
+	// several drawables may run it at once. False, and nothing done, for the others: they draw the shared client random or read the terrain
+	bool applyPhysicsXformLocal(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose);
 	void getPresentationPose(float outBasis[9], Coord3D &outPos) const;
 	Coord3D getPresentationPosition() const;
 	bool hasPhysicsXform() const { return m_hasPhysicsXform; }
@@ -409,6 +414,12 @@ public:
 	// the snapshot's look drives the setter (retail's callers hand it (look, min, max, cycle) unconditionally); the object's HORDE parent
 	// (ObjectSnapshot::stealthParent, RW 0x693A1A) makes the drawable imitate instead. `mgr` resolves the parent drawable
 	void syncStealthLook(const ObjectSnapshot &rec);
+	// The same where it touches nothing but this drawable, so several drawables may run it at once. False, and nothing done, when it would draw the pulse's
+	// phase from the shared client random or reach the game's light pool
+	bool syncStealthLookLocal(const ObjectSnapshot &rec);
+	// Whether the client frame's fade step and stealth step (updateFade, updateStealthLook) would both change nothing; `parent` as updateStealthLook has
+	// it. Holds for the whole of DrawableManager::advance, whatever the order: a parent that is itself about to step answers false
+	bool clientStepIsIdle(const Drawable *parent) const;
 	// lane LOCAL-28: the light modules take the drawable's hidden state of this record right away (ZH Drawable::updateHiddenStatus -> setHidden,
 	// RW 0x4CF29D): hidden by stealth (its own look or the imitated parent's), by the logic (ObjectSnapshot::drawableHidden) or by this client.
 	// syncStealthLook ends with it, after the record's look is set (DrawableLight.cpp)

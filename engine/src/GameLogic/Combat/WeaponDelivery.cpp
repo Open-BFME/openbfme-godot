@@ -23,6 +23,7 @@
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/ProjectileModules.h"
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/ParallelUpdate.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Module/HordeAIUpdate.h"
 #include "GameLogic/Module/ProjectileModules.h"
@@ -306,8 +307,7 @@ bool applyToVictim(GameLogic &logic, ObjectID sourceId, const DamageNugget &nugg
 // moves 3, RW 0xA3AEB0, the 3D bounding sphere — unless the radius (already max(1, Radius), RW 0x90DF0C .. 0x90DF1F) is at least 10.0 (RW 0xBD83D8) and
 // the source object (RW 0x449681) is not a BIG_MONSTER (template + 0x11D bit 3, KindOf 171) that is also a TRANSPORT (+ 0x10A bit 5, KindOf 21) and has a
 // contain (Object + 0x258 not null): then RW 0x90DF75 moves 4, RW 0xA3C7D0, the object's own shapes against a sphere of that radius (PartitionManager).
-// The modes are RW's own numbering (the index into table RW 0xDBDAF8, read from the image); the port's enum keeps ZH's, which swaps modes 1 and 2, so
-// mode 1 (the 2D bounding circle) is FROM_BOUNDINGSPHERE_2D here and mode 3 is FROM_BOUNDINGSPHERE_3D.
+// The modes are the index into table RW 0xDBDAF8 (read from the image), which are DistanceCalculationType's values.
 // INFERENCE: retail dereferences the source at RW 0x90DF57 / 0x90DF6C with no null test; the port's nugget can arrive with a dead or absent source (a
 // warhead whose launcher is gone), the three conditions cannot hold then, so the branch is the one RW takes when they fail (4). Nothing depends on that
 // choice: slot 1 (RW 0x90E855) refuses every victim when the source object is gone, so such a delivery damages nobody either way.
@@ -372,7 +372,33 @@ void radiusDamage(GameLogic &logic, ObjectID sourceId, const DamageNugget &nugge
 	{
 		++*unported; // the cone reads the source's position (+0x38): a sourceless arc is not ported
 	}
-	for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+	// enhanced-only (lane UBER-MT): the list walk asks every object of the game for its distance; Enhanced asks the job pool for the registered objects that may
+	// be near and meets those, in the same order and by the same tests, then the objects the hits themselves added to the list's end. An object in the world that
+	// the partition does not hold (a projectile in flight, GameLogic::partitionEnter) is not met, as in RotWK, whose hits ask the partition
+	std::vector<Object *> selected;
+	std::size_t nextSelected = 0;
+	Object *const tail = logic.uber() ? logic.getLastObject() : nullptr;
+	if (tail)
+	{
+		logic.parallelUpdate().nearObjects(areaShape == FROM_GEOMETRY_OVERLAP ? FROM_BOUNDINGSPHERE_2D : areaShape, center, radius, selected);
+	}
+	const auto following = [&](Object *o) -> Object * {
+		if (!tail)
+		{
+			return o ? o->getNextObject() : logic.getFirstObject();
+		}
+		if (nextSelected < selected.size())
+		{
+			return selected[nextSelected++];
+		}
+		if (nextSelected == selected.size())
+		{
+			++nextSelected;
+			return tail->getNextObject();
+		}
+		return o->getNextObject();
+	};
+	for (Object *o = following(nullptr); o; o = following(o))
 	{
 		if (o->isKindOf((unsigned)k.inert) || o->isKindOf((unsigned)k.unattackable) || o->isDestroyed() || o->isEffectivelyDead() || !o->isInWorld())
 		{
@@ -668,14 +694,14 @@ void arcApply(GameLogic &logic, const MetaImpactNugget &n, ObjectID sourceId, Ob
 	apply(logic, n, sourceId, victim);
 }
 
-// RW 0x9108EE (slot 6): the objects within max(ShockWaveRadius, 1.0) of `pos` (ThePartitionManager RW 0xA39340: FROM_BOUNDINGSPHERE_3D, a cyclone FROM_CENTER_3D; the
+// RW 0x9108EE (slot 6): the objects within max(ShockWaveRadius, 1.0) of `pos` (ThePartitionManager RW 0xA39340: FROM_BOUNDINGSPHERE_3D, a cyclone FROM_BOUNDINGSPHERE_2D; the
 // filter RW 0x797EAC rejects INERT; ITER_FASTEST), each through slot 1; a HORDE's members (its horde interface's list, RW 0x68C866 -> slot 0x108) first, then the horde
 void deliverAt(GameLogic &logic, const MetaImpactNugget &n, const WeaponTemplate &w, ObjectID sourceId, const Coord3D &pos)
 {
 	static const int kInert = kindIndex("INERT"), kHorde = kindIndex("HORDE");
 	const float radius = 1.0f > n.m_shockWaveRadius ? 1.0f : n.m_shockWaveRadius;
 	PartitionFilterFn notInert([](Object &o) { return !o.isKindOf((unsigned)kInert); });
-	const DistanceCalculationType dc = n.m_cyclonicFactor != 0.0f ? FROM_CENTER_3D : FROM_BOUNDINGSPHERE_3D;
+	const DistanceCalculationType dc = n.m_cyclonicFactor != 0.0f ? FROM_BOUNDINGSPHERE_2D : FROM_BOUNDINGSPHERE_3D;
 	std::vector<ObjectID> ids;
 	for (const PartitionHit &hit : logic.partition().iterateObjectsInRange(pos, radius, dc, { &notInert }, ITER_FASTEST))
 	{
@@ -1212,7 +1238,7 @@ void emotionTo(GameLogic &logic, const EmotionWeaponNugget &n, const WeaponTempl
 
 // ---- LuaEventNugget (vtable RW 0xC7BE28: slots 1 and 2 RW 0x8470FA = true, slot 5 RW 0x911E83, slot 6 RW 0x911EDC) ----
 // RW 0x911EDC (slot 6): TheLuaScriptEvents' FindEvent of the name's key (RW 0x49F474 -> 0x735388); with an event and the source object: the objects within Radius
-// (+ 0x14C, no minimum) of `pos` (RW 0xA39340: FROM_CENTER_3D, ITER_SORTED_NEAR_TO_FAR) passing PartitionFilterRelationship (RW 0xC11DC0, flag 0: the source's
+// (+ 0x14C, no minimum) of `pos` (RW 0xA39340: FROM_BOUNDINGSPHERE_2D, ITER_SORTED_NEAR_TO_FAR) passing PartitionFilterRelationship (RW 0xC11DC0, flag 0: the source's
 // relationship to the object in the mask SendToEnemies 1 | SendToNeutral 2 | SendToAllies 4), each not effectively dead at its turn (+ 0x458 bit 0), get the event
 // (RW 0x735F53) with argument 0 = the source (kind 3 at + 0x18, the id at + 0x10)
 void luaEventAt(GameLogic &logic, const LuaEventNugget &n, ObjectID sourceId, const Coord3D &pos)
@@ -1231,7 +1257,7 @@ void luaEventAt(GameLogic &logic, const LuaEventNugget &n, ObjectID sourceId, co
 	PartitionFilterFn relationship([source, mask](Object &o) { return (mask & (1 << (int)source->getRelationship(o))) != 0; });
 	LuaEventArgs args;
 	args.arg[0] = LuaEventArg::makeObject((int)sourceId);
-	for (ObjectID id : idsInRange(logic, pos, n.m_radius, FROM_CENTER_3D, { &relationship }, ITER_SORTED_NEAR_TO_FAR))
+	for (ObjectID id : idsInRange(logic, pos, n.m_radius, FROM_BOUNDINGSPHERE_2D, { &relationship }, ITER_SORTED_NEAR_TO_FAR))
 	{
 		Object *o = logic.findObjectByID(id);
 		if (o && !o->isEffectivelyDead())

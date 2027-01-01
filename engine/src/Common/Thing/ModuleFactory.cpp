@@ -196,6 +196,18 @@ ModuleFactory::ResolvedModule ModuleFactory::resolveClientModule(const std::stri
 	return r;
 }
 
+ModuleFactory::ResolvedModule ModuleFactory::findClientModule(const std::string &name, ModuleType type) const
+{
+	ResolvedModule r;
+	const auto it = m_templates.find(m_keys.findKey(std::string(1, (char)('0' + (int)type)) + name));
+	if (it != m_templates.end())
+	{
+		r.mt = &it->second;
+		r.classKey = m_keys.findKey(name);
+	}
+	return r;
+}
+
 std::unique_ptr<Module> ModuleFactory::newResolvedModule(Thing *thing, const ResolvedModule &resolved, const std::string &name, const ModuleData *data)
 {
 	if (!resolved.mt)

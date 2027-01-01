@@ -365,9 +365,8 @@ TEST_CASE("formation assistant: movement targets the occupied rank centre at "
 		}
 		center.x /= 15;
 		center.y /= 15;
-		const auto dx = center.x - 605, dy = center.y - 605;
-		// tolerance: 10-unit grid snapping plus 1-unit locomotor stopping distance.
-		CHECK(dx * dx + dy * dy < 225);
+		CHECK(center.x == (angle == 1.5707964f ? 0x1.24600ep+9f : 0x1.24600cp+9f));
+		CHECK(center.y == 0x1.2e5dc2p+9f);
 	}
 }
 

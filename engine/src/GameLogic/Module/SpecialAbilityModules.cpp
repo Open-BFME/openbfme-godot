@@ -1187,7 +1187,18 @@ void SpecialAbilityUpdate::approachTarget()
 		return;
 	}
 	Object *t = target();
-	if (!t || !ai)
+	if (!t)
+	{
+		return;
+	}
+	// RW 0x853A47 .. 0x853A71 (BFME2 0x850BF5 .. 0x850C1F): a SPECIAL_GRAB_PASSENGER (0x27) walks up without touching its target; of a horde's member, the horde
+	static const int kHorde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
+	if (m_data->m_specialPowerTemplate && m_data->m_specialPowerTemplate->m_type == 0x27)
+	{
+		const Object *container = t->getContainedBy();
+		obj->setIgnoredCollider(container && kHorde >= 0 && container->isKindOf((unsigned)kHorde) ? container->getID() : t->getID());
+	}
+	if (!ai)
 	{
 		return;
 	}
@@ -1672,7 +1683,7 @@ bool SpecialAbilityUpdate::captureTarget(SpecialPowerModule *spm)
 	{
 		static const int kLinked = ObjectTemplateInfoBuilder::kindOfIndex("LINKED_TO_FLAG"); // KindOf 0x32
 		PartitionFilterFn linked([](Object &o) { return kLinked >= 0 && o.isKindOf((unsigned)kLinked); });
-		building = logic.partition().getClosestObject(*t->getPosition(), 150.0f, FROM_CENTER_3D, { &linked });
+		building = logic.partition().getClosestObject(*t->getPosition(), 150.0f, FROM_BOUNDINGSPHERE_2D, { &linked });
 		if (!building)
 		{
 			return false;
@@ -1867,7 +1878,7 @@ void SpecialAbilityUpdate::startUnpacking()
 }
 
 // RW 0x8530BA
-// lane MODCOMPAT-MOD1: RW 0x85321E .. 0x853367, finishAbility's grab enums. Object + 0x4A4 is cleared (a field this engine does not read: unidentified). The
+// lane MODCOMPAT-MOD1: RW 0x85321E .. 0x853367, finishAbility's grab enums. Object + 0x4A4 is cleared (Object::ignoredCollider), target or not. The
 // target loses TAGGED (status 0x3F). After exactly one trigger: a SHRUBBERY target shows CLUB; else a CHUNK_VENDOR target clears the object's model condition
 // 176 (+ 0x122 bit 0). Then, when the command options (+ 0x6C) have 0x4000 (the eat), the object's contain eats the target after the grab's TriggerTime
 // (contain slot 0xAC, RW 0x865853: GrabPassengerAnimAndDuration + 8), the body's health becomes min(100, health / max * 100 + GrabPassengerHealGainPercent)
@@ -1877,6 +1888,7 @@ void SpecialAbilityUpdate::grabFinish()
 {
 	Object *obj = getObject();
 	Object *t = target();
+	obj->setIgnoredCollider(INVALID_ID); // RW 0x85325A
 	if (!t)
 	{
 		return;
@@ -3185,6 +3197,42 @@ void SpecialAbilityUpdate::xfer(Xfer &x)
 	else if (x.isLoading() && m_activeLoopHeld)
 	{
 		stopActiveLoopSound(); // a version 1 snapshot predates the loop: none sounds after the load
+	}
+}
+
+void SpecialAbilityUpdate::xferFromUpdateShell(Xfer &x)
+{
+	xferUpdateModule(x);
+	std::uint32_t shellCalls = 0;
+	x.xferUnsignedInt(&shellCalls);
+	m_triggerCount = 0;
+	m_packFramesLeft = 0;
+	m_effectExpiry = 0;
+	m_packingState = 0;
+	m_prepFrames = 0;
+	m_targetID = INVALID_ID;
+	m_targetPos = Coord3D{};
+	m_lastTargetPos = Coord3D{};
+	m_extra = 0;
+	m_persistentLeft = 0;
+	m_options = 0;
+	m_captureAccumulator = 0.0f;
+	m_active = false;
+	m_approachCounter = 0;
+	m_keepActive = false;
+	m_noTarget = false;
+	m_facingIssued = false;
+	m_facingDone = false;
+	m_withinRange = false;
+	m_chargeSpeed = false;
+	m_chargeMove = false;
+	m_customAnimFrame = 0;
+	m_abilitiesTriggered = 0;
+	m_captures = 0;
+	m_unported = 0;
+	if (m_activeLoopHeld)
+	{
+		stopActiveLoopSound();
 	}
 }
 

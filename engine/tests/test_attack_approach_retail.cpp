@@ -273,7 +273,10 @@ TEST_CASE("attack approach: a guarding fortress catapult that picked a structure
 	// moved the scan's frame: the rest of the game did (every unit with a VisionBonusPercentPerFoot sees otherwise from the start)
 	// pin: accuracy/game-start: retail game-start draws (scripts RW 0x605E03, music RW 0x73173A, spell book order RW 0x631392) and map WallHubTemplate objects
 	// (RW 0x70EF74) shift the guard scan's first pickup frame from 3 to 1 (abandon wait remains exactly 2 * LOGICFRAMES_PER_SECOND).
-	REQUIRE(picked == 1); // the guard took the far farm; a miss here means a later shot is not the give-up
+	// pin: the closest-enemy search measures to the target's 2D bounding circle (type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0, pushed at RW 0x700A9B / BFME2
+	// 0x6FF43F), no longer to its 3D position: the guard takes the farm a frame later, 2 (was 1); with that one caller switched back it is 1 again. The two
+	// second wait below does not move.
+	REQUIRE(picked == 2); // the guard took the far farm; a miss here means a later shot is not the give-up
 	const unsigned before = lastShot(*catapult);
 	Object *nearFarm = placeAt(logic, "GondorFarm", m.men, spot.x + dir * 300.0f, spot.y + 40.0f); // inside the 500 range, beyond the minimum 150
 	REQUIRE(nearFarm != nullptr);
