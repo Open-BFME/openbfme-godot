@@ -4,6 +4,7 @@
 
 #include "doctest.h"
 
+#include "AISceneTestUtil.h"
 #include "BuildTestUtil.h"
 #include "PeImage.h"
 #include "StartTestUtil.h"
@@ -214,6 +215,9 @@ TEST_CASE("autopickup1: the Watcher's head scans every ScanDelayTime, grabs a so
 	const Player *computer = playerAtStart(logic, 4);
 	REQUIRE(human);
 	REQUIRE(computer);
+	// the easy computer's roaming defence orders its free units away from frame 35 on, the head too: the first scan comes after a random wait of up to 50 frames
+	// pin: accuracy/construction-dozer-action: the start's new draws (the push out RW 0x8591F4 finds the citadels) move that wait from 15 to 37 frames, past frame 35
+	testutil::deferRoamingDefense(logic, computer->getPlayerIndex());
 	const Coord3D at = besideFortress(logic, human, 700.0f, 0.0f);
 	Object *head = g.live->createObject("WatcherHead", computer->getPlayerIndex(), at, 0.0f, &err);
 	REQUIRE_MESSAGE(head, err);

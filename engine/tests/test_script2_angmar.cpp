@@ -203,8 +203,12 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// pin: lane UBER-MT merged with main c118a8217 (#928 PATHFIND-RECT-SEARCH-UNITS: retail pathfind rect/search/units/rebuild parity combined with Uber batched
 		// pathing and start-of-pass scans/searches): banner carrier hits 31 -> 50, wolf rider hits 393 -> 502, four full 1350 hits (5) and five 50s (6), the last
 		// sling hit takes 763 (178), defeat at frame 2643 (2645). Measured on merged main c118a8217.
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 50 }, { "AngmarTrollSling dealt 1350 taken 763", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 502 } };
+		// pin: accuracy/construction-dozer-action: a castle makes its parts with the plots' own function, RW 0x858701 / BFME2 0x85569D, whose draws at the game start shift the random stream; the plots', castles' and buildings' updates are in the
+		// update list from their creation (RW 0x85826C, 0x8592BE / BFME2 0x8551B3, 0x856217), and a lair's creature leaves through the middle of its exit's cell (RW 0x8A4156 /
+		// BFME2 0x8A0A8A). With these switched back the old row holds: banner carrier hits 50 -> 42, wolf rider hits 502 -> 496, the last sling hit takes 640 (763), defeat at
+		// frame 2646 (2643). Measured on main 3f294b73e + the change.
+		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 42 }, { "AngmarTrollSling dealt 1350 taken 640", 1 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 496 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)

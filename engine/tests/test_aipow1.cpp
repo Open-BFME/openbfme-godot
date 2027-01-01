@@ -685,7 +685,9 @@ TEST_CASE("AIPOW-1: end to end: a Hard computer's wounded Aragorn uses Athelas o
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) move the random
 	// roll in AISpecialPowerUpdate back to frame 26 (was 23; previously 26 in merge queue q28).
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): the corrected retail route/search changes the AI's update ordering and the exact RNG roll frame back to 23.
-	CHECK(frame == 23);
+	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out RW 0x8591F4 finds the citadel just built, the teleport
+	// RW 0x8589C5 sends it idle), so the roll passes on frame 22 (was 23).
+	CHECK(frame == 22);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[10] == 1);
 	a.advance(10); // Athelas's heal lands a few frames after the cast
 	CHECK(AISpecialPowerUpdate::healthRatio(*mine) > wounded);    // healed

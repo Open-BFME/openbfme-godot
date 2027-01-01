@@ -407,9 +407,12 @@ TEST_CASE("save4b retail T4: a real 4-player skirmish's snapshot is written (SAV
 	// without #723's engine change) moves the 4-AI play: a PorcupineFormationBodyModule object again at frame 3000 (115)
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity moves the 4-AI play: a HordeDispatchSpecialPower and RebuildHoleBehavior object, no FlingPassengerSpecialAbilityUpdate or NotifyTargetsOfImminentProbableCrushingUpdate object at frame 3000 (115)
 	// pin: accuracy/collision-manager (RW 0xDE4360 / 0xAD2CE0 / 0x8CD297, merged with main c118a8217): moves the 4-AI play so a FlingPassengerSpecialAbilityUpdate and a NotifyTargetsOfImminentProbableCrushingUpdate object are present again at frame 3000 (117)
+	// pin: accuracy/construction-dozer-action: the castles' parts and their workers, the awake plots, castles and BuildingBehaviors, the exit cells and the AIs' builders (the
+	// rules and addresses in test_construction_dozer_action_parity.cpp) move the 4-AI play: an AutoHealBehavior and a SalvageCrateCollide object, no RebuildHoleBehavior object at
+	// frame 3000 (118)
 	CHECK(classes == std::set<std::string>{
 		"ActiveBody", "AISpecialPowerUpdate", "ArmorUpgrade", "ArrowStormUpdate", "AttributeModifierAuraUpdate", "AttributeModifierPoolUpdate",
-		"AttributeModifierUpgrade", "AudioLoopUpgrade", "AutoAbilityBehavior", "AutoDepositUpdate", "AutoPickUpUpdate", "BannerCarrierUpdate",
+		"AttributeModifierUpgrade", "AudioLoopUpgrade", "AutoAbilityBehavior", "AutoDepositUpdate", "AutoHealBehavior", "AutoPickUpUpdate", "BannerCarrierUpdate",
 		"BezierProjectileBehavior", "BloodthirstyUpdate", "BoredUpdate", "BuildableHeroListUpgrade", "BuildingBehavior", "CastleBehavior",
 		"CastleMemberBehavior", "CastleUpgrade", "CitadelSlaughterHordeContain", "ClickReactionBehavior", "CloudBreakSpecialPower",
 		"CommandButtonHuntUpdate", "CommandPointsUpgrade", "CommandSetUpgrade", "CostModifierUpgrade", "CreateObjectDie", "CritterEmitterUpdate",
@@ -421,8 +424,8 @@ TEST_CASE("save4b retail T4: a real 4-player skirmish's snapshot is written (SAV
 		"LargeGroupAudioUpdate", "LargeGroupBonusUpdate", "LevelUpUpgrade", "LifetimeUpdate", "ModelConditionUpgrade", "MonitorConditionUpdate",
 		"NotifyTargetsOfImminentProbableCrushingUpdate", "ObjectCreationUpgrade", "OCLSpecialPower", "PassiveAreaEffectBehavior", "PhysicsBehavior",
 		"PickupStuffUpdate", "PillageModule", "PlayerHealSpecialPower", "PlayerUpgradeSpecialPower", "PorcupineFormationBodyModule", "ProductionSpeedBonus",
-		"ProductionUpdate", "QueueProductionExitUpdate", "RebuildHoleBehavior", "RebuildHoleExposeDie", "RecoveryHelper", "RefundDie", "RepairSpecialPower",
-		"ScavengerSpecialPower", "ShareExperienceBehavior", "SiegeDeployHordeSpecialPower", "SlaughterHordeContain", "SlavedUpdate", "SlaveWatcherBehavior",
+		"ProductionUpdate", "QueueProductionExitUpdate", "RebuildHoleExposeDie", "RecoveryHelper", "RefundDie", "RepairSpecialPower",
+		"SalvageCrateCollide", "ScavengerSpecialPower", "ShareExperienceBehavior", "SiegeDeployHordeSpecialPower", "SlaughterHordeContain", "SlavedUpdate", "SlaveWatcherBehavior",
 		"SlowDeathBehavior", "SMCHelper", "SpawnBehavior", "SpawnPointProductionExitUpdate", "SpawnUnitBehavior", "SpecialAbilityUpdate", "SpecialPowerModule",
 		"SpellRechargeModifierUpgrade",
 		"SquishCollide", "StancesBehavior", "StatusBitsUpgrade", "StealthDetectorUpdate", "StructureBody", "StructureCollapseUpdate", "SubObjectsUpgrade",

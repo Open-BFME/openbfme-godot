@@ -638,8 +638,10 @@ TEST_CASE("supply ai client: a truck sent to a warehouse fills up, unloads at th
 		REQUIRE(happensIn(w, 200, [&] { return ai.getNumberBoxes() == 2; }));
 		CHECK(w.logic->getFrame() - firstBox == 3u); // SupplyWarehouseActionDelay
 		CHECK(dock.getBoxesStored() == 3);
+		const ObjectID cartId = cart->getID();
 		snapshotRoundTrip(w, 20);
-		cart = w.byId(cart->getID()); // the load made the objects again
+		cart = w.byId(cartId); // the load made the objects again
+		REQUIRE(cart != nullptr);
 		const auto load = [&w] {
 			for (Object *o = w.logic->getFirstObject(); o; o = o->getNextObject())
 			{
