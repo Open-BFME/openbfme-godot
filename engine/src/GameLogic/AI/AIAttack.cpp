@@ -1113,9 +1113,12 @@ StateReturnType AIAttackFireState::update()
 	w->setFiringConditionForCurrentWeapon(); // RW 0x69036C: FIRING_x before the shot, so the launch bone is the attack pose
 	if (m_att->isAttackingObject() && !positionShot)
 	{
+		// RW 0x0074C752..0x0074C768 -> Object::fireCurrentWeapon(Object*) (RW 0x0069200A..0x00692016 / BFME2 0x00691916..0x00691923):
+		// when victim is NULL (even with FinishAttackOnceStarted), fireCurrentWeapon returns immediately without firing,
+		// and AIAttackFireWeaponState::update still clears IGNORING_STEALTH, calls notifyFired(), and returns STATE_SUCCESS.
 		if (victim)
 		{
-			w->fireCurrentWeapon(victim, nullptr); // RW 0x69200A: nothing without a victim
+			w->fireCurrentWeapon(victim, nullptr);
 		}
 		obj.setStatus((unsigned)kIgnoringStealth, false);
 		if (t->m_continueAttackRange > 0.0f && victim)

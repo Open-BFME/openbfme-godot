@@ -258,11 +258,13 @@ TEST_CASE("BACKLOG2 S-653: a dead structure that starts its rebuild sends the al
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) shift the random spot
 	// before rebuild: Boromir walks the same 17 frames and stops at x 1144430592u (was 1144266752u), y unchanged.
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): cell reservation and exact retail path search change the rebuilt wall's step-off route to 8 moving frames.
-	// pin: accuracy/attack-approach-move-ability: every AI machine starts the four attack machines nested in its states when it is made (RW 0x753755),
-	// and each start draws the idle state's sleep offset (RW 0x7489B6), so the random spot moves: the same 8 frames to (1144922112, 1167029248) (was 1144758272, 1167049728)
-	CHECK(walked == 8);
-	CHECK(bitsOf(boromir->getPosition()->x) == 1144922112u);
-	CHECK(bitsOf(boromir->getPosition()->y) == 1167029248u);
+	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out after each castle part, RW 0x8591F4, finds the
+	// citadel it just built, and construct's teleport RW 0x8589C5 sends that citadel idle), so the random spot changes: he walks 9 frames and stops at (1145413632u, 1167111168u) (was 8 and (1144758272u, 1167049728u))
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): every AI machine starts the four attack machines nested in its states when it is made (RW 0x753755),
+	// and each start draws the idle state's sleep offset (RW 0x7489B6), so the random spot moves: 10 frames (9) to (1145085952, 1167172608) (was 1145413632, 1167111168)
+	CHECK(walked == 10);
+	CHECK(bitsOf(boromir->getPosition()->x) == 1145085952u);
+	CHECK(bitsOf(boromir->getPosition()->y) == 1167172608u);
 	CHECK(bitsOf(start.x) == 1144391642u);
 }
 
@@ -301,10 +303,12 @@ TEST_CASE("BACKLOG2 S-950: the foundation's creation interface clears the pad an
 	CHECK_FALSE(alive(logic, tree));
 	// Boromir: the radius draw (line 0x2AB), then two angles (lines 0x2AF, 0x2B7): the tower is no WALK_ON_TOP_OF_WALL template
 	const std::vector<GameLogicRandom::Call> draws = drawsOf(logic, "FoundationAIUpdate.cpp");
-	// two units were in the way: Boromir and the tower just built (it has an AI; RW 0x858CFC has no IMMOBILE test: it draws, and its AI takes no move).
-	// Each drew the radius (line 0x2AB), then two angles (lines 0x2AF, 0x2B7): the tower is no WALK_ON_TOP_OF_WALL template
-	REQUIRE(draws.size() == 6);
-	for (size_t k = 0; k < 6; ++k)
+	// three units were in the way: the tower just built, Boromir and the fortress citadel next to the pad (both buildings have an AI; RW 0x858CFC has no IMMOBILE
+	// test). Each drew the radius (line 0x2AB), then two angles (lines 0x2AF, 0x2B7): the tower is no WALK_ON_TOP_OF_WALL template. The tower's worker is INERT
+	// pin: accuracy/construction-dozer-action: 6 -> 9 draws: construct puts the tower back into the world at its place (RW 0x8589F8 -> 0x68E31F), so the push out
+	// after it (RW 0x8591F4) finds the tower too; before, only the citadel and Boromir were on the partition's cells there
+	REQUIRE(draws.size() == 9);
+	for (size_t k = 0; k < 9; ++k)
 	{
 		CHECK(draws[k].line == (k % 3 == 0 ? 0x2AB : (k % 3 == 1 ? 0x2AF : 0x2B7)));
 	}
@@ -342,13 +346,31 @@ TEST_CASE("BACKLOG2 S-950: the foundation's creation interface clears the pad an
 	AIUpdateInterface *tai = made->getAIUpdateInterface();
 	REQUIRE(tai);
 	CHECK(bai->evenIfSleepingOrders() == 1u);
-	CHECK(tai->evenIfSleepingOrders() == 0u);
-	// the partition's order decides who drew first (pinned below): Boromir has one triple, the tower the other
-	const Coord3D b0 = model(0, *boromir->getPosition()), b3 = model(3, *boromir->getPosition());
-	const bool boromirFirst = bai->lastEvenIfSleepingGoal().x == b0.x && bai->lastEvenIfSleepingGoal().y == b0.y;
-	const Coord3D wantBoromir = boromirFirst ? b0 : b3;
-	CHECK(bai->lastEvenIfSleepingGoal().x == wantBoromir.x);
-	CHECK(bai->lastEvenIfSleepingGoal().y == wantBoromir.y);
+	CHECK(tai->evenIfSleepingOrders() == 1u); // RW 0x664485: an IMMOBILE object is never moving, so the order is given to it as well; it stays where it is (below)
+	// the partition's order decides who drew first (pinned here): which triple gives a unit its goal
+	auto tripleOf = [&](const Object &unit) {
+		const Coord3D goal = unit.getAIUpdateInterface()->lastEvenIfSleepingGoal();
+		for (size_t k = 0; k < 9; k += 3)
+		{
+			const Coord3D want = model(k, *unit.getPosition());
+			if (goal.x == want.x && goal.y == want.y)
+			{
+				return (int)(k / 3);
+			}
+		}
+		return -1;
+	};
+	Object *citadel = nullptr;
+	for (Object *o = logic.getFirstObject(); o && !citadel; o = o->getNextObject())
+	{
+		citadel = (o->getControllingPlayer() == men && o->getTemplate()->getName() == "MenFortressCitadel") ? o : nullptr;
+	}
+	REQUIRE(citadel);
+	CHECK(tripleOf(*made) == 0);
+	CHECK(tripleOf(*boromir) == 1);
+	CHECK(tripleOf(*citadel) == 2);
+	CHECK(citadel->getAIUpdateInterface()->evenIfSleepingOrders() == 2u); // the first when the castle itself was built at the start (RW 0x8591F4)
+	const Coord3D citadelAt = *citadel->getPosition();
 	CHECK(made->getPosition()->x == site.x);
 	CHECK(made->getPosition()->y == site.y);
 	logic.random().enableCallLog(false);
@@ -360,18 +382,23 @@ TEST_CASE("BACKLOG2 S-950: the foundation's creation interface clears the pad an
 		logic.runLogicFrame();
 		++walked;
 	}
-	// pinned (measured, Linux / GCC): the partition gives the new tower the first triple and Boromir the second; he walks 15 frames to the cell the move
-	// state adjusted the ordered spot to
-	CHECK_FALSE(boromirFirst);
+	// neither building moved
+	CHECK(made->getPosition()->x == site.x);
+	CHECK(made->getPosition()->y == site.y);
+	CHECK(citadel->getPosition()->x == citadelAt.x);
+	CHECK(citadel->getPosition()->y == citadelAt.y);
+	// pinned (measured, Linux / GCC): he walks 15 frames to the cell the move state adjusted the ordered spot to
 	// Lane TARGET-1: was 15 frames to (1143119872, 1166701568): the mood scans' random offset draws (RW 0x6686F0) come before the pad's draws
 	// lane PATH-REBUILD (RW 0x767B0E, with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree)): the same 22 frames to the same cell
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) shift the random exit
 	// spot before pad creation: Boromir walks 14 frames (was 22) and stops at (1143119872u, 1166701568u).
-	// pin: accuracy/attack-approach-move-ability: the same draws (RW 0x753755, RW 0x7489B6) move the random exit spot: he walks 10 frames (14) and stops at
-	// (1143446328, 1166783794) (was 1143119872, 1166701568)
-	CHECK(walked == 10);
-	CHECK(bitsOf(boromir->getPosition()->x) == 1143446328u);
-	CHECK(bitsOf(boromir->getPosition()->y) == 1166783794u);
+	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out after each castle part, RW 0x8591F4, finds the
+	// citadel it just built, and construct's teleport RW 0x8589C5 sends that citadel idle), so the spots here change: he walks 16 frames (14) and stops at (1142628352u, 1166967808u) (1143119872u, 1166701568u)
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the same draws (RW 0x753755, RW 0x7489B6) move the random exit spot: he walks 31 frames (16) and stops at
+	// (1140995483, 1166639437) (was 1142628352, 1166967808)
+	CHECK(walked == 31);
+	CHECK(bitsOf(boromir->getPosition()->x) == 1140995483u);
+	CHECK(bitsOf(boromir->getPosition()->y) == 1166639437u);
 	logic.random().enableCallLog(false);
 }
 
@@ -708,9 +735,12 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// do not; positions and the last hash re-measured on the lane's tree (the Deck and a CI host agree). Was 0x43FDF2A9 0x458D2F2B / 0x0EFDBFD5
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392), four tree stand-ins (RW 0x62F397), starting-unit settle (RW 0x629ECE),
 	// and WallHubTemplate map objects (RW 0x70EF74) shift the random pad draws, settled positions, and final state hash (two runs still match bit-for-bit).
-	// pin: accuracy/attack-approach-move-ability: the draws of the machines' starts (RW 0x753755, RW 0x7489B6) move the random pad draws, with them the goals,
+	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out RW 0x8591F4 finds the citadel just built, the teleport
+	// RW 0x8589C5 sends it idle), so the pad's six draws, the goals and the end positions change; the last hash also holds the plots' first-update flag and the modules that are awake from their
+	// constructor (RW 0x85826C, RW 0x8592BE)
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the draws of the machines' starts (RW 0x753755, RW 0x7489B6) move the random pad draws, with them the goals,
 	// the positions and the last hash (two runs still match bit for bit)
-	CHECK(a.goals == std::vector<std::uint32_t>{ 0x4424952Eu, 0x458BC626u, 0x4405AF49u, 0x458DB07Au, 0x44164FC7u, 0x458EF322u });
+	CHECK(a.goals == std::vector<std::uint32_t>{ 0x44205D88u, 0x458B7DADu, 0x442A8630u, 0x458DFF4Du, 0x44200DC4u, 0x458E93D0u });
 	// merge queue q23 (TARGET-1's mood-scan draws with ATTACKPATH-1's attack path and corridor term, measured once on the merged tree, the Mac and the laptop
 	// agreeing): the goals are TARGET-1's, Aragorn ends elsewhere (was 0x4425E21A 0x458D2BBD) and the last hash is 0x165E2BAF (TARGET-1: 0xA0300E3C)
 	// merge queue q26: community #74's spiral (RW 0x6FA2A4) moves Faramir and Aragorn as #74's own port measured (were 0x4422A000 0x458CA400 / 0x44224BB5
@@ -719,7 +749,7 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// 0x44246B33 0x458D5A9A), the goals unchanged; the last hash 0x4BFCBFF6 -> 0x5572D938 (measured at each merge point: LOS-1 alone)
 	// lane PATH-REBUILD (RW 0x767B0E, the found paths bent from the units' facing with their corners rounded): Boromir ends at y 0x458ECE8B (was 0x458ED400),
 	// the goals and the others unchanged
-	CHECK(a.positions == std::vector<std::uint32_t>{ 0x4427A000u, 0x458BB400u, 0x4404A000u, 0x458DE400u, 0x4418A000u, 0x458DE400u }); // pin: accuracy/attack-approach-move-ability, as the goals above
+	CHECK(a.positions == std::vector<std::uint32_t>{ 0x442528BBu, 0x458AC517u, 0x442A2000u, 0x458DE400u, 0x441DA000u, 0x458D9400u }); // pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f), as the goals above
 	// merge queue q24: the last hash 0x165E2BAF -> 0x0E2AE1AF, goals and positions unchanged: OFFMAP-1 (RotWK's idle state RW 0x745A64: no ZH frame <= 1 snap, no
 	// pathfinder position update) moves it (bisected: the q24 tree with CAMPUI-1 alone keeps q23's hash); measured once on the merged tree
 	// merge queue q26 (community #73 / #74 with BANNER-1, SIEGE-1 and the rest, measured once on the merged tree): 0x0E2AE1AF -> 0x4BFCBFF6
@@ -793,8 +823,9 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): the exact retail rebuilt path (RW 0x441C56 fast inverse sqrt) and footprint reservations change the mover's hashed node chain: 0x6DF46E2D -> 0x9B78135A (goals and 40-frame endpoint positions stay pinned).
 	// pin: accuracy/collision-manager: Original mode hashes the collision manager's lists (RW 0xDE4360: its records, dirty list and sorted ends; goals and positions
 	// unchanged, and with the manager's hash left out the old value holds): 0xBF186E3B -> 0x40947E5B (pre-merge); on merged main c118a8217: 0x9B78135A -> 0xD2428727.
-	// pin: accuracy/attack-approach-move-ability: the moved goals above and the new hashed attack, approach and attack-move state fields: 0xD2428727 -> 0x6744F4E0
-	CHECK(a.hashes.back() == 0x6744F4E0u);
+	// pin: accuracy/construction-dozer-action: 0xD2428727 -> 0xC3FC17D1 (the reasons are above, at the goals)
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the moved goals above and the new hashed attack, approach and attack-move state fields: 0xC3FC17D1 -> 0x85F0A967
+	CHECK(a.hashes.back() == 0x85F0A967u);
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);
 }

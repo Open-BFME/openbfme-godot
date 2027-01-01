@@ -508,9 +508,11 @@ TEST_CASE("save4c retail T5: each block's version window (RW 0xA1F5B9's two mess
 	// (RW 0x629ECE), and WallHubTemplate map objects (RW 0x70EF74) move the 4-AI play; the first frame-600 partition entry the frame-50 game lacks is 544 (470 before).
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity moves the 4-AI play; the first frame-600 partition entry the frame-50 game lacks is 516 (544 before).
 	// pin: accuracy/collision-manager: a critter emitter without an AI now touches the ruin or building it stands in and draws its FX (RW 0x8CD297), moving the 4-AI play; on merged main c118a8217 the first frame-600 partition entry the frame-50 game lacks is 533 (516 before).
-	// pin: accuracy/attack-approach-move-ability (attacks start by aiming, RW 0x7486FD; the AI machines' starts draw the generator, RW 0x753755): moves the 4-AI play; the
-	// first frame-600 partition entry the frame-50 game lacks is 509 (533 before)
-	REQUIRE(lacking == 509);
+	// pin: accuracy/construction-dozer-action: the castles' parts and their workers, the awake plots, castles and BuildingBehaviors, the exit cells and the AIs' builders (the
+	// rules and addresses in test_construction_dozer_action_parity.cpp) move the 4-AI play; the first frame-600 partition entry the frame-50 game lacks is 534 (533 before)
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f; attacks start by aiming, RW 0x7486FD; the AI machines' starts draw the generator, RW 0x753755): moves the 4-AI play; the
+	// first frame-600 partition entry the frame-50 game lacks is 510 (534 before)
+	REQUIRE(lacking == 510);
 	CHECK(loadError(early.logic(), { "obfme:Partition" }, part) == "partition: the entry of object " + std::to_string(lacking) + " has no object in the loaded game");
 	// a synthetic game (no map: no AI world, no shroud manager) saves the two blocks with their subsystem absent; a real game refuses them
 	logictest::LogicWorld w;

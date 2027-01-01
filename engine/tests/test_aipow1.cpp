@@ -693,8 +693,10 @@ TEST_CASE("AIPOW-1: end to end: a Hard computer's wounded Aragorn uses Athelas o
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) move the random
 	// roll in AISpecialPowerUpdate back to frame 26 (was 23; previously 26 in merge queue q28).
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): the corrected retail route/search changes the AI's update ordering and the exact RNG roll frame back to 23.
-	// pin: accuracy/attack-approach-move-ability: every AI machine draws four times as it is made (RW 0x753755, RW 0x7489B6), which moves the roll: 23 -> 24
-	CHECK(frame == 24);
+	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out RW 0x8591F4 finds the citadel just built, the teleport
+	// RW 0x8589C5 sends it idle), so the roll passes on frame 22 (was 23).
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): every AI machine draws four times as it is made (RW 0x753755, RW 0x7489B6), which moves the roll: 22 -> 22
+	CHECK(frame == 22);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[10] == 1);
 	a.advance(10); // Athelas's heal lands a few frames after the cast
 	CHECK(AISpecialPowerUpdate::healthRatio(*mine) > wounded);    // healed
@@ -1182,8 +1184,8 @@ TEST_CASE("RAI-POW end to end: a Hard computer's Angmar Necromancer runs Soul Fr
 	// move the random stream) the roll passes at 23 from #226's merge point on
 	// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593) moves the random stream: the roll passes at 24 (23)
 	// pin: accuracy/game-start: under the retail game-start RNG stream (RW 0x605E03 / 0x609092 / 0x73173A) with the hordes placed inside cell 2 at (180, 0) and (190, 0), the roll passes at 23 (24 -> 23)
-	// pin: accuracy/attack-approach-move-ability: the AI machines' draws (RW 0x753755, RW 0x7489B6) move the roll: 23 -> 24
-	CHECK(frame == 24);
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the AI machines' draws (RW 0x753755, RW 0x7489B6) move the roll: 23 -> 25
+	CHECK(frame == 25);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[44] == 1);
 	REQUIRE(necro->getTeam());
 	const std::vector<Team::SpecialPowerRecord> &records = necro->getTeam()->specialPowerRecords();

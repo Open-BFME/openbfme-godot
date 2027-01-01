@@ -5,6 +5,7 @@
 
 #include "Common/Player.h"
 #include "Common/SpecialPower.h"
+#include "Common/Thing/ThingTemplate.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
@@ -16,6 +17,7 @@
 #include "GameLogic/Object/Contain/OpenContainRuntime.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/CastleModules.h"
+#include "GameLogic/Module/ConstructionModules.h"
 #include "GameLogic/Module/GiantBirdAIUpdate.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
 #include "GameLogic/Module/ProductionUpdate.h"
@@ -34,6 +36,7 @@
 
 #include <memory>
 #include <stdexcept>
+#include <variant>
 
 namespace
 {
@@ -48,7 +51,7 @@ const char *const kStopRequirements =
 	"command frame) is not ported (answers no for that type); only SpecialAbilityUpdate answers the special power update interface (vslot 0x64)";
 const char *const kStopObjectTypeTest =
 	"[S-7140] ActionManager::canDoSpecialPowerAtObject (RW 0x82D925, lane MODCOMPAT-MOD1): the per-power-type object tests of the capture types (0x1D "
-	"and the capture branch of 0x1A / 0x1D: RW 0x82D0A1), 0x33 (RW 0x82D780), 0x8A (a STRUCTURE's canRepairObject RW 0x82D7F2) and the grab types' fake "
+	"and the capture branch of 0x1A / 0x1D: RW 0x82D0A1), 0x33 (RW 0x82D780) and the grab types' fake "
 	"tree target (an object id 0x5F5E0FC .. 0x5F5E0FF: the GrabPassengerSpecialPower's AllowTree and the template's byte + 0x5FB, RW 0x82DB01 .. 0x82DB5D) are "
 	"not ported: they answer no (counted per type); the grab types' object test (RW 0x82DB6A .. 0x82DC80) is ported";
 
@@ -1090,7 +1093,7 @@ bool canDoSpecialPowerAtObject(Object &obj, Object *target, CommandSourceType so
 		{
 			return false;
 		}
-		return unportedObjectTypeTest(logic, type, unported); // RW 0x82D7F2 (canRepairObject, S-1282)
+		return canRepairObject(&obj, target, source);
 	}
 	default:
 		return false;
@@ -1144,5 +1147,67 @@ EnterMessage getEnterMessage(const Object &target, const std::vector<const Objec
 		}
 	}
 	return contain->isSlaughterContain() ? ENTER_MESSAGE_SLAUGHTER : ENTER_MESSAGE_ENTER; // RW 0x82CFB1 .. 0x82CFC1: vslot 0x30
+}
+
+// RW 0x82D7F2 / BFME2 1.06 0x81CE99 (ZH ActionManager::canRepairObject is the donor of the name; the tests are the binaries', in their order)
+bool canRepairObject(const Object *dozer, const Object *target, CommandSourceType source)
+{
+	static const int kDozer = kindBit("DOZER"), kStructure = kindBit("STRUCTURE"), kBridge = kindBit("BRIDGE"), kBridgeTower = kindBit("BRIDGE_TOWER");
+	static const int kRebuildHole = kindBit("REBUILD_HOLE"), kWallUpgrade = kindBit("WALL_UPGRADE");
+	const auto is = [](const Object &o, int bit) { return bit >= 0 && o.isKindOf((unsigned)bit); };
+	if (!dozer || !target || target->isDestroyed())
+	{
+		return false;
+	}
+	if (dozer->getTemplate()->getName() == "MordorWorker") // RW 0xC523D0: this template by name
+	{
+		return false;
+	}
+	if (dozer->getRelationship(*target) != ALLIES)
+	{
+		return false;
+	}
+	if (target->isEffectivelyDead()) // Object + 0x458 bit 0; template + 0x642 KeepSelectableWhenDead lets a dead one through
+	{
+		const FieldValue *v = static_cast<const ThingTemplate *>(target->getTemplate())->getFinalOverride()->findField("KeepSelectableWhenDead");
+		const bool *keep = v ? std::get_if<bool>(v) : nullptr;
+		if (!keep || !*keep)
+		{
+			return false;
+		}
+	}
+	if (is(*target, kBridge) || is(*target, kBridgeTower) || dozer->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) ||
+		target->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || is(*target, kRebuildHole) || !is(*dozer, kDozer) || !is(*target, kStructure))
+	{
+		return false;
+	}
+	const BodyModuleInterface *body = target->getBodyModule();
+	if (!body || body->getHealth() == body->getMaxHealth()) // RW 0x82D8AC .. 0x82D8CE: nothing to repair (retail has no test for a missing body and would crash)
+	{
+		return false;
+	}
+	if (is(*target, kWallUpgrade)) // RW 0x82D8D3
+	{
+		return false;
+	}
+	// RW 0x82D8DE .. 0x82D8EB, GettingBuiltBehavior slot 9 (RW 0x8564F6): a structure without a WorkerName builds and repairs itself
+	const auto *built = dynamic_cast<const GettingBuiltBehavior *>(target->findModule("GettingBuiltBehavior"));
+	if (built && built->data()->m_workerName.empty())
+	{
+		return false;
+	}
+	const ObjectID id = target->getID(); // RW 0x82C167 / BFME2 0x81B85D, as canDoSpecialPowerAtObject has it
+	const bool treeId = (int)id >= 0x5F5E0FC && (int)id <= 99999999;
+	if (!treeId && source != CMD_FROM_SCRIPT && ShroudManager::isShroudedForAction(*dozer, *target))
+	{
+		return false;
+	}
+	if (dozer->getContainedBy()) // + 0x27C
+	{
+		return false;
+	}
+	// RW 0x68B8D3 / BFME2 0x68B204: the one healer of the structure, while its time runs
+	const ObjectID healer = dozer->logic().getFrame() > target->soleHealingBenefactorExpiry() ? (ObjectID)INVALID_ID : target->soleHealingBenefactor();
+	return healer == INVALID_ID || healer == dozer->getID();
 }
 } // namespace ActionManager

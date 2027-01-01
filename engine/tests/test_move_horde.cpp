@@ -661,12 +661,18 @@ End
 		REQUIRE(exit);
 		exit->setRallyPoint(&rally);
 		exit->exitObjectViaDoor(unit, DOOR_1);
+		// the first point is the natural rally point, two cells farther out (100 + 20), on the unit's cell: for this even footprint the corner nearest to it, 0.5 (0.05 of a cell) inside
+		// (snapPosition RW 0x8A4156 -> 0x6EF225 / BFME2 0x8A0A8A -> 0x6EDE5B)
+		const Coord3D first = mw.logic->aiCommands().issued().back().path.front();
+		CHECK(first.x == std::floor((605 + 120*c) / 10.0f + 0.5f) * 10.0f + 0.5f);
+		CHECK(first.y == std::floor((605 + 120*s) / 10.0f + 0.5f) * 10.0f + 0.5f);
+		const float lx = first.x - 605, ly = first.y - 605, length = std::sqrt(lx*lx + ly*ly);
 		bool clearedDoor = false;
 		for (int frame = 0; frame < 240; ++frame)
 		{
 			mw.frames(1);
 			const float dx = unit->getPosition()->x - 605, dy = unit->getPosition()->y - 605;
-			const float forward = dx*c + dy*s, sideways = -dx*s + dy*c;
+			const float forward = (dx*lx + dy*ly) / length, sideways = (dy*lx - dx*ly) / length; // along and beside the line to that point
 			if (!clearedDoor)
 			{
 				// tolerance: continuous exit routing allows only binary32 integration error, not a grid-sized kink through the gate wall.

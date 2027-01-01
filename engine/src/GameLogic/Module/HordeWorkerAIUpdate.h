@@ -6,15 +6,14 @@
 // damaged structure repairs it first. Any other order calls the members back.
 //
 // TARGET FACTS (RotWK 2.01 game.dat, each read in the disassembly; in brackets the BFME2 1.06 function, which is the same instruction for instruction but
-// for its offsets and addresses; the constructor and canRepairObject were not compared):
+// for its offsets and addresses; the constructor was not compared):
 //   * ctor RW 0x89E4DA (BFME2 0x49AD15): HordeAIUpdate, + 0x4AC / + 0x4B0 / + 0x4B4 = 0, the byte + 0x4B8 = 0, its first update after LOGICFRAMES_PER_SECOND.
 //   * update RW 0x89E669 (BFME2 0x49AEA4), privateRepair RW 0x89E7C1 (BFME2 0x49AFFC), the move to the structure RW 0x89E884 (BFME2 0x49B0BF), command 0x42
 //     RW 0x89E990 (BFME2 0x49B1CB), aiDoCommand RW 0x89E9F8 (BFME2 0x49B231), stop working RW 0x89E57C (BFME2 0x49ADB7), the working flag RW 0x89E623
 //     (BFME2 0x49AE5E), xfer RW 0x89E5CC (BFME2 0x49AE07).
-//   * ActionManager::canRepairObject RW 0x82D7F2: every condition is listed at canRepairObject.
+//   * whether it may repair a structure: ActionManager::canRepairObject RW 0x82D7F2 (BFME2 0x81CE99), the dozers' test, so an ally's structure is repaired too.
 // NOT PORTED: the byte + 0x4B8 (the constructor clears it, xfer saves it, no code of the class reads it); the constructor's first wake frame (the port's AI
-// modules all start with the scheduler's); a structure of an ALLIED player: retail's canRepairObject accepts it, the port's DozerAIUpdate::repair takes its
-// owner's only (S-1282), so the horde refuses it too instead of sending members that would refuse and never come back.
+// modules all start with the scheduler's).
 // The parked PR #486 (Gleb302596555) ported the class before; this one is written from the binary again and reaches the player's orders.
 
 #pragma once
@@ -51,7 +50,6 @@ protected:
 	void commandAccepted(CommandSourceType source, int command, Object *target) override; // RW 0x89E9F8's default case
 
 private:
-	static bool canRepairObject(const Object &horde, const Object &structure, CommandSourceType source); // RW 0x82D7F2
 	void stopWorking();                                                      // RW 0x89E57C
 	void updateWorkingFlag();                                                // RW 0x89E623
 	void moveToStructure(Object &structure, CommandSourceType source);       // RW 0x89E884

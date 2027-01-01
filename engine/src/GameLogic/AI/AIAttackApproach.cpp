@@ -935,6 +935,10 @@ StateReturnType AIAttackApproachState::updateInternal()
 	return waitForTarget(10);
 }
 
+// RW 0x0074A29F..0x0074A33B / BFME2 0x007488AF..0x0074894B (verbatim from ZH AIStates.cpp:2751-2785):
+// when m_follow && m_isAttackingObject && victim && owner->isMobile() && !victim->isKindOf(IMMOBILE), retail forces
+// STATE_CONTINUE (RW 0x0074A2F9 / BFME2 0x00748909) and clears m_initialApproach once updateInternal finishes, matching
+// AttackStateMachine's NULL condition list on ATTACK_APPROACH (RW 0x00748940).
 StateReturnType AIAttackApproachState::update()
 {
 	StateReturnType code = updateInternal();
