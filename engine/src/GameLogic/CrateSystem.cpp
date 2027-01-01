@@ -120,6 +120,8 @@ void CrateSystem::parseDefinition(INI *ini)
 		{
 			data = record.base;
 		}
+		// RW 0x0075EC04..0x0075EC2F (newCrateTemplate RW 0x0075EBB8 -> operator= RW 0x0075EADE):
+		// retail copies DefaultCrate (including possibleCrates at +0x3C) into every new CrateData definition.
 		else if (const CrateTemplateData *defaults = find("DefaultCrate"); defaults && name != "DefaultCrate")
 		{
 			data = *defaults;

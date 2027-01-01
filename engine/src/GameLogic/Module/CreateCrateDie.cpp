@@ -110,6 +110,9 @@ void CreateCrateDie::onDie(const Event &event)
 			}
 		}
 
+		// RW 0x008887F0..0x00888855 (createCrate RW 0x008887D6 / BFME2 0x00885565): retail draws unnormalized [0.0f, 1.0f]
+		// and accumulates entry chances verbatim (newCrateTemplate RW 0x0075EBB8 copies DefaultCrate, which has no CrateObject
+		// entries in retail Crate.ini).
 		const float pick = logic.random().getValueReal(0.0f, 1.0f, "CreateCrateDie.cpp", 167);
 		float runningTotal = 0.0f;
 		const std::string *crateName = nullptr;

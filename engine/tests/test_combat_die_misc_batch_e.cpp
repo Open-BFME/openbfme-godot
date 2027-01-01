@@ -71,14 +71,14 @@ TEST_CASE("Batch E: module field tables parse and CrateData overrides preserve t
 	const std::string error = world.load(R"ini(
 CrateData DefaultCrate
   CreationChance = 0.25
-  CrateObject = DefaultDrop 1.0
+  CrateObject = DefaultDrop 0.25
   KillerScience = None
 End
 CrateData BatchCrate
   CreationChance = 0.75
   VeterancyLevel = VETERAN
   KilledByType = INFANTRY
-  CrateObject = BatchDrop 1.0
+  CrateObject = BatchDrop 0.75
 End
 Object BatchEFields
   Behavior = AssistedTargetingUpdate ModuleTag_Assisted
@@ -205,9 +205,9 @@ End
 	CHECK(base->veterancyLevel == 1);
 	REQUIRE(base->possibleCrates.size() == 2);
 	CHECK(base->possibleCrates[0].crateName == "DefaultDrop");
-	CHECK(base->possibleCrates[0].chance == 1.0f);
+	CHECK(base->possibleCrates[0].chance == 0.25f);
 	CHECK(base->possibleCrates[1].crateName == "BatchDrop");
-	CHECK(base->possibleCrates[1].chance == 1.0f);
+	CHECK(base->possibleCrates[1].chance == 0.75f);
 	const CrateTemplateData *defaultCrate = world.things.crates().find("DefaultCrate");
 	REQUIRE(defaultCrate != nullptr);
 	CHECK(defaultCrate->veterancyLevel == 5);
