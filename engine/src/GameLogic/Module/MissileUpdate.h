@@ -19,10 +19,6 @@ public:
 	float m_distanceToTargetBeforeDiving = 0.0f;
 	std::string m_ignitionFX;
 	bool m_detonateOnNoFuel = false;
-	UnsignedInt m_garrisonHitKillCount = 0;
-	KindOfMaskType m_garrisonHitKillRequiredKindOf{};
-	KindOfMaskType m_garrisonHitKillForbiddenKindOf{};
-	std::string m_garrisonHitKillFX;
 	std::string m_exhaustTemplate;
 	static void buildFieldParse(MultiIniFieldParse &p);
 };

@@ -45,6 +45,10 @@ void parseFX(INI *ini, void *, void *store, const void *)
 	*static_cast<std::string *>(store) = name;
 }
 
+// Retail tables RW 0xC69EC0 / BFME2 0xC53470 also list GarrisonHitKillRequiredKindOf, GarrisonHitKillForbiddenKindOf,
+// GarrisonHitKillCount and GarrisonHitKillFX after BezierProjectileBehaviorModuleData::buildFieldParse (RW 0x008AABC5 /
+// BFME2 RVA 0x004A74EF), where MultiIniFieldParse matches the base BezierProjectileBehavior table first; omit the
+// unreachable shadow rows here so those four fields live solely in BezierProjectileBehaviorModuleData.
 const FieldParse kMissileFields[] = {
 	{ "FuelLifetime", INI::parseDurationUnsignedInt, nullptr, (int)offsetof(MissileUpdateModuleData, m_fuelLifetime) },
 	{ "IgnitionDelay", INI::parseDurationUnsignedInt, nullptr, (int)offsetof(MissileUpdateModuleData, m_ignitionDelay) },
@@ -53,10 +57,6 @@ const FieldParse kMissileFields[] = {
 	{ "IgnitionFX", parseFX, nullptr, (int)offsetof(MissileUpdateModuleData, m_ignitionFX) },
 	{ "DetonateOnNoFuel", INI::parseBool, nullptr, (int)offsetof(MissileUpdateModuleData, m_detonateOnNoFuel) },
 	{ "ExhaustTemplate", INI::parseAsciiString, nullptr, (int)offsetof(MissileUpdateModuleData, m_exhaustTemplate) },
-	{ "GarrisonHitKillRequiredKindOf", ParseKindOfMask, nullptr, (int)offsetof(MissileUpdateModuleData, m_garrisonHitKillRequiredKindOf) },
-	{ "GarrisonHitKillForbiddenKindOf", ParseKindOfMask, nullptr, (int)offsetof(MissileUpdateModuleData, m_garrisonHitKillForbiddenKindOf) },
-	{ "GarrisonHitKillCount", INI::parseUnsignedInt, nullptr, (int)offsetof(MissileUpdateModuleData, m_garrisonHitKillCount) },
-	{ "GarrisonHitKillFX", parseFX, nullptr, (int)offsetof(MissileUpdateModuleData, m_garrisonHitKillFX) },
 	{ nullptr, nullptr, nullptr, 0 }
 };
 
@@ -188,6 +188,10 @@ bool MissileUpdate::projectileHandleCollision(Object *other)
 	return true;
 }
 
+// RW 0x008AB15C..0x008AB1C9 / BFME2 RVA 0x004A7A86..0x004A7AF3: in both retail binaries, DistanceToTargetBeforeDiving
+// (+0xCC RotWK / +0xD0 BFME2) is parsed-only and never read here, and no caller ever calls switchToState(KILL) (state 6;
+// all switchToState callers pass 1, 2, 3, 4, 5, or 7). killState (RW 0x008AB1CC / BFME2 RVA 0x004A7AF6) is therefore
+// reachable only when restored from a save, matching retail 1:1.
 void MissileUpdate::attackState()
 {
 	const UnsignedInt now = getObject()->logic().getFrame();
@@ -198,6 +202,8 @@ void MissileUpdate::attackState()
 			detonate();
 			return;
 		}
+		// RW 0x008AB182 -> 0x008AABE8 / BFME2 RVA 0x004A7AAC -> 0x004A7512: killExhaust clears exhaust ID.
+		m_exhaustID = 0u;
 	}
 	if (m_noTurnDistanceLeft <= 0.0f)
 	{
@@ -210,6 +216,7 @@ void MissileUpdate::attackState()
 	}
 }
 
+// RW 0x008AB1CC..0x008AB21D / BFME2 RVA 0x004A7AF6..0x004A7B47 (reachable only from saved state KILL in both binaries).
 void MissileUpdate::killState()
 {
 	const UnsignedInt now = getObject()->logic().getFrame();

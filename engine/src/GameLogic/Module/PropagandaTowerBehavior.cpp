@@ -334,12 +334,13 @@ void PropagandaTowerBehavior::xfer(Xfer &x)
 	x.xferUnsignedShort(&count);
 	if (x.isLoading())
 	{
+		x.checkLoadedCount(count, sizeof(ObjectID), sizeof(ObjectID));
 		m_insideObjects.clear();
 		for (std::uint16_t i = 0; i < count; ++i)
 		{
 			ObjectID id = INVALID_ID;
 			x.xferObjectID(&id);
-			m_insideObjects.push_front(id);
+			m_insideObjects.push_back(id);
 		}
 	}
 	else

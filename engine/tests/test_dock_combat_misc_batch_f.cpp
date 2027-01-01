@@ -1,12 +1,17 @@
 // OpenBFME unit tests: Wave 3 Batch F behavior modules. GPL-3.0.
 
 #include "doctest.h"
+#include "CombatTestUtil.h"
 #include "ObjectTestUtil.h"
 #include "PeImage.h"
 #include "RetailTestMount.h"
 
+#include "Common/StateHash.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
 #include "GameClient/MapHordeSpawn.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawModules.h"
+#include "GameLogic/Object/Object.h"
 #include "GameLogic/Module/DemoTrapUpdate.h"
 #include "GameLogic/Module/BattlePlanUpdate.h"
 #include "GameLogic/Module/HijackerUpdate.h"
@@ -192,7 +197,7 @@ TEST_CASE("batch F: module data field tables parse exact retail field names and 
 	CHECK(radar.m_radarExtendTime == 5.5f);
 
 	MissileUpdateModuleData missile;
-	REQUIRE(parseBlock(missile, "Behavior", "FuelLifetime = 3100\nIgnitionDelay = 500\nDistanceToTravelBeforeTurning = 150\nDistanceToTargetBeforeDiving = 75\nIgnitionFX = None\nDetonateOnNoFuel = Yes\nExhaustTemplate = MissileExhaust").empty());
+	REQUIRE(parseBlock(missile, "Behavior", "FuelLifetime = 3100\nIgnitionDelay = 500\nDistanceToTravelBeforeTurning = 150\nDistanceToTargetBeforeDiving = 75\nIgnitionFX = None\nDetonateOnNoFuel = Yes\nExhaustTemplate = MissileExhaust\nGarrisonHitKillCount = 3").empty());
 	CHECK(missile.m_fuelLifetime == 16u);
 	CHECK(missile.m_ignitionDelay == 3u);
 	CHECK(missile.m_distanceToTravelBeforeTurning == 150.0f);
@@ -200,6 +205,7 @@ TEST_CASE("batch F: module data field tables parse exact retail field names and 
 	CHECK(missile.m_ignitionFX.empty());
 	CHECK(missile.m_detonateOnNoFuel == true);
 	CHECK(missile.m_exhaustTemplate == "MissileExhaust");
+	CHECK(missile.m_garrisonHitKillCount == 3u);
 
 	RepairDockUpdateModuleData repair;
 	REQUIRE(parseBlock(repair, "Behavior", "NumberApproachPositions = -1\nAllowsPassthrough = No\nTimeForFullHeal = 2100").empty());
@@ -218,4 +224,78 @@ TEST_CASE("batch F: module data field tables parse exact retail field names and 
 	CHECK(contain.m_open.m_allowAlliesInside == true);
 	CHECK(contain.m_open.m_damagePercentToUnits == 0.0f);
 	CHECK(contain.m_open.m_doorOpenTime == 6u);
+}
+
+TEST_CASE("batch F: PropagandaTowerBehavior xfer preserves object order and RepairDockUpdate matches retail m_lastRepair")
+{
+	combattest::CombatWorld world("");
+	REQUIRE(world.w.load(
+		"Object BatchFPropTower\n"
+		"  KindOf = STRUCTURE\n"
+		"  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n"
+		"  Behavior = PropagandaTowerBehavior ModuleTag_Prop\n"
+		"    Radius = 200\n    DelayBetweenUpdates = 200\n    HealPercentEachSecond = 5%\n  End\n"
+		"End\n"
+		"Object BatchFRepairDock\n"
+		"  KindOf = STRUCTURE\n"
+		"  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n"
+		"  Behavior = RepairDockUpdate ModuleTag_Dock\n"
+		"    TimeForFullHeal = 1000\n"
+		"  End\n"
+		"End\n"
+		"Object BatchFUnit\n"
+		"  KindOf = INFANTRY SELECTABLE SCORE\n"
+		"  Geometry = CYLINDER\n  GeometryMajorRadius = 8\n  GeometryHeight = 16\n"
+		"  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n"
+		"End\n",
+		INI_LOAD_OVERWRITE, "batch_f_runtime.ini").empty());
+
+	Object *tower = world.unit("BatchFPropTower", 'A', 100.0f, 100.0f);
+	Object *u1 = world.unit("BatchFUnit", 'A', 120.0f, 100.0f);
+	Object *u2 = world.unit("BatchFUnit", 'A', 130.0f, 100.0f);
+	REQUIRE(tower != nullptr);
+	REQUIRE(u1 != nullptr);
+	REQUIRE(u2 != nullptr);
+	world.frames(3);
+	auto *prop = dynamic_cast<PropagandaTowerBehavior *>(tower->findModule("PropagandaTowerBehavior"));
+	REQUIRE(prop != nullptr);
+	REQUIRE(prop->insideObjects().size() == 2u);
+	const std::list<ObjectID> beforeList = prop->insideObjects();
+
+	auto crcOf = [](const BehaviorModule &m) {
+		StateHasher h;
+		m.crc(h);
+		return h.value();
+	};
+	const std::uint32_t beforeCrc = crcOf(*prop);
+	XferSave save1;
+	prop->xfer(save1);
+	const std::vector<std::uint8_t> bytes1 = save1.data();
+	XferLoad load1(bytes1);
+	prop->xfer(load1);
+	CHECK(load1.atEnd());
+	CHECK(prop->insideObjects() == beforeList);
+	CHECK(crcOf(*prop) == beforeCrc);
+	XferSave save2;
+	prop->xfer(save2);
+	CHECK(save2.data() == bytes1);
+
+	Object *dockObj = world.unit("BatchFRepairDock", 'A', 300.0f, 100.0f);
+	Object *hurt1 = world.unit("BatchFUnit", 'A', 310.0f, 100.0f);
+	Object *hurt2 = world.unit("BatchFUnit", 'A', 320.0f, 100.0f);
+	auto *dock = dynamic_cast<RepairDockUpdate *>(dockObj->findModule("RepairDockUpdate"));
+	REQUIRE(dock != nullptr);
+	hurt1->getBodyModule()->setInitialHealth(50); // missing 50 / 5 frames = +10/frame
+	hurt2->getBodyModule()->setInitialHealth(80); // missing 20 / 5 frames = +4/frame
+	CHECK(dock->action(*hurt1, nullptr));
+	CHECK(hurt1->getBodyModule()->getHealth() == 60.0f);
+	// Retail RW 0x008A4978 / BFME2 RVA 0x004A12CD checks only m_lastRepair == INVALID_ID until full health clears it.
+	CHECK(dock->action(*hurt2, nullptr));
+	CHECK(hurt2->getBodyModule()->getHealth() == 90.0f);
+	CHECK(dock->action(*hurt2, nullptr));
+	CHECK(hurt2->getBodyModule()->getHealth() == 100.0f);
+	CHECK_FALSE(dock->action(*hurt2, nullptr)); // clears m_lastRepair
+	hurt1->getBodyModule()->setInitialHealth(75); // missing 25 / 5 frames = +5/frame
+	CHECK(dock->action(*hurt1, nullptr));
+	CHECK(hurt1->getBodyModule()->getHealth() == 80.0f);
 }

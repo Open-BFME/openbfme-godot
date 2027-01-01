@@ -53,9 +53,16 @@ RepairDockUpdate::RepairDockUpdate(Thing *thing, const RepairDockUpdateModuleDat
 {
 }
 
+// RW 0x008A4961..0x008A49CB / BFME2 RVA 0x004A12B6..0x004A131E: both retail binaries check ONLY
+// `m_lastRepair == INVALID_ID` (`cmp [esi+0x68], 0; jne`), never comparing against docker->getID(), and clear
+// `m_lastRepair = INVALID_ID` only when `health >= maxHealth` (RepairDockUpdate inherits DockUpdate::cancelDock).
 bool RepairDockUpdate::action(Object &docker, Object *drone)
 {
 	BodyModuleInterface *body = docker.getBodyModule();
+	if (!body)
+	{
+		return false;
+	}
 	if (m_lastRepair == INVALID_ID)
 	{
 		m_lastRepair = docker.getID();
@@ -76,9 +83,11 @@ bool RepairDockUpdate::action(Object &docker, Object *drone)
 	body->attemptHealing(healing);
 	if (drone)
 	{
-		BodyModuleInterface *droneBody = drone->getBodyModule();
-		healing.m_input.m_amount = droneBody->getMaxHealth();
-		droneBody->attemptHealing(healing);
+		if (BodyModuleInterface *droneBody = drone->getBodyModule())
+		{
+			healing.m_input.m_amount = droneBody->getMaxHealth();
+			droneBody->attemptHealing(healing);
+		}
 	}
 	return true;
 }
