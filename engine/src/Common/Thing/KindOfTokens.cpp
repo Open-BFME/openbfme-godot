@@ -213,16 +213,62 @@ void KindOfTokens::checkLoadEdition(const RawTokens &raw)
 	{
 		return; // every name is in the list
 	}
+	// Mirror KindOfTokens::parse and BFME2 0x656499 -> 0x655D58:
+	// - NONE stops the macro's remaining words (when inside a macro) or the whole line (when plain);
+	// - tokens are validated left-to-right against BFME2's list (BFME2 0x42BCAB), so an earlier unknown token throws before any later RotWK-only kind.
+	auto checkWord = [](const std::string &word) -> bool {
+		if (AsciiStringUtil::compareNoCase(word, "NONE") == 0)
+		{
+			return false;
+		}
+		const bool plusOrMinus = !word.empty() && (word[0] == '+' || word[0] == '-');
+		const std::string name = plusOrMinus ? word.substr(1) : word;
+		const int bit = indexOf(name);
+		if (bit < 0)
+		{
+			throw INIException(3, "Token '%s' is not a valid member of the index list", name.c_str());
+		}
+		if (!IniEditionRules::loadHasListName(names()[0], names()[bit]))
+		{
+			throw INIException(3, "Token '%s' is not a valid member of the index list", names()[bit]);
+		}
+		return true;
+	};
 	for (size_t i = 0; i < raw.tokens.size(); ++i)
 	{
-		std::istringstream words(i < raw.macros.size() && raw.macros[i].isMacro ? raw.macros[i].value : raw.tokens[i]);
-		for (std::string word; words >> word;)
+		const std::string &t = raw.tokens[i];
+		if (t == "=")
 		{
-			const int bit = indexOf(word[0] == '+' || word[0] == '-' ? word.substr(1) : word);
-			if (bit >= 0 && !IniEditionRules::loadHasListName(names()[0], names()[bit]))
+			continue;
+		}
+		const bool isMacro = i < raw.macros.size() && raw.macros[i].isMacro;
+		if (isMacro)
+		{
+			const std::string &value = raw.macros[i].value;
+			size_t pos = 0;
+			while (pos < value.size())
 			{
-				throw INIException(3, "Token '%s' is not a valid member of the index list", names()[bit]);
+				const size_t b = value.find_first_not_of(" \n\r\t", pos);
+				if (b == std::string::npos)
+				{
+					break;
+				}
+				size_t e = value.find_first_of(" \n\r\t", b);
+				if (e == std::string::npos)
+				{
+					e = value.size();
+				}
+				pos = e;
+				if (!checkWord(value.substr(b, e - b)))
+				{
+					break; // NONE inside a macro stops this macro's words only; the line continues (BFME2 0x65650D)
+				}
 			}
+			continue;
+		}
+		if (!checkWord(t))
+		{
+			return; // plain NONE ends the KindOf row (BFME2 0x656559)
 		}
 	}
 }

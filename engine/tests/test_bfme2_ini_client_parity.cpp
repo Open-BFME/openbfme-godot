@@ -423,6 +423,11 @@ TEST_CASE("bfme2 ini parity: Create-a-Hero's UsableFactions and a macro's names 
 	const std::string edit = "Object Edition\n  KindOf = -siegeengine\nEnd\n"; // any case, as the scan
 	CHECK(Bfme2().load(edit) == notInList("SIEGEENGINE"));
 	CHECK(Rotwk().load(edit) == "");
+	// BFME2 0x656499 -> 0x655D58: plain NONE ends the line; NONE inside a macro ends only that macro; an earlier unknown token fails before a later RotWK kind
+	CHECK(Bfme2().load("Object Edition\n  KindOf = NONE TROLL\nEnd\n") == "");
+	CHECK(Bfme2().load("#define NONE_THEN_TROLL NONE TROLL\nObject Edition\n  KindOf = NONE_THEN_TROLL INFANTRY\nEnd\n") == "");
+	CHECK(Bfme2().load("#define NONE_ONLY NONE INFANTRY\nObject Edition\n  KindOf = NONE_ONLY TROLL\nEnd\n") == notInList("TROLL"));
+	CHECK(Bfme2().load("Object Edition\n  KindOf = NotAKind TROLL\nEnd\n") == notInList("NotAKind"));
 }
 
 TEST_CASE("bfme2 ini parity: the module class only RotWK registers is unknown to BFME2's data (RW 0x659991)")
