@@ -117,6 +117,27 @@ const char kRingBodyObjects[] =
 	"    RainOffset = X:0.0 Y:2.0\n"
 	"  End\n"
 	"End\n"
+	"Object RingBodyRainNoJitter\n"
+	"  KindOf = STRUCTURE\n"
+	"  Body = ActiveBody BodyTag\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"  WeaponSet\n"
+	"    Conditions = None\n"
+	"    Weapon = PRIMARY SwordWeapon\n"
+	"  End\n"
+	"  Behavior = RainOfFireUpdate ModuleTag_Rain\n"
+	"    StartRainTime = 0\n"
+	"    DarknessFadeTime = 400\n"
+	"    RainEmitterHeight = 120.0\n"
+	"    DarknessLevel = 0.25\n"
+	"    JitterRadius = 0.0\n"
+	"    DPSMin = 10.0\n"
+	"    DPSMax = 10.0\n"
+	"    DPSRampupTime = 400\n"
+	"    RainOffset = X:0.0 Y:2.0\n"
+	"  End\n"
+	"End\n"
 	"Object RingBodyBroadcast\n"
 	"  KindOf = STRUCTURE\n"
 	"  Body = ActiveBody BodyTag\n"
@@ -341,14 +362,37 @@ TEST_CASE("ring/body/eldest modules: exact INI fields parse and live behavior ma
 		REQUIRE(rainOwner != nullptr);
 		auto *rain = dynamic_cast<RainOfFireUpdate *>(rainOwner->findModule("RainOfFireUpdate"));
 		REQUIRE(rain != nullptr);
+		w.logic->random().enableCallLog(true);
+		const size_t callsBeforeJitter = w.logic->random().callLog().size();
 		rain->setScale(2.0f);
 		rain->update();
+		const auto &logAfterJitter = w.logic->random().callLog();
+		REQUIRE(logAfterJitter.size() == callsBeforeJitter + 5u);
+		CHECK(logAfterJitter[callsBeforeJitter + 0u].line == 125);
+		CHECK(logAfterJitter[callsBeforeJitter + 1u].line == 142);
+		CHECK(logAfterJitter[callsBeforeJitter + 2u].line == 143);
+		CHECK(logAfterJitter[callsBeforeJitter + 3u].line == 142);
+		CHECK(logAfterJitter[callsBeforeJitter + 4u].line == 143);
 		CHECK(rain->intensity() == 2.0f);
 		CHECK(rain->darkness() == 0.0f);
 		CHECK(rain->lightScale() == 1.0f);
 		CHECK(rain->rampup() == 0.5f);
 		CHECK(rain->pendingDrops() == 0.0f); // exactly two pending drops are consumed without camera-centered impacts
 		CHECK(rain->stopLines().size() == 1u);
+
+		// RW 0x008AFA5B..0x008AFAD3 / BFME2 RVA 0x004AC3F1..0x004AC469: JitterRadius <= 0 skips both jitter draws (142 & 143).
+		Object *rainNoJitterOwner = w.make("RingBodyRainNoJitter", w.teamA());
+		REQUIRE(rainNoJitterOwner != nullptr);
+		auto *rainNoJitter = dynamic_cast<RainOfFireUpdate *>(rainNoJitterOwner->findModule("RainOfFireUpdate"));
+		REQUIRE(rainNoJitter != nullptr);
+		const size_t callsBeforeNoJitter = w.logic->random().callLog().size();
+		rainNoJitter->setScale(2.0f);
+		rainNoJitter->update();
+		const auto &logAfterNoJitter = w.logic->random().callLog();
+		REQUIRE(logAfterNoJitter.size() == callsBeforeNoJitter + 1u);
+		CHECK(logAfterNoJitter[callsBeforeNoJitter].line == 125);
+		CHECK(rainNoJitter->pendingDrops() == 0.0f);
+		w.logic->random().enableCallLog(false);
 
 		Object *broadcaster = w.make("RingBodyBroadcast", w.teamA());
 		Object *stealthTarget = w.make("RingBodyStealthTarget", w.teamA());

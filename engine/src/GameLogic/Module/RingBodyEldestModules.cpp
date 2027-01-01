@@ -581,7 +581,7 @@ void FreeLifeBody::internalChangeHealth(float delta)
 {
 	Object *obj = getObject();
 	Player *player = obj->getControllingPlayer();
-	if (!(delta <= -getHealth()) || !(m_freeLifeHealthRatio > 0.0f))
+	if (!wouldDie(delta) || !(m_freeLifeHealthRatio > 0.0f))
 	{
 		RespawnBody::internalChangeHealth(delta);
 		return;
@@ -693,7 +693,8 @@ UpdateSleepTime RainOfFireUpdate::update()
 			m_rampup = 1.0f;
 		}
 	}
-	const float rate = logic.random().getValueReal(m_data->m_dpsMin, m_data->m_dpsMax, "RainOfFireUpdate.cpp", 0x125);
+	// RW 0x008AF9C6 / BFME2 RVA 0x004AC35C: line 125 (0x7d).
+	const float rate = logic.random().getValueReal(m_data->m_dpsMin, m_data->m_dpsMax, "RainOfFireUpdate.cpp", 125);
 	float pending = SimMath::mulf32(rate, m_intensity);
 	pending = SimMath::mulf32(pending, m_rampup);
 	pending = SimMath::divf32(pending, (float)LOGICFRAMES_PER_SECOND);
@@ -708,11 +709,12 @@ UpdateSleepTime RainOfFireUpdate::update()
 	{
 		while (m_pendingDrops >= 1.0f)
 		{
-			// Keep the retail logic RNG stream: the camera-centered location is a registered stop, but its jitter draws still occur.
+			// RW 0x008AFA5B..0x008AFAD3 / BFME2 RVA 0x004AC3F1..0x004AC469: retail checks `if (m_jitterRadius > 0.0f)`
+			// (`comiss xmm0, 0.0f; jbe +0x6a`) around BOTH jitter draws (lines 142 = 0x8e and 143 = 0x8f), skipping both when JitterRadius <= 0.
 			if (m_data->m_jitterRadius > 0.0f)
 			{
-				logic.random().getValueReal(0.0f, kTwoPi, "RainOfFireUpdate.cpp", 0x142);
-				logic.random().getValueReal(0.0f, m_data->m_jitterRadius, "RainOfFireUpdate.cpp", 0x143);
+				logic.random().getValueReal(0.0f, kTwoPi, "RainOfFireUpdate.cpp", 142);
+				logic.random().getValueReal(0.0f, m_data->m_jitterRadius, "RainOfFireUpdate.cpp", 143);
 			}
 			m_pendingDrops = SimMath::subf32(m_pendingDrops, 1.0f);
 		}
