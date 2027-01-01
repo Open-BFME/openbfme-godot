@@ -1170,8 +1170,7 @@ std::vector<std::string> ProjectileModules::stops()
 		"with ProjectileFilterInContainer, WeaponLaunchBoneSlotOverride beyond the slot and ProjectileStreamName (RW 0x74094C / 0x7408A8) are not ported",
 		"[S-361] flight path numerics: BezierSegment, BezFwdIterator and the length approximation follow RW 0x960E8D .. 0x9612A3 / 0x9D6A35 operation by operation; D3DXVec4Transform is an import of the D3DX DLL "
 		"(not in game.dat), evaluated left to right as float32 products and sums",
-		"[S-362] aim and terrain: the aim point of a victim is its geometry centre (RW 0x6CB85A -> 0x690BD2 -> 0xAD30E0 picks aim points of the victim's geometry by a seed; the weapon's aim bone is a "
-		"drawable query) and the seed is drawn from the logic random (Weapon.cpp:1749) like retail; the highest terrain along the line is sampled over partition cells of 40 on a 3x3 lattice (ZH "
+		"[S-362] aim and terrain: the fire FX block's aim point is the victim geometry's contact point for the seed of Weapon.cpp:1749 (RW 0x6CB85A -> 0x690BD2 -> 0xAD30E0); the highest terrain along the line is sampled over partition cells of 40 on a 3x3 lattice (ZH "
 		"estimateTerrainExtremesAlongLine; RW's own routine, slot 0x40 of the terrain object RW 0xDE4690, was not read); only the ground layer exists (no bridges)",
 		"[S-363] projectile behaviour: the victim proximity test of RW 0x85F737 is ported as the binary has it (the length of the victim's WORLD position against radius + speed: it only fires near the map "
 		"origin); lane FLANK-1: a flying projectile without KindOf NO_COLLIDE meets the objects its shapes overlap (the collision manager; Enhanced mode: CombatState::processProjectileContacts, INFERENCE S-780: "

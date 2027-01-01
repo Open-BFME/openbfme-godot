@@ -63,10 +63,31 @@ int WeaponSetModelCondition(int weaponSetBit);
 // lane PLAY-4 r1: stop S-3806, noted when a melee reach test (RW 0x6ED843) meets a SIEGE_TOWER target outside the footprint boxes
 const char *meleeReachStopLine();
 
+// The answers of RW 0x68D6A6 / 0x6C9147 / 0x6C8652 (Combat/AttackAbility.cpp)
+enum CanAttackResult
+{
+	ATTACKRESULT_NOT_POSSIBLE = 0,
+	ATTACKRESULT_INVALID_SHOT = 1,
+	ATTACKRESULT_POSSIBLE_AFTER_MOVING = 2,
+	ATTACKRESULT_POSSIBLE = 3
+};
+
+// the bits of their attack type (a new target: 0)
+enum AttackTypeBits : unsigned
+{
+	ATTACK_NEW_TARGET = 0,
+	ATTACK_FORCED = 1,
+	ATTACK_TUNNEL_NETWORK_GUARD = 4,
+	ATTACK_CONTINUED = 8,
+	ATTACK_BY_THE_HORDE_ITSELF = 0x10
+};
+
 class ObjectWeapons
 {
 public:
-	explicit ObjectWeapons(Object &owner);
+	explicit ObjectWeapons(Object &owner); ///< no weapon yet
+	void initWeapons();                    ///< the owner's weapon set and crush weapons are made (Object::initObject, RW 0x693E0D .. 0x693E79)
+	static std::unique_ptr<ObjectWeapons> makeStandalone(Object &owner); ///< for a module that fires on its own: made with its weapons
 	~ObjectWeapons();
 	ObjectWeapons(const ObjectWeapons &) = delete;
 	ObjectWeapons &operator=(const ObjectWeapons &) = delete;
@@ -128,6 +149,17 @@ public:
 	static unsigned victimAntiMask(const Object &victim);
 	// ZH Object::getAbleToAttackSpecificObject, the part that does not depend on the AI: the victim can be shot at by SOME weapon of this set
 	bool canAttackObject(const Object &victim, CommandSourceType source, bool forced) const;
+	// RW 0x68D6A6 Object::getAbleToAttackSpecificObject: a HORDE answers through one of its members
+	static CanAttackResult ableToAttackObject(const Object &self, unsigned attackType, const Object *target, CommandSourceType source);
+	// RW 0x660CA4, the filter "possible to attack" (vtable 0xC0F368): possible, or possible after moving
+	static bool possibleToAttack(const Object &self, unsigned attackType, const Object *target, CommandSourceType source)
+	{
+		return ableToAttackObject(self, attackType, target, source) >= ATTACKRESULT_POSSIBLE_AFTER_MOVING;
+	}
+	// RW 0x6C9147 WeaponSet::getAbleToAttackSpecificObject
+	CanAttackResult ableToAttack(unsigned attackType, const Object &victim, CommandSourceType source) const;
+	// RW 0x6C8652 WeaponSet::getAbleToUseWeaponAgainstTarget (RW 0x68B5FA): `pos` without a victim
+	CanAttackResult ableToUseWeaponAgainst(unsigned attackType, const Object *victim, const Coord3D *pos, CommandSourceType source) const;
 
 	// ---- range ---------------------------------------------------------------------------------------------------------------------
 	// RW 0x6CC653: Weapon::isWithinAttackRange(source, victim, extra, checkMinRange) for the current weapon; the AI passes extra 0 and checkMin true
@@ -135,6 +167,9 @@ public:
 	bool isWithinAttackRange(const Coord3D &pos) const;
 	// lane GARRISON-2: RW 0x6CC653 for the weapon in `slot` (TurretAI::isAnyWeaponInRangeOf, RW 0x8DC626)
 	bool isSlotWithinAttackRange(int slot, const Object &victim, float extra = 0.0f, bool checkMin = true) const;
+	bool isSlotWithinAttackRange(int slot, const Coord3D &pos) const; // RW 0x6CC622
+	// RW 0x6CBFF1 for the weapon in `slot`: from `firePoint` (a garrison point) at the victim, or at the point without one
+	bool isSlotWithinAttackRangeFromPoint(int slot, const Coord3D &firePoint, const Object *victim, const Coord3D &targetPos) const;
 	// isWithinAttackRange with the current weapon's bonus computed by the caller (currentWeaponBonus): the bonus is the attacker's alone, so a loop over many
 	// victims computes it once (performance, the same answers and the same melee reach left in the range host). False without a current weapon
 	bool currentWeaponBonus(WeaponBonus &out) const;

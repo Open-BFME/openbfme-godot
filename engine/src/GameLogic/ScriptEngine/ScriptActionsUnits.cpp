@@ -797,8 +797,7 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		{
 			if (AIUpdateInterface *ai = o->getAIUpdateInterface())
 			{
-				ai->aiMoveToPosition(w->location, CMD_FROM_SCRIPT); // lane SCRIPT-3: the march starts at once, as the players' attack-move (AICommands.cpp)
-				ai->armAttackMove(w->location, CMD_FROM_SCRIPT);
+				ai->aiAttackMoveToPosition(w->location, CMD_FROM_SCRIPT); // RW 0x7C858F
 			}
 		}
 		return true;

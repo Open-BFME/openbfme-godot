@@ -508,7 +508,9 @@ TEST_CASE("save4c retail T5: each block's version window (RW 0xA1F5B9's two mess
 	// (RW 0x629ECE), and WallHubTemplate map objects (RW 0x70EF74) move the 4-AI play; the first frame-600 partition entry the frame-50 game lacks is 544 (470 before).
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity moves the 4-AI play; the first frame-600 partition entry the frame-50 game lacks is 516 (544 before).
 	// pin: accuracy/collision-manager: a critter emitter without an AI now touches the ruin or building it stands in and draws its FX (RW 0x8CD297), moving the 4-AI play; on merged main c118a8217 the first frame-600 partition entry the frame-50 game lacks is 533 (516 before).
-	REQUIRE(lacking == 533);
+	// pin: accuracy/attack-approach-move-ability (attacks start by aiming, RW 0x7486FD; the AI machines' starts draw the generator, RW 0x753755): moves the 4-AI play; the
+	// first frame-600 partition entry the frame-50 game lacks is 509 (533 before)
+	REQUIRE(lacking == 509);
 	CHECK(loadError(early.logic(), { "obfme:Partition" }, part) == "partition: the entry of object " + std::to_string(lacking) + " has no object in the loaded game");
 	// a synthetic game (no map: no AI world, no shroud manager) saves the two blocks with their subsystem absent; a real game refuses them
 	logictest::LogicWorld w;
@@ -1259,8 +1261,19 @@ TEST_CASE("save4c coverage (review r2): units attacking, moving, guarding, hunti
 	// Men player's units can all be horde members or busy then); each candidate player gets the keep in both games, and loses it again when none enters
 	// lane PATH-REBUILD: the spare unit must take the enter order (RW 0x667174's gate for 0x42: the Men player's one spare at its scene is a porter,
 	// which does not)
+	// PR accuracy/attack-approach-move-ability (the AIs' game at frame 2700 moves): as for the guard and the hunter, a unit outside the AI teams goes first. The
+	// last spare unit was a spearmen horde of an attack tactic, whose attack-move (CMD_FROM_AI) replaced the garrison order within the frame. All players
+	// are asked for such a unit before any player's team member is taken
 	auto spare = [&](Object *u) { return u != attacker && u != mover && u != guard && u != hunter && takes(u, 0x42); };
-	for (int p : garrisonOrder)
+	std::vector<std::pair<int, bool>> garrisonTries; // the player, and whether only units outside its AI teams count
+	for (const bool outsideTeams : { true, false })
+	{
+		for (int p : garrisonOrder)
+		{
+			garrisonTries.emplace_back(p, outsideTeams);
+		}
+	}
+	for (const auto &[p, outsideTeams] : garrisonTries)
 	{
 		if (rider)
 		{
@@ -1269,7 +1282,7 @@ TEST_CASE("save4c coverage (review r2): units attacking, moving, guarding, hunti
 		menUnits.clear();
 		for (Object *u : byPlayer[p])
 		{
-			if (spare(u))
+			if (spare(u) && !(outsideTeams && inAITeam(u)))
 			{
 				menUnits.push_back(u);
 			}

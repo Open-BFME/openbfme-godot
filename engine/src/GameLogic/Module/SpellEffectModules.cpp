@@ -186,7 +186,7 @@ ObjectWeapons &FireWeaponUpdate::weaponHost()
 	}
 	if (!m_ownHost)
 	{
-		m_ownHost = std::make_unique<ObjectWeapons>(*getObject()); // S-924
+		m_ownHost = ObjectWeapons::makeStandalone(*getObject()); // S-924
 	}
 	return *m_ownHost;
 }
@@ -477,7 +477,7 @@ void FireWeaponUpdate::xfer(Xfer &x)
 		m_ownHost.reset();
 		if (ownHost)
 		{
-			m_ownHost = std::make_unique<ObjectWeapons>(*getObject());
+			m_ownHost = ObjectWeapons::makeStandalone(*getObject());
 		}
 	}
 	if (m_ownHost)

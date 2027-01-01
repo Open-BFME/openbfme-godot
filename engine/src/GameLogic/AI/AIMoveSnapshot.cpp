@@ -86,7 +86,7 @@ void AIMover::xfer(Xfer &x)
 
 void AIMoveToState::xfer(Xfer &x, int *budget)
 {
-	XferVersion v{ 1, 1 };
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_installedPath ? 2 : 1) }; // 2: state 26's installed path, written only while set
 	x.xferVersion(v);
 	AIXfer::coord(x, m_goal);
 	AIXfer::coord(x, m_pathGoal);
@@ -116,6 +116,14 @@ void AIMoveToState::xfer(Xfer &x, int *budget)
 	else if (hasBudget && m_pathBudget != budget)
 	{
 		throw XferException("ai move: the path budget is not its state's");
+	}
+	if (v.current >= 2)
+	{
+		x.xferBool(&m_installedPath);
+	}
+	else if (x.isLoading())
+	{
+		m_installedPath = false;
 	}
 }
 

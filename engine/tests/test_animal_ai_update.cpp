@@ -171,6 +171,8 @@ TEST_CASE("AnimalAIUpdate: off the ground layer it goes back to its origin and n
 	const Coord3D top{ 280.0f, 230.0f, 60.0f }, away{ 600.0f, 700.0f, 0.0f }, home{ 704.0f, 700.0f, 0.0f };
 	animal->setPosition(&top);
 	ai->setLayer(LAYER_TOP);
+	// its first wander order has a path already (nothing waits for a path in frames 0 and 1, RW 0x667F94); the march ends, or its last step would put it back there
+	ai->aiIdle(CMD_FROM_AI);
 	w.frames(1);
 	CHECK(ai->currentStateId() == (unsigned)AI_MOVE_TO);
 	CHECK(ai->lastCommandSource() == CMD_FROM_AI);

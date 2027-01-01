@@ -587,7 +587,8 @@ TEST_CASE("flank1 scatter: a miss on a structure draws its aim point and keeps t
 		b = b ? b : dynamic_cast<const BezierProjectileBehavior *>(m.get());
 	}
 	REQUIRE(b != nullptr);
-	CHECK(b->flightEnd().z == 30.0f); // the aim point: the wall's z + GeometryHeight 60 * 0.5 (S-362's centre); no AI: the z is kept
+	// pin: accuracy/attack-approach-move-ability: the aim point is the geometry's own (RW 0x690BD2 -> 0xAD25B0: 0.67 of the height, RW 0xBDD984), not the middle: 30 -> 60 * 0.67
+	CHECK(b->flightEnd().z == 60.0f * 0.67f); // no AI: the z is kept
 }
 
 // RW 0x6CC915, ScatterIndependently (+ 0x3C): every nugget goes through the position path and a miss scatters before each: the first with the victim (radius from its

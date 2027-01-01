@@ -258,9 +258,11 @@ TEST_CASE("BACKLOG2 S-653: a dead structure that starts its rebuild sends the al
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) shift the random spot
 	// before rebuild: Boromir walks the same 17 frames and stops at x 1144430592u (was 1144266752u), y unchanged.
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): cell reservation and exact retail path search change the rebuilt wall's step-off route to 8 moving frames.
+	// pin: accuracy/attack-approach-move-ability: every AI machine starts the four attack machines nested in its states when it is made (RW 0x753755),
+	// and each start draws the idle state's sleep offset (RW 0x7489B6), so the random spot moves: the same 8 frames to (1144922112, 1167029248) (was 1144758272, 1167049728)
 	CHECK(walked == 8);
-	CHECK(bitsOf(boromir->getPosition()->x) == 1144758272u);
-	CHECK(bitsOf(boromir->getPosition()->y) == 1167049728u);
+	CHECK(bitsOf(boromir->getPosition()->x) == 1144922112u);
+	CHECK(bitsOf(boromir->getPosition()->y) == 1167029248u);
 	CHECK(bitsOf(start.x) == 1144391642u);
 }
 
@@ -365,9 +367,11 @@ TEST_CASE("BACKLOG2 S-950: the foundation's creation interface clears the pad an
 	// lane PATH-REBUILD (RW 0x767B0E, with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree)): the same 22 frames to the same cell
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) shift the random exit
 	// spot before pad creation: Boromir walks 14 frames (was 22) and stops at (1143119872u, 1166701568u).
-	CHECK(walked == 14);
-	CHECK(bitsOf(boromir->getPosition()->x) == 1143119872u);
-	CHECK(bitsOf(boromir->getPosition()->y) == 1166701568u);
+	// pin: accuracy/attack-approach-move-ability: the same draws (RW 0x753755, RW 0x7489B6) move the random exit spot: he walks 10 frames (14) and stops at
+	// (1143446328, 1166783794) (was 1143119872, 1166701568)
+	CHECK(walked == 10);
+	CHECK(bitsOf(boromir->getPosition()->x) == 1143446328u);
+	CHECK(bitsOf(boromir->getPosition()->y) == 1166783794u);
 	logic.random().enableCallLog(false);
 }
 
@@ -704,7 +708,9 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// do not; positions and the last hash re-measured on the lane's tree (the Deck and a CI host agree). Was 0x43FDF2A9 0x458D2F2B / 0x0EFDBFD5
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392), four tree stand-ins (RW 0x62F397), starting-unit settle (RW 0x629ECE),
 	// and WallHubTemplate map objects (RW 0x70EF74) shift the random pad draws, settled positions, and final state hash (two runs still match bit-for-bit).
-	CHECK(a.goals == std::vector<std::uint32_t>{ 0x441F8915u, 0x458ADCA9u, 0x441769A0u, 0x4589E9A2u, 0x44260987u, 0x458CC4BFu });
+	// pin: accuracy/attack-approach-move-ability: the draws of the machines' starts (RW 0x753755, RW 0x7489B6) move the random pad draws, with them the goals,
+	// the positions and the last hash (two runs still match bit for bit)
+	CHECK(a.goals == std::vector<std::uint32_t>{ 0x4424952Eu, 0x458BC626u, 0x4405AF49u, 0x458DB07Au, 0x44164FC7u, 0x458EF322u });
 	// merge queue q23 (TARGET-1's mood-scan draws with ATTACKPATH-1's attack path and corridor term, measured once on the merged tree, the Mac and the laptop
 	// agreeing): the goals are TARGET-1's, Aragorn ends elsewhere (was 0x4425E21A 0x458D2BBD) and the last hash is 0x165E2BAF (TARGET-1: 0xA0300E3C)
 	// merge queue q26: community #74's spiral (RW 0x6FA2A4) moves Faramir and Aragorn as #74's own port measured (were 0x4422A000 0x458CA400 / 0x44224BB5
@@ -713,7 +719,7 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// 0x44246B33 0x458D5A9A), the goals unchanged; the last hash 0x4BFCBFF6 -> 0x5572D938 (measured at each merge point: LOS-1 alone)
 	// lane PATH-REBUILD (RW 0x767B0E, the found paths bent from the units' facing with their corners rounded): Boromir ends at y 0x458ECE8B (was 0x458ED400),
 	// the goals and the others unchanged
-	CHECK(a.positions == std::vector<std::uint32_t>{ 0x4422A000u, 0x458A7400u, 0x4418A000u, 0x45893400u, 0x44252000u, 0x458CA400u });
+	CHECK(a.positions == std::vector<std::uint32_t>{ 0x4427A000u, 0x458BB400u, 0x4404A000u, 0x458DE400u, 0x4418A000u, 0x458DE400u }); // pin: accuracy/attack-approach-move-ability, as the goals above
 	// merge queue q24: the last hash 0x165E2BAF -> 0x0E2AE1AF, goals and positions unchanged: OFFMAP-1 (RotWK's idle state RW 0x745A64: no ZH frame <= 1 snap, no
 	// pathfinder position update) moves it (bisected: the q24 tree with CAMPUI-1 alone keeps q23's hash); measured once on the merged tree
 	// merge queue q26 (community #73 / #74 with BANNER-1, SIEGE-1 and the rest, measured once on the merged tree): 0x0E2AE1AF -> 0x4BFCBFF6
@@ -787,7 +793,8 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): the exact retail rebuilt path (RW 0x441C56 fast inverse sqrt) and footprint reservations change the mover's hashed node chain: 0x6DF46E2D -> 0x9B78135A (goals and 40-frame endpoint positions stay pinned).
 	// pin: accuracy/collision-manager: Original mode hashes the collision manager's lists (RW 0xDE4360: its records, dirty list and sorted ends; goals and positions
 	// unchanged, and with the manager's hash left out the old value holds): 0xBF186E3B -> 0x40947E5B (pre-merge); on merged main c118a8217: 0x9B78135A -> 0xD2428727.
-	CHECK(a.hashes.back() == 0xD2428727u);
+	// pin: accuracy/attack-approach-move-ability: the moved goals above and the new hashed attack, approach and attack-move state fields: 0xD2428727 -> 0x6744F4E0
+	CHECK(a.hashes.back() == 0x6744F4E0u);
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);
 }

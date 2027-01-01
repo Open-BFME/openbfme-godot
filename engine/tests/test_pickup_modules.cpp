@@ -4,6 +4,7 @@
 // retail's rules (each check names its address), never this engine's frame-exact output.
 
 #include "doctest.h"
+#include "GameLogic/AI/AIAbilityApproach.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Module/VeterancyCrateCollide.h"
 
@@ -289,6 +290,10 @@ TEST_CASE("pickup1: a computer player's horde walks to a treasure chest in a tem
 	CHECK(p.module->scans() > scansBefore); // tolerance: a scan every 3 frames (frame > last + 2.5)
 	CHECK(p.module->pickups() == 1);
 	CHECK(p.module->blocked() == 0);
+	// pin: accuracy/attack-approach-move-ability: the computer player has sent the horde to use an ability meanwhile, which walks in a temporary machine of its own
+	// (RW 0x6630A9, state 0x3F); a player's order ends it (RW 0x66A91A)
+	CHECK(p.ai->currentStateId() == AI_ABILITY_APPROACH);
+	p.ai->aiIdle(CMD_FROM_PLAYER);
 	CHECK(!p.ai->hasTemporaryStateMachine());
 	// the horde takes its orders again: an order of the AI's own runs on its own machine
 	const Coord3D goal = nearObject(*p.horde, -150.0f, 0.0f);

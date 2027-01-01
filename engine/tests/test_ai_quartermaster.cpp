@@ -57,14 +57,17 @@ void sixMinutesOf(const char *faction)
 	std::vector<std::uint8_t> saved;
 	std::string error;
 	REQUIRE_MESSAGE(g.logic().saveSnapshot(saved, &error), error);
-	g.frames(900);
+	g.frames(600);
+	const int workersBefore = tallyOf(g).workers;
+	g.frames(300);
 	const std::uint32_t hash = g.logic().computeStateHash();
 
 	const Tally t = tallyOf(g);
 	INFO(std::string(faction));
 	CHECK(t.farms >= 6); // tolerance: exact count depends on map ground and creeps; checks economy is built
 	CHECK(t.factories >= 1); // tolerance: exact count depends on map ground and creeps; checks production is built
-	CHECK(t.workers >= 1); // tolerance: creeps may just have killed a worker; checks workers stay active
+	// pin: accuracy/attack-approach-move-ability: Angmar's last worker dies to a goblin lair's guards at frame 1749, and the AI has two new ones by frame 2100: 2 -> 0 at the end
+	CHECK(std::max(workersBefore, t.workers) >= 1); // tolerance: creeps may just have killed a worker; checks workers stay active in the last minute
 	CHECK(t.fighters >= 2); // tolerance: exact count depends on faction cost and creeps; checks army is built
 	CHECK(g.player().science().sciences().size() == 2); // the faction's own, and what the points of the start buy
 	CHECK(g.player().getScoreKeeper().moneyEarned() > 5000);       // tolerance: the fortress alone earns 1500 in this time

@@ -3,6 +3,8 @@
 
 #include "GameLogic/AI/AIClosestEnemy.h"
 
+#include "GameLogic/AI/AIAttackMove.h"
+
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/Thing/ThingTemplate.h"
@@ -27,6 +29,7 @@
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameClient/MapChunks.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/SkirmishAI/AITacticalAI.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/System/ShroudManager.h"
@@ -362,7 +365,7 @@ private:
 };
 
 // vtable 0xC0F368 (+ 0xC ATTACK_NEW_TARGET, + 0x10 CMD_FROM_AI... pushed as RW 0x68D6A6(type 0, obj, source 2)), allow RW 0x660CA4: possible or possible
-// after moving. ObjectWeapons::canAttackObject stands for RW 0x68D6A6 as everywhere in the port (S-325)
+// after moving
 class PossibleToAttackFilter : public PartitionFilter
 {
 public:
@@ -372,12 +375,44 @@ public:
 	}
 	bool allow(Object &obj) override
 	{
-		const ObjectWeapons *w = m_me.getWeapons();
-		return w && w->canAttackObject(obj, CMD_FROM_AI, false);
+		return ObjectWeapons::possibleToAttack(m_me, ATTACK_NEW_TARGET, &obj, CMD_FROM_AI);
 	}
 
 private:
 	Object &m_me;
+};
+
+// vtable 0xC1D678, allow RW 0x6612CE -> RW 0x6C6CD7: what a skirmish AI's unit on an attack-move takes on. No ECONOMY_STRUCTURE; anything of a player without a
+// skirmish AI; of another AI only when that AI's current enemy is this player, it is this AI's current enemy, or the object's victim is this unit
+class AttackMoveFilter : public PartitionFilter
+{
+public:
+	AttackMoveFilter(const Object &me, const AISkirmishPlayer *ai)
+		: m_me(me)
+		, m_ai(ai)
+	{
+	}
+	bool allow(Object &obj) override
+	{
+		static const int economyStructure = CombatNames::kindOf("ECONOMY_STRUCTURE"); // 196
+		if (kind(obj, economyStructure))
+		{
+			return false;
+		}
+		const Player *owner = obj.getControllingPlayer();
+		const AISkirmishPlayer *theirs = skirmishAIOf(m_me.logic(), owner);
+		if (!theirs || AITacticalAI::enemyOfGroup(*theirs) == m_ai->playerIndex || AITacticalAI::enemyOfGroup(*m_ai) == owner->getPlayerIndex())
+		{
+			return true;
+		}
+		const AIUpdateInterface *theirAI = obj.getAIUpdateInterface();
+		const Object *victim = theirAI ? theirAI->currentVictim() : nullptr;
+		return victim && victim->getID() == m_me.getID();
+	}
+
+private:
+	const Object &m_me;
+	const AISkirmishPlayer *m_ai;
 };
 
 // RW 0x6FB754(TheAI + 0x10, me, pos, weapon, 1): no AI -> false; the range max(150, the weapon's attack range RW 0x6CA8BD), MeleeWeapon (+ 0x125) from it
@@ -714,7 +749,9 @@ Object *findClosestEnemy(Object &me, const Coord3D &pos, float range, unsigned q
 	EnemiesFilter enemies(me);
 	AliveFilter alive;
 	RejectBuildingsFilter rejectBuildings(me);
-	AutoAcquireKindFilter kindFilter(skirmishAIOf(logic, mePlayer) != nullptr);
+	const AISkirmishPlayer *const marchingAI = skirmishAIOf(logic, mePlayer);
+	AutoAcquireKindFilter kindFilter(marchingAI != nullptr);
+	AttackMoveFilter marching(me, marchingAI);
 	WithinAttackRangeFilter withinRange(me);
 	LineOfSightFilter lineOfSight(me);
 	FreeOfFogFilter fog(mePlayer ? mePlayer->getPlayerIndex() : -1);
@@ -723,7 +760,7 @@ Object *findClosestEnemy(Object &me, const Coord3D &pos, float range, unsigned q
 	FleeOffMapFilter fleeOffMap;
 	CanSeeFilter canSee(me, range);
 	PossibleToAttackFilter possible(me);
-	// performance: a fixed array (13 filters at most), no allocation per search
+	// performance: a fixed array (14 filters at most), no allocation per search
 	PartitionFilter *links[16];
 	size_t count = 0;
 	struct Chain
@@ -764,7 +801,10 @@ Object *findClosestEnemy(Object &me, const Coord3D &pos, float range, unsigned q
 	{
 		chain.push_back(&canSee);
 	}
-	// vtable 0xC1D678 needs me's AI in state 0x21 (AIAttackMoveToState), which the port's attack-move does not enter (S-328): never linked
+	if (marchingAI && me.getAIUpdateInterface() && me.getAIUpdateInterface()->currentStateId() == AI_ATTACK_MOVE_TO)
+	{
+		chain.push_back(&marching);
+	}
 	if (q & CAN_ATTACK)
 	{
 		chain.push_back(&possible);

@@ -4183,8 +4183,10 @@ TEST_CASE("factc fights: every Goblin and Angmar unit, horde and hero attacks an
 	// happens here); the Necromancers take no health, as in the damage sweep (unarmedHorde)
 	// Lane TARGET-1: the Thrall Master's guard no longer charges the staged horde before the click: RotWK's search refuses a NO_AUTO_ACQUIRE searcher (the
 	// guard's qualifier 0x40, RW 0x949E79 -> RW 0x7006D7), which the earlier stand-in did not; the clicked member stands 180 away, past its
-	// VISION_STANDARD_MELEE, so the order on the fogged target is refused (RW 0x82C167, S-565) at 170 and 420
-	factcCase("fights", "FactionAngmar", fightsOf, { { "fight AngmarThrallMaster", "S-565|lost no health" } });
+	// VISION_STANDARD_MELEE, fogged for the player at 170 and 420
+	// pin: accuracy/attack-approach-move-ability: an attack order asks nothing about the fog (RW 0x66BD33 and RW 0x68D6A6 read no shroud status; no attack is among RW 0x82C167's nine callers),
+	// so the order on the member past his sight is taken and he fights
+	factcCase("fights", "FactionAngmar", fightsOf, {});
 }
 
 TEST_CASE("factc damage: the first hit of every Goblin and Angmar unit, horde and hero on an enemy hero, and of every siege engine on a structure")

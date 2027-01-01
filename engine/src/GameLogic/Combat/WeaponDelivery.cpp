@@ -2238,16 +2238,16 @@ Coord3D ObjectWeaponDelivery::scatterTargetPos(Object *victim, Coord3D pos)
 			dx = SimMath::mulf32(dx, inv);
 			dy = SimMath::mulf32(dy, inv);
 		}
-		const float base = (float)SimMath::atan2d(dy, dx);
-		const float half = 1.5707964f; // RW 0xBD89D0
-		angle = rng.getValueReal(SimMath::subf32(base, half), SimMath::addf32(base, half), kWeaponCpp, 1639);
+		const double base = SimMath::atan2d(dy, dx); // stays in the register
+		const double half = (double)1.5707964f;      // RW 0xBD89D0
+		angle = rng.getValueReal(SimMath::pc24SubD(base, half), SimMath::pc24AddD(base, half), kWeaponCpp, 1639);
 	}
 	else
 	{
 		angle = rng.getValueReal(0.0f, 6.28318548f, kWeaponCpp, 1643); // RW 0xBDD38C
 	}
-	pos.x = SimMath::addf32(pos.x, SimMath::mulf32((float)SimMath::cosd(angle), radius));
-	pos.y = SimMath::addf32(pos.y, SimMath::mulf32((float)SimMath::sind(angle), radius));
+	pos.x = SimMath::addf32(pos.x, SimMath::pc24MulD(SimMath::cosd(angle), (double)radius));
+	pos.y = SimMath::addf32(pos.y, SimMath::pc24MulD(SimMath::sind(angle), (double)radius));
 	if (victim)
 	{
 		static const unsigned kMine = (unsigned)CombatNames::kindOf("MINE");
@@ -2269,8 +2269,7 @@ Coord3D ObjectWeaponDelivery::scatterTargetPos(Object *victim, Coord3D pos)
 // RW 0x6CB85A(out, source, victim, flag 1), the aim query of the fire FX block (lane FX-2 review). TARGET FACTS: RW 0x6CB81A first asks the victim for the
 // weapon's PreferredTargetBone (+0x90): a non-empty name found exactly once among the victim drawable's pristine bones (RW 0x68C5AF -> 0x672A73, then
 // 0x70BCE7 to world) is the answer with no draw; otherwise GameLogicRandomValue(0, 0xBC614E = 12345678) is drawn (Weapon.cpp:1749, RW 0x6CB8C2..0x6CB8D3)
-// and handed as the seed to RW 0x690BD2, the victim geometry's contact point. The contact point is stop S-362's approximation (the geometry centre, the seed
-// unused) exactly as BezierProjectileBehavior::aimPosition has it. The bone answer comes from the launch bone provider (template data and logic state);
+// and handed as the seed to RW 0x690BD2, the victim geometry's contact point. The bone answer comes from the launch bone provider (template data and logic state);
 // without one (a GameLogic without the W3D assets) no bone is found.
 Coord3D ObjectWeaponDelivery::fireFXAimPosition(const Object &victim)
 {
@@ -2281,9 +2280,8 @@ Coord3D ObjectWeaponDelivery::fireFXAimPosition(const Object &victim)
 		return bone;
 	}
 	const int seed = logic.random().getValue(0, 12345678, kWeaponCpp, 1749);
-	(void)seed; // RW 0x690BD2's aim point choice (S-362)
-	Coord3D aim = *victim.getPosition();
-	aim.z = SimMath::addf32(aim.z, SimMath::mulf32(CombatQueries::geometry(victim).height, 0.5f));
+	Coord3D aim;
+	ObjectGeometry::worldspaceBestContactPoint(victim, *m_source->getPosition(), "", ObjectGeometry::CONTACT_SEEDED, false, aim, seed);
 	return aim;
 }
 

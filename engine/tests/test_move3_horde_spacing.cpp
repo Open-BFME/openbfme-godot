@@ -360,13 +360,14 @@ TEST_CASE("pathprio1 retail: the lower path priority gives way head-on, the crus
 		int blockedFramesA, blockedFramesB;
 	};
 	for (const Case &c : { Case{ "MordorMountainTroll", "GondorFighterHorde", 20, 0, 0, 0 }, Case{ "GondorKnightHorde", "MordorFighterHorde", 25, 0, 0, 0 },
-			 Case{ "MordorMumakil", "GondorKnightHorde", 1270, 25, 0, 180 } })
+			 Case{ "MordorMumakil", "GondorKnightHorde", 1270, 25, 0, 179 } })
 	{
 		const YieldRun r = headOnYield(c.a, c.b);
 		std::printf("  info: pathprio1 %s (%d) vs %s (%d) head-on: blocked frames %d / %d\n", c.a, r.priorityA, c.b, r.priorityB, r.blockedFramesA, r.blockedFramesB);
 		CHECK(r.priorityA == c.priorityA);
 		CHECK(r.priorityB == c.priorityB);
 		// pin: RW 0x6F74D0's terrain-and-structures search routes the first two pairs without a collision; the mumak / knight pair blocks exactly 180 samples.
+		// pin: accuracy/attack-approach-move-ability: the knights' members keep the detour round the mumak (RW 0x66CC8C: a refused step replaces the path, not the goal): 180 -> 179.
 		CHECK(r.blockedFramesA == c.blockedFramesA);
 		CHECK(r.blockedFramesB == c.blockedFramesB);
 	}

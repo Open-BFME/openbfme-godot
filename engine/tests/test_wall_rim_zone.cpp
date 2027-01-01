@@ -249,7 +249,8 @@ TEST_CASE("wall rim zone retail: a horde climbs the ladder at Helm's Deep's Deep
 	CHECK(members == 15);
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RW 0x6F74D0 / 0x6F17BA): with the horde's ground-locomotor rectangle shifted to (2045, 2945) on the wall top, 14 members
 	// climb before arrival and the 15th straggler's explicit-goal detour hits findSimplePath's retail 200-cell cap (RW 0x6F76BD); all 15 cross over on the next order below.
-	CHECK(onWall == 14);
+	// pin: accuracy/attack-approach-move-ability: a member keeps its detour path (RW 0x66CC8C..0x66CCD0) instead of asking for a new one every frame: the 15th gets up in time too (14 before)
+	CHECK(onWall == 15);
 	order(hordeId, moveOrder(*me, along(250.0f, 0.0f)));
 	g.frames(150);
 	count(members, onWall, inside);

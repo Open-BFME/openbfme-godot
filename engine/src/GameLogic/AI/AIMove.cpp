@@ -94,6 +94,12 @@ void AIMover::setPath(Path *path)
 	m_path = path;
 }
 
+void AIMover::replacePath(Path *path)
+{
+	delete m_path;
+	m_path = path;
+}
+
 void AIMover::setGoalOnPath()
 {
 	m_goalType = AIGOAL_ON_PATH;
@@ -279,7 +285,7 @@ void AIMover::requestPath(const Coord3D &dest, bool isFinalGoal)
 		computeQuickPath(dest);
 		return;
 	}
-	if ((int)m_pathTimestamp > (int)m_host.frame() - 2)
+	if (m_pathTimestamp > m_host.frame() - 2u) // RW 0x667F94: unsigned, so nothing waits in frames 0 and 1
 	{
 		setQueueForPathTime(5);
 	}
@@ -486,7 +492,7 @@ bool AIMover::computeAttackPath()
 	m_pf.setIgnoreObstacleID(PATHFIND_INVALID_ID);
 	if (m_path)
 	{
-		setGoalOnPath();
+		// the locomotor goal is left alone (computePath sets it, RW 0x666637; this function never calls AI vslot 0x20C): the move state takes the path in its next update
 		m_host.clearAlliesFromPath(*m_path); // RW 0x666EEA .. 0x666F67
 	}
 	m_pathTimestamp = m_host.frame();
@@ -806,28 +812,21 @@ bool AIMover::goalCellOnGridAndNotStart(const Coord3D &from)
 bool AIMover::stepValid(const Coord3D &from, const Coord3D &to)
 {
 	PathfindObject &obj = m_host.pathfindObject();
-	const PathfindLocomotorInfo info = m_host.locomotorInfo();
-	m_pf.setIgnoreObstacleID(m_ignoreObstacleId); // a unit leaving its factory ignores the footprint it stands in
 	// lane HORDE-2: RW 0x6F1B3E first asks RW 0x6EF865(unit, new position, goal): a step that ends in the GOAL's cell is valid (the path is then deleted,
 	// RW 0x669B14) whatever the cell holds; without it a member whose slot cell is occupied kept its fallback path for good (S-532)
-	// performance (every profile, the same answers): the three tests only read, so their OR is asked cheapest first; the line walk (the costly one, it reads
-	// every unit on the line's footprints) only runs for a step whose end cell the terrain refuses (RW asks the goal cell, the line, then the terrain)
-	Coord3D at = to;
-	bool valid = stepEndsInGoalCell(at);
-	if (!valid)
+	if (stepEndsInGoalCell(to))
 	{
-		// lane WALL-4: RW 0x6F1B3E tests the step's end on the layer RW 0x680A75 names there (a wall top, a ramp, a walkway), then its layer change
-		// (Pathfinder::straightStepKeepsLayer). The end's test keeps S-166's form (the terrain or the line); a map without wall pieces asks the unit's layer, as before
-		const bool walls = m_pf.hasWallPieces() && m_pf.isMapReady();
-		const PathfindLayerEnum toLayer = walls ? m_pf.getLayerAt(obj, to) : obj.getLayer();
-		valid = m_pf.validMovementPosition(&obj, info, toLayer, &at) || m_pf.isLinePassable(&obj, info.validSurfaces, obj.getLayer(), from, at, false, true);
-		if (valid && walls)
-		{
-			valid = m_pf.straightStepKeepsLayer(obj, from, to, toLayer);
-		}
+		return true;
 	}
-	m_pf.setIgnoreObstacleID(PATHFIND_INVALID_ID);
-	return valid;
+	// RW 0x6F1B94 .. 0x6F1C12: the cell of the step's end by the unit's footprint rule (RW 0x6ECFDE: an even footprint takes the nearest cell corner's cell), on
+	// the layer RW 0x680A75 names there, passes the movement test (RW 0x6E8200; the pathfinder's ignored obstacle is left as it is). No line test here.
+	const PathfindLayerEnum toLayer = m_pf.hasWallPieces() && m_pf.isMapReady() ? m_pf.getLayerAt(obj, to) : obj.getLayer();
+	const ICoord2D c = Pathfinder::worldToCellUnclamped(&to, (m_pf.footprintSize(&obj) & 1) != 0);
+	if (!m_pf.validMovementPosition(Pathfinder::makeMovement(&obj, m_host.locomotorInfo()), m_pf.getCell(toLayer, c.x, c.y)))
+	{
+		return false;
+	}
+	return m_pf.straightStepKeepsLayer(obj, from, to, toLayer); // RW 0x6F1C14 (lane WALL-4)
 }
 
 // RW 0x6F74D0 (unit, goal = the locomotor goal) from `from`: a path that reaches the goal, else null (lane EXIT-1 factored it out of doLocomotor, unchanged)
@@ -1053,7 +1052,7 @@ unsigned AIMover::doLocomotor()
 				speed = maxSpeed;
 			}
 			const float dx = SimMath::subf32(pos.x, m_goal.x), dy = SimMath::subf32(pos.y, m_goal.y), dz = SimMath::subf32(pos.z, m_goal.z);
-			const float len3 = (float)SimMath::length3d(dx, dy, dz);
+			const float len3 = SimMath::fstpDword(SimMath::sqrtPC24((double)SimMath::sumSquares3(dx, dy, dz))); // RW 0x403111
 			loco->locomotorMoveTowardsPosition(lh, m_goal, SimMath::addf32(len3, m_pathExtra), speed);
 			// RW 0x669A9D: a type 4 goal checks the straight move it just made (RW 0x6F1B3E); an invalid one is undone (Thing::setPosition, RW 0x70C201) and
 			// replaced by a path (RW 0x6F74D0) when the unit has none; a path-less unit that cannot get one is put on its goal
@@ -1077,8 +1076,7 @@ unsigned AIMover::doLocomotor()
 			}
 			if (valid || m_goalType == AIGOAL_EXPLICIT)
 			{
-				delete m_path; // RW 0x669B14
-				m_path = nullptr;
+				replacePath(nullptr); // RW 0x669B14
 			}
 			if (m_goalType == AIGOAL_EXPLICIT_WITH_PATH && m_path)
 			{
@@ -1119,7 +1117,7 @@ unsigned AIMover::doLocomotor()
 				{
 					const Coord2D dir = m_host.unitDirectionOf(obj);
 					Coord3D newPos{ SimMath::addf32(pos.x, SimMath::mulf32(dir.x, (SimMath::mulf32(sp, 2.0f)))), SimMath::addf32(pos.y, SimMath::mulf32(dir.y, (SimMath::mulf32(sp, 2.0f)))), pos.z };
-					if (m_pf.isLinePassable(&obj, m_host.locomotorInfo().validSurfaces, obj.getLayer(), pos, newPos, false))
+					if (m_pf.quickDoesPathExist(obj, &pos, &newPos, nullptr)) // RW 0x669C66
 					{
 						loco->locomotorMoveTowardsPosition(lh, newPos, AI_FAST_SPEED, sp);
 					}
@@ -1632,6 +1630,10 @@ AIMoveToState::AIMoveToState(AIMover &ai, const Coord3D &goal, bool adjustsDesti
 
 bool AIMoveToState::computePath()
 {
+	if (m_pathMaker)
+	{
+		return m_pathMaker->computePath();
+	}
 	if (m_pathBudget)
 	{
 		// lane MODULES-3: the run-away-panic states' computePath (vslot 0x44, RW 0x741B27 / 0x741C48): no request of its own (the state made it), true while the
@@ -1642,6 +1644,22 @@ bool AIMoveToState::computePath()
 			return true;
 		}
 		return false;
+	}
+	if (m_installedPath)
+	{
+		m_waitingForPath = true; // RW 0x741AA6
+		return true;
+	}
+	if (m_pathGate)
+	{
+		if (m_waitingForPath) // RW 0x749347
+		{
+			return true;
+		}
+		if (!m_pathGate->beforePathRequest(m_goal))
+		{
+			return true; // RW 0x7493EF
+		}
 	}
 	// RW 0x745BFE; lane PHYS-1: the attack approach's computePath RW 0x749A3E requests an attack path (RW 0x749C8D / 0x749D31 -> 0x663802). The melee approach mode is
 	// RW 0x746DB6's request (RW 0x7471AC -> 0x6639CF); AIAttackMeleeApproachState (0xE1, AIAttackMelee.cpp) makes its requests itself (the external mode)
@@ -2003,4 +2021,8 @@ void AIMoveToState::crc(StateHasher &h) const
 	h.addBool(m_meleeBypass);
 	h.addBool(m_external);
 	h.addU32(m_attackVictim);
+	if (m_installedPath)
+	{
+		h.addU32(0x494E5354u); // folded only while set (state 26)
+	}
 }

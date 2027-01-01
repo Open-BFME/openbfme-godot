@@ -357,7 +357,7 @@ TEST_CASE("battle line: a battalion takes the very place it is given beside anot
 		REQUIRE(neighbour->getPosition()->y == 405.0f);
 		const Coord3D place{ 605, 475, 0 };
 		AIUpdateInterface *ai = world.aiOf(horde);
-		REQUIRE((exact ? ai->aiMoveToPlace(place, 0.0f, CMD_FROM_PLAYER) : ai->aiMoveToPositionAndOrientate(place, 0.0f, CMD_FROM_PLAYER)));
+		REQUIRE((exact ? ai->aiMoveToPlace(place, 0.0f, CMD_FROM_PLAYER, false) : ai->aiMoveToPositionAndOrientate(place, 0.0f, CMD_FROM_PLAYER)));
 		world.frames(150);
 		CHECK(horde->getPosition()->x == 605.0f);
 		CHECK(horde->getPosition()->y == (exact ? 475.0f : 505.0f));

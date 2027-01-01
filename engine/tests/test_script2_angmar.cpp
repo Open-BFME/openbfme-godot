@@ -203,8 +203,11 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// pin: lane UBER-MT merged with main c118a8217 (#928 PATHFIND-RECT-SEARCH-UNITS: retail pathfind rect/search/units/rebuild parity combined with Uber batched
 		// pathing and start-of-pass scans/searches): banner carrier hits 31 -> 50, wolf rider hits 393 -> 502, four full 1350 hits (5) and five 50s (6), the last
 		// sling hit takes 763 (178), defeat at frame 2643 (2645). Measured on merged main c118a8217.
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 50 }, { "AngmarTrollSling dealt 1350 taken 763", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 502 } };
+		// pin: accuracy/attack-approach-move-ability: attacks start by aiming (RW 0x7486FD), attack-moves are the state 0x21 with a fight of their own (RW 0x755798) and every AI machine
+		// draws four times as it is made (RW 0x753755, RW 0x7489B6): banner carrier hits 50 -> 27, wolf rider hits 502 -> 631, the last sling hit takes 539 (763); the scene
+		// still ends in defeat. Measured on main e26e3a012 + the change
+		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 27 }, { "AngmarTrollSling dealt 1350 taken 539", 1 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 631 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)

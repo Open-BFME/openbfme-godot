@@ -312,10 +312,12 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 		if (m_world->mapReady() && m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(false), adapter().getLayer(), &start) &&
 			!m_mover->stepValid(start, target))
 		{
-			m_mover->destroyPath();
+			// RW 0x66CC8C .. 0x66CCA3 and 0x66CCD0 (BFME2: the same code in 0x66C4EB) write only the path pointer (AI + 0x140): the goal stays type 4, so the
+			// horde's next order (RW 0x662934 / BFME2 0x662C53) keeps the detour. destroyPath / setPath would clear the goal too, and the member would step forward and back for ever.
+			m_mover->replacePath(nullptr);
 			setLayer(m_world->pathfinder().adjustLayer(adapter(), adapter().getLayer()));
 			Path *p = m_mover->pathReachingGoal(start);
-			m_mover->setPath(p);
+			m_mover->replacePath(p);
 			if (!p)
 			{
 				target = goalPos;
@@ -358,7 +360,7 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 		Path *still = m_mover->path();
 		if (!(still && still->lastAheadHasNext()))
 		{
-			m_mover->destroyPath(); // RW 0x66CDDA .. 0x66CDF2
+			m_mover->replacePath(nullptr); // RW 0x66CDDA .. 0x66CDF2: the path pointer only, the goal stays
 		}
 		return 1;
 	}
