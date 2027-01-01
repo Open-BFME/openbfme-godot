@@ -47,8 +47,8 @@ void LaserUpdateModuleData::buildFieldParse(MultiIniFieldParse &p)
 
 std::string LaserUpdate::stopLine()
 {
-	return "[S-7800] a laser (LaserUpdate, RW 0x764E88 / BFME2 0x763233) runs for an FXList's Laser nugget, with its particle systems, but its beam is not drawn "
-		   "(W3DLaserDraw is not ported); a ParentFireBoneOnTurret bone (RW 0x68E807) is not looked up and makes no laser; the lasers of SpecialAbilityUpdate "
+	return "[S-7800] a laser (LaserUpdate, RW 0x764E88 / BFME2 0x763233) runs for an FXList's Laser nugget, with its particle systems; W3DLaserDraw copies its typed "
+		   "endpoint / width state but its beam mesh is not drawn (S-7860); a ParentFireBoneOnTurret bone (RW 0x68E807) is not looked up and makes no laser; the lasers of SpecialAbilityUpdate "
 		   "(RW 0x852914) and AssistedTargetingUpdate (RW 0x88A1E6) are not made";
 }
 
