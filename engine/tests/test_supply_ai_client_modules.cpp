@@ -50,6 +50,7 @@
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 
 #include <algorithm>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
