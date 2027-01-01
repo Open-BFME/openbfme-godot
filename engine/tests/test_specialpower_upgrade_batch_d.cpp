@@ -628,10 +628,16 @@ TEST_CASE("DelayedWeaponSetUpgradeUpdate: awake every frame, refuses every trigg
 
 		const std::vector<std::uint8_t> saved = saveOf(m);
 		const UnsignedInt savedNext = m.friend_getNextCallFrame();
+		const std::uint32_t savedHash = hashOf(m);
+		StateHasher expected;
+		m.UpdateModule::crc(expected);
+		CHECK(savedHash == expected.value());
 		loadInto(m, shellBlock(true, 9));
 		CHECK(m.friend_getNextCallFrame() == 9u);
+		CHECK(hashOf(m) != savedHash);
 		loadInto(m, saved);
 		CHECK(m.friend_getNextCallFrame() == savedNext);
+		CHECK(hashOf(m) == savedHash);
 	}
 }
 

@@ -33,7 +33,6 @@ public:
 	UpdateSleepTime update() override { return UPDATE_SLEEP_NONE; }
 	bool isTriggeredBy(const UpgradeMaskType &) const override { return false; }
 	void setDelay(unsigned) override {}
-	void crc(StateHasher &) const override {} // no state of its own
 
 	static void registerClass(ModuleFactory &modules);
 };
