@@ -89,7 +89,7 @@ const char kRingBodyObjects[] =
 	"  KindOf = INFANTRY\n"
 	"  Body = FreeLifeBody BodyTag\n"
 	"    MaxHealth = 100\n"
-	"    FreeLifeHealthPercent = 0.25\n"
+	"    FreeLifeHealthPercent = 25%\n"
 	"    FreeLifeTime = 4000\n"
 	"    FreeLifeInvincible = Yes\n"
 	"    FreeLifeAnimAndDuration = AnimState:USER_1 AnimTime:600 TriggerTime:200\n"
@@ -476,7 +476,7 @@ TEST_CASE("ring/body/eldest modules: BFME1 fixture fields remain accepted for it
 		"  KindOf = INFANTRY\n"
 		"  Body = FreeLifeBody ModuleTag_FreeLife\n"
 		"    MaxHealth = 100\n"
-		"    FreeLifeHealthPercent = 0.25\n"
+		"    FreeLifeHealthPercent = 25%\n"
 		"    FreeLifeTime = 4000\n"
 		"    FreeLifeInvincible = Yes\n"
 		"    FreeLifeAnimAndDuration = AnimState:USER_1 AnimTime:600 TriggerTime:200\n"
@@ -582,6 +582,30 @@ TEST_CASE("ring/body/eldest review regressions: BroadcastStealth TriggeredBy, Oa
 		"  Behavior = SpawnedModelConditionCreate ModuleTag_Spawner\n"
 		"    SpawnerTrigger = UNIT:RingBodySpawner:NEWMODELCONDITION:USER_1:SPAWNERMODELCONDITION:USER_2\n"
 		"    SpawnerTrigger = UNIT:RingBodySpawner:NEWMODELCONDITION:USER_4\n"
+		"  End\n"
+		"End\n"
+		"Object RingBodyMissingSpecial\n"
+		"  KindOf = INFANTRY SELECTABLE\n"
+		"  Body = ActiveBody BodyTag\n"
+		"    MaxHealth = 100\n"
+		"  End\n"
+		"  Behavior = StealthUpdate ModuleTag_Stealth\n"
+		"    InnateStealth = Yes\n"
+		"    StartsActive = Yes\n"
+		"    RingAnimTimeOn = 200\n"
+		"  End\n"
+		"  Behavior = OneRingPenaltyUpdate ModuleTag_Ring\n"
+		"    SpecialObjectName = NoSuchSpecialTemplate\n"
+		"    RingTimeBeforeSpawning = 0\n"
+		"    TimeSpentRoamingAround = 200\n"
+		"    TimeRingPowerSuppressed = 400\n"
+		"  End\n"
+		"End\n"
+		"Object RingBodyFreeLifeNumericPercent\n"
+		"  KindOf = INFANTRY\n"
+		"  Body = FreeLifeBody BodyTag\n"
+		"    MaxHealth = 100\n"
+		"    FreeLifeHealthPercent = 25\n"
 		"  End\n"
 		"End\n";
 
@@ -728,16 +752,44 @@ TEST_CASE("ring/body/eldest review regressions: BroadcastStealth TriggeredBy, Oa
 			CHECK(rainMod->pendingDrops() == 0.0f);
 		}
 		{
+			Object *broadcastShell = w.make("RingBodyBroadcastUpgraded", w.teamA());
+			auto *broadcastMod = dynamic_cast<BroadcastStealthUpdate *>(broadcastShell->findModule("BroadcastStealthUpdate"));
+			REQUIRE(broadcastMod != nullptr);
 			XferLoad l(updateShell);
-			broadcast->xfer(l);
+			broadcastMod->xfer(l);
 			CHECK(l.atEnd());
-			CHECK_FALSE(broadcast->isAlreadyUpgraded());
-			CHECK(broadcast->stealthedObjects().empty());
+			CHECK_FALSE(broadcastMod->isAlreadyUpgraded());
+			CHECK(broadcastMod->stealthedObjects().empty());
 		}
 		{
+			Object *smcShell = w.make("RingBodyCreatedTwoTriggers", w.teamA());
+			auto *smcMod = dynamic_cast<SpawnedModelConditionCreate *>(smcShell->findModule("SpawnedModelConditionCreate"));
+			REQUIRE(smcMod != nullptr);
 			XferLoad l(behaviorShell);
-			smc->xfer(l);
+			smcMod->xfer(l);
 			CHECK(l.atEnd());
+		}
+		{
+			// 6. FreeLifeHealthPercent parses percent-form numbers (25 -> 0.25) via INI::parsePercentToReal (RW 0xC727F8 / BFME2 0x004C184B)
+			const auto *numPct = dynamic_cast<const FreeLifeBodyModuleData *>(
+				w.w.get("RingBodyFreeLifeNumericPercent")->behaviorModules().find("BodyTag")->data.get());
+			REQUIRE(numPct != nullptr);
+			CHECK(numPct->m_freeLifeHealthPercent == 0.25f);
+
+			// 7. Missing SpecialObjectName reports a named error instead of silently returning
+			Object *badRing = w.make("RingBodyMissingSpecial", w.teamA());
+			REQUIRE(badRing != nullptr);
+			StealthUpdate *badStealth = StealthUpdate::of(*badRing);
+			REQUIRE(badStealth != nullptr);
+			badStealth->toggleRing();
+			badRing->setStatus((unsigned)CombatNames::status("STEALTHED"), true);
+			for (int i = 0; i < 20; ++i)
+			{
+				w.logic->runLogicFrame();
+			}
+			const auto &errs = w.logic->report().errors;
+			CHECK(std::any_of(errs.begin(), errs.end(),
+				[](const std::string &e) { return e.find("SpecialObjectName 'NoSuchSpecialTemplate' is not a template") != std::string::npos; }));
 		}
 		{
 			Object *eldestShell = w.make("RingBodyEldest", w.teamA());

@@ -246,7 +246,8 @@ const FieldParse kOneRingFields[] = {
 };
 
 const FieldParse kFreeLifeFields[] = {
-	{ "FreeLifeHealthPercent", INI::parseReal, nullptr, (int)offsetof(FreeLifeBodyModuleData, m_freeLifeHealthPercent) },
+	// RW 0xC727F8 (fn 0x42EEFA) / BFME2 0x004C184B: INI::parsePercentToReal stores percent-form values (e.g. 25% / 25) as 0.25.
+	{ "FreeLifeHealthPercent", INI::parsePercentToReal, nullptr, (int)offsetof(FreeLifeBodyModuleData, m_freeLifeHealthPercent) },
 	{ "FreeLifeTime", INI::parseDurationUnsignedInt, nullptr, (int)offsetof(FreeLifeBodyModuleData, m_freeLifeTime) },
 	{ "FreeLifeInvincible", INI::parseBool, nullptr, (int)offsetof(FreeLifeBodyModuleData, m_freeLifeInvincible) },
 	{ "FreeLifeAnimAndDuration", parseAnimAndDuration<FreeLifeBodyModuleData>, nullptr, 0 },
@@ -340,6 +341,8 @@ void OneRingPenaltyUpdate::spawnSpecialObject()
 	Player *neutral = logic.players().getNeutralPlayer();
 	if (!tmpl)
 	{
+		logic.reportError("OneRingPenaltyUpdate of " + owner->getTemplate()->getName() + ": SpecialObjectName '" + m_data->m_specialObjectName
+		                  + "' is not a template: ring penalty object cannot spawn");
 		return;
 	}
 	Team *team = neutral ? neutral->getDefaultTeam() : owner->getTeam();
@@ -954,11 +957,19 @@ void SpawnedModelConditionCreate::applySpawnerTrigger(const Object *spawner)
 
 void SpawnedModelConditionCreate::registerClass(ModuleFactory &modules) { bindRuntime<SpawnedModelConditionCreate, SpawnedModelConditionCreateModuleData>(modules, "SpawnedModelConditionCreate"); }
 
+// Matches retail verbatim in both editions:
+//   * RW 0x888E97..0x888EE5 / BFME2 0x885C19..0x885C67: iterates only self's controlling player's team prototypes (player + 0x34C / + 0x32C) in team order.
+//   * RW 0x888C2D..0x888C30 / BFME2 0x8859AF..0x8859B2: callback passes NULL as the second argument to ObjectFilter::test(candidate, NULL).
+//   * RW 0x888C39..0x888C52 / BFME2 0x8859BB..0x8859D4: looks up only the caller's concrete module class via Object::findModule(key) -> getEldestKindofCheck().
 bool EldestKindofCheck::isEldest(const Object &selfObject, const EldestKindofCheckData &data, const char *moduleClassName) const
 {
 	const Object *self = &selfObject;
 	GameLogic &logic = self->logic();
 	const Player *owner = self->getControllingPlayer();
+	if (!owner)
+	{
+		return false;
+	}
 	const Object *eldest = nullptr;
 	std::uint32_t earliest = 0xFFFFFFFFu;
 	for (const auto &prototype : logic.players().teams().prototypes())
