@@ -970,7 +970,7 @@ TEST_CASE("backlog8 retail: the FLOATING_Z horde members of the retail data: the
 	const size_t aodBefore = unported.count("AODHordeContain") ? unported.at("AODHordeContain") : 0;
 	Arena a(shared(), "FactionMordor", "FactionMen");
 	Object *mumak = a.place("MordorMumakil", 0, 600.0f, 600.0f, 0.0f);
-	Object *dead = a.place("RohanOathbreakerHorde", 1, 900.0f, 600.0f, 0.0f);
+	Object *dead = a.place("RohanOathbreakerHorde", 0, 900.0f, 600.0f, 0.0f); // the same player: a fight would cost the Mumakil its archers (RW 0x8BF2BF)
 	for (int i = 0; i < 60; ++i)
 	{
 		a.logic.runLogicFrame();
