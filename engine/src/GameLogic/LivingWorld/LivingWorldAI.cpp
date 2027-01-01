@@ -527,7 +527,7 @@ void LivingWorldAI::processRetreats(int player)
 			L.moveArmyToRegion(*a, L.m_players[(size_t)player].capital); // home (RW 0x610278 on the player's + 0x2C), and the call ends
 			return;
 		}
-		const int pick = random(0, (int)choices.size() - 1, EditionRules::bfme2(L.edition()) ? kAIFileBfme2 : kAIFile, EditionRules::aiRetreatDrawLine(L.edition()));
+		const int pick = this->random(0, (int)choices.size() - 1, EditionRules::bfme2(L.edition()) ? kAIFileBfme2 : kAIFile, EditionRules::aiRetreatDrawLine(L.edition()));
 		L.moveArmyToRegion(*a, choices[(size_t)pick]);
 	}
 }

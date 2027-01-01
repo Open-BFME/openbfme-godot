@@ -102,7 +102,7 @@ void LivingWorldAI::neededTroopsBfme2(PlayerAI &ai, const AIRegionInfo &ri, int 
 			}
 			--ai.want[best]; // before the test: the want goes down even when the army does not fit
 			const std::vector<AISpawnRef> &units = ai.bt.spawner(key)->byCategory[(size_t)best];
-			const AISpawnRef unit = units[(size_t)random(0, (int)units.size() - 1, kInfoFile, 246)]; // BFME2 0x8FF910, heroes too
+			const AISpawnRef unit = units[(size_t)this->random(0, (int)units.size() - 1, kInfoFile, 246)]; // BFME2 0x8FF910, heroes too
 			const int cp = commandPointsOf(unit);
 			if (cp < budget - *points)
 			{
@@ -149,7 +149,7 @@ bool LivingWorldAI::counterTroopsBfme2(PlayerAI &ai, int player, const AIRegionI
 				AISpawnRef unit;
 				for (const int line : { 217, 291 })
 				{
-					const int chain = chains[(size_t)random(0, (int)chains.size() - 1, kInfoFile, line)];
+					const int chain = chains[(size_t)this->random(0, (int)chains.size() - 1, kInfoFile, line)];
 					std::vector<const AISpawnRef *> range;
 					for (const auto &x : sp->byChain)
 					{
@@ -158,7 +158,7 @@ bool LivingWorldAI::counterTroopsBfme2(PlayerAI &ai, int player, const AIRegionI
 							range.push_back(&x.second);
 						}
 					}
-					unit = *range[(size_t)random(0, (int)range.size() - 1, kInfoFile, line + 7)];
+					unit = *range[(size_t)this->random(0, (int)range.size() - 1, kInfoFile, line + 7)];
 				}
 				const int kind = unitKind(unit);
 				if (own[kind] > ai.foreignTally[type])

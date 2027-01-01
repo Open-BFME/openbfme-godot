@@ -173,7 +173,7 @@ int LivingWorldAI::winTestBattle(int region, int maxDist, int player, int armyId
 					else
 					{
 						const int chance = difficulty == 3 ? 1 : difficulty == 2 ? 0 : 2;
-						if (d == 0 || random(0, chance, file, EditionRules::aiTestBattleDrawLine(edition)) == 0)
+						if (d == 0 || this->random(0, chance, file, EditionRules::aiTestBattleDrawLine(edition)) == 0)
 						{
 							enemy.push_back(a->id);
 							addPlayer(a->owner);

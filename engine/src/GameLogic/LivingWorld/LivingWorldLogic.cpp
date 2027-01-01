@@ -1766,7 +1766,7 @@ bool LivingWorldLogic::disbandArmyMember(int player, int armyId, int memberKey, 
 		auto it = std::find_if(a.members.begin(), a.members.end(), [&](const ArmyMember &m) { return m.key == memberKey; });
 		if (EditionRules::disbandWaitsForTurnEnd(m_edition))
 		{
-			log(m_players[(size_t)player].name + " marks " + it->thingTemplate + " of army " + std::to_string(armyId) + " to disband");
+			this->log(m_players[(size_t)player].name + " marks " + it->thingTemplate + " of army " + std::to_string(armyId) + " to disband");
 			it->disbanding = true; // BFME2 0x6B3F3B
 			cancelUpgrade(*it);
 			return true;
@@ -1837,7 +1837,7 @@ void LivingWorldLogic::removeDisbandedMembers()
 		{
 			if (m.disbanding)
 			{
-				log(m_players[(size_t)a.owner].name + " disbands " + m.thingTemplate + " of army " + std::to_string(a.id));
+				this->log(m_players[(size_t)a.owner].name + " disbands " + m.thingTemplate + " of army " + std::to_string(a.id));
 			}
 		}
 		a.members.erase(std::remove_if(a.members.begin(), a.members.end(), [](const ArmyMember &m) { return m.disbanding; }), a.members.end());
