@@ -125,6 +125,8 @@ void PropagandaTowerBehavior::onObjectCreated()
 	}
 }
 
+// RW 0x00884FF5..0x0088501C / BFME2 RVA 0x00481DCE..0x00481DF5 (doScan): switches on UpgradeType, checking
+// Player::hasUpgradeComplete for UPGRADE_TYPE_PLAYER (0) and Object::hasUpgrade for UPGRADE_TYPE_OBJECT (1).
 bool PropagandaTowerBehavior::upgraded() const
 {
 	if (m_data->m_upgradeRequired.empty())
@@ -149,6 +151,9 @@ bool PropagandaTowerBehavior::upgraded() const
 	return false;
 }
 
+// RW 0x00884D11..0x00884D25 / BFME2 RVA 0x00481ABE..0x00481AD2 (effectLogic): unlike doScan, both retail binaries
+// call Player::hasUpgradeComplete(m_upgradeTemplate) directly (RW 0x6AC2AF / BFME2 0x6AB87D) without checking
+// Object::hasUpgrade, so OBJECT-type UpgradeRequired only switches doScan's PulseFX, not SUBLIMINAL or heal rate.
 bool PropagandaTowerBehavior::upgradedForEffects() const
 {
 	if (m_data->m_upgradeRequired.empty())
