@@ -276,7 +276,9 @@ TEST_CASE("attack approach: a guarding fortress catapult that picked a structure
 	// pin: the closest-enemy search measures to the target's 2D bounding circle (type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0, pushed at RW 0x700A9B / BFME2
 	// 0x6FF43F), no longer to its 3D position: the guard takes the farm a frame later, 2 (was 1); with that one caller switched back it is 1 again. The two
 	// second wait below does not move.
-	REQUIRE(picked == 2); // the guard took the far farm; a miss here means a later shot is not the give-up
+	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out RW 0x8591F4 finds the citadel just built, the teleport RW 0x8589C5 sends
+	// it idle), so the guard's random scan offset changes: the guard takes the farm after 1 frame (2). The two second wait below does not move.
+	REQUIRE(picked == 1); // the guard took the far farm; a miss here means a later shot is not the give-up
 	const unsigned before = lastShot(*catapult);
 	Object *nearFarm = placeAt(logic, "GondorFarm", m.men, spot.x + dir * 300.0f, spot.y + 40.0f); // inside the 500 range, beyond the minimum 150
 	REQUIRE(nearFarm != nullptr);

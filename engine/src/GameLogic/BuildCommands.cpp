@@ -304,7 +304,7 @@ bool BuildCommands::repair(GameLogic &logic, const GameMessage &m)
 		return false;
 	}
 	// lane BUILD-2: every selected dozer of the issuer repairs the target (RW 0x7714C1 aiRepair: DozerAIUpdate::repair). The dispatcher case of MSG_DO_REPAIR itself was not read
-	// (stop S-656): no cost is taken (the dozer's repair path RW 0x88DB9A pays nothing); a dozer that refuses (the target is not its owner's, unfinished, dead) is counted
+	// (stop S-656): no cost is taken (the dozer's repair path RW 0x88DB9A pays nothing); a dozer that refuses (ActionManager::canRepairObject, RW 0x82D7F2) is counted
 	Object *target = logic.findObjectByID(a0->objectID);
 	if (!target)
 	{

@@ -23,6 +23,7 @@
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "Libraries/WWVegas/WWMath/quat.h"
 
 #include <cstddef>
@@ -155,6 +156,28 @@ bool QueueProductionExitUpdate::getNaturalRallyPoint(Coord3D *out, bool offset) 
 	return true;
 }
 
+namespace
+{
+// RW 0x6EF225 / BFME2 0x6EDE5B (snapPosition): the point goes to the middle (an even footprint: the corner) of its cell, at the height of the layer the object
+// stands on there (RW 0x680A75). The cell is not clamped to the map (RW 0x6E8CE6), unlike Pathfinder::snapPosition's. Without a map to path on there are no cells
+void snapToCell(Object &obj, Coord3D &p)
+{
+	AIWorld *world = obj.logic().aiWorld();
+	if (!world || !world->mapReady())
+	{
+		return;
+	}
+	Pathfinder &pf = world->pathfinder();
+	const PathfindObject &who = world->adapterFor(obj);
+	int radius = 0;
+	bool center = false;
+	pf.getRadiusAndCenter(&who, radius, center); // RW 0x6ECFC5
+	const PathfindLayerEnum layer = pf.getLayerAt(who, p);
+	const ICoord2D cell = Pathfinder::worldToCellUnclamped(&p, center);
+	pf.adjustCoordToCell(cell.x, cell.y, center, p, layer); // RW 0x6EA0CB
+}
+} // namespace
+
 // RW 0x8A3DD5
 void QueueProductionExitUpdate::exitObjectViaDoor(Object *newObj, ExitDoorType)
 {
@@ -251,7 +274,11 @@ void QueueProductionExitUpdate::exitObjectViaDoor(Object *newObj, ExitDoorType)
 		{
 			Coord3D t;
 			getNaturalRallyPoint(&t, true);
-			path.push_back(t); // snapPosition (RW 0x6EF225) is the pathfinder's: not applied (S-202)
+			if (!producer->getTemplate()->bfme1Data()) // BFME1's own copy (RVA 0x2D0F00) was not read for it: its point stays as it is
+			{
+				snapToCell(*newObj, t); // RW 0x8A4156 / BFME2 0x8A0A8A
+			}
+			path.push_back(t);
 			tmp = t;
 		}
 		const bool useRally = !isHordeKind && host == nullptr;
@@ -311,6 +338,10 @@ void QueueProductionExitUpdate::exitObjectViaDoor(Object *newObj, ExitDoorType)
 	{
 		Coord3D t;
 		getNaturalRallyPoint(&t, true);
+		if (!producer->getTemplate()->bfme1Data()) // as above
+		{
+			snapToCell(*newObj, t); // RW 0x8A4285 / BFME2 0x8A0BB9
+		}
 		newObj->teleportTo(&t, false); // RW 0x8A4294: RW 0x696E63(pos, 0): the AI idles (source 2 with IS_LEAVING_FACTORY, else 0) and drops its path
 		m_lastExitId = newObj->getID();
 		newObj->setStatus(kUnselectable, true);
@@ -372,10 +403,10 @@ void QueueProductionExitUpdate::releaseLastExit()
 		host->setStatus(kUnderConstruction, false);
 		return;
 	}
-	// RW 0x8A3C4A: the return-to-formation call is skipped only when `c && !UseReturnToFormation`; c's second part (RW 0x6A950B over a vector of the
-	// player manager) is not recovered (S-202), c is the first part: the controlling player is a human
+	// RW 0x8A3C4A: the return-to-formation call is skipped only when `c && !UseReturnToFormation`; c: the controlling player is a human, or one a skirmish AI
+	// plays (RW 0x6A950B / BFME2 0x6A8AB1)
 	Player *pl = producer->getControllingPlayer();
-	const bool c = pl != nullptr && pl->getPlayerType() == PLAYER_HUMAN;
+	const bool c = pl != nullptr && (pl->getPlayerType() == PLAYER_HUMAN || logic.skirmishAI().findAI(pl->getPlayerIndex()) != nullptr);
 	if (!(c && !m_data->m_useReturnToFormation))
 	{
 		AICommand cmd;

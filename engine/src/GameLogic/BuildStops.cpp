@@ -18,9 +18,8 @@ std::vector<std::string> BuildStops::lines()
 		"[S-303] castle: the instant unpack of RW 0x79C265 (the starting fortress, the camps and castles of the maps) is ported; the legality call RW 0x797A96 passes 5 | 0x100 (lane BUILDCLEAR-1: "
 		"terrain restrictions, object overlap, the castle's own members ignored, RotWK / BFME2 numbering); the port passes 0x104 without the terrain bit: its "
 		"sample classification (S-161) refuses members retail places on the retail maps; ported since: PreBuiltList and the castle after its unpack (CASTLE-1, S-951 / S-952), CastleUpgrade "
-		"(FACT-B), the creation interface's site clearing RW 0x858C41 and push out RW 0x858CFC around every member (BACKLOG2); not ported: the creation interface "
-		"RW 0x859198's own construct for a member (slot 7, RW 0x858701 with the castle as the plot: the port places the member itself), FactionDecal, the damage "
-		"evacuation of a member, WallUpgradeUpdate",
+		"(FACT-B), the creation interface RW 0x859198 of every member: site clearing RW 0x858C41 and push out RW 0x858CFC (BACKLOG2), the construct RW 0x858701 "
+		"with the castle as the plot; not ported: FactionDecal, the damage evacuation of a member, WallUpgradeUpdate",
 		"[S-304] dozer (lane BUILD-3): RotWK's dozer machines are ported (DozerAIUpdate.h: the tasks and dock points, newTask RW 0x88CCFC with the dock position "
 		"RW 0x88C2FE, the primary machine RW 0x88C06B, PickActionPos / MoveToActionPos / DoAction RW 0x88D7D2 / 0x88C5C7 / 0x88D993); lane FBSIM-1: the structure "
 		"is made as RotWK's inert phantom (RW 0x88D272 / 0x88D0D8) and placed on arrival (RW 0x88D44F with its legality test, flags 0x15); not ported: the "
@@ -66,8 +65,9 @@ std::vector<std::string> BuildStops::lines()
 	out.push_back("[S-1282] dozer machine gaps (lane BUILD-3): not ported: the selection removed when a porter goes into the structure it builds (RW 0x88C51B; "
 	              "its drawable's fade out / in over BuilderFadeOutTime / BuilderFadeInTime is ported, lane PORTERFOG-1; a snapshot loaded while it works "
 	              "makes the drawable again without the fade, so it is drawn until it comes out), the bridge tower branch of the dock position "
-	              "(RW 0x88CC08), the bored wander of an AI player's idle dozer (RW 0x88E17F), the ActionManager's canRepairObject / canResumeConstructionOf (RW "
-	              "0x82D7F2 / 0x82C84C: the owner's finished resp. unfinished structure stands for them), the script engine's note at the arrival (RW 0x756C87); the "
+	              "(RW 0x88CC08), the vision range the retreat of an AI player's bored builder (RotWK 2.01 only, RW 0x88E17F) leaves with its modifiers applied in Object + "
+	              "0x1B0 (RW 0x88E3AF: the port applies them once, to the template's range), the ActionManager's canResumeConstructionOf (RW 0x82C84C: the owner's unfinished "
+	              "structure stands for it), the script engine's note at the arrival (RW 0x756C87); the "
 	              "idle worker list is the dozer's marked flag (TheInGameUI vslots 0x1A4 / 0x1A8); the primary machine reset after a PLAYER command runs before the "
 	              "command (RW: after it); the AI player's 'dozer free' call (slot 0x7C) follows the completion tail RW 0x88DBB3 and is also made when a task is "
 	              "cancelled (S-890)");

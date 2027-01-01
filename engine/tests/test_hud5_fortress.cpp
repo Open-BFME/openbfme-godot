@@ -423,6 +423,9 @@ TEST_CASE("starting base retail: a starting unit with no offset is placed around
 		};
 		auto dist2D = [](const Coord3D &a, const Coord3D &b) { return std::hypot((double)a.x - b.x, (double)a.y - b.y); };
 
+		// tolerance: findPositionAround places at a random angle between r and 1.4 r (RW 0x62B074); then the unit goes to the middle of its free 10 x 10 cell
+		// (RW 0x629ECE), at most half the cell's diagonal (7.08) away; 0.5 covers the float32 position
+		const double kSettle = 7.08 + 0.5;
 		// no rally waypoint: around the start waypoint moved half the structure's bounding sphere south
 		StartingBase::Result a;
 		StartingBase::placeForPlayer(game.logic(), 1, slot, *p, pt, a);
@@ -433,8 +436,8 @@ TEST_CASE("starting base retail: a starting unit with no offset is placed around
 		const float r = radiusOf(*yard);
 		REQUIRE(r > 0.0f); // tolerance: any positive radius; its value is the template's (MaxCastleRadius or the bounding circle)
 		const Coord3D south{ startWp->location.x, startWp->location.y - CombatQueries::boundingSphereRadius(*yard) * 0.5f, 0.0f };
-		CHECK(dist2D(a.placed[1].position, south) >= r - 0.5); // tolerance: findPositionAround places at a random angle between r and 1.4 r (RW 0x62B074); 0.5 covers the float32 position
-		CHECK(dist2D(a.placed[1].position, south) <= r * 1.4 + 0.5); // tolerance: findPositionAround places at a random angle between r and 1.4 r (RW 0x62B074); 0.5 covers the float32 position
+		CHECK(dist2D(a.placed[1].position, south) >= r - kSettle); // tolerance: kSettle above
+		CHECK(dist2D(a.placed[1].position, south) <= r * 1.4 + kSettle); // tolerance: kSettle above
 
 		// a Player_<n>_Rally waypoint (added to a copy of the map's waypoints) halfway to the map's other start: the unit is placed around it instead
 		const Waypoint *other = mapTerrain->findWaypointByName("Player_" + std::to_string(start.message.game.slots[0].startPos + 1) + "_Start");
@@ -462,8 +465,8 @@ TEST_CASE("starting base retail: a starting unit with no offset is placed around
 		REQUIRE(b.placed.size() == 2);
 		CHECK(b.placed[0].position.x == a.placed[0].position.x); // the structure still stands on the start waypoint
 		CHECK(b.placed[0].position.y == a.placed[0].position.y);
-		CHECK(dist2D(b.placed[1].position, rally->location) >= r - 0.5); // tolerance: findPositionAround places at a random angle between r and 1.4 r (RW 0x62B074); 0.5 covers the float32 position
-		CHECK(dist2D(b.placed[1].position, rally->location) <= r * 1.4 + 0.5); // tolerance: findPositionAround places at a random angle between r and 1.4 r (RW 0x62B074); 0.5 covers the float32 position
-		CHECK(dist2D(b.placed[1].position, south) > r * 1.4 + 0.5); // tolerance: outside the ring around the old base point, so the rally waypoint decided it
+		CHECK(dist2D(b.placed[1].position, rally->location) >= r - kSettle); // tolerance: kSettle above
+		CHECK(dist2D(b.placed[1].position, rally->location) <= r * 1.4 + kSettle); // tolerance: kSettle above
+		CHECK(dist2D(b.placed[1].position, south) > r * 1.4 + kSettle); // tolerance: outside the ring around the old base point, so the rally waypoint decided it
 	});
 }

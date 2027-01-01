@@ -1000,7 +1000,11 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity (RW 0x6F0195 / 0x6F74D0 / 0x6FD1FE / 0x6EF3C3 / 0x441C56) moves all three 30-minute Evendim games; all three stay open at 9000 with active attacks, builds, and combat on both sides. Engine pins, not retail values.
 	// pin: accuracy/collision-manager: RotWK's collision manager (RW 0xDE4360) decides every contact: real shapes (RW 0xAD2CE0), objects without an AI, the horde
 	// objects at crates, the critter emitters' draws (RW 0x8CD297) (re-measured on merged main c118a8217). Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, -1, -1 } })
+	// pin: accuracy/construction-dozer-action: the castles', plots', builders' and base builder's rules (RW 0x858701, 0x85826C, 0x857DEA, 0x97DCC4, 0x96190B, 0x88E17F / BFME2
+	// 0x85569D, 0x8551B3, 0x854D6C, 0x973D26, 0x95ADE2, RotWK only) move the AIs' play from the first frames on: seed 2 stays open at 9000 with a new table, seed 7 ends with
+	// Mordor's defeat (start position 1) at 4395 (open before), seed 1234 stays open at 9000. In all three games both sides attack, build and destroy. Measured on main
+	// 3f294b73e + the change. Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, 1, 4395 }, Game{ "FactionMordor", "FactionMen", 1234u, -1, -1 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1076,16 +1080,17 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: accuracy/simmath-terrain-geometry (see above): a new table from the first window on; the game stays open at 9000
 			// pin: PATHFIND-RECT-SEARCH-UNITS (see above): a new table from the first window on; the game stays open at 9000
 			// pin: accuracy/collision-manager (see above): a new table from the first window on merged main c118a8217; all three games stay open at 9000
+			// pin: accuracy/construction-dozer-action (see above): a new table from the first window on; the game stays open at 9000
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 2 built 90u/8s destroyed 22u/2s] [1 attacks 0 built 40u/6s destroyed 17u/1s]\n"
-		"frame 2000: [0 attacks 4 built 293u/11s destroyed 35u/3s] [1 attacks 3 built 115u/9s destroyed 196u/4s]\n"
-		"frame 3000: [0 attacks 5 built 356u/14s destroyed 185u/5s] [1 attacks 5 built 226u/12s destroyed 249u/7s]\n"
-		"frame 4000: [0 attacks 7 built 499u/16s destroyed 257u/6s] [1 attacks 8 built 324u/14s destroyed 415u/7s]\n"
-		"frame 5000: [0 attacks 11 built 608u/18s destroyed 378u/7s] [1 attacks 10 built 429u/15s destroyed 528u/7s]\n"
-		"frame 6000: [0 attacks 15 built 756u/21s destroyed 475u/7s] [1 attacks 13 built 550u/18s destroyed 635u/9s]\n"
-		"frame 7000: [0 attacks 18 built 833u/24s destroyed 655u/11s] [1 attacks 15 built 726u/20s destroyed 765u/10s]\n"
-		"frame 8000: [0 attacks 39 built 982u/25s destroyed 768u/11s] [1 attacks 17 built 842u/23s destroyed 924u/10s]\n"
-		"frame 9000: [0 attacks 43 built 1084u/26s destroyed 930u/11s] [1 attacks 20 built 995u/27s destroyed 985u/10s]\n");
+		"frame 1000: [0 attacks 1 built 78u/7s destroyed 19u/1s] [1 attacks 1 built 40u/7s destroyed 18u/1s]\n"
+		"frame 2000: [0 attacks 2 built 230u/12s destroyed 102u/4s] [1 attacks 4 built 120u/9s destroyed 94u/2s]\n"
+		"frame 3000: [0 attacks 4 built 401u/13s destroyed 165u/6s] [1 attacks 6 built 226u/13s destroyed 278u/3s]\n"
+		"frame 4000: [0 attacks 4 built 519u/18s destroyed 250u/7s] [1 attacks 8 built 298u/16s destroyed 423u/3s]\n"
+		"frame 5000: [0 attacks 7 built 701u/20s destroyed 326u/7s] [1 attacks 10 built 388u/17s destroyed 613u/4s]\n"
+		"frame 6000: [0 attacks 8 built 831u/23s destroyed 438u/10s] [1 attacks 12 built 440u/19s destroyed 767u/7s]\n"
+		"frame 7000: [0 attacks 10 built 965u/24s destroyed 519u/10s] [1 attacks 14 built 522u/21s destroyed 870u/8s]\n"
+		"frame 8000: [0 attacks 12 built 1103u/24s destroyed 596u/10s] [1 attacks 16 built 592u/24s destroyed 998u/8s]\n"
+		"frame 9000: [0 attacks 14 built 1232u/24s destroyed 681u/10s] [1 attacks 18 built 697u/24s destroyed 1166u/8s]\n");
 		}
 	}
 }
@@ -1139,12 +1144,15 @@ TEST_CASE("skirmish ai dozers: the factory sort is retail's (RW 0x9A21DB: 16 equ
 TEST_CASE("skirmish ai vs ai: produced members catch up with their horde (RW 0x87468B makes a member walking its own exit path busy)")
 {
 	// before lane AI-2 r2, Mordor's archers produced after their horde had left stayed at the Orc Pit in AI_FOLLOW_EXITPRODUCTION_PATH (up to 1100 from the horde);
-	// engine pin: every living member is within 300 of its horde after 2400 frames of Medium Mordor against Medium Men (seed 2)
+	// engine pin: every living member is within 300 of its horde after 2450 frames of Medium Mordor against Medium Men (seed 2)
+	// pin: accuracy/construction-dozer-action (the AIs' play moves, as above): 2400 -> 2450 frames. A horde of Corsairs is on a long march at 2400; on such a march the horde's
+	// own object walks 10 to 11 a frame and its men 9, so they fall behind (up to 441 here; main's game shows the same up to 264 at frame 2200) until it turns or stops. By
+	// 2450 every man is within 180 again.
 	OPENBFME_REQUIRE_START(s);
 	VersusRun run;
-	runVersus(*s, versusMessage(*s, "FactionMordor", 1, "FactionMen", 1, 2u), 2400, run, false, 0);
+	runVersus(*s, versusMessage(*s, "FactionMordor", 1, "FactionMen", 1, 2u), 2450, run, false, 0);
 	MESSAGE("worst member spread " << run.worstSpread << " (" << run.worstSpreadHorde << ")");
-	CHECK(run.worstSpread < 300.0f);
+	CHECK(run.worstSpread < 300.0f); // tolerance: a man left behind at the Orc Pit is up to 1100 away, one that keeps up well within 300
 }
 
 TEST_CASE("skirmish ai targetless: the generator's FarmKillSquad draw at creation, the per-frame pick and the squads' counters (RW 0x9BB3CA / 0x90C5E2 / 0x9BC39F / 0x9BB1C4 / 0x9BB479)")
@@ -1162,6 +1170,8 @@ TEST_CASE("skirmish ai targetless: the generator's FarmKillSquad draw at creatio
 	// there, so the game moves to seed 1241 (the test's draws below hold)
 	// pin: #712 (the original's draws before frame 1 shift the shared random stream; measured on both sides of its merge): with seed 1241 the frame-10 pick
 	// draws 1 (the FarmKillSquad first); of the seeds 1240 .. 1255, 1242, 1245 .. 1247, 1249, 1251, 1252 and 1254 draw 0 there, so the game moves to seed 1242
+	// pin: accuracy/construction-dozer-action (the castles' workers and the push out of the starting units draw at the game start, RW 0x858701 / BFME2 0x85569D): with seed
+	// 1242 the frame-10 pick draws 1; of the seeds 1240 .. 1255, all but 1242, 1246, 1247, 1251 and 1254 draw 0 there, so the game moves to seed 1240
 	OPENBFME_REQUIRE_START(s);
 	static std::vector<MapCacheEntry> cache;
 	std::string error;
@@ -1170,7 +1180,7 @@ TEST_CASE("skirmish ai targetless: the generator's FarmKillSquad draw at creatio
 		REQUIRE_MESSAGE(IniSkirmishSetupSource::loadMapCache(*s->mount->fs, cache, &error), error);
 	}
 	NewGameStart start(RandomAlgorithm::ZH_CarryChain);
-	REQUIRE_MESSAGE(NewGame::prepareNewGame(versusMessage(*s, "FactionMen", -1, "FactionMordor", 1, 1242u), s->world->playerTemplates(), s->settings, cache,
+	REQUIRE_MESSAGE(NewGame::prepareNewGame(versusMessage(*s, "FactionMen", -1, "FactionMordor", 1, 1240u), s->world->playerTemplates(), s->settings, cache,
 						RandomAlgorithm::ZH_CarryChain, start, &error),
 		error);
 	ArchiveW3DFileSource source(*s->mount->fs);

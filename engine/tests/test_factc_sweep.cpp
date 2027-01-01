@@ -54,6 +54,10 @@ Inventory startedInventory(SharedWorld &s, const std::string &faction)
 	factb::withStartedSkirmish(faction, [&](LiveGame &game, Player &p) {
 		for (Object *o = game.logic().getFirstObject(); o; o = o->getNextObject())
 		{
+			if (o->isKindOfName("DOZER") && !o->isKindOfName("SELECTABLE"))
+			{
+				continue; // the worker of the castle's citadel (RW 0x858A50 spawns it, a ...NoSelect template): no player can select it, so its buttons are out of reach
+			}
 			if (o->getControllingPlayer() == &p && std::find(seeds.begin(), seeds.end(), o->getTemplate()->getName()) == seeds.end())
 			{
 				seeds.push_back(o->getTemplate()->getName());
