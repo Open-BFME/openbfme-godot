@@ -7,6 +7,7 @@
 
 #include "GameLogic/Module/DemoTrapUpdate.h"
 
+#include "Common/AsciiString.h"
 #include "Common/INI.h"
 #include "Common/INIException.h"
 #include "Common/StateHash.h"
@@ -33,19 +34,16 @@ const LookupListRec kWeaponSlots[] = {
 	{ "PRIMARY", 0 }, { "SECONDARY", 1 }, { "TERTIARY", 2 }, { "QUATERNARY", 3 }, { "QUINARY", 4 }, { nullptr, 0 }
 };
 
+// RW 0x73AE79 -> 0x6CC5DF (WeaponSet.h): "None" (case-insensitive) and unknown weapon names store nullptr without throwing.
 void parseDetonationWeapon(INI *ini, void *, void *store, const void *)
 {
 	const std::string name = ini->getNextToken();
-	if (!TheWeaponStore)
+	if (AsciiStringUtil::compareNoCase(name, "None") == 0)
 	{
-		throw INIException(8, "DemoTrapUpdate: TheWeaponStore is not installed while parsing DetonationWeapon");
+		*static_cast<const WeaponTemplate **>(store) = nullptr;
+		return;
 	}
-	const WeaponTemplate *weapon = TheWeaponStore->findWeaponTemplate(name);
-	if (!weapon)
-	{
-		throw INIException(3, "DemoTrapUpdate: DetonationWeapon '%s' is unknown", name.c_str());
-	}
-	*static_cast<const WeaponTemplate **>(store) = weapon;
+	*static_cast<const WeaponTemplate **>(store) = TheWeaponStore ? TheWeaponStore->findWeaponTemplate(name) : nullptr;
 }
 
 const FieldParse kDemoTrapFields[] = {

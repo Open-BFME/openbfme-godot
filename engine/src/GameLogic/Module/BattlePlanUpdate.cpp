@@ -27,7 +27,17 @@
 
 namespace
 {
-const char *const kMaxHealthChangeNames[] = { "SAME_CURRENTHEALTH", "PRESERVE_RATIO", "ADD_CURRENT_HEALTH_TOO", nullptr };
+// Exact 31-entry null-terminated list read by parseIndexList in both binaries (RW 0x00DB05EC / BFME2 0x00DCB3FC;
+// EA omitted the terminator after ADD_CURRENT_HEALTH_TOO so the array runs through INVULNERABLE).
+const char *const kMaxHealthChangeNames[] = {
+	"SAME_CURRENTHEALTH", "PRESERVE_RATIO", "ADD_CURRENT_HEALTH_TOO",
+	"ATTRIBUTE_NONE", "ARMOR", "DAMAGE_ADD", "DAMAGE_MULT", "RESIST_FEAR", "RESIST_TERROR",
+	"EXPERIENCE", "RANGE", "SPEED", "CRUSH_DECELERATE", "RESIST_KNOCKBACK", "SPELL_DAMAGE",
+	"RECHARGE_TIME", "PRODUCTION", "HEALTH", "HEALTH_MULT", "VISION", "BOUNTY_PERCENTAGE",
+	"MINIMUM_CRUSH_VELOCITY", "AUTO_HEAL", "SHROUD_CLEARING", "RATE_OF_FIRE",
+	"DAMAGE_STRUCTURE_BOUNTY_ADD", "CRUSHER_LEVEL", "COMMAND_POINT_BONUS",
+	"CRUSHABLE_LEVEL", "CRUSHED_DECELERATE", "INVULNERABLE", nullptr
+};
 void parseAudioEventRTS(INI *ini, void *, void *store, const void *)
 {
 	const std::string name = ini->getNextToken();

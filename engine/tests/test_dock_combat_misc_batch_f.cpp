@@ -162,6 +162,11 @@ TEST_CASE("batch F: module data field tables parse exact retail field names and 
 	CHECK(battlePlan.m_strategyCenterHoldTheLineMaxHealthScalar == 1.5f);
 	CHECK(battlePlan.m_strategyCenterHoldTheLineMaxHealthChangeType == 1);
 	CHECK(battlePlan.m_visionObjectName == "PlanVision");
+	BattlePlanUpdateModuleData battlePlanTail;
+	REQUIRE(parseBlock(battlePlanTail, "Behavior", "StrategyCenterHoldTheLineMaxHealthChangeType = HEALTH").empty());
+	CHECK(battlePlanTail.m_strategyCenterHoldTheLineMaxHealthChangeType == 17);
+	REQUIRE(parseBlock(battlePlanTail, "Behavior", "StrategyCenterHoldTheLineMaxHealthChangeType = INVULNERABLE").empty());
+	CHECK(battlePlanTail.m_strategyCenterHoldTheLineMaxHealthChangeType == 30);
 	CHECK(BattlePlanUpdate::stopLine().rfind("[S-7793]", 0) == 0);
 	CHECK(HijackerUpdate::stopLine().rfind("[S-7792]", 0) == 0);
 	CHECK(MissileUpdate::stopLine().rfind("[S-7791]", 0) == 0);
@@ -170,12 +175,15 @@ TEST_CASE("batch F: module data field tables parse exact retail field names and 
 	CHECK(MonsterDockUpdate::stopLine().rfind("[S-7790]", 0) == 0);
 
 	DemoTrapUpdateModuleData demo;
-	REQUIRE(parseBlock(demo, "Behavior", "DefaultProximityMode = Yes\nDetonationWeaponSlot = SECONDARY\nTriggerDetonationRange = 125\nScanRate = 500\nDetonateWhenKilled = Yes").empty());
+	REQUIRE(parseBlock(demo, "Behavior", "DefaultProximityMode = Yes\nDetonationWeaponSlot = SECONDARY\nTriggerDetonationRange = 125\nScanRate = 500\nDetonationWeapon = None\nDetonateWhenKilled = Yes").empty());
 	CHECK(demo.m_defaultProximityMode == true);
 	CHECK(demo.m_detonationWeaponSlot == 1);
 	CHECK(demo.m_triggerDetonationRange == 125.0f);
 	CHECK(demo.m_scanRate == 3u);
+	CHECK(demo.m_detonationWeapon == nullptr);
 	CHECK(demo.m_detonateWhenKilled == true);
+	REQUIRE(parseBlock(demo, "Behavior", "DetonationWeapon = UnknownDemoTrapWeapon").empty());
+	CHECK(demo.m_detonationWeapon == nullptr);
 
 	HijackerUpdateModuleData hijacker;
 	REQUIRE(parseBlock(hijacker, "Behavior", "AttachToTargetBone = ROOT\nParachuteName = TestParachute").empty());
