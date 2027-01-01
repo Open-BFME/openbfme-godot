@@ -15,6 +15,8 @@
 #include "GameClient/MapObjectRuntime.h"
 #include "GameClient/ModelConditionAudioLoopClientBehavior.h"
 #include "GameClient/SoundSelectorClientBehavior.h"
+#include "GameClient/Radar.h"
+#include "GameClient/RadarMarkerClientUpdate.h"
 #include "GameClient/SwayClientUpdate.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
@@ -172,13 +174,26 @@ void DrawableManager::bindObject(ObjectID object, DrawableID id)
 	m_byObject[object] = id;
 }
 
-Drawable *DrawableManager::createClientDrawable(const ThingTemplate &tt)
+Drawable *DrawableManager::createClientDrawable(const ThingTemplate &tt, const ModuleFactory *modules)
 {
 	const ThingTemplate *final = tt.getFinalOverride();
+	std::vector<ClientEvent::ClientModule> clientModules;
 	for (ModuleType type : { MODULETYPE_CLIENT_UPDATE, MODULETYPE_CLIENT_BEHAVIOR })
 	{
-		if (!final->moduleList(type).nuggets().empty())
+		for (const ThingTemplate::Nugget &n : final->moduleList(type).nuggets())
 		{
+			ClientEvent::ClientModule cm;
+			cm.name = n.name;
+			cm.data = n.data.get();
+			if (modules)
+			{
+				cm.resolved = modules->findClientModule(n.name, type);
+			}
+			if (cm.resolved.mt)
+			{
+				clientModules.push_back(std::move(cm));
+				continue;
+			}
 			const std::string error = final->getName() + ": client-only drawable requires client module resolution";
 			if (std::find(m_sink.errors.begin(), m_sink.errors.end(), error) == m_sink.errors.end())
 			{
@@ -189,7 +204,7 @@ Drawable *DrawableManager::createClientDrawable(const ThingTemplate &tt)
 	}
 	const DrawableID id = (DrawableID)m_slots.size();
 	std::vector<std::string> problems;
-	std::unique_ptr<Drawable> d(new Drawable(m_services, final, id, INVALID_ID, {}, problems));
+	std::unique_ptr<Drawable> d(new Drawable(m_services, final, id, INVALID_ID, clientModules, problems));
 	for (const std::string &p : problems)
 	{
 		m_sink.message(final->getName(), std::string(), p);
@@ -264,6 +279,11 @@ void DrawableManager::created(const ClientEvent &ev)
 			m_pendingEvaAnnounces.push_back(id);
 			break;
 		}
+	}
+	const auto &modules = m_slots[id]->clientModules();
+	if (std::any_of(modules.begin(), modules.end(), [](const auto &m) { return dynamic_cast<RadarMarkerClientUpdate *>(m.get()) != nullptr; }))
+	{
+		m_radarMarkerDrawables.push_back(id);
 	}
 }
 
@@ -815,6 +835,22 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			else
 			{
 				++it;
+			}
+		}
+	}
+}
+
+void DrawableManager::updateRadarMarkers(Radar &radar)
+{
+	auto &ids = m_radarMarkerDrawables;
+	ids.erase(std::remove_if(ids.begin(), ids.end(), [this](DrawableID id) { return !find(id); }), ids.end());
+	for (DrawableID id : ids)
+	{
+		for (const std::unique_ptr<DrawableModule> &m : find(id)->clientModules())
+		{
+			if (auto *marker = dynamic_cast<RadarMarkerClientUpdate *>(m.get()))
+			{
+				marker->clientUpdate(radar);
 			}
 		}
 	}

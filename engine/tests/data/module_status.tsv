@@ -18,7 +18,7 @@ AllowBannerSpawnUpgrade	Behavior	ported
 
 AnimalAIUpdate	Behavior	ported
 
-AnimatedParticleSysBoneClientUpdate	ClientUpdate	missing
+AnimatedParticleSysBoneClientUpdate	ClientUpdate	ported
 
 AnimationSoundClientBehavior	ClientBehavior	ported
 
@@ -28,7 +28,7 @@ ArmorUpgrade	Behavior	ported
 
 ArrowStormUpdate	Behavior	ported
 
-AssaultTransportAIUpdate	Behavior	base-ai
+AssaultTransportAIUpdate	Behavior	ported
 
 AssistedTargetingUpdate	Behavior	missing
 
@@ -308,7 +308,7 @@ LargeGroupAudioUpdate	Behavior	ported
 
 LargeGroupBonusUpdate	Behavior	ported
 
-LaserUpdate	ClientUpdate	missing
+LaserUpdate	ClientUpdate	ported
 
 LevelGrantSpecialPower	Behavior	ported
 
@@ -394,7 +394,7 @@ PropagandaTowerBehavior	Behavior	missing
 
 QueueProductionExitUpdate	Behavior	ported
 
-RadarMarkerClientUpdate	ClientUpdate	missing
+RadarMarkerClientUpdate	ClientUpdate	ported
 
 RadarUpdate	Behavior	missing
 
@@ -534,13 +534,13 @@ SupplyCenterDockUpdate	Behavior	ported
 
 SupplyCenterProductionExitUpdate	Behavior	ported
 
-SupplyTruckAIUpdate	Behavior	base-ai
+SupplyTruckAIUpdate	Behavior	ported
 
 SupplyWarehouseCreate	Behavior	ported
 
-SupplyWarehouseCripplingBehavior	Behavior	missing
+SupplyWarehouseCripplingBehavior	Behavior	ported
 
-SupplyWarehouseDockUpdate	Behavior	missing
+SupplyWarehouseDockUpdate	Behavior	ported
 
 SwayClientUpdate	ClientUpdate	ported
 
@@ -572,7 +572,7 @@ ToppleUpdate	Behavior	ported
 
 TransitionDamageFX	Behavior	ported
 
-TransportAIUpdate	Behavior	base-ai
+TransportAIUpdate	Behavior	ported
 
 TransportContain	Behavior	ported
 
@@ -636,7 +636,7 @@ WallHubBehavior	Behavior	ported
 
 WallUpgradeUpdate	Behavior	ported
 
-WanderAIUpdate	Behavior	base-ai
+WanderAIUpdate	Behavior	ported
 
 WargBehavior	Behavior	ported
 

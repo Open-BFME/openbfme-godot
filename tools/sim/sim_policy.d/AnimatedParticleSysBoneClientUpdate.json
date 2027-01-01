@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/AnimatedParticleSysBoneClientUpdate.cpp",
+  "reason": "ClientUpdate module (DrawableModule) that marks a drawable whose bone particle systems follow the animated bones; presentation only, never mutates simulation state or consumes simulation RNG"
+ }
+]

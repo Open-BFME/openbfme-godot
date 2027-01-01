@@ -9,7 +9,6 @@
 #include "Common/StateHash.h"
 #include "Common/Team.h"
 #include "Common/Thing/ModuleFactory.h"
-#include "Common/Thing/RawModuleData.h"
 #include "Common/Xfer.h"
 #include "GameLogic/AI/AIDock.h"
 #include "GameLogic/AI/AIHarvest.h"
@@ -21,6 +20,7 @@
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/FindPositionAround.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/RawModuleFields.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -28,141 +28,12 @@
 #include "GameLogic/Weapon.h"
 #include "GameLogic/WeaponState.h"
 #include "GameLogic/AI/AIPathfindHost.h"
-#include "Common/INI/HostRealText.h"
 
-#include <cctype>
 #include <cfloat>
-#include <cstdio>
 #include <stdexcept>
 
 namespace
 {
-// ---- the module data (RW table 0xC058C8), read from the raw module lines as DozerAIUpdate reads its own -----------------------------
-std::string trimmed(const std::string &s)
-{
-	const size_t b = s.find_first_not_of(" \t\r\n");
-	const size_t e = s.find_last_not_of(" \t\r\n");
-	return b == std::string::npos ? std::string() : s.substr(b, e - b + 1);
-}
-
-bool sameNoCase(const std::string &a, const char *b)
-{
-	size_t i = 0;
-	for (; i < a.size() && b[i]; ++i)
-	{
-		if (std::tolower((unsigned char)a[i]) != std::tolower((unsigned char)b[i]))
-		{
-			return false;
-		}
-	}
-	return i == a.size() && !b[i];
-}
-
-// the value text of `Field = value` (comments removed), "" when the body does not set it
-std::string rawField(const ModuleData *data, const char *field)
-{
-	const RawModuleData *raw = dynamic_cast<const RawModuleData *>(data);
-	if (!raw)
-	{
-		return std::string();
-	}
-	std::string found;
-	for (const RawModuleData::Line &l : raw->lines())
-	{
-		std::string text = l.text;
-		size_t cut = text.find(';');
-		const size_t slashes = text.find("//");
-		if (slashes != std::string::npos && (cut == std::string::npos || slashes < cut))
-		{
-			cut = slashes;
-		}
-		if (cut != std::string::npos)
-		{
-			text.erase(cut);
-		}
-		const size_t eq = text.find('=');
-		if (eq != std::string::npos && sameNoCase(trimmed(text.substr(0, eq)), field))
-		{
-			found = trimmed(text.substr(eq + 1)); // the last line of a field wins (the parse writes the field again)
-		}
-	}
-	return found;
-}
-
-[[noreturn]] void badValue(const char *field, const std::string &value)
-{
-	throw std::runtime_error(std::string("WorkerAIUpdate: ") + field + " = " + value + " is not a value its parser accepts");
-}
-
-// INI::parseInt (RW 0x42EC5E): sscanf %d
-int parseIntField(const ModuleData *data, const char *field, int def)
-{
-	const std::string v = rawField(data, field);
-	if (v.empty())
-	{
-		return def;
-	}
-	int out = 0;
-	if (std::sscanf(v.c_str(), "%d", &out) != 1)
-	{
-		badValue(field, v);
-	}
-	return out;
-}
-
-// INI::parseReal (RW 0x42ED00): sscanf %f
-float parseRealField(const ModuleData *data, const char *field, float def)
-{
-	const std::string v = rawField(data, field);
-	if (v.empty())
-	{
-		return def;
-	}
-	char *end = nullptr;
-	const float out = strtofPortable(v.c_str(), &end);
-	if (end == v.c_str())
-	{
-		badValue(field, v);
-	}
-	return out;
-}
-
-// INI::parseBool (RW 0x42E558): Yes / No
-bool parseBoolField(const ModuleData *data, const char *field, bool def)
-{
-	const std::string v = rawField(data, field);
-	if (v.empty())
-	{
-		return def;
-	}
-	const std::string token = v.substr(0, v.find_first_of(" \t"));
-	if (sameNoCase(token, "yes"))
-	{
-		return true;
-	}
-	if (sameNoCase(token, "no"))
-	{
-		return false;
-	}
-	badValue(field, v);
-}
-
-// INI::parseDurationUnsignedInt (RW 0x73A429): ceil(ms * 0.005f) on the x87
-unsigned parseDurationField(const ModuleData *data, const char *field)
-{
-	const std::string v = rawField(data, field);
-	if (v.empty())
-	{
-		return 0;
-	}
-	unsigned ms = 0;
-	if (std::sscanf(v.c_str(), "%u", &ms) != 1)
-	{
-		badValue(field, v);
-	}
-	return NumericState::ceilScaled(ms, LOGICFRAMES_PER_MSEC_REAL);
-}
-
 WorkerAIUpdate *workerOf(const AIState &s)
 {
 	return dynamic_cast<WorkerAIUpdate *>(&s.ai());
@@ -431,14 +302,15 @@ WorkerAIUpdate::WorkerAIUpdate(Thing *thing, const ModuleData *data)
 	: DozerAIUpdate(thing, data)
 {
 	m_isWorker = true;
-	m_maxBoxes = parseIntField(data, "MaxBoxes", 0);
-	m_centerDelay = parseDurationField(data, "SupplyCenterActionDelay");
-	m_warehouseDelay = parseDurationField(data, "SupplyWarehouseActionDelay");
-	m_warehouseScanDistance = parseRealField(data, "SupplyWarehouseScanDistance", 0.0f);
-	m_harvestTrees = parseBoolField(data, "HarvestTrees", false);
-	m_harvestActivationRange = parseRealField(data, "HarvestActivationRange", 0.0f);
-	m_harvestPreparationTime = parseDurationField(data, "HarvestPreparationTime");
-	m_harvestActionTime = parseDurationField(data, "HarvestActionTime");
+	const RawModuleFields fields(data, "WorkerAIUpdate"); // RW table 0xC058C8
+	m_maxBoxes = fields.integer("MaxBoxes", 0);
+	m_centerDelay = fields.duration("SupplyCenterActionDelay", 0);
+	m_warehouseDelay = fields.duration("SupplyWarehouseActionDelay", 0);
+	m_warehouseScanDistance = fields.real("SupplyWarehouseScanDistance", 0.0f);
+	m_harvestTrees = fields.boolean("HarvestTrees", false);
+	m_harvestActivationRange = fields.real("HarvestActivationRange", 0.0f);
+	m_harvestPreparationTime = fields.duration("HarvestPreparationTime", 0);
+	m_harvestActionTime = fields.duration("HarvestActionTime", 0);
 	if (Object *obj = getObject())
 	{
 		obj->logic().noteStop(stopLine());
@@ -480,10 +352,10 @@ std::unique_ptr<AIStateMachine> WorkerAIUpdate::makeWorkerMachine()
 	return m;
 }
 
-// RW 0x8AA6E6
-std::unique_ptr<AIStateMachine> WorkerAIUpdate::makeSupplyTruckMachine()
+// RW 0x8AA6E6 (BFME2 0x8A7010)
+std::unique_ptr<AIStateMachine> WorkerAIUpdate::makeSupplyTruckMachine(AIUpdateInterface &ai)
 {
-	std::unique_ptr<AIStateMachine> m = std::make_unique<AIStateMachine>(*this, "SupplyTruckStateMachine");
+	std::unique_ptr<AIStateMachine> m = std::make_unique<AIStateMachine>(ai, "SupplyTruckStateMachine");
 	const std::vector<AIStateCondition> busy = { { ownerIdle, ST_IDLE, 0 }, { ownerDocking, ST_DOCKING, 0 }, { ownerHarvesting, ST_HARVESTING, 0 } }; // RW 0xC69D80
 	const std::vector<AIStateCondition> idle = { { condForcedBusy, ST_BUSY, 0 }, { condForcedWanting, ST_WANTING, 0 }, { ownerDocking, ST_DOCKING, 0 },
 		{ ownerHarvesting, ST_HARVESTING, 0 }, { ownerNotDockingOrIdle, ST_BUSY, 0 } }; // RW 0xC69DE0
@@ -514,7 +386,7 @@ void WorkerAIUpdate::createMachines()
 	}
 	if (!m_supplyMachine)
 	{
-		m_supplyMachine = makeSupplyTruckMachine();
+		m_supplyMachine = makeSupplyTruckMachine(*this);
 		m_supplyMachine->initDefaultState();
 	}
 	m_workerMachine->initDefaultState(); // last: its conditions read the other two
@@ -684,7 +556,7 @@ unsigned WorkerAIUpdate::getActionDelayForDock(const Object *dock) const
 }
 
 // RW 0x8AE798 before the gate: ACTIVELY_CONSTRUCTING (DozerAIUpdate's setWorking, after the gate in the port), HARVEST_PREPARATION and HARVEST_ACTION cleared
-void WorkerAIUpdate::commandArriving()
+void WorkerAIUpdate::commandArriving(CommandSourceType, int, Object *, const Coord3D *)
 {
 	Object *obj = getObject();
 	for (const char *name : { "HARVEST_PREPARATION", "HARVEST_ACTION" })
@@ -790,7 +662,7 @@ void WorkerAIUpdate::xferSupplyBody(Xfer &x)
 	{
 		if (loading)
 		{
-			supply = makeSupplyTruckMachine();
+			supply = makeSupplyTruckMachine(*this);
 			supply->xfer(x);
 		}
 		else

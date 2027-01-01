@@ -1016,15 +1016,25 @@ void DynamicDecalFXNugget::doFXObj(FXServices &s, const FXObject *primary, const
 	}
 }
 
-// Laser (RW 0x5dfc2e / 0x5dfd29)
+// Laser (RW 0x5DFC2E / 0x5DFD29, BFME2 doFXObj 0x5E05F9). LaserBackwards turns only the laser to the fallback point: one between two given ends is never turned
 void LaserFXNugget::doFXPos(FXServices &s, const Coord3D *pos, const Matrix3D *, float, const Coord3D *secondary) const
 {
 	if (!pos)
 	{
 		return;
 	}
-	const Coord3D b = secondary ? *secondary : Coord3D{ pos->x + m_targetPositionOffsetFallback.x, pos->y + m_targetPositionOffsetFallback.y, pos->z + m_targetPositionOffsetFallback.z };
-	s.laser(m_laserName, pos, &b, m_laserBackwards, nullptr, nullptr);
+	if (secondary)
+	{
+		s.laser(m_laserName, nullptr, pos, secondary, nullptr);
+		return;
+	}
+	fallback(s, nullptr, *pos);
+}
+
+void LaserFXNugget::fallback(FXServices &s, const FXObject *parent, const Coord3D &pos) const
+{
+	const Coord3D end{ pos.x + m_targetPositionOffsetFallback.x, pos.y + m_targetPositionOffsetFallback.y, pos.z + m_targetPositionOffsetFallback.z };
+	s.laser(m_laserName, parent, m_laserBackwards ? &end : &pos, m_laserBackwards ? &pos : &end, nullptr);
 }
 
 void LaserFXNugget::doFXObj(FXServices &s, const FXObject *primary, const FXObject *secondary) const
@@ -1035,11 +1045,10 @@ void LaserFXNugget::doFXObj(FXServices &s, const FXObject *primary, const FXObje
 	}
 	if (secondary)
 	{
-		s.laser(m_laserName, nullptr, nullptr, m_laserBackwards, primary, secondary);
+		s.laser(m_laserName, primary, nullptr, nullptr, secondary);
 		return;
 	}
-	const Coord3D p = primary->position();
-	doFXPos(s, &p, nullptr, 0.0f, nullptr);
+	fallback(s, primary, primary->position());
 }
 
 // TintDrawable (RW 0x5e0108)
