@@ -12,6 +12,16 @@ using namespace pathtest;
 
 namespace
 {
+class AiTestObject : public TestObject
+{
+public:
+	bool getAILocomotorInfo(PathfindLocomotorInfo &out) const override
+	{
+		out.validSurfaces = LOCOMOTORSURFACE_GROUND;
+		return true;
+	}
+};
+
 struct Row
 {
 	int y, first, last;
@@ -38,9 +48,9 @@ std::vector<Row> rowsOf(int width, int height, float angle, int &answer, int &ce
 }
 
 // an Elven warship's box: 200 x 60 units, 20 x 6 cells
-TestObject ship(PathfindObjectID id, float x, float y, float angle)
+AiTestObject ship(PathfindObjectID id, float x, float y, float angle)
 {
-	TestObject o;
+	AiTestObject o;
 	o.id = id;
 	o.pos = Coord3D{ x, y, 0.0f };
 	o.angle = angle;
@@ -94,7 +104,7 @@ TEST_CASE("rotated rectangle: a ship that faces north reserves the cells under i
 	TestWorld world;
 	Pathfinder pf(testConfig(), &world);
 	pf.newMap(terrain);
-	TestObject o = ship(3, 505.0f, 505.0f, SimMath::mulf32(3.0f, kStep));
+	AiTestObject o = ship(3, 505.0f, 505.0f, SimMath::mulf32(3.0f, kStep));
 	world.objects[3] = &o;
 	REQUIRE(pf.updatePos(o));
 	const auto held = [&](int x, int y) { return pf.cellAt(x, y)->hasOccupants(OCC_POSITION); };
@@ -119,7 +129,7 @@ TEST_CASE("rotated rectangle: the destination check turns the rectangle by the u
 	TestWorld world;
 	Pathfinder pf(testConfig(), &world);
 	pf.newMap(terrain);
-	TestObject first = ship(3, 505.0f, 505.0f, 0.0f), second = ship(4, 205.0f, 205.0f, 0.0f);
+	AiTestObject first = ship(3, 505.0f, 505.0f, 0.0f), second = ship(4, 205.0f, 205.0f, 0.0f);
 	world.objects[3] = &first;
 	world.objects[4] = &second;
 	const float north = SimMath::mulf32(3.0f, kStep);

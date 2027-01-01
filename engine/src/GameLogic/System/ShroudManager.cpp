@@ -8,6 +8,7 @@
 #include "Common/StateHash.h"
 #include "Common/Team.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
@@ -51,22 +52,6 @@ int fixedRound(int v)
 int kindIndex(const char *name)
 {
 	return CombatNames::kindOf(name);
-}
-
-
-// GeometryIsSmall (the template's last row; RW geometry + 4)
-bool geometryIsSmall(const ThingTemplate &tt)
-{
-	bool small = false;
-	for (const ThingTemplate::GeometryEvent &e : tt.geometryEvents())
-	{
-		if (e.row == "GeometryIsSmall" && !e.tokens.empty())
-		{
-			const std::string &t = e.tokens[0];
-			small = (t == "Yes" || t == "yes" || t == "YES");
-		}
-	}
-	return small;
 }
 } // namespace
 
@@ -951,6 +936,7 @@ ShroudManager::TemplateVision ShroudManager::templateVision(const ThingTemplate 
 	try
 	{
 		shapes = ObjectGeometry::shapesOf(tt);
+		v.small = ObjectGeometry::isSmall(tt);
 	}
 	catch (const std::exception &e)
 	{
@@ -960,7 +946,6 @@ ShroudManager::TemplateVision ShroudManager::templateVision(const ThingTemplate 
 	{
 		v.shape = shapes.back(); // INFERENCE (S-562): the record reads the object's geometry info, here the template's last shape (see S-341)
 	}
-	v.small = geometryIsSmall(tt);
 	// the slots of the eight rows in the template's row-name table, resolved once per table and checked by name at every use (a table at a reused address
 	// with another layout resolves again); the VALUES are always the template's current ones
 	enum
@@ -1376,6 +1361,7 @@ void ShroudManager::update()
 	// the record and its object), then applied here in the list's order, the head first, exactly as the loop below takes them. Should the list change under
 	// the applies (no apply queues a record today), the loop below takes over from the first record that is not where the order expects it
 	constexpr size_t kParallelRecords = 32;
+	constexpr size_t kRecordsPerScan = 512; // lane UBER-MT
 	if (m_dirty.size() >= kParallelRecords)
 	{
 		m_preparedOrder.assign(m_dirty.rbegin(), m_dirty.rend()); // the processing order: the back (the head) first
@@ -1387,7 +1373,35 @@ void ShroudManager::update()
 		// review of #62: the prepare reads the radii (CombatQueries::boundingCircleRadius, of the object and its horde or container), and a template's
 		// first read makes its movement info (AIWorld::movementInfo inserts into a map); made here, before the jobs, the jobs only find them. Without an
 		// AIWorld there is no movement info to make (CombatQueries::geometry throws): the jobs read a radius only for a builder or a horde member
-		if (m_logic.aiWorld())
+		if (m_logic.aiWorld() && m_logic.uber())
+		{
+			// lane UBER-MT (Enhanced only): the same without the walk through every record: every object's movement info is there already, and the few with
+			// a geometry of their own (made on first use) are found on the pool
+			m_logic.aiWorld()->prepareParallelSearches();
+			std::vector<std::vector<const Object *>> own(JobSystem::chunkCount(n, kRecordsPerScan));
+			JobSystem::logic().parallelFor(n, kRecordsPerScan, [this, &own](size_t chunk, size_t begin, size_t end) {
+				for (size_t i = begin; i < end; ++i)
+				{
+					const Object *o = m_logic.findObjectByID(m_records[m_preparedOrder[i]].id);
+					const Object *h = o ? o->getContainedBy() : nullptr;
+					for (const Object *q : { o, h })
+					{
+						if (q && q->keepsOwnGeometry())
+						{
+							own[chunk].push_back(q);
+						}
+					}
+				}
+			});
+			for (const std::vector<const Object *> &chunk : own)
+			{
+				for (const Object *o : chunk)
+				{
+					CombatQueries::boundingCircleRadius(*o);
+				}
+			}
+		}
+		else if (m_logic.aiWorld())
 		{
 			for (const auto &k : m_preparedOrder)
 			{
@@ -1431,6 +1445,43 @@ void ShroudManager::update()
 	processPending(true);
 	// INFERENCE (S-562): the cached statuses are evaluated here for every live player instead of on demand, so the "seen" bytes do not depend on who asked
 	const int players = playerCountLimit();
+	if (m_logic.uber())
+	{
+		// lane UBER-MT (Enhanced only): the same statuses on the job pool. A status depends on the cells and on its own record and object alone; only the
+		// local player's new ghost (takeGhostPlace) is shared, so those records are left to this thread, in the same order
+		std::vector<std::vector<std::uint32_t>> ghosts(JobSystem::chunkCount(m_registration.size(), kRecordsPerScan));
+		JobSystem::logic().parallelFor(m_registration.size(), kRecordsPerScan, [this, players, &ghosts](size_t chunk, size_t begin, size_t end) {
+			for (size_t i = begin; i < end; ++i)
+			{
+				Record &r = m_records[m_registration[i]];
+				const Object *obj = nullptr;
+				for (int p = 0; p < players; ++p)
+				{
+					if (r.status[(size_t)p] != 0)
+					{
+						continue;
+					}
+					obj = obj ? obj : m_logic.findObjectByID(r.id);
+					int seen = -1;
+					if (p == m_localPlayer && r.previous[(size_t)p] != (std::uint8_t)OBJECTSHROUD_FOGGED && computeStatus(r, p, obj, seen) == OBJECTSHROUD_FOGGED)
+					{
+						ghosts[chunk].push_back(m_registration[i]);
+						continue;
+					}
+					evaluate(r, p, obj);
+				}
+			}
+		});
+		for (const std::vector<std::uint32_t> &chunk : ghosts)
+		{
+			for (std::uint32_t slot : chunk)
+			{
+				evaluate(m_records[slot], m_localPlayer, m_logic.findObjectByID(m_records[slot].id));
+			}
+		}
+		updateGhosts();
+		return;
+	}
 	for (std::uint32_t slot : m_registration)
 	{
 		Record &r = m_records[slot];

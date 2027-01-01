@@ -11,6 +11,7 @@
 #include "Common/Snapshot.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Module/FiringTrackerHelper.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/HeroModules.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
@@ -50,6 +51,8 @@
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/Object/EvaDamageNotice.h"
+#include "GameLogic/ParallelUpdate.h"
 #include "GameLogic/Module/AreaScanModules.h"
 #include "GameLogic/Module/EmotionModules.h"
 #include "GameLogic/Module/HitReactionBehavior.h"
@@ -78,6 +81,8 @@ GameLogic::GameLogic(ThingFactory &things, ModuleFactory &modules, PlayerList &p
 	, m_threatFinders(std::make_unique<ThreatFinderManager>()) // PORT 17: RW 0xDE8888
 	, m_taint(std::make_unique<TaintManager>()) // lane TAINTAREA-1 (BFME2 0x6C08F0 / RW 0xAD4A50)
 	, m_scriptEngine(std::make_unique<ScriptEngine>(*this)) // lane SCRIPT-1
+	, m_parallelUpdate(std::make_unique<ParallelUpdate>(*this)) // lane UBER-MT
+	, m_evaScans(std::make_unique<EvaDamage::ScanMemory>())
 {
 	buildPhaseWorkTable();
 	// lane SPELLFIX-1: the economy's attribute modifier product is the object's own pool query, RW 0x68C82D(type, &out, name 0, innate 1) as the income
@@ -332,6 +337,7 @@ void GameLogic::linkObject(Object *obj)
 	}
 	m_objectTail = obj;
 	++m_objectCount;
+	m_parallelUpdate->objectLinked(*obj);
 }
 
 void GameLogic::unlinkObject(Object *obj)
@@ -355,6 +361,7 @@ void GameLogic::unlinkObject(Object *obj)
 	}
 	obj->friend_setListLinks(nullptr, nullptr);
 	--m_objectCount;
+	m_parallelUpdate->objectUnlinked(*obj);
 }
 
 Object *GameLogic::findObjectByID(ObjectID id) const
@@ -525,6 +532,7 @@ void GameLogic::friend_awakenUpdateModule(Object *obj, UpdateModule *u, Unsigned
 			u->friend_setIndexInLogic(newIndex, newPhase);
 		}
 		u->friend_setNextCallFrame(when);
+		m_parallelUpdate->moduleWoken(phase, idx, when); // lane UBER-MT (no pass runs in an Original game)
 	}
 	else
 	{
@@ -682,11 +690,18 @@ void GameLogic::update(int phase)
 		runRow(ROW_PARTITION_COLLISION);
 		combat().processProjectileContacts(); // lane FLANK-1: the flying projectiles' contacts, the same collision manager row (S-780 inference: after the AI units' pass)
 		// RW 0x62E951 .. 0x62E97E
-		for (Object *o = m_objectHead; o; o = o->getNextObject())
+		if (uber())
 		{
-			if (o->getRecordedFrame() != m_frame)
+			m_parallelUpdate->recordTransforms(); // lane UBER-MT: the same records, on the job pool
+		}
+		else
+		{
+			for (Object *o = m_objectHead; o; o = o->getNextObject())
 			{
-				o->recordTransform(m_frame);
+				if (o->getRecordedFrame() != m_frame)
+				{
+					o->recordTransform(m_frame);
+				}
 			}
 		}
 	}
@@ -719,11 +734,18 @@ void GameLogic::update(int phase)
 	{
 		endOfFrameObjectChecks();
 		// RW 0x62EC9D (-> 0x697EB6): object list order; an object that dies from a pending hit stays in the list until the destroy list
-		for (Object *o = m_objectHead; o; o = o->getNextObject())
+		if (uber())
 		{
-			if (o->pendingDamageCount() != 0)
+			m_parallelUpdate->updatePendingDamage(); // lane UBER-MT: the same objects in the same order, found on the job pool
+		}
+		else
+		{
+			for (Object *o = m_objectHead; o; o = o->getNextObject())
 			{
-				o->updatePendingDamage();
+				if (o->pendingDamageCount() != 0)
+				{
+					o->updatePendingDamage();
+				}
 			}
 		}
 		runRow(ROW_PENDING_DAMAGE);
@@ -788,13 +810,27 @@ void GameLogic::runModules(int phase)
 				m_weaponStatusWork.clear();
 			}
 		}
+		else if (uber())
+		{
+			// lane UBER-MT: the due modules' scans and searches, on the job pool (phases 3 and 4: the half of the list the phase runs)
+			m_parallelUpdate->prepareModules(p, phase == 4 ? vec.size() >> 1 : 0, phase == 3 ? vec.size() >> 1 : vec.size());
+		}
 		// RW 0x62E9D4 .. 0x62E9F7: phase 4 starts at size / 2 (i = size / 2 - 1, then ++), the others at 0 (i = -1, then ++)
 		int i = phase == 4 ? (int)(vec.size() >> 1) - 1 : -1;
 		size_t next = (size_t)(i + 1);
 		bool brokeOut = false;
+		const bool dueOnly = uber(); // (the final list: the modules prepareWeaponStatusWork left to the pass)
 		while (next < vec.size())
 		{
-			++i;
+			if (dueOnly)
+			{
+				next = m_parallelUpdate->nextDue(next); // lane UBER-MT: past the modules that sleep, the same modules in the same order
+				if (next >= vec.size())
+				{
+					break;
+				}
+			}
+			i = (int)next;
 			++next;
 			if (phase == 3 && (size_t)i == (vec.size() >> 1)) // RW 0x62EA10 .. 0x62EA1E: stop at half of the CURRENT size
 			{
@@ -838,6 +874,10 @@ void GameLogic::runModules(int phase)
 			u->friend_setNextCallFrame(m_frame + (UnsignedInt)sleep);
 		}
 		(void)brokeOut;
+		if (dueOnly)
+		{
+			m_parallelUpdate->endPass();
+		}
 		if (phase > 3)
 		{
 			migrateForeverModules(p);
@@ -858,9 +898,16 @@ void GameLogic::prepareWeaponStatusWork(const std::vector<UpdateModule *> &vec)
 	static_assert(WEAPONSLOT_COUNT == 6, "WeaponStatusWork::cond holds one condition per weapon slot");
 	constexpr size_t kModulesPerJob = 256;
 	m_weaponStatusWork.assign(vec.size(), WeaponStatusWork{});
+	// lane UBER-MT (Enhanced): most helpers find the conditions as they are: their update is their next call frame alone, written on the pool below, and the
+	// pass goes past them. It still comes to one whose object's tracker is due (it may run first) and to one with a condition to change
+	const bool uberPass = uber();
+	if (uberPass)
+	{
+		m_parallelUpdate->beginVisits(JobSystem::chunkCount(vec.size(), kModulesPerJob));
+	}
 	std::atomic<bool> other{ false };
 	std::atomic<unsigned> filled{ 0 }; // entries the pass will apply (the #192 review: a frame whose modules all sleep is not a pooled one)
-	JobSystem::logic().parallelFor(vec.size(), kModulesPerJob, [this, &vec, &other, &filled](size_t, size_t begin, size_t end) {
+	JobSystem::logic().parallelFor(vec.size(), kModulesPerJob, [this, &vec, &other, &filled, uberPass](size_t chunk, size_t begin, size_t end) {
 		unsigned mine = 0;
 		for (size_t i = begin; i < end; ++i)
 		{
@@ -873,10 +920,18 @@ void GameLogic::prepareWeaponStatusWork(const std::vector<UpdateModule *> &vec)
 			const DisabledMaskType disabled = obj->getDisabledMask();
 			if (!(disabled == DISABLEDMASK_NONE || (disabled & u->getDisabledTypesToProcess()) != 0) || obj->testStatus(OBJECT_STATUS_DESTROYED))
 			{
+				if (uberPass)
+				{
+					m_parallelUpdate->visit(chunk, i, u);
+				}
 				continue; // the pass skips it, or sleeps it forever
 			}
 			if (u->isFiringTrackerHelper())
 			{
+				if (uberPass)
+				{
+					m_parallelUpdate->visit(chunk, i, u);
+				}
 				continue; // lane FIRINGTRACKER-1: no entry, the pass runs its update (it writes its own object alone; a later WeaponStatusHelper entry
 				          // of the same object is recomputed in the pass: firingTrackerRanOn)
 			}
@@ -891,6 +946,18 @@ void GameLogic::prepareWeaponStatusWork(const std::vector<UpdateModule *> &vec)
 			work.weapons = weapons;
 			work.module = u;
 			++mine;
+			if (uberPass)
+			{
+				const UpdateModule *tracker = obj->firingTrackerHelper();
+				if ((tracker && tracker->friend_getNextCallFrame() <= m_frame) || weapons->weaponStatusConditionsChange(work.cond))
+				{
+					m_parallelUpdate->visit(chunk, i, u);
+				}
+				else
+				{
+					work.settled = true;
+				}
+			}
 		}
 		filled.fetch_add(mine, std::memory_order_relaxed);
 	});
@@ -898,8 +965,22 @@ void GameLogic::prepareWeaponStatusWork(const std::vector<UpdateModule *> &vec)
 	{
 		m_weaponStatusWork.assign(vec.size(), WeaponStatusWork{});
 		++m_weaponStatusSerialFrames;
+		return;
 	}
-	else if (filled.load(std::memory_order_relaxed) > 0)
+	if (uberPass)
+	{
+		m_parallelUpdate->startVisits((int)PHASE_FINAL, vec.size());
+		JobSystem::logic().parallelFor(vec.size(), kModulesPerJob, [this](size_t, size_t begin, size_t end) {
+			for (size_t i = begin; i < end; ++i)
+			{
+				if (m_weaponStatusWork[i].settled)
+				{
+					m_weaponStatusWork[i].module->friend_setNextCallFrame(m_frame + (UnsignedInt)UPDATE_SLEEP_NONE);
+				}
+			}
+		});
+	}
+	if (filled.load(std::memory_order_relaxed) > 0)
 	{
 		++m_weaponStatusPooledFrames;
 	}
@@ -908,6 +989,11 @@ void GameLogic::prepareWeaponStatusWork(const std::vector<UpdateModule *> &vec)
 // RW 0x62EADF .. 0x62EB4D: the reverse scan that moves FOREVER modules from the phase vector to `sleeping`
 void GameLogic::migrateForeverModules(int vectorIndex)
 {
+	if (uber())
+	{
+		m_parallelUpdate->migrateForeverModules(vectorIndex); // lane UBER-MT: the same moves, the search on the job pool
+		return;
+	}
 	std::vector<UpdateModule *> &vec = m_updates[vectorIndex];
 	size_t j = vec.size();
 	while (j > 0)
@@ -931,20 +1017,30 @@ void GameLogic::migrateForeverModules(int vectorIndex)
 // RW 0x62EC55 .. 0x62ECAA
 void GameLogic::endOfFrameObjectChecks()
 {
+	if (uber())
+	{
+		m_parallelUpdate->endOfFrameObjectChecks(); // lane UBER-MT: the same checks in the same order, their objects found on the job pool
+		return;
+	}
 	for (Object *o = m_objectHead; o; o = o->getNextObject())
 	{
-		if (o->getDisabledMask() != DISABLEDMASK_NONE)
-		{
-			o->checkDisabledStatus(m_frame);
-		}
-		if (o->testStatus(OBJECT_STATUS_IGNORE_AI_COMMAND))
-		{
-			o->checkIgnoreAICommandStatus(m_frame);
-		}
-		if (o->testStatus(OBJECT_STATUS_NO_COLLISIONS))
-		{
-			o->checkNoCollisionsStatus(m_frame);
-		}
+		endOfFrameObjectCheck(*o);
+	}
+}
+
+void GameLogic::endOfFrameObjectCheck(Object &obj)
+{
+	if (obj.getDisabledMask() != DISABLEDMASK_NONE)
+	{
+		obj.checkDisabledStatus(m_frame);
+	}
+	if (obj.testStatus(OBJECT_STATUS_IGNORE_AI_COMMAND))
+	{
+		obj.checkIgnoreAICommandStatus(m_frame);
+	}
+	if (obj.testStatus(OBJECT_STATUS_NO_COLLISIONS))
+	{
+		obj.checkNoCollisionsStatus(m_frame);
 	}
 }
 
@@ -1015,6 +1111,7 @@ void GameLogic::removeUpdateModule(UpdateModule *u)
 		vec[(size_t)index]->friend_setIndexInLogic(index, phase);
 	}
 	vec.pop_back();
+	m_parallelUpdate->moduleRemoved(phase); // lane UBER-MT
 }
 
 // RW 0x62A2C9
@@ -1130,6 +1227,8 @@ void GameLogic::reset()
 	m_weaponStatusSerialFrames = 0;
 	m_weaponStatusPooledFrames = 0;
 	m_objectsToDestroy.clear();
+	m_parallelUpdate->reset(); // lane UBER-MT
+	m_evaScans->clear();
 	m_objectsById.clear();
 	m_treeObjects.fill(nullptr);
 	m_templateInfo.clear();
@@ -1314,10 +1413,11 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 	{
 		std::string name;
 		std::function<void(StateHasher &)> feed;
+		const StateHashRuns *runs = nullptr; ///< lane UBER-MT
 	};
 	std::vector<PendingSection> pending;
 	pending.reserve(32);
-	auto section = [&](const std::string &name, std::function<void(StateHasher &)> feed) { pending.push_back(PendingSection{ name, std::move(feed) }); };
+	auto section = [&](const std::string &name, std::function<void(StateHasher &)> feed) { pending.push_back(PendingSection{ name, std::move(feed), nullptr }); };
 	// read on this thread: the sections run on the logic job pool, whose workers have no world context (TheCommandStore is null there)
 	const CommandStore *const commands = commandStore();
 	section("frame, object ids, RNG", [&](StateHasher &x) {
@@ -1455,6 +1555,11 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 	});
 	// the scheduler: the vectors in order (their order is state: iteration order decides module order)
 	section("scheduler", [&](StateHasher &x) {
+		if (uber())
+		{
+			m_parallelUpdate->crcScheduler(x); // lane UBER-MT
+			return;
+		}
 		for (int p = 0; p < PHASE_COUNT; ++p)
 		{
 			x.addU32((std::uint32_t)m_updates[p].size());
@@ -1476,6 +1581,7 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 			x.addU32(o->getID());
 		}
 	});
+	pending.back().runs = uber() ? m_parallelUpdate.get() : nullptr;
 	section("objects", [&](StateHasher &x) {
 		if (m_simulationProfile == SimulationProfile::Uber)
 		{
@@ -1495,12 +1601,14 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 	}
 	// lane MODULES-2: after the objects, before the contributors (the MP-1 section order keeps its fixed head and tail)
 	section("partition manager", [&](StateHasher &x) { m_partition->crc(x); }); // the trees' link order is history, hence state
+	pending.back().runs = uber() ? m_partition.get() : nullptr; // lane UBER-MT
 	section("emotion system", [&](StateHasher &x) { m_emotions->crc(x); });     // the scary / hero list (its order is state)
 	for (size_t i = 0; i < m_hashContributors.size(); ++i)
 	{
 		// MOVE-1: state outside the objects (the pathfinder; VIS-1: the shroud), named by their owners
 		const std::string name = m_hashContributors[i].name.empty() ? "contributor " + std::to_string(i) : m_hashContributors[i].name;
 		section(name, [this, i](StateHasher &x) { m_hashContributors[i].fn(x); });
+		pending.back().runs = m_hashContributors[i].runs;
 	}
 	section("players and teams", [&](StateHasher &x) { m_players.crc(x); });
 	section("settings", [&](StateHasher &x) { m_settings.crc(x); });
@@ -1654,24 +1762,38 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 	const size_t objectJobs = objectsIndex < pending.size() ? listHashObjects() : 0;
 	m_uberHashValues.resize(m_uberHashObjects.size());
 	const std::vector<const Object *> &hashObjects = m_uberHashObjects;
-	std::vector<std::uint32_t> &objectValues = m_uberHashValues;
+	std::vector<std::pair<ObjectID, std::uint32_t>> &objectValues = m_uberHashValues;
 	const size_t sectionCount = pending.size();
-	JobSystem::logic().parallelFor(sectionCount + objectJobs, 1,
-		[&pending, &values, &hashObjects, &objectValues, objectsIndex, sectionCount](size_t, size_t begin, size_t end) {
+	// lane UBER-MT: the runs of the sections that have some (the pathfinder's cells: one section was longer than all the objects on 16 threads)
+	std::vector<std::pair<const StateHashRuns *, size_t>> runJobs;
+	for (const PendingSection &p : pending)
+	{
+		for (size_t r = 0, n = p.runs ? p.runs->beginHashRuns() : 0; r < n; ++r)
+		{
+			runJobs.emplace_back(p.runs, r);
+		}
+	}
+	const size_t firstObjects = sectionCount + runJobs.size();
+	JobSystem::logic().parallelFor(firstObjects + objectJobs, 1,
+		[&pending, &values, &hashObjects, &objectValues, &runJobs, objectsIndex, sectionCount, firstObjects](size_t, size_t begin, size_t end) {
 			for (size_t i = begin; i < end; ++i)
 			{
-				if (i >= sectionCount)
+				if (i >= firstObjects)
 				{
-					const size_t first = (i - sectionCount) * kHashObjectsPerJob;
+					const size_t first = (i - firstObjects) * kHashObjectsPerJob;
 					const size_t last = std::min(hashObjects.size(), first + kHashObjectsPerJob);
 					for (size_t o = first; o < last; ++o)
 					{
 						StateHasher own;
 						hashObjects[o]->crc(own);
-						objectValues[o] = own.value();
+						objectValues[o] = { hashObjects[o]->getID(), own.value() };
 					}
 				}
-				else if (i != objectsIndex)
+				else if (i >= sectionCount)
+				{
+					runJobs[i - sectionCount].first->hashRun(runJobs[i - sectionCount].second);
+				}
+				else if (i != objectsIndex && !pending[i].runs)
 				{
 					StateHasher x;
 					pending[i].feed(x);
@@ -1679,6 +1801,15 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 				}
 			}
 		});
+	for (size_t i = 0; i < pending.size(); ++i)
+	{
+		if (pending[i].runs)
+		{
+			StateHasher x;
+			pending[i].feed(x);
+			values[i] = x.value();
+		}
+	}
 	if (objectsIndex < pending.size())
 	{
 		StateHasher x;
@@ -1713,11 +1844,7 @@ void GameLogic::hashObjectsTaped(StateHasher &x) const
 void GameLogic::gatherObjectTapes() const
 {
 	constexpr size_t kObjectsPerJob = 64;
-	m_uberHashObjects.clear();
-	for (const Object *o = m_objectHead; o; o = o->getNextObject())
-	{
-		m_uberHashObjects.push_back(o);
-	}
+	gatherHashObjects();
 	const std::vector<const Object *> &objects = m_uberHashObjects;
 	std::vector<std::vector<std::uint32_t>> &tapes = m_hashObjectTapes;
 	if (tapes.size() < objects.size())
@@ -1734,6 +1861,27 @@ void GameLogic::gatherObjectTapes() const
 	});
 }
 
+// the objects in list order, in m_uberHashObjects
+void GameLogic::gatherHashObjects() const
+{
+	m_uberHashObjects.clear();
+	if (uber())
+	{
+		for (const Object *o : m_parallelUpdate->objects()) // lane UBER-MT: the same list without the walk through every object
+		{
+			if (o)
+			{
+				m_uberHashObjects.push_back(o);
+			}
+		}
+		return;
+	}
+	for (const Object *o = m_objectHead; o; o = o->getNextObject())
+	{
+		m_uberHashObjects.push_back(o);
+	}
+}
+
 // lane UBER-1 (docs/UBER.md), NOT A PORT: the Uber profile's objects section. Retail's CRC step (rotate-add, Common/StateHash.h) chains every word into
 // the one before, so the Faithful section is one serial walk (about three quarters of the hash, and every recorded game hashes every frame for its
 // replay). Uber hashes each object into its own StateHasher on the logic job pool (Object::crc is const: it reads the object and its modules only),
@@ -1743,20 +1891,16 @@ void GameLogic::gatherObjectTapes() const
 void GameLogic::hashObjectsUber(StateHasher &x) const
 {
 	constexpr size_t kObjectsPerJob = 64;
-	m_uberHashObjects.clear();
-	for (const Object *o = m_objectHead; o; o = o->getNextObject())
-	{
-		m_uberHashObjects.push_back(o);
-	}
+	gatherHashObjects();
 	m_uberHashValues.resize(m_uberHashObjects.size());
 	const std::vector<const Object *> &objects = m_uberHashObjects;
-	std::vector<std::uint32_t> &values = m_uberHashValues;
+	std::vector<std::pair<ObjectID, std::uint32_t>> &values = m_uberHashValues;
 	JobSystem::logic().parallelFor(objects.size(), kObjectsPerJob, [&objects, &values](size_t, size_t begin, size_t end) {
 		for (size_t i = begin; i < end; ++i)
 		{
 			StateHasher own;
 			objects[i]->crc(own);
-			values[i] = own.value();
+			values[i] = { objects[i]->getID(), own.value() };
 		}
 	});
 	chainObjectsUber(x);
@@ -1765,23 +1909,18 @@ void GameLogic::hashObjectsUber(StateHasher &x) const
 // lane UBER-1: the Uber objects section's chain over m_uberHashValues (object list order in m_uberHashObjects)
 void GameLogic::chainObjectsUber(StateHasher &x) const
 {
-	const std::vector<const Object *> &objects = m_uberHashObjects;
-	x.addU32((std::uint32_t)objects.size());
-	for (size_t i = 0; i < objects.size(); ++i)
+	x.addU32((std::uint32_t)m_uberHashValues.size());
+	for (const std::pair<ObjectID, std::uint32_t> &v : m_uberHashValues)
 	{
-		x.addU32(objects[i]->getID());
-		x.addU32(m_uberHashValues[i]);
+		x.addU32(v.first);
+		x.addU32(v.second);
 	}
 }
 
 // lane UBER-HASH: the object list in m_uberHashObjects (list order); the count of kHashObjectsPerJob runs
 size_t GameLogic::listHashObjects() const
 {
-	m_uberHashObjects.clear();
-	for (const Object *o = m_objectHead; o; o = o->getNextObject())
-	{
-		m_uberHashObjects.push_back(o);
-	}
+	gatherHashObjects();
 	if (m_hashObjectTapes.size() < m_uberHashObjects.size())
 	{
 		m_hashObjectTapes.resize(m_uberHashObjects.size());

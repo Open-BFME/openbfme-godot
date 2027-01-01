@@ -2558,7 +2558,7 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		// ScriptConditions::evaluateIsNumOfUnitsBelongingToPlayerNearEvaEventLastPlayedLocationComparisonInt).
 		// Resolves the Eva event name in TheEva (RW 0xDE3670 -> RW 0x5DDEA2; unknown: count 0), asks Eva::lastPlayedPosition (RW 0x5DCDBB;
 		// never played: count 0), builds the player mask (RW 0x75968D; 0: count 0), and counts objects within param(1).realValue of that
-		// position (FROM_BOUNDINGSPHERE_2D, RW 0xA39340) passing PartitionFilterIsKindOfUnit (vtable RW 0xC4BE68, allow RW 0x6619D5 -> isKindOfUnit)
+		// position (FROM_CENTER_3D, RW 0xA39340) passing PartitionFilterIsKindOfUnit (vtable RW 0xC4BE68, allow RW 0x6619D5 -> isKindOfUnit)
 		// and PartitionFilterPlayerAffiliation (vtable RW 0xC36030, allow RW 0x6610B0: controlling
 		// player in mask); compares the count with param(4).intValue by param(3).intValue.
 		int count = 0;
@@ -2577,7 +2577,7 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 					const Player *owner = o.getControllingPlayer();
 					return owner && (mask & (1u << owner->getPlayerIndex())) != 0;
 				});
-				count = (int)logic.partition().iterateObjectsInRange(pos, param(c, 1).realValue, FROM_BOUNDINGSPHERE_2D, { &filter }, ITER_FASTEST).size();
+				count = (int)logic.partition().iterateObjectsInRange(pos, param(c, 1).realValue, FROM_CENTER_3D, { &filter }, ITER_FASTEST).size();
 			}
 		}
 		return compare(param(c, 3).intValue, count, param(c, 4).intValue);

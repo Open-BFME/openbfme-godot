@@ -1800,6 +1800,18 @@ void ObjectWeapons::computeWeaponStatusConditions(std::array<int, WEAPONSLOT_COU
 	}
 }
 
+bool ObjectWeapons::weaponStatusConditionsChange(const std::array<int, WEAPONSLOT_COUNT> &cond) const
+{
+	for (int slot = 0; slot < 5; ++slot)
+	{
+		if (cond[(size_t)slot] >= 0 && cond[(size_t)slot] != m_slotCondition[(size_t)slot])
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void ObjectWeapons::applyWeaponStatusConditions(const std::array<int, WEAPONSLOT_COUNT> &cond)
 {
 	for (int slot = 0; slot < 5; ++slot) // the loop's five slots, as above

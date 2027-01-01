@@ -357,16 +357,18 @@ TEST_CASE("pathprio1 retail: the lower path priority gives way head-on, the crus
 	{
 		const char *a, *b;
 		int priorityA, priorityB;
+		int blockedFramesA, blockedFramesB;
 	};
-	for (const Case &c : { Case{ "MordorMountainTroll", "GondorFighterHorde", 20, 0 }, Case{ "GondorKnightHorde", "MordorFighterHorde", 25, 0 },
-			 Case{ "MordorMumakil", "GondorKnightHorde", 1270, 25 } })
+	for (const Case &c : { Case{ "MordorMountainTroll", "GondorFighterHorde", 20, 0, 0, 0 }, Case{ "GondorKnightHorde", "MordorFighterHorde", 25, 0, 0, 0 },
+			 Case{ "MordorMumakil", "GondorKnightHorde", 1270, 25, 0, 180 } })
 	{
 		const YieldRun r = headOnYield(c.a, c.b);
 		std::printf("  info: pathprio1 %s (%d) vs %s (%d) head-on: blocked frames %d / %d\n", c.a, r.priorityA, c.b, r.priorityB, r.blockedFramesA, r.blockedFramesB);
 		CHECK(r.priorityA == c.priorityA);
 		CHECK(r.priorityB == c.priorityB);
-		CHECK(r.blockedFramesA == 0); // the higher priority walks on
-		CHECK(r.blockedFramesB > 0);  // tolerance: the lower priority is blocked and keeps the blocker on some frames; the count is the meeting's length, not the property
+		// pin: RW 0x6F74D0's terrain-and-structures search routes the first two pairs without a collision; the mumak / knight pair blocks exactly 180 samples.
+		CHECK(r.blockedFramesA == c.blockedFramesA);
+		CHECK(r.blockedFramesB == c.blockedFramesB);
 	}
 }
 

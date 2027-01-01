@@ -194,6 +194,8 @@ public:
 	void crc(StateHasher &hasher) const override;
 	// UpdateModule
 	UpdateSleepTime update() override;
+	bool preparesUpdate() const override { return m_movementEnabled; } // lane UBER-MT: the melee's reach checks, or the marching members' destinations
+	void prepareUpdate() override;
 	// lane IDLE-1 r2: HordeContain's / HorseHordeContain's / AODHordeContain's vslot 0x30 is RW 0x490AC4 (`xor eax, eax; inc eax; ret`): updates[1], run in
 	// phase 5 after every AI update of updates[0], so the member pass and its hub (which clear MOVING, RW 0x8750B8 / 0x877BB8) have the last word in the frame
 	SleepyUpdatePhase getUpdatePhase() const override { return PHASE_PHYSICS; }
@@ -492,6 +494,9 @@ private:
 	void reassignMembersToNearestSlots();
 	bool slotCellClear(Object &member) const;
 	bool isMemberAheadOfSlot(const Object &member, const Coord3D &slotPos) const;
+	// lane UBER-MT (Enhanced only): adjustMemberDestination's answers for the slots of the horde as it stands, on the job pool before the list's pass
+	void prepareMemberDestinations();
+	bool takePreparedDestination(const Object &member, Coord3D &dest) const;
 	// lane MODULES-3: the emotion branches of the member pass (RW 0x873FE8 .. 0x874671): 0 order the member at `pos` / `angle`, 1 skip it, 2 the quarrel ended (the
 	// pass stops)
 	int emotionMemberOrder(Object &member, Object *scarer, Coord3D &pos, float &angle);
@@ -524,6 +529,16 @@ private:
 	PassStats m_stats;
 	std::vector<ObjectID> m_leashedInLastPass; // lane IDLEMOTION-1: diagnostics (see leashedInLastPass)
 	unsigned m_lastPassFrame = 0;
+	struct PreparedDestination
+	{
+		ObjectID member;
+		int memberLayer;
+		Coord3D slot, dest;
+	};
+	std::vector<PreparedDestination> m_preparedDestinations; ///< lane UBER-MT, not state: used in the frame that made it, for the same slot and horde position
+	unsigned m_preparedDestinationsFrame = 0;
+	Coord3D m_preparedHordePosition{ 0.0f, 0.0f, 0.0f };
+	int m_preparedHordeLayer = 0;
 	// HORDE-2 flank state: RW H+0x2CC vector<float> of orientations, H+0x2D8 ring index, H+0x2DC map<ObjectID, expiry frame>, H+0x2E8 can-flank byte
 	std::vector<float> m_flankAngles;
 	unsigned m_flankIndex = 0;

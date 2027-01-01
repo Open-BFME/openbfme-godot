@@ -1386,6 +1386,7 @@ void HordeAIUpdate::recentreOnMembers()
 		sy = SimMath::addf32(m->getPosition()->y, sy);
 		sz = SimMath::addf32(m->getPosition()->z, sz);
 	}
+	const PathfindLocomotorInfo hordeInfo = locomotorInfo(false); // the horde's own, for every member below
 	const float inv = SimMath::divf32(1.0f, SimMath::sseFromInt32((int)ms.size()));
 	const float cx = SimMath::mulf32(inv, sx), cy = SimMath::mulf32(sy, inv), cz = SimMath::mulf32(sz, inv);
 	float best = -1.0f; // RW 0xBD19DC
@@ -1394,7 +1395,7 @@ void HordeAIUpdate::recentreOnMembers()
 	for (Object *m : ms)
 	{
 		Coord3D p = *m->getPosition();
-		if (world().mapReady() && !world().pathfinder().validMovementPosition(&adapter(), locomotorInfo(), adapter().getLayer(), &p))
+		if (world().mapReady() && !world().pathfinder().validMovementPosition(&adapter(), hordeInfo, adapter().getLayer(), &p))
 		{
 			continue;
 		}
@@ -1486,6 +1487,72 @@ bool HordeAIUpdate::meleeAlwaysTurns() const
 	return mb && mb->m_kind == MeleeBehaviorModuleData::AMOEBA;
 }
 
+void HordeAIUpdate::prepareMelee()
+{
+	Object *horde = getObject();
+	Object *targetIn = m_engagedTarget != 0 ? horde->logic().findObjectByID(m_engagedTarget) : nullptr;
+	const HordeContain *hc = hordeContainOf(*horde);
+	if (!targetIn || !hc)
+	{
+		return;
+	}
+	// meleeTick / holdGroundTick: the target's horde, the candidates, and the members the tick does not pass over
+	Object *targetHorde = hordeOfTarget(*targetIn);
+	Object &target = targetHorde ? *targetHorde : *targetIn;
+	const MeleeBehaviorModuleData *data = hc->meleeBehaviorData();
+	const bool amoeba = data && data->m_kind == MeleeBehaviorModuleData::AMOEBA;
+	const CombatNames::Status &st = CombatNames::statuses();
+	const std::vector<Object *> cands = amoebaReachCandidates(target);
+	m_preparedReach.clear();
+	for (Object *m : membersOf())
+	{
+		if (m->testStatus((unsigned)st.isMeleeAttacking))
+		{
+			continue;
+		}
+		if (amoeba)
+		{
+			AIUpdateInterface *ai = m->getAIUpdateInterface();
+			if (!ai || ai->locomotorHost().physicsMotionDisabled() || m->testStatus((unsigned)st.uncontrollablyScared) ||
+				(ai->mover().goalType() == AIGOAL_EXPLICIT_WITH_PATH && ai->mover().path()))
+			{
+				continue;
+			}
+		}
+		const Object *e = amoebaReachAmong(*m, cands);
+		m_preparedReach.push_back(PreparedReach{ m->getID(), e ? e->getID() : INVALID_ID });
+	}
+	m_preparedFrame = frame();
+	m_preparedTarget = target.getID();
+}
+
+Object *HordeAIUpdate::reachOf(Object &member, Object &target)
+{
+	GameLogic &logic = getObject()->logic();
+	if (logic.uber() && m_preparedFrame == frame() && m_preparedTarget == target.getID())
+	{
+		for (const PreparedReach &r : m_preparedReach)
+		{
+			if (r.member != member.getID())
+			{
+				continue;
+			}
+			if (r.enemy == INVALID_ID)
+			{
+				return nullptr;
+			}
+			// enhanced-only (lane UBER-MT): the check is of the start of the pass; an enemy that died since is looked for again
+			Object *e = logic.findObjectByID(r.enemy);
+			if (e && CombatQueries::isAlive(*e) && e->isInWorld())
+			{
+				return e;
+			}
+			break;
+		}
+	}
+	return amoebaReach(member, target);
+}
+
 // RW 0x9902A1: the Amoeba per-frame update (read with Ghidra). See the stop line S-588 for what is inference.
 void HordeAIUpdate::meleeTick(Object &targetIn)
 {
@@ -1569,7 +1636,7 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 				++m_stats.idleCycles;
 			}
 		};
-		if (Object *e = amoebaReach(*m, target))
+		if (Object *e = reachOf(*m, target))
 		{
 			clearIdle();
 			rec.historyCount = 0;
@@ -1600,7 +1667,7 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 			ICoord2D bestCell = cell;
 			bool valid[3][3] = {};
 			Coord3D cellPos[3][3];
-			const Pathfinder::CrowdStepContext crowd = pf.crowdStepContext(ai->adapter(), ai->locomotorInfo()); // once for the eight candidates (the same answers)
+			const Pathfinder::CrowdStepContext crowd = pf.crowdStepContext(ai->adapter(), ai->locomotorInfo(false)); // once for the eight candidates (the same answers)
 			for (int ix = -1; ix <= 1; ++ix)
 			{
 				for (int iy = -1; iy <= 1; ++iy)
@@ -1941,6 +2008,16 @@ bool HordeAIUpdate::isInCurrentMelee(Object *t)
 		CombatQueries::edgeDistanceSquared2D(*t, *t->getPosition(), *getObject(), *getObject()->getPosition()) < 10000.0f;
 }
 
+bool HordeAIUpdate::isInCurrentMeleeWithHordeOf(const Object *t) const
+{
+	if (!t || m_cacheTarget == 0 || frame() >= m_cacheExpiry)
+	{
+		return false;
+	}
+	const Object *target = getObject()->logic().findObjectByID(m_cacheTarget);
+	return target && t->getHordeObject(false) == target->getHordeObject(false);
+}
+
 // RW 0x86D614
 bool HordeAIUpdate::hasMeleeAttackingMember() const
 {
@@ -1959,21 +2036,15 @@ bool HordeAIUpdate::hasMeleeAttackingMember() const
 // around the member, RW 0x6ED843). INFERENCE (S-588): the touching enemy is the reach check's enemy of the target (RW 0x6F2956 rules); no repositioning.
 void HordeAIUpdate::holdGroundTick(Object &target)
 {
-	// lane UBER-2B (Uber only): the target's candidates once per tick instead of once per member (a list built per member and frame). Uber rule change: the
-	// list is the tick's start (amoebaReachAmong still skips a soldier that died since); a soldier that joined the target during the tick waits for the next
-	const bool uber = getObject()->logic().uber();
-	std::vector<Object *> tickCands;
-	if (uber)
-	{
-		tickCands = amoebaReachCandidates(target);
-	}
+	// lane UBER-2B / UBER-MT (Uber only): the members' checks were made before the pass (prepareMelee; reachOf). Uber rule change: they are of the pass's start,
+	// so a soldier that joined the target since waits for the next frame
 	for (Object *m : membersOf())
 	{
 		if (m->testStatus((unsigned)CombatNames::statuses().isMeleeAttacking))
 		{
 			continue;
 		}
-		if (Object *e = uber ? amoebaReachAmong(*m, tickCands) : amoebaReach(*m, target))
+		if (Object *e = reachOf(*m, target))
 		{
 			if (amoebaAttack(*m, *e))
 			{

@@ -321,7 +321,10 @@ TEST_CASE("exit1 retail: a Udun 2v2 Hard computer game: produced members leave t
 	ExitGame g;
 	loadExitGame(*s, exitUdun(*s, 2, 1), -1, g);
 	MotionProbe probe;
-	for (int i = 0; i < 2000; ++i)
+	// pin: 2200 frames (were 2000): the closest-enemy search measures to the target's 2D bounding circle (type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0, pushed at RW
+	// 0x700A9B / BFME2 0x6FF43F), so the computers' fights run otherwise and frame 2000 has seen 387 units (was 405). The game runs on until its armies are out;
+	// every check below keeps its value and holds for the longer game.
+	for (int i = 0; i < 2200; ++i)
 	{
 		g.game->advance(0.2);
 		probe.sample(g.game->logic());

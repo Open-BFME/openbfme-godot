@@ -163,7 +163,7 @@ float AIBaseBuilder::baseAngle(const Coord3D &pos, float extentX, float extentY)
 	{
 		c = 1.0f;
 	}
-	float a = (float)SimMath::acosDet((double)c); // MSVCR71 acos through RW 0x42F4F0 (S-167: the CRT bits are not proven equal)
+	float a = (float)SimMath::acosDet((double)c); // MSVCR71 acos through RW 0x42F4F0
 	if (SimMath::subf32(SimMath::mulf32(dx, 0.0f), dy) > 0.0f)
 	{
 		a = SimMath::mulf32(a, -1.0f);
