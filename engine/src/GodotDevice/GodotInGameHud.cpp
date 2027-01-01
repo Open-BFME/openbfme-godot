@@ -397,6 +397,8 @@ struct HudDevice : public AptNativeHook
 	unsigned shadowCount = 0;              ///< lane PLACEDECAL-1: the last build's counts (the grid it built stays until the next)
 	unsigned liveShadowCount = 0;          ///< lane DRAWDECAL-1: the live drawables' decal shadows of that build
 	unsigned liveDecalsDrawn = 0;          ///< lane DRAWDECAL-1: the live drawables' decal shadows in the grid
+	unsigned tornadoCount = 0;             ///< the tornadoes' rings (W3DTornadoDraw.h) of that build
+	unsigned tornadoDecalsDrawn = 0;       ///< the tornadoes' rings in the grid
 	int claimCount = 0, arcCount = 0, placeCount = 0;
 	double decalsLateMs = 0.0;             ///< lane PLACEDECAL-1: drawSelectionDecals' time (it runs after the ghost, inside the camera part)
 	bool placeTextDrawn = false;
@@ -1628,6 +1630,7 @@ void HudDevice::drawSelectionDecals()
 	const TerrainResourceFeedback &resources = hud->resourceFeedback();
 	extraDecalsDrawn = 0;
 	liveDecalsDrawn = 0;
+	tornadoDecalsDrawn = 0;
 	selExtras.clear();
 	if (ghost && world && world->hud_game())
 	{
@@ -1641,6 +1644,9 @@ void HudDevice::drawSelectionDecals()
 		const std::vector<SelectionDecal> &live = world->decal_shadows();
 		selExtras.insert(selExtras.end(), live.begin(), live.end());
 	}
+	// the rings under tornadoes (W3DTornadoDraw.h): list + 8 too; INFERENCE: always under the claims and the selection's, whatever was made last
+	const size_t liveEnd = selExtras.size();
+	selExtras.insert(selExtras.end(), hud->tornadoDecals().begin(), hud->tornadoDecals().end());
 	const size_t shadows = selExtras.size();
 	const TerrainResourceDecalCounts appended = resources.appendDecals(resourceUi.claimDecal, resourceUi.placeDecal, selExtras);
 	// what the other decals are (the grid is built again when it changes: the ghost moves, a claim comes or goes, the mask changes)
@@ -1716,9 +1722,15 @@ void HudDevice::drawSelectionDecals()
 		claimCount = arcCount = placeCount = 0;
 		shadowCount = 0;
 		liveShadowCount = 0;
+		tornadoCount = 0;
 		for (size_t i = 0; extras && i < selList.size(); ++i)
 		{
 			const bool in = built && i < selGrid.drawn.size() && selGrid.drawn[i] != 0;
+			if (i >= liveEnd && i < shadows)
+			{
+				tornadoCount += in ? 1u : 0u;
+				continue;
+			}
 			if (i < shadows)
 			{
 				(i < ghostShadows ? shadowCount : liveShadowCount) += in ? 1u : 0u;
@@ -1757,6 +1769,7 @@ void HudDevice::drawSelectionDecals()
 	placeDecalDrawn = placeCount > 0;
 	extraDecalsDrawn = shadowCount;
 	liveDecalsDrawn = liveShadowCount;
+	tornadoDecalsDrawn = tornadoCount;
 	const int mode = SelectionDecalShaderMode(selGrid); // lane HERORING-1: + 4 when there are alpha decals (sel_alpha_at)
 	if (mode != 0 && rs)
 	{
@@ -1803,7 +1816,7 @@ void HudDevice::drawSelectionDecals()
 			rs->global_shader_parameter_set("sel_alpha_ref", (float)selGrid.alphaRef);
 			selAlphaSet = selGrid.alphaRef;
 		}
-		decalsDrawn += (unsigned)(selGrid.decals + selGrid.alphaDecals) - extraDecalsDrawn - liveDecalsDrawn - (unsigned)claimDecalsDrawn - (unsigned)claimArcsDrawn - (placeDecalDrawn ? 1u : 0u);
+		decalsDrawn += (unsigned)(selGrid.decals + selGrid.alphaDecals) - extraDecalsDrawn - liveDecalsDrawn - tornadoDecalsDrawn - (unsigned)claimDecalsDrawn - (unsigned)claimArcsDrawn - (placeDecalDrawn ? 1u : 0u);
 	}
 	else if (mode != selMode && rs)
 	{
@@ -2478,7 +2491,7 @@ Dictionary InGameHudNode::get_state() const
 		m["composes"] = d->mergeComposes; // lane SELPERF-1
 		m["gpu_decals"] = (int64_t)d->selGrid.decals;
 		m["gpu_alpha_decals"] = (int64_t)d->selGrid.alphaDecals; // lane HERORING-1 (lane PLACEDECAL-1: with the extra decals below)
-		m["gpu_extra_decals"] = (int64_t)(d->extraDecalsDrawn + d->liveDecalsDrawn + (unsigned)d->claimDecalsDrawn + (unsigned)d->claimArcsDrawn + (d->placeDecalDrawn ? 1u : 0u)); // the ghost's and the resource decals
+		m["gpu_extra_decals"] = (int64_t)(d->extraDecalsDrawn + d->liveDecalsDrawn + d->tornadoDecalsDrawn + (unsigned)d->claimDecalsDrawn + (unsigned)d->claimArcsDrawn + (d->placeDecalDrawn ? 1u : 0u)); // the ghost's, the tornadoes' and the resource decals
 		m["gpu_max_alpha_per_cell"] = (int64_t)d->selGrid.maxAlphaPerCell;
 		m["gpu_cells"] = (int64_t)d->selGrid.cellsX * d->selGrid.cellsY;
 		m["gpu_max_per_cell"] = (int64_t)d->selGrid.maxPerCell;

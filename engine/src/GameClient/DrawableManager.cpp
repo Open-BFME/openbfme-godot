@@ -251,6 +251,14 @@ void DrawableManager::created(const ClientEvent &ev)
 			break;
 		}
 	}
+	for (const DrawEntry &e : m_slots[id]->entries())
+	{
+		if (dynamic_cast<const W3DTornadoDrawModuleData *>(e.data))
+		{
+			m_tornadoes.push_back(id);
+			break;
+		}
+	}
 	for (const std::unique_ptr<DrawableModule> &m : m_slots[id]->clientModules())
 	{
 		auto *eva = dynamic_cast<EvaAnnounceClientCreate *>(m.get());

@@ -626,7 +626,7 @@ W3DSupplyDraw	Draw	parsed-only
 
 W3DTankDraw	Draw	parsed-only
 
-W3DTornadoDraw	Draw	missing
+W3DTornadoDraw	Draw	parsed-only
 
 W3DTreeDraw	Draw	parsed-only
 

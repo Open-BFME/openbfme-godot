@@ -69,6 +69,21 @@ public:
 	// S-561: the drawable is gone with its object, its picture is not: the building died in the fog and the viewer still remembers it. Its "destroyed"
 	// event comes with the first presented snapshot that does not list the ghost (at once for a building that died in sight)
 	bool isOrphanGhost(DrawableID id) const;
+	// every live drawable with a W3DTornadoDraw module, in creation order
+	template <class Fn>
+	void forEachTornado(Fn fn)
+	{
+		size_t kept = 0;
+		for (const DrawableID id : m_tornadoes)
+		{
+			if (Drawable *d = find(id))
+			{
+				m_tornadoes[kept++] = id;
+				fn(*d);
+			}
+		}
+		m_tornadoes.resize(kept);
+	}
 	// ids are 1, 2, 3 ... in creation order; a destroyed id is never reused. Slot 0 is unused.
 	size_t slotCount() const { return m_slots.size(); }
 	// lane FX-2: the client effect player the draw modules call (null uninstalls)
@@ -202,6 +217,7 @@ private:
 	void takeWaitingTint(ObjectID object);
 	double m_clientClockMs = 0.0;
 	unsigned m_clientFrame = 0; ///< LOCAL-25: the shared client frame counter the presentation physics steps by
+	std::vector<DrawableID> m_tornadoes; ///< forEachTornado: a dead one leaves at the next walk
 	std::vector<std::unique_ptr<Drawable>> m_slots; ///< index = drawable id
 	size_t m_live = 0;
 	size_t m_created = 0, m_destroyed = 0;

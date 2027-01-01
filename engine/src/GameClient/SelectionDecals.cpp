@@ -436,8 +436,8 @@ bool MarkRaisedSelectionDecals(std::vector<SelectionDecal> &list, const std::fun
 			changed = true;
 		}
 		// RW 0x50CDE4 .. 0x50CDF9 (= BFME2 0x50C841, decomp rva0010C841, W3DProjectedShadow.cpp:3082): the terrain part is drawn while
-		// pos.z - floor < maxHeight
-		const bool raised = !(d.position.z - floorHeight(d.position.x, d.position.y) < kSelectionDecalMaxHeight);
+		// pos.z - floor < maxHeight; a terrain-only decal (Shadow + 0x64, RW 0x50C56E) has no height test (RW 0x50C792)
+		const bool raised = !d.terrainOnly && !(d.position.z - floorHeight(d.position.x, d.position.y) < kSelectionDecalMaxHeight);
 		changed = changed || raised != d.raised;
 		d.raised = raised;
 	}
