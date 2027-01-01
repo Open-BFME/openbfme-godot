@@ -934,3 +934,37 @@ TEST_CASE("older saves: an attack-move saved as a flag and a goal of the AI modu
 		CHECK(ai->stateMachine().goalPosition().y == (ordered ? 505.0f : 405.0f));
 	}
 }
+
+TEST_CASE("attack approach snapshot: LOCOMOTOR_FLAG_PRECISE_Z_POS survives Locomotor::xfer round-trip (RW 0x74E701 / 0x74A37F)")
+{
+	ParityWorld w;
+	Object *a = w.unit("ParityArcher", 'A', 105, 305);
+	w.frames(2);
+	AIUpdateInterface *ai = a->getAIUpdateInterface();
+	Locomotor *loco = ai->curLocomotor();
+	REQUIRE(loco != nullptr);
+	const unsigned before = loco->flags();
+	const unsigned withPreciseZ = before | (unsigned)LOCOMOTOR_FLAG_PRECISE_Z_POS;
+	loco->setFlags(withPreciseZ);
+	XferSave saved;
+	loco->xfer(saved);
+	loco->setFlags(before);
+	XferLoad loaded(saved.data());
+	CHECK_NOTHROW(loco->xfer(loaded));
+	CHECK(loaded.atEnd());
+	CHECK(loco->flags() == withPreciseZ);
+}
+
+TEST_CASE("attack ability bits: ATTACK_CONTINUED (2) keeps contesting check while ATTACK_SKIP_CONTESTING_CHECK (8) skips it (RW 0x6C86AB / 0x741798 / 0x8DD243)")
+{
+	CHECK((unsigned)ATTACK_CONTINUED == 2u);
+	CHECK((unsigned)ATTACK_SKIP_CONTESTING_CHECK == 8u);
+	ParityWorld w;
+	Object *a = w.unit("ParityArcher", 'A', 205, 505);
+	Object *v = w.unit("ParityArcher", 'B', 305, 505);
+	w.frames(2);
+	a->setStatus((unsigned)CombatNames::status("CONTESTING_BUILDING"), true);
+	CHECK(a->getWeapons()->ableToUseWeaponAgainst(ATTACK_CONTINUED, v, nullptr, CMD_FROM_PLAYER) == ATTACKRESULT_INVALID_SHOT);
+	CHECK(a->getWeapons()->ableToUseWeaponAgainst(ATTACK_CONTINUED | ATTACK_FORCED, v, nullptr, CMD_FROM_PLAYER) == ATTACKRESULT_INVALID_SHOT);
+	CHECK(a->getWeapons()->ableToUseWeaponAgainst(ATTACK_SKIP_CONTESTING_CHECK, v, nullptr, CMD_FROM_PLAYER) == ATTACKRESULT_POSSIBLE);
+}

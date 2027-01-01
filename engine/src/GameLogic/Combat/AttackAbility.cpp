@@ -249,7 +249,7 @@ CanAttackResult ObjectWeapons::ableToUseWeaponAgainst(unsigned attackType, const
 	const Object *const container = self.getContainedBy();
 	const ContainModuleInterface *const around = container ? container->getContain() : nullptr;
 	const bool contesting = hasStatus(self, n.contesting);
-	if (contesting && (attackType & ATTACK_CONTINUED) == 0) // RW 0x6C869E .. 0x6C86F9
+	if (contesting && (attackType & ATTACK_SKIP_CONTESTING_CHECK) == 0) // RW 0x6C869E .. 0x6C86F9 (testb $0x8 at 0x6C86AB; BFME2 0x6C7960)
 	{
 		if (!container)
 		{

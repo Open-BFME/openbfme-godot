@@ -277,21 +277,21 @@ std::unique_ptr<AIStateMachine> AIAttackState::makeGenericAttackMachine()
 	}
 	else if (self.testStatus((unsigned)CombatNames::statuses().hordeMember) && self.getAIUpdateInterface())
 	{
-		if (ai().turretForCurWeapon()) // RW 0xC29D98
+		if (ai().turretForCurWeapon()) // RW 0xC29D98 / BFME2 0xC13738
 		{
-			conditions.push_back({ &attackTargetOutOfReach, MACHINE_DONE_FAILURE, 2 });
+			conditions.push_back({ &attackTargetOutOfReach, MACHINE_DONE_FAILURE, ATTACK_CONTINUED });
 		}
-		conditions.push_back({ &cannotPossiblyAttackObject, MACHINE_DONE_FAILURE, 2 }); // RW 0xC29DBC
+		conditions.push_back({ &cannotPossiblyAttackObject, MACHINE_DONE_FAILURE, ATTACK_CONTINUED }); // RW 0xC29DBC / BFME2 0xC1375C (userData = 2)
 	}
-	else if (m_isForceAttacking) // RW 0xC29E04
+	else if (m_isForceAttacking) // RW 0xC29E04 / BFME2 0xC137A4 (userData = 3)
 	{
-		conditions = { { &attackTargetOutOfReach, ATTACK_PURSUE, 0 }, { &cannotPossiblyAttackObject, MACHINE_DONE_FAILURE, 3 },
+		conditions = { { &attackTargetOutOfReach, ATTACK_PURSUE, 0 }, { &cannotPossiblyAttackObject, MACHINE_DONE_FAILURE, ATTACK_CONTINUED | ATTACK_FORCED },
 			{ &attackWantsToCrushTarget, ATTACK_PURSUE, 0 } };
 	}
-	else // RW 0xC29DD4
+	else // RW 0xC29DD4 / BFME2 0xC13774 (userData = 2)
 	{
 		conditions = { { &attackTargetOutOfReach, ATTACK_PURSUE, 0 }, { &attackWantsToCrushTarget, ATTACK_PURSUE, 0 },
-			{ &cannotPossiblyAttackObject, MACHINE_DONE_FAILURE, 2 } };
+			{ &cannotPossiblyAttackObject, MACHINE_DONE_FAILURE, ATTACK_CONTINUED } };
 	}
 	m->defineState(ATTACK_AIM, std::make_unique<AIAttackAimState>(*m, this), ATTACK_FIRE, MACHINE_DONE_FAILURE, conditions); // the first: the default state
 	m->defineState(ATTACK_FIRE, std::make_unique<AIAttackFireState>(*m, this), ATTACK_WAIT, outOfReachId, conditions);
