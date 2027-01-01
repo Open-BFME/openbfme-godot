@@ -52,8 +52,14 @@ struct Maps
 		std::uint32_t crc, size;
 	};
 	std::vector<One> maps;
+	mutable int yesLeft = -1; ///< from 0 on the map counts as gone; -1: no limit
 	bool has(const std::string &name, std::uint32_t crc, std::uint32_t size) const
 	{
+		if (yesLeft == 0)
+		{
+			return false;
+		}
+		yesLeft -= yesLeft > 0 ? 1 : 0;
 		for (const One &m : maps)
 		{
 			if (m.name == name && m.crc == crc && m.size == size)
@@ -269,28 +275,61 @@ TEST_CASE("user map lan: files that changed after a player's yes, the host's or 
 	REQUIRE(host.currentGame()->info.slots[1].hasMap);
 	REQUIRE(host.currentGame()->info.slots[2].hasMap);
 
-	// the host's own files
+	// the host's own files: every player is told, once
 	hosts.maps[0].crc = 1;
 	std::string reason;
 	CHECK_FALSE(host.hostStartGame(&reason));
 	CHECK(reason == std::string("this player's files of the map ") + kUserMap + " changed since the map was chosen");
+	CHECK_FALSE(host.currentGame()->info.slots[0].hasMap);
+	lobby.run(40);
+	CHECK_FALSE(host.hostStartGame(&reason));
+	CHECK_FALSE(alice.currentGame()->info.slots[0].hasMap);
+	CHECK(lobby.answers(0) == std::vector<std::string>{ "1 Alice yes", "2 Bob yes", "0 Host no" });
+	CHECK(lobby.answers(1) == std::vector<std::string>{ "1 Alice yes", "0 Host no" });
+	CHECK(lobby.answers(2) == std::vector<std::string>{ "2 Bob yes", "0 Host no" });
+	// another choice of the host's does not make them right; the files back in place do
+	SkirmishGameInfo info = host.currentGame()->info;
+	info.startingCash = 4000;
+	REQUIRE(host.hostSetOptions(info));
+	CHECK_FALSE(host.currentGame()->info.slots[0].hasMap);
 	hosts.maps[0].crc = 0x1234u;
+	lobby.run(40);
+	CHECK(host.currentGame()->info.slots[0].hasMap);
+	CHECK(alice.currentGame()->info.slots[0].hasMap);
+	alice.requestAccept(true);
+	bob.requestAccept(true);
+	lobby.run(20);
+	REQUIRE(host.currentGame()->accepted[1]);
+	REQUIRE(host.currentGame()->accepted[2]);
 
-	// both guests' (a guest whose files still stand would start: its yes is not taken back)
-	alices.maps[0].crc = bobs.maps[0].crc = 1;
-	REQUIRE_MESSAGE(host.hostStartGame(&reason), reason); // the host goes by the yes it has
+	// one guest's: the other, whose files still stand, does not start alone
+	alices.maps[0].crc = 1;
+	REQUIRE_MESSAGE(host.hostStartGame(&reason), reason); // the host goes by the yes it has and asks again
 	lobby.run(10);
 	CHECK_FALSE(host.started());
 	CHECK_FALSE(alice.started());
 	CHECK_FALSE(bob.started());
 	CHECK_FALSE(host.currentGame()->inProgress); // called off, not waiting for them
 	CHECK_FALSE(host.currentGame()->info.slots[1].hasMap);
-	CHECK_FALSE(host.currentGame()->info.slots[2].hasMap);
-	CHECK(lobby.answers(0) == std::vector<std::string>{ "1 Alice yes", "2 Bob yes", "1 Alice no", "2 Bob no" });
+	CHECK(host.currentGame()->info.slots[2].hasMap);
+	CHECK(lobby.answers(0) == std::vector<std::string>{ "1 Alice yes", "2 Bob yes", "0 Host no", "1 Alice no" });
 	CHECK_FALSE(host.hostStartGame(&reason));
 	CHECK(reason == std::string("Alice does not have the map ") + kUserMap);
 
-	alices.maps[0].crc = bobs.maps[0].crc = 0x1234u;
+	// both guests' after that second yes: GAME_START is refused too
+	alices.maps[0].crc = 0x1234u;
+	lobby.run(40);
+	alices.yesLeft = bobs.yesLeft = 1;
+	REQUIRE_MESSAGE(host.hostStartGame(&reason), reason);
+	lobby.run(10);
+	CHECK(alices.yesLeft == 0);
+	CHECK(bobs.yesLeft == 0);
+	CHECK_FALSE(host.started());
+	CHECK_FALSE(alice.started());
+	CHECK_FALSE(bob.started());
+	CHECK_FALSE(host.currentGame()->inProgress);
+	alices.yesLeft = bobs.yesLeft = -1;
+
 	lobby.run(40);
 	REQUIRE_MESSAGE(host.hostStartGame(&reason), reason);
 	lobby.run(30);

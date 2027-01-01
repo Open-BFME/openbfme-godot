@@ -353,6 +353,9 @@ private:
 	void sendMapAvailability(const SkirmishGameInfo &info);
 	bool handleMapAvailability(NetByteReader &r, const NetAddress &from);
 	void mapAvailabilityEvent(int slot, bool has); ///< the event, once per player, map and answer
+	bool refreshHostMap(); ///< the host's own answer into slot 0; a no is told to every player
+	std::array<bool, MAX_SLOTS> m_mapConfirmed{}; ///< the host: who answered yes since it asked again for the start
+	bool m_confirmingMap = false; ///< the host: GAME_START waits for m_mapConfirmed
 	std::array<std::string, MAX_SLOTS> m_mapAnswers{}; ///< what each slot's last event said (the player, the map, the answer)
 	bool m_starting = false;
 	std::vector<Event> m_events;

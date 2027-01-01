@@ -847,7 +847,8 @@ bool LANAPI::hostSetOptions(const SkirmishGameInfo &info)
 		{
 			next.slots[s].clearCreateAHero(); // only a human slot has one
 		}
-		next.slots[s].hasMap = s == 0 || !next.slots[s].isHuman() || !isUserMapGame(next) || (sameMap && m_current.info.slots[s].hasMap);
+		// the host chose the map from its own list; only its check at the start can find the files changed since (refreshHostMap)
+		next.slots[s].hasMap = !next.slots[s].isHuman() || !isUserMapGame(next) || (sameMap ? m_current.info.slots[s].hasMap : s == 0);
 	}
 	// lane RULES-1: with AllowCustomHeroes off the players' records go too (RW 0x842A85 drops every slot's hero choice); the authoritative setup has none
 	next.clearCreateAHeroesIfNotAllowed();
@@ -907,7 +908,7 @@ bool LANAPI::hostStartGame(std::string *reason)
 			return false;
 		}
 	}
-	if (isUserMapGame(m_current.info) && !haveUserMap(m_current.info))
+	if (!refreshHostMap())
 	{
 		if (reason)
 		{
@@ -1043,6 +1044,8 @@ bool LANAPI::hostStartGame(std::string *reason)
 	m_current.inProgress = true;
 	m_starting = true;
 	m_startAcked.fill(false);
+	m_confirmingMap = isUserMapGame(m_current.info);
+	m_mapConfirmed.fill(false);
 	m_lastStartSend = 0;
 	note("starting the game");
 	return true;
@@ -1090,6 +1093,25 @@ bool LANAPI::haveUserMap(const SkirmishGameInfo &info) const
 	return m_options.hasUserMap && m_options.hasUserMap(info.mapName, info.mapCRC, info.mapSize);
 }
 
+bool LANAPI::refreshHostMap()
+{
+	const bool has = !isUserMapGame(m_current.info) || haveUserMap(m_current.info);
+	if (m_current.info.slots[0].hasMap != has)
+	{
+		m_current.info.slots[0].hasMap = has;
+		if (has)
+		{
+			m_mapAnswers[0].clear(); // the next no is told again
+		}
+		else
+		{
+			mapAvailabilityEvent(0, false);
+		}
+		broadcastOptions();
+	}
+	return has;
+}
+
 void LANAPI::sendMapAvailability(const SkirmishGameInfo &info)
 {
 	const bool has = haveUserMap(info);
@@ -1126,9 +1148,11 @@ bool LANAPI::handleMapAvailability(NetByteReader &r, const NetAddress &from)
 	const bool changed = info.slots[(size_t)s].hasMap != has;
 	m_current.info.slots[(size_t)s].hasMap = has;
 	mapAvailabilityEvent(s, has);
+	m_mapConfirmed[(size_t)s] = has;
 	if (!has && m_starting)
 	{
-		// the answer to GAME_START (handleGameStart): the map's files changed after the player's yes. Nobody starts
+		// the map's files changed after the player's yes: no GAME_START is sent. Only when they change in the moment between the yes the host asked for and
+		// GAME_START (handleGameStart) may another player have started: it then misses the host, as after a start the host gives up
 		note("the start is called off: slot " + std::to_string(s) + " does not have the map any more");
 		m_starting = false;
 		m_current.inProgress = false;
@@ -1247,6 +1271,10 @@ void LANAPI::update(std::uint64_t now)
 		else if (m_host && !m_current.inProgress)
 		{
 			sendToAll(gameAnnounce());
+			if (!m_current.info.slots[0].hasMap)
+			{
+				refreshHostMap(); // the files may be back
+			}
 			broadcastOptions();
 		}
 		else if (!m_current.inProgress)
@@ -1314,7 +1342,15 @@ void LANAPI::update(std::uint64_t now)
 		bool all = true;
 		for (int s = 1; s < MAX_SLOTS; ++s)
 		{
-			all = all && (!m_current.info.slots[s].isHuman() || m_startAcked[(size_t)s]);
+			all = all && (!m_current.info.slots[s].isHuman() || (m_confirmingMap ? m_mapConfirmed : m_startAcked)[(size_t)s]);
+		}
+		if (all && m_confirmingMap)
+		{
+			// issue #627: a player starts as soon as it has GAME_START, which cannot be taken back: first everybody says once more that the map is there
+			m_confirmingMap = false;
+			m_lastStartSend = 0;
+			note("every player still has the map");
+			all = std::none_of(std::begin(m_current.info.slots) + 1, std::end(m_current.info.slots), [](const SkirmishGameSlot &s) { return s.isHuman(); });
 		}
 		if (all)
 		{
@@ -1337,6 +1373,11 @@ void LANAPI::update(std::uint64_t now)
 				return;
 			}
 			m_lastStartSend = now;
+			if (m_confirmingMap)
+			{
+				broadcastOptions(); // each copy is answered (handleGameOptions)
+				return;
+			}
 			for (int s = 1; s < MAX_SLOTS; ++s)
 			{
 				if (m_current.info.slots[s].isHuman() && !m_startAcked[(size_t)s])
@@ -1990,6 +2031,14 @@ bool LANAPI::handleGameOptions(NetByteReader &r, const NetAddress &from, std::ui
 	}
 	m_current = g;
 	event(Event{ Event::GameOptions });
+	if (m_current.info.slots[0].hasMap)
+	{
+		m_mapAnswers[0].clear();
+	}
+	else
+	{
+		mapAvailabilityEvent(0, false); // the host's own files changed (refreshHostMap)
+	}
 	if (g.info.resumed())
 	{
 		sendSaveAvailability(); // WOTR2 milestone 8 (step 4): answered with every copy of the options (the datagrams may be lost)
