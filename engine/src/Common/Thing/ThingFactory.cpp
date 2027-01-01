@@ -2,7 +2,9 @@
 // ThingFactory and the object field adapters. See ThingFactory.h for the RotWK addresses.
 
 #include "Common/Thing/ThingFactory.h"
+#include "Common/INIException.h"
 #include "Common/IniLoadProgress.h"
+#include "Common/Thing/KindOfTokens.h"
 
 #include "GameLogic/ThingCombatSets.h"
 
@@ -632,6 +634,7 @@ void ThingFactory::parseField(INI *ini, void *instance, void *, const void *user
 		// lane BUILD-3: the KindOf rows in order (a ChildObject's +X / -X edits the copied set)
 		if (b->name == "KindOf")
 		{
+			KindOfTokens::checkLoadEdition(raw);
 			tt->friend_noteKindOfRow(raw);
 		}
 		// AUDIO-2: the voice rows (RW 0x73ACEF) carry an Eva id that `+SOUND:` keeps (ThingTemplate::voiceEvaEvent)

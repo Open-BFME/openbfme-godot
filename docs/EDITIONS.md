@@ -92,6 +92,10 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 | structures | the computer's open gate with none of its units near | closes (RW `0x8B4DA6`) | closes only when an enemy is near (`0x8B0C9E`) | the same test |
 | structures | an object put somewhere by `Object::teleportTo` (foundations, production exits) | its AI idles as on a player's order, unless it is leaving a factory (RW `0x696EE3 .. 0x696EF7`) | always as on the AI's own (`0x69668B`) | the same test |
 | hordes | a man who joins a horde takes its rank (`HordeContain::menJoinAtItsRank`) | yes (RW `0x872D50`) | no: only his kind's experience in the horde counts (`0x86FA46` has no such call) | `test_horde_replacement_men.cpp` |
+| INI data | field rows RotWK added (`IniEditionRules.h`, 40 names in 20 tables) | read, each by its parser (for example `FreezeAnimation`, RW `0xC7B2B8`) | "Unknown field" (`0x42DA1D`), as its tables do not have them (`0xC64450`) | `test_bfme2_ini_client_parity.cpp` |
+| INI data | names RotWK added to 14 name lists (`IniEditionRules.h`, 47 names) | in the list (KindOf has 222 names, RW `0xDA0E68`) | not a member of the list (218 names, `0xDBBE18`): the list's own error, no value for the two AI lists that have none, an object's name in an object filter | the same test |
+| INI data | the module class `SummonReplacementSpecialAbilityUpdate` | registered (RW `0x659991`) | not registered: the unknown module error (S-075) | the same test |
+| client drawing | the subtractive shadow decal (type `0x10000`) and the frozen animation | drawn and held (RW `0x50977A`, `0x4BF62A`) | no such code (`0x509E11`, `0x4BFDFE`): only the rows and names above ask for them, so a BFME2 game never does | the same test |
 | client shell | absent GameData `ShellMapOn` | an error (RotWK's data sets it) | GlobalData's constructor default 1 (`0x6369FD`) | `test_bfme2mode0.cpp` |
 | economy | command points in a multiplayer game (`EconomyEditionRules.h`, as all the economy rows) | the multiplayer pair of the player count only for game kind 3; the two player pair for the other kinds; the solo and AI numbers in a War of the Ring battle (RW `0x6A7C86`) | the pair of the live player count in every multiplayer game (`0x6A71BC`) | `test_bfme2_edition_economy_fields.cpp` |
 | economy | `AutoDepositUpdate` income | truncated once, after the multiplayer multiplier (RW `0x89DC9C`) | truncated before the multiplier and again after it, so it can pay 1 less (`0x89A4E3`) | the same test |
@@ -108,6 +112,17 @@ the warehouses, the terrain resources, `RefundDie`, the cost modifiers, the
 money crate, the bounty, and the upgrade and hero prices and times. The census
 still counts some of them as divergent, because their mapped ranges also hold
 small neighbouring functions or changed struct sizes.
+
+The INI parser, the templates and the client's drawing code were compared the
+same way. Every difference comes from the longer lists and tables of RotWK:
+the rows above, and array sizes, field offsets and "invalid" numbers that grow
+with a list (36 words of upgrade bits against 32, 28 damage types against 27,
+33 command slots against 32). Those sizes change nothing a BFME2 game can see.
+The parsers themselves, and all other field rows, behave the same.
+Two readers outside this step still know RotWK's names in a BFME2 game: the
+building nugget type `IncreaseTreasury` of the living world (its only field,
+`TreasureAmount`, is refused, so it adds nothing), and the object status names
+in map scripts and Lua. BFME2's own data uses none of them.
 
 What still plays by RotWK's rules in a BFME2 game is everything else,
 including the other divergent functions below.
@@ -174,8 +189,9 @@ check, and no game file goes to a hosted runner.
    compared row by row, 5,260 rows with the same token. RotWK dropped exactly
    one row: `PreLandingEmotionAffectsAllies`, registered in Phase 0. So no
    other BFME2 row is needed, for BFME2 1.06's own data or for its mods. The
-   other direction is open: a row RotWK added also loads from BFME2 data,
-   where BFME2 1.06 would stop.
+   other direction is done too: a row, a list name or a module class RotWK
+   added stops BFME2 data with the parser's own error, as in BFME2 1.06
+   (`engine/src/Common/IniEditionRules.h`). BFME2's own data uses none of them.
 3. **Real divergences: 573 functions**, ported per subsystem:
    - AI 148
    - objects / modules 124
@@ -183,7 +199,7 @@ check, and no game file goes to a hosted runner.
    - combat 45
    - script engine 35
    - horde 27
-   - INI 20
+   - INI 20 (**done**, see the variants above; the client's drawing too)
    - castles 15 (**done** but the wall between two hubs, `S-7910`; see the
      `structures` variants above)
    - economy 8 (**done**, see the variants above)

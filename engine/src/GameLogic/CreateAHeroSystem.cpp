@@ -11,6 +11,7 @@
 #include "GameLogic/ExperienceLevels.h"
 #include "Common/AsciiString.h"
 #include "Common/INIException.h"
+#include "Common/IniEditionRules.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/StateHash.h"
@@ -69,7 +70,7 @@ void parseUsableFactions(INI *ini, void *, void *store, const void *)
 		int found = -1;
 		for (int i = 0; TheCreateAHeroFactionNames[i]; ++i)
 		{
-			if (std::string(t) == TheCreateAHeroFactionNames[i])
+			if (std::string(t) == TheCreateAHeroFactionNames[i] && IniEditionRules::loadHasListName(TheCreateAHeroFactionNames[0], TheCreateAHeroFactionNames[i]))
 			{
 				found = i;
 			}

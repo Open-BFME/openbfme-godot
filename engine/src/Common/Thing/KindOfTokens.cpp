@@ -4,9 +4,12 @@
 #include "Common/Thing/KindOfTokens.h"
 
 #include "Common/AsciiString.h"
+#include "Common/INIException.h"
+#include "Common/IniEditionRules.h"
 #include "Common/ModEngineFeatures.h"
 
 #include <algorithm>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -129,7 +132,7 @@ void KindOfTokens::parse(const RawTokens &raw, std::array<std::uint32_t, 7> &mas
 		const bool minus = !t.empty() && t[0] == '-';
 		const std::string name = (plus || minus) ? t.substr(1) : t;
 		const int bit = indexOf(name);
-		if (bit < 0)
+		if (bit < 0 || !IniEditionRules::loadHasListName(names()[0], names()[bit]))
 		{
 			error = "unknown KindOf name '" + name + "'";
 			return true;
@@ -200,6 +203,26 @@ void KindOfTokens::parse(const RawTokens &raw, std::array<std::uint32_t, 7> &mas
 		if (!handle(t))
 		{
 			return;
+		}
+	}
+}
+
+void KindOfTokens::checkLoadEdition(const RawTokens &raw)
+{
+	if (IniEditionRules::loadEdition() != GameEdition::BFME2_106)
+	{
+		return; // every name is in the list
+	}
+	for (size_t i = 0; i < raw.tokens.size(); ++i)
+	{
+		std::istringstream words(i < raw.macros.size() && raw.macros[i].isMacro ? raw.macros[i].value : raw.tokens[i]);
+		for (std::string word; words >> word;)
+		{
+			const int bit = indexOf(word[0] == '+' || word[0] == '-' ? word.substr(1) : word);
+			if (bit >= 0 && !IniEditionRules::loadHasListName(names()[0], names()[bit]))
+			{
+				throw INIException(3, "Token '%s' is not a valid member of the index list", names()[bit]);
+			}
 		}
 	}
 }
