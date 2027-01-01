@@ -28,6 +28,7 @@ public:
 	int mapContentsMask(const MapCacheEntry &map) const override;
 	bool fileExists(const std::string &path) const override;
 	bool hasFileSystem() const override { return m_fs != nullptr; }
+	std::string userMapFolder() const override;
 
 	// Shared with WorldSkirmishSetupSource: the map cache read and the files-next-to-the-map mask. With a local folder (the user maps folder,
 	// ArchiveFileSystem::setLocalFolder) its maps are added (issue #627, UserMapCache.h); what could not be listed goes to *userMaps, or is printed

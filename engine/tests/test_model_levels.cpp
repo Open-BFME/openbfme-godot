@@ -65,24 +65,45 @@ std::vector<int> pairs(const std::vector<ModelLevelMesh> &full, const std::vecto
 
 } // namespace
 
-TEST_CASE("model levels: the version is the most detailed one whose average triangle covers a pixel")
+TEST_CASE("model levels: the version is the most detailed one whose average triangle covers enough pixels")
 {
 	ModelLevels levels;
-	CHECK(levels.Choose(1.0) == 0); // no version: the full model
-	REQUIRE(levels.Add(3200, 200.0)); // 1/16 of a square unit per triangle: needs 4 pixels per unit
-	CHECK(levels.Choose(0.01) == 0);
-	REQUIRE(levels.Add(800, 200.0)); // 1/4: 2 pixels per unit
-	REQUIRE(levels.Add(200, 200.0)); // 1: 1 pixel per unit
+	CHECK(levels.Choose(1.0, 1.0) == 0); // no version: the full model
+	REQUIRE(levels.Add(3200, 200.0)); // 1/16 of a square unit per triangle: covers a pixel at 4 pixels per unit
+	CHECK(levels.Choose(0.01, 1.0) == 0);
+	REQUIRE(levels.Add(800, 200.0)); // 1/4: at 2 pixels per unit
+	REQUIRE(levels.Add(200, 200.0)); // 1: at 1 pixel per unit
 	CHECK(levels.Count() == 3);
-	CHECK(levels.Choose(100.0) == 0);
-	CHECK(levels.Choose(4.0) == 0);
-	CHECK(levels.Choose(3.99) == 1);
-	CHECK(levels.Choose(2.0) == 1);
-	CHECK(levels.Choose(1.99) == 2);
-	CHECK(levels.Choose(1.0) == 2);
-	CHECK(levels.Choose(0.01) == 2); // nothing is lighter than the last one
+	CHECK(levels.Choose(100.0, 1.0) == 0);
+	CHECK(levels.Choose(4.0, 1.0) == 0);
+	CHECK(levels.Choose(3.99, 1.0) == 1);
+	CHECK(levels.Choose(2.0, 1.0) == 1);
+	CHECK(levels.Choose(1.99, 1.0) == 2);
+	CHECK(levels.Choose(1.0, 1.0) == 2);
+	CHECK(levels.Choose(0.01, 1.0) == 2); // nothing is lighter than the last one
 	CHECK_FALSE(levels.Add(100, 200.0)); // no fourth
 	CHECK(levels.Count() == 3);
+}
+
+TEST_CASE("model levels: the picture asks for 4 pixels per triangle, a shadow map for one texel")
+{
+	CHECK(W3D_MODEL_LEVEL_PIXELS == 4.0);
+	CHECK(W3D_MODEL_LEVEL_TEXELS == 1.0);
+	ModelLevels levels;
+	REQUIRE(levels.Add(3200, 200.0));
+	REQUIRE(levels.Add(800, 200.0));
+	REQUIRE(levels.Add(200, 200.0));
+	// four times the pixels at twice the scale
+	CHECK(levels.PixelsPerUnit(0, W3D_MODEL_LEVEL_PIXELS) == 8.0);
+	CHECK(levels.PixelsPerUnit(1, W3D_MODEL_LEVEL_PIXELS) == 4.0);
+	CHECK(levels.PixelsPerUnit(2, W3D_MODEL_LEVEL_PIXELS) == 2.0);
+	CHECK(levels.PixelsPerUnit(0, W3D_MODEL_LEVEL_TEXELS) == 4.0);
+	CHECK(levels.PixelsPerUnit(3, W3D_MODEL_LEVEL_PIXELS) == 0.0); // no such version
+	CHECK(levels.Choose(8.0, W3D_MODEL_LEVEL_PIXELS) == 0);
+	CHECK(levels.Choose(7.99, W3D_MODEL_LEVEL_PIXELS) == 1);
+	CHECK(levels.Choose(4.0, W3D_MODEL_LEVEL_PIXELS) == 1);
+	CHECK(levels.Choose(3.99, W3D_MODEL_LEVEL_PIXELS) == 2);
+	CHECK(levels.Choose(4.0, W3D_MODEL_LEVEL_TEXELS) == 0); // the same scale in a shadow map keeps the full model
 }
 
 TEST_CASE("model levels: a version that is no lighter is left out")
@@ -97,15 +118,15 @@ TEST_CASE("model levels: a version that is no lighter is left out")
 	CHECK(levels.Count() == 1);
 	REQUIRE(levels.Add(222, 390.0));
 	CHECK(levels.Count() == 2);
-	CHECK(levels.Choose(1.0) == 0);
-	CHECK(levels.Choose(0.9) == 1);
+	CHECK(levels.Choose(1.0, 1.0) == 0);
+	CHECK(levels.Choose(0.9, 1.0) == 1);
 }
 
 TEST_CASE("model levels: stop S-7777 names what differs from retail")
 {
 	const W3DStopHit hit = W3D_Model_Levels_Stop();
 	CHECK(hit.Id == "S-7777");
-	CHECK(hit.Message == "[S-7777] horde members are drawn with the M or L version of their model where the full model's triangles are smaller than a pixel "
+	CHECK(hit.Message == "[S-7777] horde members are drawn with the M or L version of their model where the full model's triangles are smaller than 4 pixels "
 		"(shadows: than a texel of the shadow map); retail draws one version for the whole game");
 }
 

@@ -17,6 +17,7 @@
 
 #include "Common/AsciiString.h"
 #include "Common/GameCommon.h"
+#include "Common/IniEditionRules.h"
 #include "Common/NumericState.h"
 
 #include <cmath>
@@ -262,7 +263,8 @@ void INI::parseAsciiStringVector(INI *ini, void *instance, void *store, const vo
 
 // ---------------------------------------------------------------------------------------------
 // Index and lookup lists (stricmp). B1 ini_parsers.cpp scanIndexList / scanLookupList; the two
-// message strings are transcribed from retail (0x011303E0, 0x01130418).
+// message strings are transcribed from retail (0x011303E0, 0x01130418). A name RotWK added to a list is not in it for
+// BFME2 1.06's data (IniEditionRules.h).
 // ---------------------------------------------------------------------------------------------
 int INI::scanIndexList(const char *token, ConstCharPtrArray nameList)
 {
@@ -273,7 +275,7 @@ int INI::scanIndexList(const char *token, ConstCharPtrArray nameList)
 	int count = 0;
 	for (ConstCharPtrArray name = nameList; *name; name++, count++)
 	{
-		if (equalsNoCase(*name, token))
+		if (equalsNoCase(*name, token) && IniEditionRules::loadHasListName(nameList[0], *name))
 		{
 			return count;
 		}
@@ -289,7 +291,7 @@ int INI::scanLookupList(const char *token, ConstLookupListRecArray lookupList)
 	}
 	for (const LookupListRec *lookup = &lookupList[0]; lookup->name; lookup++)
 	{
-		if (equalsNoCase(lookup->name, token))
+		if (equalsNoCase(lookup->name, token) && IniEditionRules::loadHasListName(lookupList[0].name, lookup->name))
 		{
 			return lookup->value;
 		}

@@ -2864,6 +2864,19 @@ std::vector<std::string> pressableButtons(ShellFx &fx, int level, std::vector<st
 	return out;
 }
 
+const ShellRequest *lastRequest(ShellFx &fx, ShellAction action)
+{
+	const ShellRequest *request = nullptr;
+	for (const ShellRequest &candidate : fx.services.requests)
+	{
+		if (candidate.action == action)
+		{
+			request = &candidate;
+		}
+	}
+	return request;
+}
+
 } // namespace
 
 // The owner (2026-10-15): the quit menu's SAVE / LOAD / RESTART / EXIT / RESUME took clicks through the OpenBFME settings opened from it. RotWK pushes
@@ -3245,9 +3258,8 @@ TEST_CASE("shellfix1 options retail: in the BFME2 style no frame border of the r
 	CHECK(version->globallyVisible());
 }
 
-// lane BFME2CAMP1 (an OpenBFME addition, AptMainMenu.h ExtraRows; owner 2026-10-20): in the BFME2 style, BFME2 1.06's Solo Play list gets RotWK's
-// Angmar campaign and epilogue rows. MOVIE FACTS (BFME2 MainMenu.apt): the rows sit 35.5 apart upward from LoadGame (y -73.8, GoodCampaign -109.3);
-// a row's button calls OnMenuClick -> _root[<name> + "Button"](); the difficulty buttons call GameCode(LevelOfDifficulty.side, level)
+// Edition-specific campaign entries in either retail MainMenu.apt. A selected skin can add rows only when its campaign records exist in the mounted
+// edition. MOVIE FACTS: each row's button calls the movie's own <name>Button; the difficulty buttons call GameCode(LevelOfDifficulty.side, level).
 namespace
 {
 struct SoloPlay
@@ -3279,31 +3291,9 @@ SoloPlay openSoloPlay(ShellFx &fx)
 	return out;
 }
 
-const ShellRequest *lastRequest(ShellFx &fx, ShellAction a)
-{
-	const ShellRequest *r = nullptr;
-	for (const ShellRequest &q : fx.services.requests)
-	{
-		r = q.action == a ? &q : r;
-	}
-	return r;
-}
-
-// a row's click (its bttn), then the movie's difficulty choice `difficulty` (LevelOfDifficulty.<difficulty>)
-void pickCampaign(ShellFx &fx, AptCharacterInst *row, const char *difficulty)
-{
-	REQUIRE(row);
-	clickButton(fx, firstButtonUnder(row->asSprite()->childByName("bttn")));
-	fx.tick(60);
-	AptCharacterInst *choice = findClip(fx.wm->apt().level(fx.shell->top()->level()), std::string("LevelOfDifficulty.") + difficulty);
-	REQUIRE_MESSAGE(choice, difficulty);
-	clickButton(fx, firstButtonUnder(choice));
-	fx.tick(60);
-}
 } // namespace
 
-TEST_CASE("bfme2camp1 menu retail: BFME2's Solo Play list gets RotWK's Angmar Campaign and Epilogue rows between Good Campaign and Load Game; Angmar "
-		  "Campaign + Easy sends AptMainMenu::Expansion1Campaign; the epilogue is disabled until the bonus unlock")
+TEST_CASE("edition1 menu retail: BFME2's native Solo Play list does not gain RotWK-only campaign rows without mounted campaign data")
 {
 	OPENBFME_REQUIRE_RETAIL(mount);
 	retailtest::Mount *bfme2 = retailtest::bfme2Mount();
@@ -3312,126 +3302,85 @@ TEST_CASE("bfme2camp1 menu retail: BFME2's Solo Play list gets RotWK's Angmar Ca
 	AptRetail bfme2Only{ *bfme2->fs };
 	ShellFx fx(bfme2Only, "");
 	SoloPlay sp = openSoloPlay(fx);
-	for (const auto &kv : sp.rows)
-	{
-		REQUIRE_MESSAGE(kv.second, kv.first);
-	}
-	// the movie's rows from LoadGame upward, two places added after it
-	const float load = -73.8f, step = -109.3f - (-73.8f);
-	CHECK(sp.rows["LoadGame"]->matrix.ty == load);
-	CHECK(sp.rows["BonusCampaign"]->matrix.ty == load + 1.0f * step);
-	CHECK(sp.rows["Expansion1Campaign"]->matrix.ty == load + 2.0f * step);
-	CHECK(sp.rows["GoodCampaign"]->matrix.ty == -109.3f + 2.0f * step);
-	CHECK(sp.rows["EvilCampaign"]->matrix.ty == -144.8f + 2.0f * step);
-	CHECK(sp.rows["Skirmish"]->matrix.ty == -215.8f + 2.0f * step);
-	CHECK(sp.rows["Expansion1Campaign"]->matrix.tx == sp.rows["GoodCampaign"]->matrix.tx);
-	// the list's frame (NavFrameFive: stage y 362.6 .. 694.95 in BFME2's open list) keeps its bottom edge and reaches two rows higher
-	{
-		AptCharacterInst *frame = sp.nav->asSprite()->childByName("NavFrameFive");
-		REQUIRE(frame);
-		float b[4];
-		REQUIRE(WindowManager::stageBounds(*frame, b));
-		CHECK(b[3] == doctest::Approx(694.95f).epsilon(0.0001)); // tolerance: the stretch's float rounding
-		CHECK(b[1] <= 362.6f + 2.0f * step); // tolerance: the frame's top border moves up at least the two rows the rows moved (more above the top row)
-	}
-	// their captions are RotWK's labels (lotr.str APT:Expansion1Campaign "ANGMAR CAMPAIGN", APT:BonusCampaign "EPILOGUE")
-	std::set<std::string> captions;
-	AptRenderList rl;
-	fx.wm->apt().buildRenderList(rl);
-	for (const AptRenderCommand &c : rl.commands)
-	{
-		if (c.kind == AptRenderCommand::Kind::Text && (c.path.find("SoloPlayNav.Expansion1Campaign") != std::string::npos ||
-														  c.path.find("SoloPlayNav.BonusCampaign") != std::string::npos))
-		{
-			captions.insert(c.text);
-		}
-	}
-	CHECK(captions.count("$Expansion1Campaign") == 1);
-	CHECK(captions.count("$BonusCampaign") == 1);
-	// locked: the epilogue row plays its own "_disable" state
-	AptSpriteInst *bonus = sp.rows["BonusCampaign"]->asSprite();
-	CHECK(bonus->frame >= bonus->labelFrame("_disable")); // tolerance: the row plays on from its "_disable" label (the state section, not one frame)
-	// Angmar Campaign, then Easy: RotWK's own command with the difficulty (AptMainMenu::Expansion1Campaign, RW 0x91AF8C)
-	pickCampaign(fx, sp.rows["Expansion1Campaign"], "Easy");
-	const ShellRequest *r = lastRequest(fx, ShellAction::Expansion1Campaign);
-	REQUIRE(r);
-	CHECK(r->argument.rfind("E", 0) == 0);
-	CHECK(lastRequest(fx, ShellAction::LoadCampaign) == nullptr); // not BFME2's Good / Evil command
-	// the list closed: the copies went with its rows
-	CHECK(sp.nav->asSprite()->childByName("Expansion1Campaign") == nullptr);
-	CHECK(fx.shell->top()->filename() == "MainMenu.apt");
+	REQUIRE(sp.rows["GoodCampaign"]);
+	REQUIRE(sp.rows["EvilCampaign"]);
+	CHECK(sp.rows["Expansion1Campaign"] == nullptr);
+	CHECK(sp.rows["BonusCampaign"] == nullptr);
+	auto *menu = dynamic_cast<AptMainMenu *>(fx.shell->top());
+	REQUIRE(menu);
+	CHECK_FALSE(menu->extraRows().installed); // no active campaign manager was provided to this shell fixture
 }
 
-TEST_CASE("bfme2camp1 menu retail: after the bonus unlock BFME2's Solo Play Epilogue row + Hard sends AptMainMenu::BonusCampaign")
+TEST_CASE("edition1 menu retail: RotWK's native Solo Play list does not gain BFME2-only campaign rows without mounted campaign data")
 {
 	OPENBFME_REQUIRE_RETAIL(mount);
-	retailtest::Mount *bfme2 = retailtest::bfme2Mount();
-	REQUIRE(bfme2);
-	REQUIRE_MESSAGE(bfme2->fs, bfme2->error);
-	AptRetail bfme2Only{ *bfme2->fs };
-	ShellFx fx(bfme2Only, "");
-	fx.environment.bonusCampaignUnlocked = true;
+	ShellFx fx(mount, "");
 	SoloPlay sp = openSoloPlay(fx);
+	REQUIRE(sp.rows["Expansion1Campaign"]);
 	REQUIRE(sp.rows["BonusCampaign"]);
-	AptSpriteInst *bonus = sp.rows["BonusCampaign"]->asSprite();
-	CHECK(bonus->frame < bonus->labelFrame("_disable")); // tolerance: any frame of the enabled states, before the "_disable" section
-	pickCampaign(fx, sp.rows["BonusCampaign"], "Hard");
-	const ShellRequest *r = lastRequest(fx, ShellAction::BonusCampaign);
-	REQUIRE(r);
-	CHECK(r->argument.rfind("H", 0) == 0);
+	CHECK(sp.rows["GoodCampaign"] == nullptr);
+	CHECK(sp.rows["EvilCampaign"] == nullptr);
+	auto *menu = dynamic_cast<AptMainMenu *>(fx.shell->top());
+	REQUIRE(menu);
+	CHECK_FALSE(menu->extraRows().installed);
 }
 
-TEST_CASE("bfme2camp1 menu retail: RotWK's Solo Play list gets BFME2's Evil Campaign and Good Campaign rows between War of the Ring and Angmar Campaign; "
-		  "Good Campaign + Easy and Evil Campaign + Hard send AptMainMenu::GoodCampaign / EvilCampaign")
+TEST_CASE("edition1 menu retail: cross-edition skins replace unavailable native campaign rows in place from ShellEnvironment's owned snapshot")
 {
 	OPENBFME_REQUIRE_RETAIL(mount);
-	for (const char *pick : { "good", "evil" })
+	retailtest::Mount *bfme2 = retailtest::bfme2Mount();
+	REQUIRE(bfme2);
+	REQUIRE_MESSAGE(bfme2->fs, bfme2->error);
+	AptRetail bfme2Only{ *bfme2->fs };
+	// RotWK skin showing BFME2 campaigns from a value-owned snapshot: Good/Evil replace Bonus/Expansion1 in place, LoadGame/WarOfTheRing/Skirmish keep their 5-row positions
 	{
+		ShellFx baseFx(mount, "");
+		SoloPlay baseSp = openSoloPlay(baseFx);
 		ShellFx fx(mount, "");
+		fx.environment.availableLinearCampaigns = { "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" };
 		SoloPlay sp = openSoloPlay(fx);
+		REQUIRE(sp.rows["GoodCampaign"]);
+		REQUIRE(sp.rows["EvilCampaign"]);
+		CHECK(sp.rows["GoodCampaign"]->globallyVisible());
+		CHECK(sp.rows["EvilCampaign"]->globallyVisible());
+		CHECK_FALSE(sp.rows["BonusCampaign"]->globallyVisible());
+		CHECK_FALSE(sp.rows["Expansion1Campaign"]->globallyVisible());
+		CHECK(sp.rows["LoadGame"]->matrix.ty == baseSp.rows["LoadGame"]->matrix.ty);
+		CHECK(sp.rows["GoodCampaign"]->matrix.ty == baseSp.rows["BonusCampaign"]->matrix.ty);
+		CHECK(sp.rows["EvilCampaign"]->matrix.ty == baseSp.rows["Expansion1Campaign"]->matrix.ty);
+		CHECK(sp.rows["WarOfTheRing"]->matrix.ty == baseSp.rows["WarOfTheRing"]->matrix.ty);
+		CHECK(sp.rows["Skirmish"]->matrix.ty == baseSp.rows["Skirmish"]->matrix.ty);
 		auto *menu = dynamic_cast<AptMainMenu *>(fx.shell->top());
 		REQUIRE(menu);
 		CHECK(menu->extraRows().installed);
 		CHECK(menu->extraRows().movie == "rotwk");
-		for (const auto &kv : sp.rows)
-		{
-			REQUIRE_MESSAGE(kv.second, kv.first);
-		}
-		// RotWK MainMenu.apt's rows from LoadGame upward (-73.8, BonusCampaign -109.3, Expansion1Campaign -144.8, WarOfTheRing -180.3, Skirmish -215.8),
-		// the two copies right above Expansion1Campaign
-		const float step = -109.3f - (-73.8f);
-		CHECK(sp.rows["LoadGame"]->matrix.ty == -73.8f);
-		CHECK(sp.rows["BonusCampaign"]->matrix.ty == -109.3f);
-		CHECK(sp.rows["Expansion1Campaign"]->matrix.ty == -144.8f);
-		CHECK(sp.rows["GoodCampaign"]->matrix.ty == -144.8f + 1.0f * step);
-		CHECK(sp.rows["EvilCampaign"]->matrix.ty == -144.8f + 2.0f * step);
-		CHECK(sp.rows["WarOfTheRing"]->matrix.ty == -180.3f + 2.0f * step);
-		CHECK(sp.rows["Skirmish"]->matrix.ty == -215.8f + 2.0f * step);
-		std::set<std::string> captions;
-		AptRenderList rl;
-		fx.wm->apt().buildRenderList(rl);
-		for (const AptRenderCommand &c : rl.commands)
-		{
-			if (c.kind == AptRenderCommand::Kind::Text &&
-				(c.path.find("SoloPlayNav.GoodCampaign") != std::string::npos || c.path.find("SoloPlayNav.EvilCampaign") != std::string::npos))
-			{
-				captions.insert(c.text);
-			}
-		}
-		CHECK(captions.count("$GoodCampaign") == 1);
-		CHECK(captions.count("$EvilCampaign") == 1);
-		const bool good = std::string(pick) == "good";
-		pickCampaign(fx, sp.rows[good ? "GoodCampaign" : "EvilCampaign"], good ? "Easy" : "Hard");
-		const ShellRequest *r = lastRequest(fx, ShellAction::LoadCampaign); // AptMainMenu::GoodCampaign / EvilCampaign -> "bfme2:<side>:<difficulty>"
-		REQUIRE(r);
-		CHECK(r->argument.rfind(good ? "bfme2:good:E" : "bfme2:evil:H", 0) == 0);
-		CHECK(lastRequest(fx, ShellAction::Expansion1Campaign) == nullptr);
-		CHECK(sp.nav->asSprite()->childByName(good ? "GoodCampaign" : "EvilCampaign") == nullptr); // the list closed with its rows
+	}
+	// BFME2 skin showing RotWK campaigns from a value-owned snapshot: Bonus/Expansion1 replace Good/Evil in place, LoadGame stays at the bottom
+	{
+		ShellFx baseFx(bfme2Only, "");
+		SoloPlay baseSp = openSoloPlay(baseFx);
+		ShellFx fx(bfme2Only, "");
+		fx.environment.availableLinearCampaigns = { "ANGMAR_CAMPAIGN", "ANGMAR_BONUS_CAMPAIGN" };
+		SoloPlay sp = openSoloPlay(fx);
+		REQUIRE(sp.rows["Expansion1Campaign"]);
+		REQUIRE(sp.rows["BonusCampaign"]);
+		CHECK(sp.rows["Expansion1Campaign"]->globallyVisible());
+		CHECK(sp.rows["BonusCampaign"]->globallyVisible());
+		CHECK_FALSE(sp.rows["GoodCampaign"]->globallyVisible());
+		CHECK_FALSE(sp.rows["EvilCampaign"]->globallyVisible());
+		CHECK(sp.rows["LoadGame"]->matrix.ty == baseSp.rows["LoadGame"]->matrix.ty);
+		CHECK(sp.rows["BonusCampaign"]->matrix.ty == baseSp.rows["GoodCampaign"]->matrix.ty);
+		CHECK(sp.rows["Expansion1Campaign"]->matrix.ty == baseSp.rows["EvilCampaign"]->matrix.ty);
+		CHECK(sp.rows["WarOfTheRing"]->matrix.ty == baseSp.rows["WarOfTheRing"]->matrix.ty);
+		CHECK(sp.rows["Skirmish"]->matrix.ty == baseSp.rows["Skirmish"]->matrix.ty);
+		auto *menu = dynamic_cast<AptMainMenu *>(fx.shell->top());
+		REQUIRE(menu);
+		CHECK(menu->extraRows().installed);
+		CHECK(menu->extraRows().movie == "bfme2");
 	}
 }
-// Both menu styles: the added campaign rows must grow the invisible panel as well as the artwork. RotWK's MainMenu.apt has 35.5 row spacing but
-// 35-unit hit meshes: the half-unit gaps must hit the panel, whose release action is inert while hovering, rather than the stage-wide close button.
-TEST_CASE("solo hover retail: moving between every expanded Solo Play row keeps the list open; leaving still closes it (both styles and channels)")
+// Both menu styles: moving between their native Solo Play rows keeps the list open; leaving still closes it.
+TEST_CASE("solo hover retail: moving between every native Solo Play row keeps the list open; leaving still closes it (both styles and channels)")
 {
 	OPENBFME_REQUIRE_RETAIL(mount);
 	retailtest::Mount *bfme2 = retailtest::bfme2Mount();
@@ -3452,7 +3401,10 @@ TEST_CASE("solo hover retail: moving between every expanded Solo Play row keeps 
 			{
 				INFO(name);
 				AptCharacterInst *row = sp.rows[name];
-				REQUIRE(row);
+				if (!row)
+				{
+					continue; // this menu skin has no native row for a campaign from the other edition
+				}
 				if (!row->globallyVisible())
 				{
 					continue;
@@ -3471,7 +3423,7 @@ TEST_CASE("solo hover retail: moving between every expanded Solo Play row keeps 
 				}
 				bounds.push_back(b);
 			}
-			REQUIRE(bounds.size() == (strategic ? 7 : 6));
+			REQUIRE(bounds.size() == (strategic ? 5 : 4));
 			const float x = (bounds.front()[0] + bounds.front()[2]) * 0.5f;
 			// Cross each boundary in both directions, pausing long enough for any unwanted close animation to remove the rows.
 			for (int direction : { 1, -1 })
@@ -3554,10 +3506,11 @@ TEST_CASE("solo click retail: a campaign from the expanded list returns through 
 			ShellFx fx(*movie, "");
 			fx.environment.warOfTheRingOffered = strategic;
 			SoloPlay sp = openSoloPlay(fx);
-			REQUIRE(sp.rows["Expansion1Campaign"]);
+			const char *campaignRow = movie == &mount ? "Expansion1Campaign" : "GoodCampaign";
+			REQUIRE(sp.rows[campaignRow]);
 			CHECK(sp.rows["WarOfTheRing"]->globallyVisible() == strategic);
 			fx.services.requests.clear();
-			clickButton(fx, firstButtonUnder(sp.rows["Expansion1Campaign"]));
+			clickButton(fx, firstButtonUnder(sp.rows[campaignRow]));
 			fx.tick(60);
 			AptSpriteInst *root = fx.wm->apt().level(fx.shell->top()->level());
 			REQUIRE(findClip(root, "LevelOfDifficulty.Easy"));
@@ -3598,16 +3551,22 @@ TEST_CASE("stableqa1 menu retail: a Stable build hides War of the Ring's Solo Pl
 		ShellFx stable(*movie, "");
 		stable.environment.warOfTheRingOffered = false;
 		SoloPlay sp = openSoloPlay(stable);
-		for (const auto &kv : sp.rows)
+		const std::vector<const char *> nativeRows = movie == &mount
+			? std::vector<const char *>{ "Skirmish", "WarOfTheRing", "Expansion1Campaign", "BonusCampaign", "LoadGame" }
+			: std::vector<const char *>{ "Skirmish", "WarOfTheRing", "EvilCampaign", "GoodCampaign", "LoadGame" };
+		for (const char *name : nativeRows)
 		{
-			REQUIRE_MESSAGE(kv.second, kv.first);
-			REQUIRE_MESSAGE(np.rows[kv.first], kv.first);
+			REQUIRE_MESSAGE(sp.rows[name], name);
+			REQUIRE_MESSAGE(np.rows[name], name);
 		}
 		CHECK(np.rows["WarOfTheRing"]->globallyVisible());
 		CHECK_FALSE(sp.rows["WarOfTheRing"]->globallyVisible());
 		CHECK(sp.rows["Skirmish"]->globallyVisible());
 		CHECK(sp.rows["Skirmish"]->matrix.ty == np.rows["WarOfTheRing"]->matrix.ty);
-		for (const char *same : { "EvilCampaign", "GoodCampaign", "Expansion1Campaign", "BonusCampaign", "LoadGame" })
+		const std::vector<const char *> unchanged = movie == &mount
+			? std::vector<const char *>{ "Expansion1Campaign", "BonusCampaign", "LoadGame" }
+			: std::vector<const char *>{ "EvilCampaign", "GoodCampaign", "LoadGame" };
+		for (const char *same : unchanged)
 			CHECK_MESSAGE(sp.rows[same]->matrix.ty == np.rows[same]->matrix.ty, same);
 		stable.wm->fscommand("AptMainMenu::WarOfTheRing", "");
 		stable.tick(5);

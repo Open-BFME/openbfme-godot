@@ -13,7 +13,7 @@
 //   * isUnderwater (0x67DAE6): terrainZ = the ground height; the water handle (0x681F0A) is the HIGHEST water polygon whose z
 //     is above terrainZ and that contains (x, y); waterZ is its z; true when there is one. The polygons come from the map's
 //     StandingWaterAreas (INFERRED: the container at TerrainLogic+0x50 is filled by the water-area parser; whether river areas
-//     also enter it is not determined, S-160); the point test is RW 0x70E911 (lane PATH-2, see pointInPolygon below).
+//     also enter it is not determined, S-160); the point test is RW 0x70E911 (lane PATH-2, TerrainLogic::pointInWaterArea).
 
 #include "GameLogic/Map/TerrainPathfindSource.h"
 #include "GameLogic/AI/AIPathfindStops.h"
@@ -40,62 +40,6 @@ PlaneCell planeCell(const WorldHeightMap &map, float x, float y)
 	if (c.x >= map.getXExtent() - 1) c.x = map.getXExtent() - 2;
 	if (c.y >= map.getYExtent() - 1) c.y = map.getYExtent() - 2;
 	return c;
-}
-
-// TARGET RW 0x70E911 (lane PATH-2): the polygon's box (the virtual at RW 0x47D9EB; that it is the min / max of the points is INFERRED) rejects first; then each edge from point i to point i - 1 (point n - 1 for i = 0):
-// a horizontal edge is skipped, an edge with both ends left of the point is skipped, the ends are ordered by y (RW 0x70CAD5 swaps them), the edge
-// counts when ay < py <= by and (py - ay) * (bx - ax) >= (px - ax) * (by - ay) (SSE float32, each product rounded); every counted edge toggles.
-bool pointInPolygon(const std::vector<Point2F> &poly, float x, float y)
-{
-	if (poly.empty())
-	{
-		return false;
-	}
-	float loX = poly[0].x, loY = poly[0].y, hiX = poly[0].x, hiY = poly[0].y;
-	for (const Point2F &p : poly)
-	{
-		if (p.x < loX) loX = p.x;
-		if (p.y < loY) loY = p.y;
-		if (p.x > hiX) hiX = p.x;
-		if (p.y > hiY) hiY = p.y;
-	}
-	if (loX > x || loY > y || x > hiX || y > hiY)
-	{
-		return false;
-	}
-	bool inside = false;
-	const size_t n = poly.size();
-	for (size_t i = 0; i < n; ++i)
-	{
-		Point2F a = poly[i];
-		Point2F b = poly[i > 0 ? i - 1 : n - 1];
-		if (a.y == b.y)
-		{
-			continue;
-		}
-		if (x > a.x && x > b.x)
-		{
-			continue;
-		}
-		if (a.y > b.y)
-		{
-			const Point2F t = a;
-			a = b;
-			b = t;
-		}
-		if (y > b.y || a.y >= y)
-		{
-			continue;
-		}
-		const float lhs = SimMath::mulf32(SimMath::subf32(y, a.y), SimMath::subf32(b.x, a.x));
-		const float rhs = SimMath::mulf32(SimMath::subf32(x, a.x), SimMath::subf32(b.y, a.y));
-		if (lhs < rhs)
-		{
-			continue;
-		}
-		inside = !inside;
-	}
-	return inside;
 }
 } // namespace
 
@@ -172,7 +116,7 @@ bool TerrainPathfindSource::isUnderwater(float x, float y, float *waterZ, float 
 	for (const StandingWaterArea &a : m_chunks.standingWaterAreas)
 	{
 		const float z = (float)a.waterHeight;
-		if (z > best && pointInPolygon(a.points, x, y)) // RW 0x681F0A: the area's height must be above the best so far (strict: the first of equal heights stays)
+		if (z > best && TerrainLogic::pointInWaterArea(a.points, x, y)) // RW 0x681F0A: the area's height must be above the best so far (strict: the first of equal heights stays)
 		{
 			best = z;
 			found = true;

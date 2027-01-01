@@ -92,6 +92,7 @@ public:
 	void removeFromContain(Object *obj) override;
 	void containReactToTransformChange() override;
 	bool isGarrisonable() const override { return true; }
+	bool calcBestGarrisonPosition(Coord3D &out, const Coord3D &target) const override; // RW 0x87B7E3
 	bool isPassengerAllowedToFire() const override { return true; } // slot 0xB4 RW 0x8BD372 (GarrisonContain, HordeGarrisonContain, TunnelContain; lane DECOMP-3)
 	bool isDisplayedOnControlBar() const override { return true; } // slot 0xC8 RW 0x8BD372 (lane UI-1)
 	bool isValidContainerFor(const Object &obj, bool checkCapacity, bool checkPath) const override;
@@ -125,6 +126,16 @@ public:
 	bool exitRallyValid() const { return m_rallyValid; }
 	// RW 0x87B4DC: every rider leaves (onDie with EjectPassengersOnDeath, the evacuation of a dying building)
 	void removeAllContained() override;
+	// RW 0x86CC84: contain slots 0x58 and 0x0C for HordeGarrisonContain (and TunnelContain); plain GarrisonContain (!m_horde)
+	// removes only objects in m_contained and would leave an unlisted horde member DISABLED_HELD after exit
+	void takeInNewMan(Object &man) override
+	{
+		if (m_horde)
+		{
+			onContaining(&man, false);
+			redeployOccupants();
+		}
+	}
 
 	// lane GARRISON-1 counters (reported)
 	struct Stats

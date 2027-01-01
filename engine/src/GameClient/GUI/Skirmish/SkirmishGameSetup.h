@@ -57,8 +57,9 @@ public:
 	// the map allows AI) EasyAI, MediumAI, HardAI, BrutalAI (RotWK 0x841xxx: four AI levels, item data 2..5).  The map allows AI when one of its player records has the flag at +0x11 (not in MapCache's
 	// fields: every cached multiplayer map is taken to allow AI [S-178]).
 	std::vector<SkirmishComboEntry> playerEntries(int slot) const;
-	// OpenBFME (Commander v2): the AI that plays by a human's rules is one more entry when the environment has OPENBFME_COMMANDER (it cannot play yet), never in a
-	// network game: the online lobby's server does not know the state
+	// OpenBFME (Commander v2): the AI that plays by a human's rules is one more entry when the environment has OPENBFME_COMMANDER (it builds and buys, but does not
+	// fight yet), never in a network game: the online lobby's server does not know the state.
+	// BFME1 is left out: it builds on plots only, and its data has no farm ground (S-5017)
 	bool commanderOffered() const;
 	// RotWK MpGameSetup faction population (0x844BD4, S-001 caveat): Random, then the store's templates in store order whose PlayableSide is true (+0x151)
 	// and IsObserver false (+0x150), the text the template's DisplayName label (accessor 0x62772D), item data = the store index.  The read body does not
@@ -99,6 +100,7 @@ public:
 	// lane OWNERFIX-2: RW 0x840485 (BFME2 decomp Rva0043E0C5.cpp, tier B same-shape) hands the combo's item data to the owner's MpOwnerSelectHandicap (vslot 5):
 	// the slot's + 0x20. False for a slot out of range or a value the combo never offers
 	bool setSlotHandicap(int slot, int handicap);
+	bool setSlotPreorder(int slot, bool preorder);
 	// lane CAH-1: the slot's Create-a-Hero from the lobby's Hero combo (BFME2 0x43DD34 stores the choice on the GameSlot; the record travels whole,
 	// SkirmishGameSlot::setCreateAHero); null clears it. False + *error when the record does not fit the setup
 	bool setSlotCreateAHero(int slot, const CreateAHeroHero *hero, std::string *error);

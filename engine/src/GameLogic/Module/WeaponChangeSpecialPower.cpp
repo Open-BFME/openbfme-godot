@@ -11,6 +11,7 @@
 
 #include "Common/INI.h"
 #include "Common/Thing/ModuleFactory.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
@@ -70,7 +71,7 @@ void WeaponChangeSpecialPowerModule::doSpecialPower(unsigned options)
 			interrupted[(size_t)bit >> 5] |= 1u << (bit & 31);
 		}
 		const Object::ModelConditionBits none{};
-		const bool horde = obj->isKindOfName("HORDE"); // template + 0x115 bit 5
+		const bool horde = obj->isKindOfName("HORDE") && CombatEditionRules::weaponChangeReachesHordeMembers(obj->logic().edition()); // template + 0x115 bit 5
 		std::vector<Object *> members;
 		if (horde && obj->getContain())
 		{

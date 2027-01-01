@@ -9,7 +9,9 @@
 #include "GameClient/GUI/ShellEnvironment.h"
 #include "GameClient/GUI/ShellServices.h"
 #include "GameClient/GUI/WindowManager.h"
+#include "GameClient/GUI/Skirmish/LivingWorldShellInfo.h"
 #include "GameClient/GUI/Skirmish/SkirmishGameRecord.h"
+#include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
 
 #include <algorithm>
 #include <map>
@@ -52,6 +54,8 @@ struct Maps : SkirmishSetupSource
 	std::vector<SkirmishColor> colorEntries;
 	std::vector<MapCacheEntry> entries;
 	std::set<std::string> files;
+	std::string userFolder;
+	std::string userMapFolder() const override { return userFolder; }
 	const std::vector<SkirmishFaction> &factions() const override { return factionEntries; }
 	const std::vector<SkirmishColor> &colors() const override { return colorEntries; }
 	const std::vector<MapCacheEntry> &maps() const override { return entries; }
@@ -369,6 +373,45 @@ TEST_CASE("coverage1: invalid saved lobby record reports parse error and preserv
 	CHECK(fx.screen->setup()->info().mapName == fx.maps.entries[1].name);
 }
 
+// issue #627 (S-5160): with the BFME2 menu style the shell reads its own archives, which have no user maps folder; the map list's archives have it
+TEST_CASE("user maps: the lobby finds the map of a profile kept with its disk path although the shell's archives have no user maps folder")
+{
+	Fixture fx(true, false);
+	Win32BIGFileSystem shellArchives;
+	REQUIRE(shellArchives.localFolder().empty());
+	fx.env.fileSystem = &shellArchives;
+	fx.maps.userFolder = "D:\\Data\\Maps";
+	MapCacheEntry ford = fx.maps.entries[2];
+	ford.name = ford.rawName = "userdata/maps/ford/ford.map";
+	ford.displayName = u"ford";
+	ford.isOfficial = false;
+	ford.isUserMap = true;
+	fx.maps.entries.push_back(ford);
+	fx.push();
+	fx.selectMap(ford.name);
+	REQUIRE(fx.screen->setup()->info().mapName == ford.name);
+	// another profile: Alpha's game is kept
+	REQUIRE(fx.profiles.add(u"Bravo"));
+	fx.command("AptSkirmish::OnChangeProfileMenu");
+	GadgetListBoxSetSelected(fx.screen->profileListWindow(), 1);
+	fx.command("AptSkirmish::OnChangeProfile");
+	REQUIRE(fx.profiles.current() == u"Bravo");
+	REQUIRE(fx.screen->setup()->info().mapName != ford.name);
+	REQUIRE(fx.profiles.setCurrent(u"Alpha"));
+	const std::string record = fx.profiles.profileValue(0, "GameInfo");
+	REQUIRE_FALSE(record.empty());
+	REQUIRE(fx.profiles.profileValue(0, "Map") == "userdata\\maps\\ford\\ford.map");
+
+	fx.profiles.setProfileValue(0, "Map", "d:\\data\\maps\\ford\\ford.map"); // as a build before the portable names wrote it
+	REQUIRE(fx.profiles.setCurrent(u"Bravo"));
+	fx.command("AptSkirmish::OnChangeProfileMenu");
+	GadgetListBoxSetSelected(fx.screen->profileListWindow(), 0);
+	fx.command("AptSkirmish::OnChangeProfile");
+	REQUIRE(fx.profiles.current() == u"Alpha");
+	CHECK(fx.screen->restoredGame() == record);
+	CHECK(fx.screen->setup()->info().mapName == ford.name);
+}
+
 TEST_CASE("coverage1: map sorting selection and invalid rows use native listbox")
 {
 	Fixture fx;
@@ -517,4 +560,116 @@ TEST_CASE("coverage1: a map missing a start position hides every previously visi
 	CHECK(spots[0]->winIsHidden());
 	CHECK(spots[1]->winIsHidden()); // the archive's P16 preview refuses the whole map (no partial preview)
 	CHECK(fx.note("map-preview-error"));
+}
+
+// The War of the Ring lobby's kept game: GameInfo's SI (+ 0x58) is the scenario its start regions belong to
+TEST_CASE("wotr setup: the kept lobby opens with its own scenario and start regions; without the scenario the first one has none (RW 0x9289AD, RW 0x928AEF)")
+{
+	Fixture fx;
+	LivingWorldSetupCampaign world;
+	world.name = "World";
+	for (const char *name : { "A", "B", "C", "D" })
+	{
+		LivingWorldSetupRegion region;
+		region.name = name;
+		world.regions.push_back(region);
+	}
+	LivingWorldShellInfo info;
+	info.regionCampaigns = { world };
+	LivingWorldScenarioEntry one, two;
+	one.name = "One";
+	one.campaignIndex = 1; // campaign 0 and 2 have no Scenario
+	two.name = "Two";
+	two.campaignIndex = 3;
+	one.regionCampaign = two.regionCampaign = "World";
+	info.scenarios = { one, two };
+	const SkirmishGameInfo *game = nullptr;
+	auto open = [&] {
+		fx.push();
+		fx.screen->enterStrategicMode(info);
+		game = &fx.screen->setup()->info();
+	};
+	auto close = [&] {
+		fx.shell.pop();
+		for (int i = 0; i < 60; ++i) fx.wm.update(33);
+		REQUIRE(fx.shell.findScreenByFilename("Skirmish.apt") == nullptr);
+	};
+	for (int click = 0; click < 2; ++click) // the player takes the spot, then the AI beside it
+	{
+		fx.layer.gadgets().winSendSystemMsg(fx.screen->ownerWindow(), GBM_SELECTED, msgData(fx.screen->currentMapSpots()[0]), 0);
+	}
+	REQUIRE(fx.screen->setup()->info().slots[1].startPos == 0);
+	close();
+	REQUIRE_FALSE(fx.profiles.profileValue(0, "GameInfo").empty());
+	open();
+	CHECK(fx.screen->selectedScenario() == "One"); // no kept game: the first
+	// and the skirmish lobby's kept start positions, read before the movie names the mode, are no regions
+	REQUIRE(fx.profiles.profileValue(1, "GameInfo").empty());
+	CHECK(game->slots[0].startPos == -1);
+	CHECK(game->slots[1].startPos == -1);
+	REQUIRE(fx.screen->selectScenario("Two"));
+	REQUIRE(fx.screen->clickRegion(2, true));
+	REQUIRE(fx.screen->clickRegion(3, true));
+	REQUIRE(game->slots[0].startPos == 2);
+	REQUIRE(game->slots[1].startPos == 3);
+	close();
+	const std::string record = fx.profiles.profileValue(1, "GameInfo");
+	REQUIRE(record.find(";GT=1;SI=3;") != std::string::npos);
+	auto keptWith = [&](const std::string &scenario) {
+		std::string text = record;
+		text.replace(text.find("SI=3;"), 5, "SI=" + scenario + ";");
+		fx.profiles.setProfileValue(1, "GameInfo", text);
+	};
+	SUBCASE("the scenario and its start regions come back")
+	{
+		open();
+		CHECK(fx.screen->selectedScenario() == "Two");
+		CHECK(game->scenario == "Two");
+		CHECK(game->warOfTheRing());
+		CHECK(game->slots[0].startPos == 2);
+		CHECK(game->slots[1].startPos == 3);
+	}
+	SUBCASE("a record without a scenario (OpenBFME's older ones) or with one these data do not have")
+	{
+		for (const char *scenario : { "-1", "2", "9" })
+		{
+			CAPTURE(scenario);
+			keptWith(scenario);
+			open();
+			CHECK_FALSE(fx.screen->restoredGame().empty());
+			CHECK(fx.screen->selectedScenario() == "One");
+			CHECK(game->scenario == "One");
+			CHECK(game->slots[0].startPos == -1);
+			CHECK(game->slots[1].startPos == -1);
+			close();
+		}
+	}
+	SUBCASE("a kept start region the scenario no longer offers is freed, the other one stays")
+	{
+		info.scenarios[1].disallowStartInRegions = { "C" };
+		open();
+		CHECK(fx.screen->selectedScenario() == "Two");
+		CHECK(game->slots[0].startPos == -1);
+		CHECK(game->slots[1].startPos == 3);
+	}
+	SUBCASE("another profile starts with the first scenario, the first profile gets its own back")
+	{
+		open();
+		fx.command("AptSkirmish::OnNewProfileMenu");
+		GadgetTextEntrySetText(fx.screen->profileEntryWindow(), u"Bravo");
+		fx.command("AptSkirmish::OnAddProfileAccept");
+		REQUIRE(fx.profiles.current() == u"Bravo");
+		CHECK(fx.screen->selectedScenario() == "One");
+		CHECK(game->scenario == "One");
+		CHECK(game->warOfTheRing());
+		CHECK(game->slots[0].startPos == -1);
+		fx.command("AptSkirmish::OnChangeProfileMenu");
+		GadgetListBoxSetSelected(fx.screen->profileListWindow(), 0);
+		fx.command("AptSkirmish::OnChangeProfile");
+		REQUIRE(fx.profiles.current() == u"Alpha");
+		CHECK(fx.screen->selectedScenario() == "Two");
+		CHECK(game->scenario == "Two");
+		CHECK(game->slots[0].startPos == 2);
+		CHECK(game->slots[1].startPos == 3);
+	}
 }

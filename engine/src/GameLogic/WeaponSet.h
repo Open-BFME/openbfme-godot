@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // WeaponSet data: the object-level `WeaponSet` block (WeaponTemplateSet) as a typed value. Port of ZH
 // GameEngine/Include/GameLogic/WeaponSet.h (WeaponTemplateSet, WeaponSetFlags) as changed by RotWK. Lane WEAPON-1, the

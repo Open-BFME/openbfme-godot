@@ -253,7 +253,7 @@ void ReplaceSelfUpgrade::upgradeImplementation()
 			return NotifyCrushModules::geometriesOverlap(shapes, pos, angle, o.geometryShapes(), *o.getPosition(), o.getOrientation());
 		});
 		const float radius = SimMath::mulf32(boundingCircle(*tt), 0.5f); // RW 0xBD869C
-		for (const PartitionHit &h : logic.partition().iterateObjectsInRange(pos, radius, FROM_CENTER_3D, { &covered }, ITER_FASTEST))
+		for (const PartitionHit &h : logic.partition().iterateObjectsInRange(pos, radius, FROM_BOUNDINGSPHERE_2D, { &covered }, ITER_FASTEST))
 		{
 			if (h.object && !h.object->isEffectivelyDead())
 			{

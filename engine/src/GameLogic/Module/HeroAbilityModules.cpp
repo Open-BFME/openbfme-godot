@@ -30,6 +30,7 @@
 #include "Common/SpecialPower.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
+#include "GameLogic/CoreEditionRules.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/AI/AIEmotionStates.h"
@@ -494,6 +495,10 @@ void DamageFilteredCreateObjectDie::onDie(const DieModuleInterface::Event &event
 	if (m_data->m_instantType == event.damageSubType) // RW 0x8892E9
 	{
 		Object *src = logic.findObjectByID(event.sourceId);
+		if (!src && !CoreEditionRules::instantDeathRemovesBodyWithoutKiller(logic.edition()))
+		{
+			return; // BFME2 0x886066
+		}
 		if (src && src->friend_allowUndeadKill(event.damageSubType, logic.getFrame())) // RW 0x889141
 		{
 			create(src);
@@ -1361,6 +1366,42 @@ UpdateSleepTime DualWeaponBehavior::setClose(bool close)
 	return (UpdateSleepTime)LOGICFRAMES_PER_SECOND;
 }
 
+// lane UBER-MT (Enhanced only): update's own tests up to its victim search, then the search
+void DualWeaponBehavior::prepareUpdate()
+{
+	Object *obj = getObject();
+	AIUpdateInterface *ai = obj->getAIUpdateInterface();
+	const Object *container = obj->getContainedBy();
+	const ObjectWeapons *weapons = obj->getWeapons();
+	static const int kUsingAbility = modelConditionIndex("USING_SPECIAL_ABILITY"), kMounted = modelConditionIndex("MOUNTED");
+	const unsigned frame = obj->logic().getFrame();
+	if (!ai || obj->isEffectivelyDead() || (weapons && MaskTest(weapons->weaponSetFlags(), (unsigned)kWeaponSetRampage)) ||
+		(container && (m_data->m_useHordeRangeWeapon || !isKind(*container, "HORDE"))) || obj->testModelCondition(kUsingAbility) || m_closeRequest ||
+		(m_data->m_useCloseRangeWhileMounted && obj->testModelCondition(kMounted)) || (int)(m_data->m_minimumSwitchTime - frame + m_lastSwitch) > 0 ||
+		(m_data->m_useRealVictimRange && ai->currentVictim()))
+	{
+		return;
+	}
+	const Object *victim = searchVictim();
+	m_preparedFrame = frame;
+	m_preparedVictim = victim ? victim->getID() : INVALID_ID;
+}
+
+Object *DualWeaponBehavior::searchVictim() const
+{
+	Object *obj = getObject();
+	const float range = m_data->m_switchDistance;
+	// RW 0x701443(object, range, 0x62) -> RW 0x7006D7 (the AI's target search: INFERENCE, S-1228: the closest visible alive enemy)
+	PartitionFilterFn chain([&](Object &o) { return !o.isEffectivelyDead() && obj->getRelationship(o) == ENEMIES && EmotionModules::canSeeObject(*obj, o, range); });
+	// lane UBER-2A, Uber only: the chain accepts only ENEMIES, so the trees of the players this one does not see as enemies are skipped. The hits enter the
+	// sort in the same order (layer by layer); Uber rule change: an object whose owner changed since the frame's partition update is looked for on its old layer
+	PartitionFilterLayers enemyLayers(obj->getTeam() ? obj->getTeam()->enemyLayerMask() : 0u);
+	PartitionFilter *const chainList[] = { &chain, &enemyLayers };
+	const PartitionFilterList filters(chainList, obj->logic().uber() ? 2 : 1);
+	const PartitionHits hits = obj->logic().partition().iterateObjectsInRange(*obj->getPosition(), range, FROM_CENTER_2D, filters, ITER_SORTED_NEAR_TO_FAR);
+	return hits.empty() ? nullptr : hits[0].object;
+}
+
 UpdateSleepTime DualWeaponBehavior::update()
 {
 	Object *obj = getObject();
@@ -1421,18 +1462,19 @@ UpdateSleepTime DualWeaponBehavior::update()
 	}
 	else
 	{
-		// RW 0x701443(object, range, 0x62) -> RW 0x7006D7 (the AI's target search: INFERENCE, S-1228: the closest visible alive enemy)
-		PartitionFilterFn chain([&](Object &o) { return !o.isEffectivelyDead() && obj->getRelationship(o) == ENEMIES && EmotionModules::canSeeObject(*obj, o, range); });
-		// lane UBER-2A, Uber only: the chain accepts only ENEMIES, so the trees of the players this one does not see as enemies are skipped. The hits enter the
-		// sort in the same order (layer by layer); Uber rule change: an object whose owner changed since the frame's partition update is looked for on its old layer
-		PartitionFilterLayers enemyLayers(obj->getTeam() ? obj->getTeam()->enemyLayerMask() : 0u);
-		PartitionFilter *const chainList[] = { &chain, &enemyLayers };
-		const PartitionFilterList filters(chainList, obj->logic().uber() ? 2 : 1);
-		for (const PartitionHit &h : obj->logic().partition().iterateObjectsInRange(*obj->getPosition(), range, FROM_CENTER_2D, filters, ITER_SORTED_NEAR_TO_FAR))
+		const unsigned frame = obj->logic().getFrame();
+		bool prepared = obj->logic().uber() && m_preparedFrame == frame;
+		if (prepared && m_preparedVictim != INVALID_ID)
 		{
-			victim = h.object;
-			break;
+			// enhanced-only (lane UBER-MT): the search is of the start of the pass; a victim that died or changed sides since is searched for again
+			victim = obj->logic().findObjectByID(m_preparedVictim);
+			prepared = victim && !victim->isEffectivelyDead() && victim->isInWorld() && obj->getRelationship(*victim) == ENEMIES;
 		}
+		if (!prepared)
+		{
+			victim = searchVictim();
+		}
+		m_preparedFrame = 0;
 	}
 	if (victim)
 	{

@@ -11,6 +11,7 @@
 #include "GameClient/MapObjectDrawables.h"
 #include "GameClient/RenderInterpolation.h"
 #include "GameClient/StealthLook.h"
+#include "GameClient/LaserUpdate.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DTreeDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDrawVariants.h"
@@ -107,6 +108,22 @@ void Drawable::friend_boundToObject()
 	// the constructor left the drawable dirty (RW 0x679E31), so its first flush hands over the flags it was made with
 	m_boundToObject = true;
 	replaceClientModelConditions();
+}
+
+void Drawable::createSelectionFeedback()
+{
+	for (std::unique_ptr<DrawableModule> &m : m_clientModules)
+	{
+		m->createSelectionFeedback();
+	}
+}
+
+void Drawable::removeSelectionFeedback()
+{
+	for (std::unique_ptr<DrawableModule> &m : m_clientModules)
+	{
+		m->removeSelectionFeedback();
+	}
 }
 
 void Drawable::replaceClientModelConditions()
@@ -216,6 +233,28 @@ void Drawable::addEntry(DrawServices &services, const ThingTemplate::Nugget &nug
 			m_hasLightDraw = true;
 			e.animated = true; // the module draws on the 30 Hz client step (W3DLightDraw::advance, RW 0x4CF2B5)
 		}
+		if (const W3DBoatWakeModelDrawModuleData *wake = dynamic_cast<const W3DBoatWakeModelDrawModuleData *>(nugget.data.get()))
+		{
+			e.boatWakeDraw = std::make_unique<W3DBoatWakeModelDraw>(*wake);
+			e.animated = true;
+		}
+		if (dynamic_cast<const W3DDebrisDrawModuleData *>(nugget.data.get()))
+		{
+			e.debrisDraw = std::make_unique<W3DDebrisDraw>();
+		}
+		if (const W3DLaserDrawModuleData *laser = dynamic_cast<const W3DLaserDrawModuleData *>(nugget.data.get()))
+		{
+			e.laserDraw = std::make_unique<W3DLaserDraw>(*laser);
+			e.animated = true;
+		}
+		if (const W3DProjectileStreamDrawModuleData *stream = dynamic_cast<const W3DProjectileStreamDrawModuleData *>(nugget.data.get()))
+		{
+			e.projectileStreamDraw = std::make_unique<W3DProjectileStreamDraw>(*stream);
+		}
+		if (dynamic_cast<const W3DRopeDrawModuleData *>(nugget.data.get()))
+		{
+			e.ropeDraw = std::make_unique<W3DRopeDraw>();
+		}
 	}
 	m_entries.push_back(std::move(e));
 }
@@ -224,7 +263,7 @@ bool Drawable::hasAnimatedEntry() const
 {
 	for (const DrawEntry &e : m_entries)
 	{
-		if (e.animated && (e.draw || e.lightDraw))
+		if (e.animated && (e.draw || e.lightDraw || e.boatWakeDraw || e.laserDraw))
 		{
 			return true;
 		}
@@ -435,6 +474,14 @@ void Drawable::advanceAnimationLocal(double elapsedMs)
 		{
 			stepLightDraw(e, elapsedMs); // lane LOCAL-28 (DrawableLight.cpp)
 		}
+		if (e.boatWakeDraw)
+		{
+			e.boatWakeDraw->update(*getPosition(), getBasis());
+		}
+		if (e.laserDraw)
+		{
+			stepLaserDraw(e);
+		}
 	}
 	flushPendingCapturePresentation();
 }
@@ -456,8 +503,28 @@ void Drawable::advanceAnimation(double elapsedMs)
 		{
 			stepLightDraw(e, elapsedMs); // lane LOCAL-28 (DrawableLight.cpp)
 		}
+		if (e.boatWakeDraw)
+		{
+			e.boatWakeDraw->update(*getPosition(), getBasis());
+		}
+		if (e.laserDraw)
+		{
+			stepLaserDraw(e);
+		}
 	}
 	flushPendingCapturePresentation();
+}
+
+void Drawable::stepLaserDraw(DrawEntry &e)
+{
+	for (const std::unique_ptr<DrawableModule> &module : m_clientModules)
+	{
+		if (auto *laser = dynamic_cast<LaserUpdate *>(module.get()))
+		{
+			e.laserDraw->syncFromUpdate(*laser);
+			return;
+		}
+	}
 }
 
 // lane COMBAT-4 (FB-0002), RW 0x4CBFFB (W3DTruckDraw's draw update, run once per client frame: 6 per logic frame, RW 0xDE4324 + 0x38): with a front tire bone
@@ -639,6 +706,14 @@ void Drawable::syncStealthLook(const ObjectSnapshot &rec)
 	{
 		syncLightHidden(rec); // lane LOCAL-28: the light goes off / on with this frame's look, not a client frame later (DrawableLight.cpp)
 	}
+	syncGhost(rec);
+}
+
+void Drawable::syncGhost(const ObjectSnapshot &rec)
+{
+	const ShroudView *view = m_syncSnapshot ? m_syncSnapshot->shroud.get() : nullptr;
+	m_ghost.update(m_makesGhost, rec.objectShroud, rec.drawableHidden || m_stealth.hidden || m_clientHidden || rec.phantomStructure,
+		view ? DrawableShroudLook::viewerKeyOf(view->localPlayer, view->visionPlayers) : 0);
 }
 
 void Drawable::updateStealthLook(const Drawable *parent)
@@ -677,6 +752,12 @@ void Drawable::commitSync(const SyncPrep &prep)
 	{
 		setTransform(&p.position, p.basis);
 	}
+}
+
+void Drawable::setKindOf(const KindOfMaskType &kindOf)
+{
+	m_kindOf = kindOf;
+	m_makesGhost = isKindOfName("IMMOBILE") && ShroudManager::drawsMakeGhost(*getTemplate()->getFinalOverride()); // S-561 (RW 0x691602)
 }
 
 Drawable::PresentedLook Drawable::presentedLook(const LogicSnapshot *presented, bool shroudDrawn) const

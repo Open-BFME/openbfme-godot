@@ -425,10 +425,16 @@ public:
 	OBFME_MODULE_XFER(DualWeaponBehavior) // lane SAVE-4b
 	DualWeaponBehavior(Thing *thing, const DualWeaponBehaviorModuleData *data); // RW 0x85DEC9
 	UpdateSleepTime update() override;                                         // RW 0x85DF88
+	bool preparesUpdate() const override { return true; } // lane UBER-MT: the victim search
+	void prepareUpdate() override;
 	void crc(StateHasher &h) const override;
 	unsigned switches() const { return m_switches; }
 
 private:
+	Object *searchVictim() const; ///< the closest visible living enemy within SwitchDistance (S-1228)
+	// lane UBER-MT (Enhanced only): searchVictim's answer from the job pool before the pass, for the update of the same frame (not state)
+	unsigned m_preparedFrame = 0;
+	ObjectID m_preparedVictim = INVALID_ID;
 	UpdateSleepTime setClose(bool close);
 	const DualWeaponBehaviorModuleData *m_data;
 	bool m_closeRequest = false;  // + 0x20

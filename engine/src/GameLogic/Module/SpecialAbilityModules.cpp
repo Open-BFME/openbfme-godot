@@ -31,11 +31,13 @@
 #include "GameClient/FXList.h"
 #include <atomic>
 #include "GameLogic/BitFlags.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/HeroModules.h"
@@ -582,8 +584,17 @@ void SpecialAbilityUpdate::initiateIntentToDoSpecialPower(const SpecialPowerTemp
 		return;
 	}
 	obj->setStatus(kStatusNoAutoAcquire, true); // RW 0x62684D(0x17, 1)
-	// RW 0x852F48 .. 0x852FB6: the AI's current goal is dropped (vslot 0x188, RW 0x76A252), AI + 0x3CA = 1, and the AI goes idle by the AI (twice when the last
-	// command came from a player who controls a computer player: the same effect here)
+	// RW 0x852F41 .. 0x852FC3: the ability runs on a machine of its own. The AI goes idle first, giving an earlier ability's machine back, but for a standing
+	// order of the AI's own or of a computer player's unit (AI vslot 0x16C) or an order with option bit 29: that one stays in the kept machine and goes on
+	// after the ability. Not ported: the AI's group forgets the unit (vslot 0x188, RW 0x76A252; the port's groups last one order) and AI + 0x3CA = 1
+	const Player *player = obj->getControllingPlayer();
+	const bool ownOrder = ai->lastCommandSource() == CMD_FROM_AI || (player && obj->logic().skirmishAI().findAI(player->getPlayerIndex()) != nullptr); // RW 0x6A950B
+	if (!ownOrder || (!ai->isOnStandingOrder() && ((m_options >> 29) & 1u) == 0))
+	{
+		ai->endTemporaryStateMachine(); // RW 0x6630D7
+		ai->aiIdle(CMD_FROM_AI);
+	}
+	ai->beginTemporaryStateMachine(); // RW 0x6630A9: nothing while a machine is kept
 	ai->aiIdle(CMD_FROM_AI);
 	m_noTarget = !targetObj && !loc;
 	if (m_data->m_unpackFrames == 0 || (m_noTarget && m_data->m_skipPackingWithNoTarget))
@@ -867,7 +878,7 @@ bool SpecialAbilityUpdate::withinStartAbilityRange()
 		static const int kChunkVendor = ObjectTemplateInfoBuilder::kindOfIndex("CHUNK_VENDOR");
 		if (kChunkVendor >= 0 && t->isKindOf((unsigned)kChunkVendor))
 		{
-			dist2 = CombatQueries::boxDistanceSquared2D(*t, *obj);
+			dist2 = CombatQueries::boxDistanceSquared2D(*t, *t->getPosition(), *obj, *obj->getPosition());
 		}
 		else if (isHorde(*obj) && m_data->m_approachUntilMembersInRange)
 		{
@@ -1182,21 +1193,28 @@ void SpecialAbilityUpdate::approachTarget()
 			bird->aiAbilityMoveTo(m_targetPos, CMD_FROM_AI);
 			return;
 		}
-		ai->aiMoveToPosition(m_targetPos, CMD_FROM_AI); // RW 0x852D59(pos, 2): AI command 0x47
+		ai->aiApproachPosition(m_targetPos, CMD_FROM_AI); // RW 0x852D59(pos, 2): AI command 0x47
 		return;
 	}
 	Object *t = target();
-	if (!t || !ai)
+	if (!t)
+	{
+		return;
+	}
+	// RW 0x853A47 .. 0x853A71 (BFME2 0x850BF5 .. 0x850C1F): a SPECIAL_GRAB_PASSENGER (0x27) walks up without touching its target; of a horde's member, the horde
+	static const int kHorde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
+	if (m_data->m_specialPowerTemplate && m_data->m_specialPowerTemplate->m_type == 0x27)
+	{
+		const Object *container = t->getContainedBy();
+		obj->setIgnoredCollider(container && kHorde >= 0 && container->isKindOf((unsigned)kHorde) ? container->getID() : t->getID());
+	}
+	if (!ai)
 	{
 		return;
 	}
 	m_lastTargetPos = *t->getPosition();
-	// lane APPROACH-859, RW 0x853AEE .. 0x853B58 (BFME2 1.06: the same body, SpecialAbilityUpdate::rva00450AE9 / retail 0x450AE9 in Open-BFME-2).
-	// RW 0x853AF3: retail makes the AI ignore the target as an obstacle (RW 0x66831A, AI + 0x164) before the move. NOT PORTED (S-859): retail's commands
-	// 0x47 / 0x48 run their own move state (BFME2 AIMoveToStateSA, vtable 0xC11F00, onEnter 0x34C8C5 / update 0x347A51: a frame limit and an AI slot 136
-	// call the port's AI_MOVE_TO lacks), and with only the ignore the port's plain move goes to the target's centre unadjusted: the BFME2 tutorial's
-	// outpost capture and skirmish AI attacks stall (test_bfme2camp1 Beginner Tutorial objective 5, test_skirmish_ai_attack Isengard arrival)
-	++m_unported;
+	// RW 0x853AEE: the target is no obstacle for the AI (RW 0x66831A, AI + 0x164)
+	ai->mover().ignoreObstacle(m_targetID);
 	// RW 0x853AFB .. 0x853B15: a STRUCTURE target (template + 0x108 bit 7), a target on the ground layer (RW 0x68BBE0 == 1) or StartAbilityRange (+ 0x4C)
 	// not above 50 (RW 0xBD88C4, comiss / ja, read at RW 0x853A2E) moves to the object (RW 0x852DC5(target, 2): AI command 0x48)
 	static const int kStructure = ObjectTemplateInfoBuilder::kindOfIndex("STRUCTURE");
@@ -1213,7 +1231,7 @@ void SpecialAbilityUpdate::approachTarget()
 			bird->aiAbilityMoveTo(pos, CMD_FROM_AI); // lane FLY-1: the bird takes command 0x47 itself (RW 0x76D995)
 			return;
 		}
-		ai->aiMoveToPosition(pos, CMD_FROM_AI);
+		ai->aiApproachPosition(pos, CMD_FROM_AI);
 		return;
 	}
 	if (bird)
@@ -1221,7 +1239,7 @@ void SpecialAbilityUpdate::approachTarget()
 		bird->aiAbilityMoveToObject(t, CMD_FROM_AI); // RW 0x852DC5(target, 2): command 0x48 keeps the ID until RW 0x76DAEE executes it
 		return;
 	}
-	ai->aiMoveToObject(t, CMD_FROM_AI); // RW 0x853B53: RW 0x852DC5(target, 2)
+	ai->aiApproachObject(t, CMD_FROM_AI); // RW 0x853B53: RW 0x852DC5(target, 2)
 }
 
 // lane APPROACH-859: RW 0x851607 (thiscall, ret 8; BFME2 1.06 retail 0x44E85E, Open-BFME-2 SpecialAbilityUpdate::rva0044E85E, the same body).
@@ -1508,7 +1526,7 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
 
 // lane MODCOMPAT-MOD1: RW 0x8540A1 .. 0x8544C8, the grab enums of the trigger (SPECIAL_GRAB_PASSENGER 0x27, SPECIAL_GRAB_CHUNK 0x28; the trigger count was
 // raised before). The first trigger, with the object's contain (+ 0x258; none: nothing): without a target object the tree at the target location within
-// 5.0 (RW 0xBDAE58, TheTerrainLogic RW 0x67F52B(loc, 5, 1, 1)) becomes a tree object (RW 0x68449B) that is the target: not ported (S-860, counted). A
+// 5.0 (RW 0xBDAE58, TheTerrainLogic RW 0x67F52B(loc, 5, 1, 1)) becomes a tree object (RW 0x68449B, TerrainTrees::makeTreeObject) that is the target. A
 // CHUNK_VENDOR target of 0x28 or a ROCK_VENDOR target of 0x27 hands out its GrabObject (the body's slot 0x74, made by RW 0x6D165E, produced by the object
 // and contained) and is hurt (RW 0x697E50): ported in PORT-78. Any other target the contain accepts (slot 0x98(target, 1, 0)) leaves the horde
 // that holds it (the holder's horde interface slot 0x38) and is contained (slot 0x9C); a GRAB_AND_KILL target (template + 0x114 bit 3) shows PREPARING
@@ -1533,9 +1551,14 @@ void SpecialAbilityUpdate::grabTrigger(int type)
 		}
 		if (!t)
 		{
-			++m_unported; // RW 0x8540D4 .. 0x854112: the tree object at the location (S-860)
-			obj->logic().noteStop("[S-860] SpecialAbilityUpdate: the grab of a tree (RW 0x68449B makes the tree an object) is not ported");
-			return;
+			// RW 0x8540D4 .. 0x854112: the tree at the location becomes an object, which is the target from now on (+ 0x40)
+			TerrainTrees &trees = obj->logic().trees();
+			t = trees.findClosestTree(m_targetPos, 5.0f, true, 1) ? trees.makeTreeObject(m_targetPos) : nullptr; // RW 0xBDAE58
+			if (!t)
+			{
+				return;
+			}
+			m_targetID = t->getID();
 		}
 		const bool vendor = (kind(*t, kChunkVendor) && type == 0x28) || (kind(*t, kRockVendor) && type == 0x27);
 		if (vendor)
@@ -1666,7 +1689,7 @@ bool SpecialAbilityUpdate::captureTarget(SpecialPowerModule *spm)
 	{
 		static const int kLinked = ObjectTemplateInfoBuilder::kindOfIndex("LINKED_TO_FLAG"); // KindOf 0x32
 		PartitionFilterFn linked([](Object &o) { return kLinked >= 0 && o.isKindOf((unsigned)kLinked); });
-		building = logic.partition().getClosestObject(*t->getPosition(), 150.0f, FROM_CENTER_3D, { &linked });
+		building = logic.partition().getClosestObject(*t->getPosition(), 150.0f, FROM_BOUNDINGSPHERE_2D, { &linked });
 		if (!building)
 		{
 			return false;
@@ -1861,7 +1884,7 @@ void SpecialAbilityUpdate::startUnpacking()
 }
 
 // RW 0x8530BA
-// lane MODCOMPAT-MOD1: RW 0x85321E .. 0x853367, finishAbility's grab enums. Object + 0x4A4 is cleared (a field this engine does not read: unidentified). The
+// lane MODCOMPAT-MOD1: RW 0x85321E .. 0x853367, finishAbility's grab enums. Object + 0x4A4 is cleared (Object::ignoredCollider), target or not. The
 // target loses TAGGED (status 0x3F). After exactly one trigger: a SHRUBBERY target shows CLUB; else a CHUNK_VENDOR target clears the object's model condition
 // 176 (+ 0x122 bit 0). Then, when the command options (+ 0x6C) have 0x4000 (the eat), the object's contain eats the target after the grab's TriggerTime
 // (contain slot 0xAC, RW 0x865853: GrabPassengerAnimAndDuration + 8), the body's health becomes min(100, health / max * 100 + GrabPassengerHealGainPercent)
@@ -1871,6 +1894,7 @@ void SpecialAbilityUpdate::grabFinish()
 {
 	Object *obj = getObject();
 	Object *t = target();
+	obj->setIgnoredCollider(INVALID_ID); // RW 0x85325A
 	if (!t)
 	{
 		return;
@@ -1944,7 +1968,7 @@ void SpecialAbilityUpdate::finishAbility(bool ownerDying, bool aborted)
 	obj->setStatus(kStatusNoAutoAcquire, false);
 	if (AIUpdateInterface *ai = obj->getAIUpdateInterface())
 	{
-		(void)ai; // RW 0x853105: AI + 0x3CA = 0 and RW 0x6630D7 (the AI's goal flag: S-859)
+		ai->endTemporaryStateMachine(); // RW 0x853108
 	}
 	// RW 0x85311B .. 0x853131: the active loop's handle (+ 0x38) is removed and set to 1 before the preparation ends (RW 0x85310D removes the prep
 	// loop's + 0x34 inside endPreparation, RW 0x85260A)
@@ -2096,7 +2120,7 @@ ObjectWeapons *WeaponFireSpecialAbilityUpdate::weaponHost()
 	}
 	if (!m_ownHost)
 	{
-		m_ownHost = std::make_unique<ObjectWeapons>(*getObject()); // lane WALL-1: an object without a weapon set (see m_ownHost)
+		m_ownHost = ObjectWeapons::makeStandalone(*getObject()); // lane WALL-1: an object without a weapon set (see m_ownHost)
 	}
 	return m_ownHost.get();
 }
@@ -2135,9 +2159,9 @@ void WeaponFireSpecialAbilityUpdate::startUnpacking()
 	if (!(m_wf->m_skipContinue && m_triggerCount != 0))
 	{
 		setCondition(*getObject(), specialWeaponCondition(), true);
-		if (isHorde(*getObject()))
+		if (isHorde(*getObject()) && CombatEditionRules::specialWeaponConditionReachesHordeMembers(getObject()->logic().edition()))
 		{
-			++m_unported; // RW 0x6944A5: the horde passes the condition to its members (S-859)
+			++m_unported; // RW 0x6944A5: RotWK's horde passes the condition to its members (S-859); BFME2 1.06's does not (BFME2 0x89283E)
 		}
 	}
 	if (m_wf->m_playWeaponPreFireFX)
@@ -3071,8 +3095,7 @@ void SpecialAbilityModules::registerAll(ModuleFactory &modules)
 std::vector<std::string> SpecialAbilityModules::stopLines()
 {
 	return {
-		"[S-859] SpecialAbilityUpdate details not ported (the approach point RW 0x851607 runs since lane APPROACH-859): the target ignored as an obstacle "
-		"before the approach move (RW 0x853AF3: needs retail's ability move state, BFME2 AIMoveToStateSA), "
+		"[S-859] SpecialAbilityUpdate details not ported (the approach point RW 0x851607 runs since lane APPROACH-859): "
 		"Object + 0xA0 bit 6 in the command source test, PreTriggerUnstealthTime (DisableWhenWearingTheRing and LoseStealthOnTrigger: lane STEALTH-2), the paralysis "
 		"commands, FlipOwnerAfterPacking / Unpacking, FleeRangeAfterCompletion, ChainedButton, a horde's SPECIAL_WEAPON condition to its members, the power "
 		"module's finish notice (vslot 0x4C), sounds and voices (client): each counted (unported())",
@@ -3080,7 +3103,7 @@ std::vector<std::string> SpecialAbilityModules::stopLines()
 		"(0x1A; SPECIAL_INFANTRY_CAPTURE_BUILDING 0x1D runs: lane HERO-2, S-1225), "
 		"SPECIAL_CHARGE_ATTACK (0x2A) in the trigger / preparation / packing (the 0x20 disguise trigger RW 0x8544CD runs: lane STEALTH-2; SPECIAL_SCREECH 0x89, the "
 		"disguise cancels 0x84 / 0x85: lane HERO-2; the grab enums SPECIAL_GRAB_PASSENGER / SPECIAL_GRAB_CHUNK 0x27 / 0x28 run since lane MODCOMPAT-MOD1: the "
-		"object grab, its hold, release and eat; ROCK_VENDOR / CHUNK_VENDOR runs since PORT-78, RW 0x85415C), the grab of a tree (RW 0x68449B makes it an object), "
+		"object grab, its hold, release and eat; ROCK_VENDOR / CHUNK_VENDOR runs since PORT-78, RW 0x85415C), "
 		"the 0x28 unpack model condition (RW 0x85384C), the special objects (SpecialObject: no retail use), ContactPointOverride: counted (the "
 		"unit cost + 0x80 is paid since lane NECRODIE-1, RW 0x85521F; ApproachUntilMembersInRange + 0xC5 runs since PORT-58, RW 0x85213E .. 0x852171)",
 		"[S-861] ToggleMountedSpecialAbilityUpdate: the toggle, CancelDisguiseWhenDismounting and MountedTemplate (the replacement RW 0x8B140D: Construction::"
@@ -3179,6 +3202,42 @@ void SpecialAbilityUpdate::xfer(Xfer &x)
 	else if (x.isLoading() && m_activeLoopHeld)
 	{
 		stopActiveLoopSound(); // a version 1 snapshot predates the loop: none sounds after the load
+	}
+}
+
+void SpecialAbilityUpdate::xferFromUpdateShell(Xfer &x)
+{
+	xferUpdateModule(x);
+	std::uint32_t shellCalls = 0;
+	x.xferUnsignedInt(&shellCalls);
+	m_triggerCount = 0;
+	m_packFramesLeft = 0;
+	m_effectExpiry = 0;
+	m_packingState = 0;
+	m_prepFrames = 0;
+	m_targetID = INVALID_ID;
+	m_targetPos = Coord3D{};
+	m_lastTargetPos = Coord3D{};
+	m_extra = 0;
+	m_persistentLeft = 0;
+	m_options = 0;
+	m_captureAccumulator = 0.0f;
+	m_active = false;
+	m_approachCounter = 0;
+	m_keepActive = false;
+	m_noTarget = false;
+	m_facingIssued = false;
+	m_facingDone = false;
+	m_withinRange = false;
+	m_chargeSpeed = false;
+	m_chargeMove = false;
+	m_customAnimFrame = 0;
+	m_abilitiesTriggered = 0;
+	m_captures = 0;
+	m_unported = 0;
+	if (m_activeLoopHeld)
+	{
+		stopActiveLoopSound();
 	}
 }
 

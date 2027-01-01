@@ -350,6 +350,12 @@ func _run_all() -> void:
 	var dark := img.duplicate()
 	dark.adjust_bcs(0.5, 1.0, 1.0)
 	check(not Readability.compare(a, Readability.measure(dark, units)).fails.is_empty(), "readability: a frame at half brightness fails")
+	# a sampler global that is set again makes the renderer build every material and model that reads it again: once a game, not once a frame
+	var sets: int = WeatherFX.noise_sets
+	var clear := run("clear", true)
+	check(clear[0].report().frames > 50 and WeatherFX.noise_sets == sets + 1, "%d frames hand the noise texture over once (%d)" % [clear[0].report().frames,
+		WeatherFX.noise_sets - sets])
+	done(clear)
 	WeatherFX.look_enhanced = false
 	print("WEATHERFX TEST: %d checks, %d failed" % [checks, failures])
 	quit(1 if failures > 0 else 0)

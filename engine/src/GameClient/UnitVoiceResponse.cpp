@@ -4,10 +4,12 @@
 #include "GameClient/UnitVoiceResponse.h"
 
 #include "Common/AsciiString.h"
+#include "Common/Audio/AudioEditionRules.h"
 #include "Common/Audio/AudioEntryPoints.h"
 #include "Common/Player.h"
 #include "Common/SpecialPower.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameClient/ControlBarCommands.h"
 #include "GameLogic/ActionManager.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameMessage.h"
@@ -20,6 +22,7 @@
 
 #include <cctype>
 #include <cstdlib>
+#include <optional>
 #include <sstream>
 #include <utility>
 
@@ -307,6 +310,9 @@ bool UnitVoiceResponse::handles(int msgType)
 		case VOICE_EVENT_FEAR:
 		case VOICE_EVENT_ALERT:
 		case VOICE_EVENT_FULLY_CREATED:
+		case VOICE_EVENT_BUTTON_PRESS:
+		case VOICE_EVENT_AUTO_ABILITY_ON:
+		case VOICE_EVENT_AUTO_ABILITY_OFF:
 		case VOICE_EVENT_ENTER_STATE_ATTACK:
 		case VOICE_EVENT_ENTER_STATE_MOVE:
 		case VOICE_EVENT_ENTER_STATE_ATTACKMOVE:
@@ -984,12 +990,18 @@ bool UnitVoiceResponse::pickAndPlay(const std::vector<ObjectID> &selection, int 
 					fillName(c, obj, "VoiceEnter");
 					break;
 				}
-				// PR 284, RW 0x8DF50D .. 0x8DF716: by the enter kind (enterKind above)
+				// PR 284, RW 0x8DF50D .. 0x8DF716: by the edition's enter kind (AudioEditionRules)
 				static const int kHealPad = ObjectTemplateInfoBuilder::kindOfIndex("HEAL_PAD");   // template + 0x10C bit 0 (KindOf 32)
 				static const int kStructure = ObjectTemplateInfoBuilder::kindOfIndex("STRUCTURE"); // template + 0x108 bit 7
-				switch (enterKind)
+				const std::optional<AudioEditionRules::EnterKind> action = AudioEditionRules::enterKind(m_logic.edition(), enterKind);
+				if (!action)
 				{
-					case ActionManager::ENTER_MESSAGE_ENTER: // 0xB9, RW 0x8DF654
+					fillName(c, obj, "VoiceEnter");
+					break;
+				}
+				switch (*action)
+				{
+					case AudioEditionRules::EnterKind::Enter:
 						if (target->isKindOf((unsigned)kHealPad))
 						{
 							fillName(c, obj, "VoiceGetHealed");
@@ -1003,12 +1015,12 @@ bool UnitVoiceResponse::pickAndPlay(const std::vector<ObjectID> &selection, int 
 							fillName(c, obj, "VoiceEnter");
 						}
 						break;
-					case ActionManager::ENTER_MESSAGE_CONTEST: // 0xBA, RW 0x8DF626
+					case AudioEditionRules::EnterKind::Contest:
 						fillName(c, obj, "VoiceEnterHostile");
 						break;
-					case ActionManager::ENTER_MESSAGE_SLAUGHTER:    // 0xCB, RW 0x8DF571
-					case ActionManager::ENTER_MESSAGE_DELIVER_RING: // 0xCC, RW 0x8DF546
-						fillName(c, obj, enterKind == ActionManager::ENTER_MESSAGE_DELIVER_RING ? "VoiceDeliverRing" : "VoiceSendToSlaughterhouse");
+					case AudioEditionRules::EnterKind::Slaughter:
+					case AudioEditionRules::EnterKind::DeliverRing:
+						fillName(c, obj, *action == AudioEditionRules::EnterKind::DeliverRing ? "VoiceDeliverRing" : "VoiceSendToSlaughterhouse");
 						// RW 0x8DF5A3 .. 0x8DF5EE: else VoiceMoveToCamp (row 0x11), else in battle (RW 0x8DD7DC) VoiceMoveWhileAttacking (0x14), else VoiceMove (3)
 						if (!done(c))
 						{
@@ -1022,9 +1034,6 @@ bool UnitVoiceResponse::pickAndPlay(const std::vector<ObjectID> &selection, int 
 						{
 							fillRow(c, obj, VOICE_MOVE);
 						}
-						break;
-					default: // RW 0x8DF5F8
-						fillName(c, obj, "VoiceEnter");
 						break;
 				}
 				break;
@@ -1054,6 +1063,22 @@ bool UnitVoiceResponse::pickAndPlay(const std::vector<ObjectID> &selection, int 
 			case VOICE_EVENT_CAPTURE_BUILDING_COMPLETE:
 				// RW 0x8DF97F -> 0x8DDB2A: UnitSpecificSounds "VoiceCaptureBuildingComplete" (RW 0xC77ADC)
 				fillName(c, obj, "VoiceCaptureBuildingComplete");
+				break;
+			case VOICE_EVENT_BUTTON_PRESS:
+			case VOICE_EVENT_AUTO_ABILITY_ON:
+			case VOICE_EVENT_AUTO_ABILITY_OFF:
+				// RW 0x8DFAE9 / 0x8DFDB6 / 0x8DFE14: the button's list at its current index (RW 0x75D0B9 / 0x75D0F8 / 0x75D137: past the end is no voice), the same
+				// for every candidate; the crowd slot gets an empty voice
+				if (const CommandButton *b = info ? info->button : nullptr)
+				{
+					const std::vector<std::string> &list = msgType == VOICE_EVENT_BUTTON_PRESS ? b->m_unitSpecificSound
+						: msgType == VOICE_EVENT_AUTO_ABILITY_ON                              ? b->m_setAutoAbilityUnitSound
+																							  : b->m_unsetAutoAbilityUnitSound;
+					if (info->buttonIndex >= 0 && (size_t)info->buttonIndex < list.size())
+					{
+						fill(c, parseVoiceValue(list[(size_t)info->buttonIndex], std::string()));
+					}
+				}
 				break;
 			case VOICE_EVENT_TASK_COMPLETE:
 				fillRow(c, obj, VOICE_TASK_COMPLETE);
@@ -1258,7 +1283,7 @@ std::vector<std::string> UnitVoiceResponse::acceptanceStops()
 		"scales obj + 0x1B0 by a module bonus) is approximated by `a living object of an ENEMIES relationship within the template's VisionRange (2D)`",
 		"[S-703] unit voice: message types of RW 0x8DEDBB not answered here: combine hordes (0x423), weapon modes (0x43A), "
 		"the planned action queue (0x46A), VoiceStartCharging / NoBuild (0x7EA .. 0x7EB), "
-		"the Ring voices (0x7E3 .. 0x7E5, 0x7E9)",
+		"the Ring voice (0x7E9); the command buttons' voices (0x7E3 .. 0x7E5) are ported without the planning mode's MiscAudio (RW 0x8DFAFF .. 0x8DFB7A)",
 		"[S-704] unit voice: rules of the move / attack / enter helpers not ported: the planning order mode (player + 0x770 == 2 -> MiscAudio PlanningModeOrderGiven), "
 		"VoiceCrush (GameData + 0x8B9, crushable target), the busy gate (GameData + 0x8B0), the castle and camp rules (RW 0x8DDBC4, campness RW 0x8DD6F3 with "
 		"AudioSettings VoiceMoveToCampMaxCampnessAtStartPoint / MinCampnessAtEndPoint), VoiceMoveOverWalls (RW 0x8DE628), the weapon's voice (RW 0x68B58C weapon "

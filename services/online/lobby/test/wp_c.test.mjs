@@ -1782,6 +1782,30 @@ test('failed report-roster start leaves the room open without activated tickets 
   assert.ok(!env.persisted.blobs.has(`starts/${game}.json`));
 });
 
+test('Batch E: preorder entitlement survives slot edits, lobby views and the signed START setup', async () => {
+  const lobby = new Lobby(fakeEnv(), configFromEnv(ENV));
+  const host = (await guest(lobby, 'Preorder host', '8'.repeat(32))).body;
+  const setup = structuredClone(SETUP);
+  setup.slots[0].preorder = true;
+  const created = await call(lobby, 'POST', '/v1/games', { token: host.token, body: { name: 'preorder', profile: PROFILE, setup } });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const id = created.body.id;
+  assert.equal(created.body.game.slots[0].preorder, true);
+
+  const ai = await call(lobby, 'POST', `/v1/games/${id}/slot`, {
+    token: host.token,
+    body: { slot: 1, state: 'easy', faction: 1, color: 1, startPos: 1, team: 1, preorder: true },
+  });
+  assert.equal(ai.status, 200, JSON.stringify(ai.body));
+  assert.equal(ai.body.game.slots[1].preorder, true);
+  const malformed = await call(lobby, 'POST', `/v1/games/${id}/slot`, { token: host.token, body: { preorder: 1 } });
+  assert.equal(malformed.status, 400);
+
+  assert.equal((await call(lobby, 'POST', `/v1/games/${id}/start`, { token: host.token })).status, 200);
+  const started = await call(lobby, 'GET', `/v1/games/${id}?since=0`, { token: host.token });
+  assert.deepEqual(started.body.start.setup.slots.slice(0, 2).map((slot) => slot.preorder), [true, true]);
+});
+
 test('Durable Object report storage survives restart and pages descending with sparse expired rows', async () => {
   const values = new Map();
   let queue = Promise.resolve();

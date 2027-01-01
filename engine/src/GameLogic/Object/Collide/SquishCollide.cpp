@@ -690,6 +690,7 @@ void HordeMemberCollide::xfer(Xfer &x)
 ObjectCollide::PairFacts ObjectCollide::pairFacts(Object &obj)
 {
 	PairFacts f;
+	f.id = obj.getID();
 	f.container = obj.getContainedBy();
 	f.known = obj.collideModulesKnown();
 	f.deadOrHorde = obj.isEffectivelyDead() || isHorde(obj);
@@ -701,25 +702,45 @@ ObjectCollide::PairFacts ObjectCollide::pairFacts(Object &obj)
 	f.squishInert = obj.isEffectivelyDead() || physicsDisabled;
 	f.crusher = ObjectCrush::crusherLevel(obj);
 	f.crushable = ObjectCrush::crushableLevel(obj);
+	if (f.crusher > 0)
+	{
+		f.crushesAllies = obj.testStatus((unsigned)names().rampaging) || obj.testStatus((unsigned)names().fleeOffMap) || obj.testModelCondition(names().charging) ||
+			CrushTemplateInfo::cached(obj).crushAllies;
+	}
+	else
+	{
+		f.crushesAllies = true; // not looked up for the many that crush nothing: the pair's own tests decide
+	}
 	if (f.container)
 	{
-		const HordeAIUpdate *h = hordeAiOf(const_cast<Object *>(f.container));
+		HordeAIUpdate *h = hordeAiOf(const_cast<Object *>(f.container));
 		f.meleeHorde = h && h->meleeTargetId() != 0;
+		if (f.meleeHorde)
+		{
+			f.meleeTarget = h->meleeTargetId();
+			f.meleeSettled = h->isInCurrentMeleeWithHordeOf(obj.logic().findObjectByID(f.meleeTarget));
+		}
 	}
 	return f;
 }
 
-bool ObjectCollide::pairIsInert(const PairFacts &a, const PairFacts &b)
+bool ObjectCollide::pairIsInert(const PairFacts &a, const PairFacts &b, bool aHatesB, bool bHatesA)
 {
 	if (!a.known || !b.known)
 	{
 		return false;
 	}
 	// SquishCollide of self `s` against `o` returns before it acts when o is dead or a horde, s is dead or stunned, or o's crusher level is not above s's
-	// crushable level
-	const auto squishInert = [](const PairFacts &s, const PairFacts &o) { return o.deadOrHorde || s.squishInert || !(o.crusher > s.crushable); };
+	// crushable level; or, before it acts, when o neither takes s for an enemy nor crushes its allies
+	const auto squishInert = [](const PairFacts &s, const PairFacts &o, bool oHatesS) {
+		return o.deadOrHorde || s.squishInert || !(o.crusher > s.crushable) || (!oHatesS && !o.crushesAllies);
+	};
 	// HordeMemberCollide of self `s` against `o` returns when s is not contained or its horde has no melee target. Against a soldier of the SAME container it
 	// cannot act either: `o` is neither the target nor in it, and the allied-horde branch asks the same horde the isInCurrentMelee question that just failed
-	const auto memberInert = [](const PairFacts &s, const PairFacts &o) { return s.container == nullptr || !s.meleeHorde || o.container == s.container; };
-	return squishInert(a, b) && squishInert(b, a) && memberInert(a, b) && memberInert(b, a);
+	// lane UBER-MT: nor in a horde that is in its current melee, when `o` is not the melee target: isInCurrentMelee returns first (a contact of the same pass
+	// only prolongs it)
+	const auto memberInert = [](const PairFacts &s, const PairFacts &o) {
+		return s.container == nullptr || !s.meleeHorde || o.container == s.container || (s.meleeSettled && o.id != s.meleeTarget);
+	};
+	return squishInert(a, b, bHatesA) && squishInert(b, a, aHatesB) && memberInert(a, b) && memberInert(b, a);
 }

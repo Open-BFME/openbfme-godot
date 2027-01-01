@@ -3,7 +3,7 @@
 // Lane WALL-2: the pathfinder's portals. A portal is a waypoint (RW Waypoint, TerrainLogic.cpp) whose cell on the ground grid starts a hop the searches may take to
 // the cells of the waypoints it links to, past an obstacle no cell step crosses: a postern gate through a wall (DynamicPortalBehaviour, Type:Walk), a siege
 // ladder or a siege tower onto a wall top (DynamicPortalBehaviour, Type:Climb / PreClimb), a castle gate an ally may path through (FakePathfindPortalBehaviour),
-// the mineshafts (type 8, MineshaftPortalBehaviour: not ported).
+// the mineshafts (type 8, MineshaftPortalBehaviour and MineshaftPortalNetworkManager, which links them).
 //
 // TARGET FACTS (RotWK game.dat, caveat S-001; the BFME2 WorldBuilder decompile with symbols, reverse/wb/wb_decomp.jsonl.xz, names the functions):
 //   * the waypoint (ctor RW 0x6829B0): id 0x7FFFFFFE takes the counter RW 0xDA0748 (0x40000000 when the waypoint list RW 0xDE4694 is empty, then + 1); + 0x48
@@ -102,7 +102,7 @@ const PathfindWaypoint *Pathfinder::waypointOfSlot(std::uint16_t slot) const
 	return &m_waypointSlots[(size_t)slot - 1].w;
 }
 
-int Pathfinder::createWaypoint(const PathfindWaypoint &src)
+int Pathfinder::createWaypoint(const PathfindWaypoint &src, bool portal)
 {
 	// RW 0x6829B0 with id 0x7FFFFFFE: the counter's id; the portal flag and AllowNonSkirmishAI set by the constructor, no links, no cell
 	size_t slot = m_waypointSlots.size();
@@ -127,7 +127,7 @@ int Pathfinder::createWaypoint(const PathfindWaypoint &src)
 	s.used = true;
 	s.w = src;
 	s.w.id = m_waypointCounter++;
-	s.w.portal = true;
+	s.w.portal = portal;
 	s.w.numLinks = 0;
 	s.w.linkedFrom = PathfindWaypoint::NO_ID;
 	s.w.next = PathfindWaypoint::NO_ID;
@@ -170,6 +170,31 @@ bool Pathfinder::addWaypointLink(int from, int to)
 	return true;
 }
 
+void Pathfinder::removeWaypointLink(int from, int to)
+{
+	// RW 0x774FD0 / BFME2 0x772CA8: the first link to `to`; the links after it move up, the last becomes null
+	PathfindWaypoint *a = findWaypoint(from);
+	if (!a)
+	{
+		return;
+	}
+	int *const end = a->links + a->numLinks;
+	int *const link = std::find(a->links, end, to);
+	if (link != end)
+	{
+		std::copy(link + 1, end, link);
+		*(end - 1) = 0;
+		--a->numLinks;
+	}
+}
+
+bool Pathfinder::waypointLinksTo(int from, int to) const
+{
+	// RW 0x775014
+	const PathfindWaypoint *a = findWaypoint(from);
+	return a && std::find(a->links, a->links + a->numLinks, to) != a->links + a->numLinks;
+}
+
 void Pathfinder::setWaypointNext(int a, int b)
 {
 	// RW 0x8642A5 .. 0x8642C2: b's + 0x48 = 0, a's + 0x44 = b
@@ -185,6 +210,7 @@ void Pathfinder::setWaypointNext(int a, int b)
 
 void Pathfinder::addPortal(int id)
 {
+	++m_structVersion; // lane UBER-MT: the zone blocks' portal lists
 	// RW 0x6EA42D
 	const int s = slotOfWaypoint(id);
 	if (s < 0)
@@ -208,6 +234,7 @@ void Pathfinder::addPortal(int id)
 
 void Pathfinder::removePortal(int id)
 {
+	++m_structVersion; // lane UBER-MT
 	// RW 0x6EA48A
 	const int s = slotOfWaypoint(id);
 	if (s < 0)

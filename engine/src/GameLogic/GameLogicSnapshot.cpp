@@ -24,6 +24,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Module/UpgradeModule.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Object/CollisionManager.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/System/EmotionSystem.h"
@@ -89,7 +90,8 @@ void GameLogic::registerSnapshotBlocks()
 	// ---- SAVE-4b: the objects and the module runtimes ----
 	gs.declareBlockWithoutXfer("obfme:Objects", kSaveLoadAndDeepCRC, "SAVE-4b", { "objects", "frame, object ids, RNG" }); // + the object count and list order
 	gs.declareBlockWithoutXfer("obfme:UpdateScheduler", kSaveLoadAndDeepCRC, "SAVE-4b", { "scheduler" });
-	gs.declareBlockWithoutXfer("obfme:TunnelTracker", kSaveLoad, "SAVE-4b", { "objects" }); // Player + 0x308, hashed by TunnelContain::crc
+	gs.declareBlockWithoutXfer("obfme:TunnelTracker", kSaveLoad, "SAVE-4b", // Player + 0x308, hashed by TunnelContain::crc; the shared networks by themselves
+		{ "objects", "caves", "bridges", "mineshafts" });
 	gs.declareBlockWithoutXfer("obfme:Combat", kSaveLoad, "SAVE-4b", { "combat" });
 	gs.declareBlockWithoutXfer("obfme:SellList", kSaveLoad, "SAVE-4b", { "sell list" });
 	gs.declareBlockWithoutXfer("obfme:Experience", kSaveLoad, "SAVE-4b", { "experience" });
@@ -110,7 +112,22 @@ void GameLogic::registerSnapshotBlocks()
 		}
 		return own;
 	};
-	add4c("obfme:Partition", kSaveLoadAndDeepCRC, [this](Xfer &x) { m_partition->xfer(x); }, [this]() { m_partition->loadPostProcess(); },
+	// the two managers of the partition row, one after the other: PartitionManager::xfer says whether the collision manager's state follows its own
+	add4c("obfme:Partition", kSaveLoadAndDeepCRC,
+		[this](Xfer &x) {
+			if (m_partition->xfer(x))
+			{
+				m_collision->xfer(x);
+			}
+			else if (x.isLoading())
+			{
+				m_collision->loadWithoutState();
+			}
+		},
+		[this]() {
+			m_partition->loadPostProcess();
+			m_collision->loadPostProcess();
+		},
 		{ "partition manager" });
 	add4c("obfme:Emotions", kSaveLoad, [this](Xfer &x) { m_emotions->xfer(x); }, [this]() { m_emotions->loadPostProcess(); }, { "emotion system" });
 	// the AI update modules are hashed with their objects ("objects", obfme:Objects' section) and saved here (AIWorldSnapshot.cpp)
@@ -172,7 +189,8 @@ std::vector<std::string> GameLogic::aiSnapshotStopLines()
 		"rebuilds the trees from the objects); the AI update modules travel in obfme:AIWorld by object id, not in Object::xfer's module list (RW 0x697F28) "
 		"as in retail; retail import (SAVE-7) needs a translator per class",
 		"[S-4221] snapshots: saved state retail rebuilds (INFERENCE that a rebuild would not give it back): the pathfinder's cells and occupant chains in "
-		"order, the partition's node lists in order (retail's CHUNK_Partition, RW 0xA39260 -> 0xA3B040, saves versions only); the shroud's cells are saved "
+		"order, the partition's node lists in order (retail's CHUNK_Partition, RW 0xA39260 -> 0xA3B040, saves versions only), the collision manager's records, "
+		"ends, pairs and contacts in order (Original mode, in obfme:Partition; CollisionManager::xfer); the shroud's cells are saved "
 		"as retail saves them (RW 0xB51A50 -> 0xB52D50, a different cell layout); an AI's pending-position frame stamp is saved (the crush logic reads it); "
 		"not saved, rebuilt (INFERENCE): the pathfinder's search scratch (a cell info's total cost and parent, the free lists of the cell info and "
 		"occupant pools: a search writes them before it reads them; its cost so far is saved, the block search reads a former search's), the template caches (movement infos, partition geometry, zone tables), the audio and client bookkeeping "

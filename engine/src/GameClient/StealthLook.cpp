@@ -101,6 +101,16 @@ void StealthLook::update(State &s)
 	}
 }
 
+bool StealthLook::atRest(const State &s)
+{
+	return s.inner == s.outer && !(s.opacity < 1.0f);
+}
+
+bool StealthLook::imitates(const State &s, const State &parent)
+{
+	return s.opacity == parent.opacity && s.hidden == parent.hidden && s.look == parent.look;
+}
+
 float StealthLook::drawOpacity(float baseOpacity, const State &s)
 {
 	return baseOpacity * s.opacity;

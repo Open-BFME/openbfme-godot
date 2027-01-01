@@ -1,7 +1,8 @@
 // OpenBFME retail tests (ROTWK_INSTALL). GPL-3.0.
 // A unit that cannot move (Object::isMobile false, or a locomotor whose maximum speed is below 0.1, as the fortress catapults' FloatingCatapultLocomotor) and
 // an enemy out of its reach: retail's attack approach asks such a unit for no path, waits two seconds and fails unless the target came into range
-// (BFME2 decomp AIAttackApproachTargetStateOnEnter.cpp, onEnter retail 0x0034CD3A; updateInternal).
+// (BFME2 decomp AIAttackApproachTargetStateOnEnter.cpp, onEnter retail 0x0034CD3A; updateInternal). A unit that picks its own targets takes none out of its
+// reach (RW 0x6C8880, BFME2's the same code).
 
 #include "doctest.h"
 
@@ -16,6 +17,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
 #include "GameClient/LiveGame.h"
+#include "GameLogic/AI/AIClosestEnemy.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Combat/CombatState.h"
@@ -238,10 +240,16 @@ TEST_CASE("attack approach: a fortress catapult (no locomotor speed) ordered at 
 		}
 	}
 	MESSAGE("the attack ended after " << gaveUp << " frames (state " << ai->currentStateId() << ")");
-	CHECK(gaveUp == 2 * LOGICFRAMES_PER_SECOND); // the wait: two seconds (10 frames) after the attack was ordered
+	// pin: accuracy/attack-approach-move-ability: the approach starts with the order (the attack machine begins by aiming, RW 0x7486FD / BFME2 0x746D17, whose
+	// out-of-range test hands over in the same frame), so the two seconds run from the order and the first update past them ends the attack: 11 frames after
+	// the order, 9 after `ordered`, which is read two frames later (was 10)
+	CHECK(gaveUp == 2 * LOGICFRAMES_PER_SECOND - 1);
 }
 
-TEST_CASE("attack approach: a guarding fortress catapult that picked a structure out of range lets it go and fires at one placed in range")
+// What cannot come nearer has to reach its target from where it stands: RW 0x6C8880 .. 0x6C88DC (BFME2 0x6C7B35 on) answers "invalid shot" when no weapon reaches
+// and the owner is IMMOBILE, fires through its spawns, sits in a container or its locomotor has no acceleration (RW 0x5E40AD: at most the speed over two, so 0
+// without a Speed), and the guard's scan keeps only the possible ones (filter RW 0x660CA4)
+TEST_CASE("attack approach: a guarding fortress catapult leaves a structure beyond its range alone and fires at one placed in range (RW 0x6C8880)")
 {
 	OPENBFME_REQUIRE_START(s);
 	Match m;
@@ -258,8 +266,11 @@ TEST_CASE("attack approach: a guarding fortress catapult that picked a structure
 	REQUIRE(StancesBehavior::of(*catapult) != nullptr);
 	StancesBehavior::of(*catapult)->setStance(STANCE_AGGRESSIVE);
 	ai->guardHere(0);
+	CHECK(AI::adjustedVisionRange(*catapult, 0) > 800.0f); // tolerance: a bound on the setup: the farm is inside the guard's range, its frame-exact value is no claim here
+	CHECK(ObjectWeapons::ableToAttackObject(*catapult, ATTACK_NEW_TARGET, farFarm, CMD_FROM_AI) == ATTACKRESULT_INVALID_SHOT);
+	// pin: accuracy/attack-approach-move-ability: the guard no longer takes the far farm and lets it go two seconds later; it never takes it (RW 0x6C8880)
 	int picked = -1;
-	for (int f = 0; f < 200 && picked < 0; ++f)
+	for (int f = 0; f < 60 && picked < 0; ++f)
 	{
 		advance(m, 1);
 		if (ai->currentVictim() == farFarm)
@@ -267,31 +278,35 @@ TEST_CASE("attack approach: a guarding fortress catapult that picked a structure
 			picked = f;
 		}
 	}
-	MESSAGE("the guard picked the far farm after " << picked << " frames");
 	// pin: lane VISIONDEF-1 (the vision height bonus with RotWK's ThingTemplate defaults and per-object ground reference, RW 0x73FB7A / 0x69264D; measured on the
 	// lane's tree): the guard takes the farm a frame later, 3 (2). Its guard range holds at 1027.8 over those frames (the farm 800 away), so the range is not what
 	// moved the scan's frame: the rest of the game did (every unit with a VisionBonusPercentPerFoot sees otherwise from the start)
 	// pin: accuracy/game-start: retail game-start draws (scripts RW 0x605E03, music RW 0x73173A, spell book order RW 0x631392) and map WallHubTemplate objects
 	// (RW 0x70EF74) shift the guard scan's first pickup frame from 3 to 1 (abandon wait remains exactly 2 * LOGICFRAMES_PER_SECOND).
-	REQUIRE(picked == 1); // the guard took the far farm; a miss here means a later shot is not the give-up
+	// pin: the closest-enemy search measures to the target's 2D bounding circle (type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0, pushed at RW 0x700A9B / BFME2
+	// 0x6FF43F), no longer to its 3D position: the guard takes the farm a frame later, 2 (was 1); with that one caller switched back it is 1 again. The two
+	// second wait below does not move.
+	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out RW 0x8591F4 finds the citadel just built, the teleport RW 0x8589C5 sends
+	// it idle), so the guard's random scan offset changes: the guard takes the farm after 1 frame (2). The two second wait below does not move.
+	CHECK(picked == -1);
 	const unsigned before = lastShot(*catapult);
 	Object *nearFarm = placeAt(logic, "GondorFarm", m.men, spot.x + dir * 300.0f, spot.y + 40.0f); // inside the 500 range, beyond the minimum 150
 	REQUIRE(nearFarm != nullptr);
-	int abandonedAt = -1;
+	CHECK(ObjectWeapons::ableToAttackObject(*catapult, ATTACK_NEW_TARGET, nearFarm, CMD_FROM_AI) == ATTACKRESULT_POSSIBLE);
+	int tookFar = 0, tookNearAt = -1;
 	for (int f = 0; f < 300; ++f)
 	{
 		advance(m, 1);
 		REQUIRE(logic.findObjectByID(catapultId) != nullptr);
-		if (abandonedAt < 0 && ai->currentVictim() != farFarm)
+		tookFar += ai->currentVictim() == farFarm ? 1 : 0;
+		if (tookNearAt < 0 && ai->currentVictim() && ai->currentVictim() == logic.findObjectByID(nearFarm->getID()))
 		{
-			abandonedAt = f;
+			tookNearAt = f;
 		}
 	}
-	MESSAGE("last shot " << lastShot(*catapult) << " (before " << before << "), victim " << (ai->currentVictim() ? (int)ai->currentVictim()->getID() : 0)
-		<< ", far farm dropped after " << abandonedAt << " frames");
-	// The two-second wait (RW 0x0034CD3A) is what drops the unreachable farm. A guard that never took it, or that drops it on the
-	// frame the near farm appears, does not show that wait. Holding the far farm for the whole window does not either.
-	CHECK(abandonedAt == 2 * LOGICFRAMES_PER_SECOND);
+	MESSAGE("last shot " << lastShot(*catapult) << " (before " << before << "), the near farm taken after " << tookNearAt << " frames");
+	CHECK(tookFar == 0);
+	CHECK(tookNearAt == 1);
 	CHECK(lastShot(*catapult) > before); // tolerance: any shot after the near farm is placed proves the guard fired; its frame is reported
 }
 

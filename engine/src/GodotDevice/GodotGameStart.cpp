@@ -192,6 +192,7 @@ Dictionary newGameToDictionary(const NewGameMessage &m)
 		sd["player_template"] = s.playerTemplate;
 		sd["team"] = s.teamNumber;
 		sd["handicap"] = s.handicap; // lane OWNERFIX-2: GameSlot + 0x20
+		sd["preorder"] = s.isPreorder; // PreorderCreate entitlement
 		if (s.hasCreateAHero)
 		{
 			const std::vector<std::uint8_t> bytes = s.createAHero.save();
@@ -435,6 +436,11 @@ bool newGameFromDictionary(const Dictionary &d, NewGameMessage &out, std::string
 		{
 			return fail("slot " + std::to_string(i) + " handicap " + std::to_string(s.handicap) + " (0, -5 .. -95)");
 		}
+		if (sd.has("preorder") && sd["preorder"].get_type() != Variant::BOOL)
+		{
+			return fail("slot " + std::to_string(i) + " preorder is not a bool");
+		}
+		s.isPreorder = (bool)sd.get("preorder", false);
 		if (sd.has("create_a_hero"))
 		{
 			// lane HERO-2: the slot's Create-a-Hero record in its .cah form (GameWorld.get_create_a_hero_record at the setup)

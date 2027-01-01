@@ -61,6 +61,7 @@ public:
 	Dictionary order_build(int64_t player, int64_t region, const String &building, int64_t plot = -1);
 	Dictionary disband_army_member(int64_t player, int64_t army, int64_t key);
 	bool can_disband_army_member(int64_t army, int64_t key) const;
+	Dictionary cancel_disband_army_member(int64_t player, int64_t army, int64_t key); // BFME2 1.06: the mark taken back
 	// WOTR2 milestone 5: MSG_LW_MARK_UNIT_FOR_UPGRADE 0x6BF / MSG_LW_UNMARK_UNIT_FOR_UPGRADE 0x6C0 (the UpgradeUnitButton, spec H 3.2 / K)
 	Dictionary order_upgrade_army_member(int64_t player, int64_t army, int64_t key);
 	Dictionary cancel_upgrade_army_member(int64_t player, int64_t army, int64_t key);
@@ -177,6 +178,7 @@ private:
 	std::vector<LivingWorld::SciencePurchasePointTracker::RankRow> m_ranks;
 	std::map<std::string, LivingWorld::GameSetup::RankTemplate> m_rankTemplates;
 	float m_resourceMultiplierLimit = 0.0f; // lane WOTR-2: GameData ResourceMultiplierLimit (EconomySettings) at setup
+	GameEdition m_edition = GameEdition::RotWK201; // the mounted data's edition at setup: every war started or loaded runs its rules (GameSetup::edition)
 };
 
 } // namespace godot

@@ -426,25 +426,23 @@ TEST_CASE("move2 retail: horde members stay near their slots on the march, settl
 			CHECK(r.lost == 0);
 			if (std::string(mapName) == "map mp harlindon" && run.tracks[i].name == "IsengardFighterHorde")
 			{
-				// S-1834 (lane MOVE-3 r3): with RotWK's 3 x 3 line test for a horde (RW 0x6EE12D) the horde's path cuts a corner of the harlindon route; two
-				// uruks fall about 100 behind their slots there and follow at the horde's speed (no catch-up rule found); 62 frames, measured; 65 after the IDLE-1
-				// merge (members step before their horde's member pass, RW 0x851E97 / 0x490AC4); 66 with the formations centred on their hordes (RW 0x86C4EA),
-				// 68 with the destination adjustment spiralling around the cell (RW 0x6FA2A4); 69 with the found path's corners rounded and its first segment bent
-				// from the horde's facing (lane PATH-REBUILD, RW 0x767B0E)
-				// pin: accuracy/game-start: retail game-start order / WallHubTemplate map objects (RW 0x70EF74) and starting-unit settle (RW 0x629ECE) on updated main
-				// shift the harlindon uruk march straggle from 69 to 63 frames (all 15 members march 206 frames and settle with 0 lost).
-				CHECK(r.straggleFrames == 63);
+				// pin: RW 0x6F74D0 exact path choices remove the prior 63-frame Harlindon uruk straggle (206 march frames, 0 lost).
+				// pin: accuracy/attack-approach-move-ability: a member's straight step also needs its end cell free (RW 0x6F1B3E -> 0x6E8200), so some uruks walk round a rock and fall behind.
+				// An uruk (11 a frame) hurries only while it is more than four steps, 44, from its slot (RW 0x66CB73), so it stays just over kFarSlot behind until the
+				// halt: 0 -> 80 frames (206 march frames, 0 lost, all in place 7 frames after the halt).
+				CHECK(r.straggleFrames == 80);
 			}
-			else if ((std::string(mapName) == "map mp fall back 4p" && run.tracks[i].name == "IsengardFighterHorde") ||
-				(std::string(mapName) == "map mp harlindon" && run.tracks[i].name == "MordorFighterHorde"))
+			else if (std::string(mapName) == "map mp fall back 4p" && run.tracks[i].name == "IsengardFighterHorde")
 			{
-				// the block search's block zones (RW 0x9389A6): the corridor no longer runs through the cliffs that cross a block, so the two hordes take shorter
-				// complete routes whose corners bring S-1834's corner effect (above): uruks on fall back 4p 22 frames (12 before), orcs on harlindon 46 (0 before);
-				// on fall back 4p the Dwarven phalanx, which stopped about 450 short before (the corridor's partial path), now marches to its goal. Measured
-				// merge queue q34 (measured once on the merged tree and at each merge point): on the archive's tree with #161 the uruks on fall back 4p straggle 4 frames (#161's 22 was measured on its own base); the orcs keep 46.
-				// Lane PATH-REBUILD (the found path rebuilt from its optimised nodes with its corners rounded, RW 0x767B0E): the uruks 13, the orcs 21 (measured twice)
-				// pin: accuracy/game-start: retail game-start order / WallHubTemplate map objects (RW 0x70EF74) and starting-unit settle (RW 0x629ECE) reduce both
-				// hordes' straggle to 0 frames (fall back 4p uruks: 13 -> 0, 179 march frames; harlindon orcs: 21 -> 0, 225 march frames; 0 lost).
+				// pin: RW 0x6F74D0 exact path choices and the horde's 3 x 3 corner test (RW 0x6EE12D) leave one fall back uruk 3 frames behind (177 march frames, 0 lost).
+				// pin: accuracy/collision-manager: a BirdEmitter of fall back 4p touches the ruin it stands in (RW 0xB6D730: only one of the two is IMMOBILE) and draws its
+				// FX (RW 0x8CD297), shifting the soldiers' random offsets on merged main c118a8217 so fall back 4p uruks straggle 0 frames (3 -> 0, 177 march frames, 0 lost).
+				// pin: accuracy/attack-approach-move-ability: the same rule (RW 0x6F1B3E): 0 -> 7 frames (177 march frames, 0 lost).
+				CHECK(r.straggleFrames == 7);
+			}
+			else if (std::string(mapName) == "map mp harlindon" && run.tracks[i].name == "MordorFighterHorde")
+			{
+				// pin: RW 0x6F74D0 exact path choices keep the Harlindon orc march at 0 straggle frames (222 march frames, 0 lost).
 				CHECK(r.straggleFrames == 0);
 			}
 			else

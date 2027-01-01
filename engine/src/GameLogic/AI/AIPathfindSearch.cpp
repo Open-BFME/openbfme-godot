@@ -24,6 +24,7 @@
 
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIPathfindLine.h"
+#include "GameLogic/AI/AIPathfindParallel.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/AI/AIPathfindStops.h"
 
@@ -491,8 +492,8 @@ bool Pathfinder::canApproachToTarget(const PathfindObject &obj, const PathfindLo
 	return false;
 }
 
-bool Pathfinder::isLinePassable(const PathfindObject *obj, unsigned acceptableSurfaces, PathfindLayerEnum layer, const Coord3D &startWorld, const Coord3D &endWorld,
-	bool blocked, bool allowPinched)
+bool Pathfinder::linePassable(const PathfindObject *obj, unsigned acceptableSurfaces, PathfindLayerEnum layer, const Coord3D &startWorld, const Coord3D &endWorld,
+	bool blocked, bool allowPinched, bool forOptimize)
 {
 	LineInfo li;
 	li.obj = obj;
@@ -508,9 +509,9 @@ bool Pathfinder::isLinePassable(const PathfindObject *obj, unsigned acceptableSu
 		getRadiusAndCenter(obj, li.move.radius, li.move.center);
 	}
 	li.move.transient = blocked;
-	// RW mask: (HERO ? 0x0D : 0x1C), plus 2 unless the template is a MACHINE
+	// RW mask: (HERO ? 0x0D : 0x1C), plus 2 unless the optimiser asks for a MACHINE
 	li.move.flags = (obj && obj->isKindOf(PK_HERO)) ? 0x0Du : 0x1Cu;
-	if (!(obj && obj->isKindOf(PK_MACHINE)))
+	if (!(forOptimize && obj && obj->isKindOf(PK_MACHINE)))
 	{
 		li.move.flags |= 2;
 	}
@@ -525,7 +526,7 @@ bool Pathfinder::isLinePassable(const PathfindObject *obj, unsigned acceptableSu
 	}
 	// lane PATHPERF-2: the line memo (LineMemoScope) binds to the scope's first parameters; a call with others walks without it
 	bool memo = false;
-	if (m_lineMemoActive && m_searchShortcuts)
+	if (forOptimize && m_lineMemoActive && m_searchShortcuts) // the scope is the optimiser's
 	{
 		if (!m_lineMemoBound)
 		{
@@ -540,14 +541,17 @@ bool Pathfinder::isLinePassable(const PathfindObject *obj, unsigned acceptableSu
 			m_lineMemoLayer == layer;
 	}
 	const bool blockedLine = walkLine(*this, layer, start, end, [&](PathfindCell *from, PathfindCell *to, int x, int y) -> bool {
-		// RW 0x6EE234, with info+0x5C = 1: goal reservations of other units block the line
-		if (to->getExtraPass())
+		// RW 0x6EE234; info + 0x5C (the optimiser's calls only): goal reservations of other units block the line
+		if (forOptimize)
 		{
-			li.latch5D = true;
-		}
-		else if (li.latch5D)
-		{
-			return true;
+			if (to->getExtraPass())
+			{
+				li.latch5D = true;
+			}
+			else if (li.latch5D)
+			{
+				return true;
+			}
 		}
 		// the rest depends only on the cell and the neighbour it is entered from (checkForMovement's footprint overlap): walkLine steps to a neighbour, and
 		// li.prev is `from`'s cell whenever `from` is set
@@ -578,7 +582,7 @@ bool Pathfinder::isLinePassable(const PathfindObject *obj, unsigned acceptableSu
 			{
 				return true;
 			}
-			for (const PathfindOccupant *n = to->occupants(OCC_GROUND_GOAL); n; n = n->next)
+			for (const PathfindOccupant *n = forOptimize ? to->occupants(OCC_GROUND_GOAL) : nullptr; n; n = n->next)
 			{
 				const PathfindObject *o = m_world ? m_world->findObjectByID(n->owner) : nullptr;
 				if (!o)
@@ -882,7 +886,7 @@ int Pathfinder::occupantCost(const PathfindObject *obj, const PathfindCell *pare
 	}
 	const int shift = r >= 4 ? 2 : (r > 1 ? 1 : 0);
 	int cost = 0;
-	float selfT = -1.0f;
+	float selfT = -1.0f, qx = 0.0f, qy = 0.0f;
 	const SearcherFacts self = (m_memoActive && obj == m_memoObj) ? m_memoSelf : searcherFacts(obj);
 	for (int i = cx - r; i < cx + n; i++)
 	{
@@ -925,9 +929,9 @@ int Pathfinder::occupantCost(const PathfindObject *obj, const PathfindCell *pare
 				}
 				else
 				{
-					const float qx = SimMath::mulf32((SimMath::addf32((float)i, 0.5f)), 10.0f), qy = SimMath::mulf32((SimMath::addf32((float)j, 0.5f)), 10.0f);
 					if (selfT < 0.0f)
 					{
+						cellPoint(cx, cy, cellCentred(*obj), qx, qy); // RW 0x6ED37A -> 0x6ED049: the candidate cell's point, not the scanned cell's
 						selfT = (m_memoActive && obj == m_memoObj) ? reachSeconds(*obj, m_memoSelfReach, qx, qy) : obj->secondsToReach(qx, qy);
 					}
 					const float oT = reachSeconds(*o, f->reach, qx, qy);
@@ -1186,6 +1190,22 @@ Path *Pathfinder::findPath(PathfindObject *obj, const PathfindLocomotorInfo &loc
 	bool localPartial = false;
 	bool *p = partial ? partial : &localPartial;
 	*p = false;
+	if (m_parallel && m_parallel->waiting())
+	{
+		// lane UBER-MT (Enhanced only): solved with the rest of its batch (AIPathfindParallel.h)
+		PathfindSearchPlan call;
+		call.kind = PathfindSearchPlan::PATH;
+		call.obj = obj;
+		call.loco = loco;
+		call.from = *from;
+		call.to = *rawTo;
+		call.ignoreObstacle = m_ignoreObstacleID;
+		Path *solved = nullptr;
+		if (m_parallel->take(*this, call, p, solved))
+		{
+			return solved;
+		}
+	}
 	const bool isHuman = obj ? !obj->isComputerControlled() : true;
 	Coord3D to = *rawTo;
 	if (!quickPathForSearch(obj, loco, from, &to)) // RW 0x6FE8EE
@@ -1241,7 +1261,9 @@ Path *Pathfinder::findPath(PathfindObject *obj, const PathfindLocomotorInfo &loc
 	if (m_uberLimits && hierarchical && (!result || *p) && obj && obj->isKindOf(PK_HORDE))
 	{
 		bool retryPartial = false;
-		Path *retry = findPathWithoutCorridor(obj, loco, from, &to, &retryPartial);
+		m_zoneManager.setAllPassable();
+		m_portalHops.clear(); // no corridor, no hops
+		Path *retry = internalFindPath(obj, loco, from, &to, false, &retryPartial);
 		if (retry && !retryPartial)
 		{
 			delete result;
@@ -1258,15 +1280,121 @@ Path *Pathfinder::findPath(PathfindObject *obj, const PathfindLocomotorInfo &loc
 
 Path *Pathfinder::findPathWithoutCorridor(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D *from, const Coord3D *to, bool *partial)
 {
-	// the search findPath was before lane PATHPERF-1 (every block passable, no goal step-back), kept for AIMover::pathReachingGoal: it stands for RW 0x6F74D0,
-	// a search of its own (HORDE-2, S-532), not for findPath (pathfinder slot + 4, FindClosestPath RW 0x6FB869, is findClosestPath since lane WARG-1)
 	if (partial)
 	{
 		*partial = false;
 	}
 	m_zoneManager.setAllPassable();
-	m_portalHops.clear(); // lane WALL-2: no corridor, no hops (a former search's would bias costToGoal)
+	m_portalHops.clear();
 	return internalFindPath(obj, loco, from, to, false, partial);
+}
+
+Path *Pathfinder::findSimplePath(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D &from, const Coord3D &to)
+{
+	// TARGET RW 0x6F74D0 (read from the disassembly), the short detour of a unit whose straight step is refused: a search of its own that knows terrain and structures
+	// only (the movement test RW 0x6E8200), no units, no footprint and no goal test. It returns a path that REACHES the goal's cell or nothing.
+	if (!obj || !m_isMapReady)
+	{
+		return nullptr;
+	}
+	const bool center = (footprintSize(obj) & 1) != 0; // RW 0x6ECFC5
+	ICoord2D startNdx{ 0, 0 };
+	Coord3D fromPos = from;
+	worldToCell(&fromPos, center, &startNdx); // RW 0x6E8D88: clamped to the grid
+	const ICoord2D goalNdx = worldToCellUnclamped(&to, center); // RW 0x6E8CE6: not clamped, off the grid there is no cell
+	if (startNdx.x == goalNdx.x && startNdx.y == goalNdx.y)
+	{
+		return nullptr;
+	}
+	const PathfindMovement mv = makeMovement(obj, loco);
+	PathfindCell *goalCell = getCell(getLayerAt(*obj, to), goalNdx.x, goalNdx.y);
+	if (!goalCell || !validMovementPosition(mv, goalCell))
+	{
+		return nullptr;
+	}
+	PathfindCell *parentCell = getCell(obj->getLayer(), startNdx.x, startNdx.y);
+	if (!parentCell || !goalCell->allocateInfo(m_pool, goalNdx))
+	{
+		return nullptr;
+	}
+	if (!parentCell->allocateInfo(m_pool, startNdx))
+	{
+		goalCell->releaseInfo(m_pool);
+		return nullptr;
+	}
+	m_portalHops.clear(); // no corridor: a former search's hops would bias costToGoal
+	parentCell->startPathfind(goalCell);
+	m_open.clear();
+	m_closedList = nullptr;
+	parentCell->setTotalCost(costToGoal(parentCell, goalCell));
+	m_open.push(parentCell);
+	static const ICoord2D delta[] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { -1, -1 }, { 1, -1 } }; // RW 0xDA24D4 / 0xDA24B4
+	constexpr int kSimplePathCells = 200; // RW 0x6F76BD
+	Path *path = nullptr;
+	int cellCount = 0;
+	while (!m_open.empty())
+	{
+		PathfindCell *c = m_open.pop();
+		if (c == goalCell)
+		{
+			path = new Path(m_uberLimits);
+			prependCells(path, &from, goalCell, center);
+			path->markOptimized(); // RW 0x6F792F: neither optimised nor rebuilt, every cell stays a node
+			break;
+		}
+		markClosed(c);
+		if (cellCount > kSimplePathCells)
+		{
+			break;
+		}
+		checkChangeLayers(c, obj); // RW 0x6F6286
+		bool flag[8] = {};
+		const int px = c->getXIndex(), py = c->getYIndex();
+		for (int i = 0; i < 8; ++i)
+		{
+			const ICoord2D nc{ px + delta[i].x, py + delta[i].y };
+			PathfindCell *n = getCell(c->getLayer(), nc.x, nc.y);
+			if (!n || (n->hasInfo() && (n->getOpen() || n->getClosed())) || !PathfindCell::layersCompatible(*c, *n))
+			{
+				continue;
+			}
+			if (i >= 4 && !flag[i & 3] && !flag[(i + 1) & 3])
+			{
+				continue; // a diagonal needs one of its two orthogonal neighbours
+			}
+			const bool ok = validMovementPosition(mv, n);
+			const bool fresh = !n->hasInfo();
+			if (!n->allocateInfo(m_pool, nc))
+			{
+				continue;
+			}
+			if (!ok)
+			{
+				markClosed(n);
+				continue;
+			}
+			flag[i] = true;
+			cellCount += fresh ? 1 : 0;
+			unsigned cost = n->costSoFar(c);
+			if (n->getPinched() && std::abs(nc.x - goalNdx.x) + std::abs(nc.y - goalNdx.y) > 3)
+			{
+				cost += 10;
+			}
+			n->setBlockedByAlly(false);
+			const unsigned rem = costToGoal(n, goalCell);
+			if (n->getType() == PathfindCell::CELL_OBSTACLE)
+			{
+				cost += 1000; // the ignored obstacle too
+			}
+			n->setCostSoFar(cost);
+			n->setParentCell(c);
+			n->setTotalCost((unsigned)(std::uint16_t)n->getCostSoFar() + (unsigned)(std::uint16_t)rem);
+			m_open.push(n);
+		}
+	}
+	cleanOpenAndClosedLists();
+	goalCell->releaseInfo(m_pool);
+	return path;
 }
 
 // lane WARG-1: RW FindClosestPath 0x6FB869 (pathfinder vtable slot + 4; read from the RotWK disassembly; BFME2 1.06 game.dat Rva 0x2FA3F1, the byte-matched BFME2
@@ -1292,16 +1420,33 @@ Path *Pathfinder::findPathWithoutCorridor(PathfindObject *obj, const PathfindLoc
 //     RW 0x6F6286 (the layer change) and examineNeighboringCells (RW 0x6F9850) with the corridor;
 //   * the open list exhausted: the closest cell's path (RW 0x6F1A31 with `blocked`); its centre (index * 10 + 5) goes to the local goal copy, `rawTo` is
 //     not written (RW 0x6FC078 .. 0x6FC0C2; ZH writes it); none: null.
-// INFERENCE (stop S-166): RW 0x6EF3C3 (the footprint test of the other units' goal and position occupants) is not ported, as in internalFindPath (S-163): it
-// passes; the goal-on-obstacle test compares the goal cell's obstacle with the ignored obstacle (RW resolves the ignored object and its own cell; BFME has no
-// FS_AIRFIELD); `moveAllies` (RW + 0x20) is not read by RW 0x6FB869 itself.
+// INFERENCE (stop S-166): the goal-on-obstacle test compares the goal cell's obstacle with the ignored obstacle (RW resolves the ignored object and its own cell;
+// BFME has no FS_AIRFIELD); `moveAllies` (RW + 0x20) is not read by RW 0x6FB869 itself. The closest-cell occupant test RW 0x6EF3C3 is ported by cellFreeOfUnits.
 Path *Pathfinder::findClosestPath(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D *from, const Coord3D *rawTo, bool blocked, float costMultiplier,
 	bool moveAllies)
 {
-	(void)moveAllies;
 	if (!obj || loco.validSurfaces == 0 || m_isMapReady == false)
 	{
 		return nullptr;
+	}
+	if (m_parallel && m_parallel->waiting())
+	{
+		// lane UBER-MT (Enhanced only), as in findPath
+		PathfindSearchPlan call;
+		call.kind = PathfindSearchPlan::CLOSEST_PATH;
+		call.obj = obj;
+		call.loco = loco;
+		call.from = *from;
+		call.to = *rawTo;
+		call.blocked = blocked;
+		call.costMultiplier = costMultiplier;
+		call.moveAllies = moveAllies;
+		call.ignoreObstacle = m_ignoreObstacleID;
+		Path *solved = nullptr;
+		if (m_parallel->take(*this, call, nullptr, solved))
+		{
+			return solved;
+		}
 	}
 	const bool isHuman = !obj->isComputerControlled();
 	m_isTunneling = false;
@@ -1427,6 +1572,9 @@ Path *Pathfinder::findClosestPath(PathfindObject *obj, const PathfindLocomotorIn
 		int out = 0;
 		return checkDestination(obj, c->getXIndex(), c->getYIndex(), c->getLayer(), radius, centerInCell, &out, false) && out == 0;
 	};
+	const auto centreFree = [&](const PathfindCell *c) {
+		return cellFreeOfUnits(*obj, *c, centerInCell); // RW 0x6FBFA2, 0x6FC101
+	};
 	while (!m_open.empty())
 	{
 		PathfindCell *c = m_open.pop();
@@ -1473,16 +1621,16 @@ Path *Pathfinder::findClosestPath(PathfindObject *obj, const PathfindLocomotorIn
 			if (hierarchical)
 			{
 				const int position = hierarchicalPositionOf(c->getXIndex(), c->getYIndex());
-				if (position > closestPosition || (position == closestPosition && closestScore > score))
+				if ((position > closestPosition || (position == closestPosition && closestScore > score)) && (m_uberLimits || centreFree(c))) // enhanced-only: retain Uber's closest-cell selection
 				{
-					closest = c; // RW 0x6EF3C3 passes (S-166)
+					closest = c;
 					closestPosition = position;
 					closestScore = score;
 				}
 			}
-			else if (closestScore > score)
+			else if (closestScore > score && (m_uberLimits || centreFree(c))) // enhanced-only: retain Uber's closest-cell selection
 			{
-				closest = c; // RW 0x6EF3C3 passes (S-166)
+				closest = c;
 				closestScore = score;
 			}
 		}
@@ -1523,6 +1671,13 @@ Path *Pathfinder::findClosestPath(PathfindObject *obj, const PathfindLocomotorIn
 	return nullptr;
 }
 
+bool Pathfinder::cellFreeOfUnits(const PathfindObject &obj, const PathfindCell &cell, bool centerInCell)
+{
+	Coord3D at{ 0.0f, 0.0f, 0.0f };
+	adjustCoordToCell(cell.getXIndex(), cell.getYIndex(), centerInCell, at, cell.getLayer()); // RW 0x6EA0A1
+	return footprintFreeOfUnits(obj, at);
+}
+
 Path *Pathfinder::internalFindPath(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D *from, const Coord3D *rawTo, bool hierarchical,
 	bool *partial)
 {
@@ -1543,6 +1698,10 @@ Path *Pathfinder::internalFindPath(PathfindObject *obj, const PathfindLocomotorI
 	{
 		return nullptr;
 	}
+	if (obj && obj->refusesPortals())
+	{
+		note(pathstops::kSearchFreePath); // RW 0x6FD66D: this object's search-free path is not ported
+	}
 	Coord3D adjustTo = *rawTo;
 	Coord3D *to = &adjustTo;
 	Coord3D clipFrom = *from;
@@ -1552,16 +1711,34 @@ Path *Pathfinder::internalFindPath(PathfindObject *obj, const PathfindLocomotorI
 		adjustTo.x = SimMath::addf32(adjustTo.x, 5.0f);
 		adjustTo.y = SimMath::addf32(adjustTo.y, 5.0f);
 	}
-	if (obj && obj->isKindOf(PK_LARGE_RECTANGLE_PATHFIND))
+	// RW 0x6FD1FE .. 0x6FD29D: a LARGE_RECTANGLE_PATHFIND unit is sent 20 (RW 0xBDBC6C) behind its goal, against the goal slot's angle (RW 0x68B425 + pi); the
+	// goal itself when that point is off the grid or not free (RW 0x6FD2CD, 0x6FD3F8)
+	const Coord3D plainTo = adjustTo;
+	bool behindGoal = !m_uberLimits && obj && obj->isKindOf(PK_LARGE_RECTANGLE_PATHFIND); // enhanced-only: keep Uber's current order destination
+	if (behindGoal)
 	{
-		note(pathstops::kLargeRectGoal);
+		const float back = SimMath::pc24Add(goalAngle(obj->getID()), 3.14159274101257324f);
+		const float c = SimMath::cosf32(back), sn = SimMath::sinf32(back);
+		adjustTo.x = SimMath::addf32(SimMath::subf32(SimMath::mulf32(c, 20.0f), SimMath::mulf32(sn, 0.0f)), adjustTo.x);
+		adjustTo.y = SimMath::addf32(SimMath::addf32(SimMath::mulf32(c, 0.0f), SimMath::mulf32(sn, 20.0f)), adjustTo.y);
 	}
 	m_isTunneling = false;
 	// lane WALLSEARCH-1: the goal's layer is getLayerForDestination's (RW 0x6FD2B2: RW 0x680A75 without an object; BFME2 0x6FBE2E): a wall top's or the
 	// ramp's too, so checkDestination, the goal's checkForMovement and its validMovementPosition test (RW 0x6FD85D: approx) see the layer the unit will stand
 	// on, and a goal on a wall top is searched exactly
-	const PathfindLayerEnum destinationLayer = getLayerAt(to->x, to->y, to->z);
+	PathfindLayerEnum destinationLayer = getLayerAt(to->x, to->y, to->z);
 	PathfindCell *goalCell = getCell(destinationLayer, to);
+	const auto useGoalItself = [&]()
+	{
+		behindGoal = false;
+		adjustTo = plainTo;
+		destinationLayer = getLayerAt(to->x, to->y, to->z);
+		goalCell = getCell(destinationLayer, to);
+	};
+	if (goalCell == nullptr && behindGoal)
+	{
+		useGoalItself();
+	}
 	if (goalCell == nullptr)
 	{
 		return nullptr;
@@ -1576,7 +1753,7 @@ Path *Pathfinder::internalFindPath(PathfindObject *obj, const PathfindLocomotorI
 		// TARGET RW 0x6FD306 .. 0x6FD3EC: checkDestination (RW 0x6F1584) with the unit's footprint, then checkForMovement (RW 0x6EB792) with the info's
 		// radius 1 (RW 0x6FD341: the literal, not the footprint radius; lane BACKLOG5), flags 0xC for a HERO else 0x1C, transient, the AI's ignored obstacle
 		int out = 0;
-		const bool destOK = checkDestination(obj, goalNdx.x, goalNdx.y, destinationLayer, radius, centerInCell, &out, true);
+		bool destOK = checkDestination(obj, goalNdx.x, goalNdx.y, destinationLayer, radius, centerInCell, &out, true);
 		auto goalMoveOK = [&]() {
 			PathfindCheckMovement info;
 			info.cell = goalNdx;
@@ -1589,7 +1766,18 @@ Path *Pathfinder::internalFindPath(PathfindObject *obj, const PathfindLocomotorI
 			info.mv = makeMovement(obj, loco);
 			return checkForMovement(obj, info, nullptr);
 		};
-		const bool moveOK = (destOK && obj) ? goalMoveOK() : true;
+		bool moveOK = (destOK && obj) ? goalMoveOK() : true;
+		if ((!destOK || !moveOK) && behindGoal)
+		{
+			useGoalItself();
+			if (goalCell == nullptr)
+			{
+				return nullptr;
+			}
+			worldToCell(to, true, &goalNdx);
+			destOK = checkDestination(obj, goalNdx.x, goalNdx.y, destinationLayer, radius, centerInCell, &out, true);
+			moveOK = destOK ? goalMoveOK() : true;
+		}
 		if (!destOK || !moveOK)
 		{
 			approx = true;
@@ -1702,7 +1890,6 @@ Path *Pathfinder::internalFindPath(PathfindObject *obj, const PathfindLocomotorI
 		if (c == goalCell)
 		{
 			m_isTunneling = false;
-			note(pathstops::kClosestCellThirdTest);
 			// RW 0x6FDC40 builds with faceDirection 0, then RW 0x6FDCDA calls the rebuild (RW 0x767B0E) with the unit's facing itself: the same as faceDirection 1
 			// (between the two, RW 0x6FDC4E .. 0x6FDCB3 appends the mineshaft nodes of S-161, not ported: a port of those goes before the rebuild)
 			Path *path = buildActualPath(obj, loco, from, goalCell, centerInCell, false, true);
@@ -1727,8 +1914,8 @@ Path *Pathfinder::internalFindPath(PathfindObject *obj, const PathfindLocomotorI
 			{
 				if (std::abs(dx) + std::abs(dy) > 25)
 				{
-					const double s = SimMath::addD(SimMath::sqrtd((double)d2), 25.0);
-					slack = (int)SimMath::ftol2Low32(SimMath::mulD(s, s)); // _ftol2, low word
+					const double s = SimMath::pc24AddW(SimMath::sqrtPC24((double)d2), 25.0);
+					slack = (int)SimMath::ftol2Low32(SimMath::pc24MulW(s, s)); // _ftol2, low word
 				}
 				else
 				{
@@ -1738,9 +1925,9 @@ Path *Pathfinder::internalFindPath(PathfindObject *obj, const PathfindLocomotorI
 			}
 			const int key = d2 + 10000 * (int)m_portalHops.size(); // RW 0x6FDA53 .. 0x6FDA6A: + 10000 per remaining portal hop of the corridor (lane WALL-2)
 			// lane PATHPERF-1, TARGET RW 0x6FDA6C .. 0x6FDB7C: with a corridor a cell is a candidate when it is further along the corridor (RW 0x93AD93) than
-			// the best so far, or as far and nearer (key); without, when it is nearer. The best is recorded BEFORE the cell's tests (RW 0x6F3082, 0x6E8200;
-			// RW's third, 0x6EF3C3, is not ported: S-163), which only decide whether it becomes the closest cell: a nearer cell that fails shuts out the
-			// farther ones, and only cells nearer than every one seen run the costly footprint test
+			// the best so far, or as far and nearer (key); without, when it is nearer. The best is recorded BEFORE the cell's tests (RW 0x6F3082, 0x6E8200 and
+			// 0x6EF3C3), which only decide whether it becomes the closest cell: a nearer cell that fails shuts out the farther ones, and only cells nearer than every
+			// one seen run the costly footprint test
 			bool candidate;
 			if (hierarchical)
 			{
@@ -1762,7 +1949,7 @@ Path *Pathfinder::internalFindPath(PathfindObject *obj, const PathfindLocomotorI
 				int out = 0;
 				// lane WALLSEARCH-1: on the candidate cell's own layer (RW 0x6FDA97 / 0x6FDB2C, BFME2 0x6FC634 / 0x6FC6A8)
 				if (checkDestination(obj, c->getXIndex(), c->getYIndex(), c->getLayer(), radius, centerInCell, &out, false) && out == 0 &&
-					validMovementPosition(mv, c))
+					validMovementPosition(mv, c) && (m_uberLimits || !obj || cellFreeOfUnits(*obj, *c, centerInCell))) // enhanced-only: retain Uber's closest-cell selection
 				{
 					closest = c;
 					closestAt = cellCount;
@@ -1805,7 +1992,6 @@ Path *Pathfinder::internalFindPath(PathfindObject *obj, const PathfindLocomotorI
 			*partial = true;
 		}
 		m_isTunneling = false;
-		note(pathstops::kClosestCellThirdTest);
 		// RW 0x6FDD70: faceDirection 1, a literal (BFME2 decomp pathfinder.cpp:4639 BuildActualPath(.., false, true)); RW 0x6FDD8E (a partial exit the
 		// port folds into this one) passes 1 too. (The static byte RW 0xDA25B4 read at RW 0x6FE3E7 belongs to the ship's sideways attack search
 		// RW 0x6FDE38, not ported: S-784)
@@ -1829,10 +2015,7 @@ Path *Pathfinder::buildActualPath(const PathfindObject *obj, const PathfindLocom
 	note(pathstops::kPath);
 	const unsigned acceptableSurfaces = loco.validSurfaces;
 	Path *path = new Path(m_uberLimits); // lane UBER-PATH: the follower's later-leg tie in Uber
-	if (goalCell->getPinched() && goalCell->getParentCell() && !goalCell->getParentCell()->getPinched())
-	{
-		goalCell = goalCell->getParentCell(); // ZH: a path does not end in a pinched cell
-	}
+	// RW 0x6F1A31: the path ends in the goal cell even when it is pinched (ZH's step back to the parent cell is gone)
 	prependCells(path, fromPos, goalCell, center);
 	path->optimize(*this, obj, acceptableSurfaces, blocked, nullptr);
 	if (faceDirection)

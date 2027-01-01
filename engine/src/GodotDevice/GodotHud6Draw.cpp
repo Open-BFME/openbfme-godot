@@ -305,6 +305,18 @@ void Hud6Draw::drawRadial(RID parent)
 	++m_radialDraws;
 }
 
+void Hud6Draw::drawIconText(RID item, const IconUIOp &op, float scale)
+{
+	float size = 0;
+	Ref<Font> f = static_cast<HelpFontMetrics *>(m_metrics.get())->font(op.font, size);
+	const String text = String::utf8(op.text.c_str());
+	const int px = (int)std::lround(size * scale);
+	// drawIconOps has moved the cell's corner about the object's centre; the cell itself grows with the font, so it stays at the health bar's corner
+	const Vector2 at(op.x, op.y + f->get_ascent(px));
+	f->draw_string(item, at + Vector2((float)op.dropX, (float)op.dropY) * scale, text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, argb(op.dropColor));
+	f->draw_string(item, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, argb(op.color));
+}
+
 Dictionary Hud6Draw::state() const
 {
 	Dictionary out;

@@ -6,6 +6,7 @@
 
 #include "doctest.h"
 
+#include "CollisionTestUtil.h"
 #include "StartTestUtil.h"
 #include "ScriptTestUtil.h"
 
@@ -695,11 +696,12 @@ TEST_CASE("gatecollide1 gates retail: a unit whose path was made through the ope
 	walker->getAIUpdateInterface()->aiMoveToPosition(goal, CMD_FROM_PLAYER);
 	int closedFrame = -1, repelFrame = -1;
 	bool nearAtSwitch = false, reachedFarSide = false, sawPath = false, pathThroughDoorway = false;
-	const unsigned long long contactsBefore = g.game->ai().gateContacts();
+	int contacts = 0;
 	GateOpenAndCloseBehavior::State stateAtRepel = GateOpenAndCloseBehavior::OPEN;
 	for (int i = 0; i < 150; ++i)
 	{
 		g.frames(1);
+		contacts += testutil::touchingContactsOf(g.game->logic().collision(), gate->getID());
 		if (!sawPath && walker->getAIUpdateInterface()->mover().path())
 		{
 			// the path the order made: one of its legs crosses the gate's plane inside the doorway (|lateral| within the gate's bounding radius)
@@ -731,7 +733,6 @@ TEST_CASE("gatecollide1 gates retail: a unit whose path was made through the ope
 		}
 		reachedFarSide = reachedFarSide || (closedFrame >= 0 && side(*walker) >= 0.0f); // tolerance: the gate's plane
 	}
-	const unsigned long long contacts = g.game->ai().gateContacts() - contactsBefore;
 	MESSAGE("the closed geometry came in at frame " << closedFrame << ", the gate repelled the porter at frame " << repelFrame << "; it ends at side " << side(*walker)
 	                                                << "; gate contacts " << contacts);
 	REQUIRE(sawPath);

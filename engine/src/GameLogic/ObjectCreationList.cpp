@@ -29,10 +29,15 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
+#include "GameLogic/Module/RadiusDecalUpdate.h"
+#include "GameLogic/Module/RingBodyEldestModules.h"
 #include "GameLogic/Module/SlavedUpdate.h"
 #include "GameLogic/Module/StrafeAreaUpdate.h"
 #include "GameLogic/Module/StructureModules.h"
 #include "GameLogic/Module/FadeAndDieOrnamentUpdate.h"
+#include "GameLogic/Module/SpecialPowerCompletionDie.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
+#include "GameLogic/WeaponNugget.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/ObjectGeometry.h"
@@ -160,7 +165,13 @@ const FieldParse kCreateDebrisFieldParse[] = {
 // RW 0xBF72A8 (ApplyRandomForce), RW 0xBF71F8 (FireWeapon), RW 0xBF7258 (Attack)
 const FieldParse kForceFieldParse[] = { KEPT("MinForceMagnitude"), KEPT("MaxForceMagnitude"), KEPT("MinForcePitch"), KEPT("MaxForcePitch"), { nullptr, nullptr, nullptr, 0 } };
 const FieldParse kFireWeaponFieldParse[] = { KEPT("Weapon"), { nullptr, nullptr, nullptr, 0 } };
-const FieldParse kAttackFieldParse[] = { KEPT("NumberOfShots"), KEPT("WeaponSlot"), KEPT("DeliveryDecal"), KEPT("DeliveryDecalRadius"), { nullptr, nullptr, nullptr, 0 } };
+const FieldParse kAttackFieldParse[] = {
+	{ "NumberOfShots", INI::parseInt, nullptr, N_OFF(numberOfShots) },
+	{ "WeaponSlot", INI::parseLookupList, TheWeaponSlotLookup, N_OFF(weaponSlot) },
+	{ "DeliveryDecal", INI::parseAsciiString, nullptr, N_OFF(deliveryDecal) },
+	{ "DeliveryDecalRadius", INI::parseReal, nullptr, N_OFF(deliveryDecalRadius) },
+	{ nullptr, nullptr, nullptr, 0 }
+};
 #undef KEPT
 #undef N_OFF
 
@@ -449,7 +460,10 @@ void ObjectCreationList::doStuffToObj(GameLogic &logic, const OCLNugget &n, Obje
 	const unsigned d = n.disposition;
 	if ((d & OCLNugget::SPAWNED_MODELCONDITION_TRIGGER) && source && obj->findModule("SpawnedModelConditionCreate"))
 	{
-		unported(logic, m_unportedUses, "SPAWNED_MODELCONDITION_TRIGGER (SpawnedModelConditionCreate RW 0x7A7960)");
+		if (auto *module = dynamic_cast<SpawnedModelConditionCreate *>(obj->findModule("SpawnedModelConditionCreate")))
+		{
+			module->applySpawnerTrigger(source);
+		}
 	}
 	if (d & OCLNugget::LIKE_EXISTING)
 	{
@@ -713,6 +727,13 @@ std::vector<Object *> ObjectCreationList::createCore(GameLogic &logic, const OCL
 		{
 			continue;
 		}
+		if (source)
+		{
+			if (auto *completion = dynamic_cast<SpecialPowerCompletionDie *>(o->findModule("SpecialPowerCompletionDie")))
+			{
+				completion->setCreator(source->getID());
+			}
+		}
 		made.push_back(o); // RW 0x5F13A0
 		// RW 0x5F13C8: InheritAttributesFromSource (the drawable, client)
 		if (n.inheritScriptingName && source && !source->getName().empty() && n.count == 1)
@@ -871,9 +892,27 @@ std::vector<Object *> ObjectCreationList::create(GameLogic &logic, const Object 
 	std::vector<Object *> made;
 	for (const OCLNugget &n : m_nuggets)
 	{
+		if (n.kind == OCLNugget::ATTACK)
+		{
+			if (source && secondary)
+			{
+				Object *primaryObject = const_cast<Object *>(source);
+				if (AIUpdateInterface *ai = primaryObject->getAIUpdateInterface())
+				{
+					ObjectWeapons::setObjectWeaponLock(*primaryObject, n.weaponSlot, LOCKED_TEMPORARILY);
+					ai->aiAttackPosition(*secondary, n.numberOfShots, CMD_FROM_AI);
+				}
+				if (auto *radius = dynamic_cast<RadiusDecalUpdate *>(primaryObject->findModule("RadiusDecalUpdate")))
+				{
+					radius->createRadiusDecal(n.deliveryDecal, n.deliveryDecalRadius, *secondary);
+					radius->setKillWhenNoLongerAttacking(true);
+				}
+			}
+			continue;
+		}
 		if (n.kind != OCLNugget::CREATE_OBJECT)
 		{
-			unported(logic, m_unportedUses, "CreateDebris / ApplyRandomForce / FireWeapon / Attack nuggets");
+			unported(logic, m_unportedUses, "CreateDebris / ApplyRandomForce / FireWeapon nuggets");
 			continue;
 		}
 		for (Object *o : createObjectNugget(logic, n, source, where, secondary, lifetime))

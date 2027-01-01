@@ -46,3 +46,19 @@ openbfme_peer --solo --map "maps/map mp evendim/map mp evendim.map" --seed 1234 
   --slot "hard,FactionMen,0,0" --slot "brutal,FactionMordor,1,1" --frames 600 \
   --telemetry workspace/reports/solo.jsonl --telemetry-interval 50
 ```
+
+### Per-draw and per-object logs
+
+To find the first difference between two runs of the same game (two builds, two platforms, or a trace of the original game), `--solo` can write everything the logic draws and every position it reaches:
+
+```sh
+openbfme_peer --solo --map "maps/map mp evendim/map mp evendim.map" --seed 1234 --rng rotwk --lobby-rules \
+  --slot "human,FactionMen,1,0" --slot "brutal,FactionMordor,2,1" --frames 600 \
+  --draw-log workspace/reports/draws.txt --object-log workspace/reports/objects.txt
+```
+
+- `--draw-log`: one line per logic RNG draw, `frame I|R low high result file:line` (`I` integer, `R` real), from the first object on. Draws of the setup (a random faction, colour or start position) come before that and are not in it.
+- `--object-log`: one line per object and frame, `frame id template x y z`, in the logic's object list order.
+- `--lobby-rules`: starts the game with the skirmish lobby's default rules (1000 resources, command point factor 100, custom and ring heroes allowed), as a game started from the menu has them. Without it the setup has no rule block and `--cash` (default 1500) is the starting cash. Also accepted with `--host` and `--lan-host`.
+
+Both logs only read the game: its state hashes are the same with and without them. The object log grows by one line per object and frame, so keep `--frames` short.

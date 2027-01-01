@@ -915,8 +915,9 @@ StateReturnType TurretAimState::update()
 	{
 		const bool isPrimaryEnemy = enemy && enemy == a.stateMachine().goalObject();
 		ObjectWeapons *w = obj.getWeapons();
-		// RW 0x691269 (isAbleToAttack) and 0x68D6A6(continued target, forced or not, the AI's last command source): the port's canAttackObject stands in (S-1106)
-		const bool able = w && enemy && w->canAttackObject(*enemy, a.lastCommandSource(), t.forceAttacking());
+		// RW 0x691269 (isAbleToAttack) and 0x68D6A6(continued target, forced or not, the AI's last command source)
+		const bool able = w && enemy && obj.isAbleToAttack() &&
+		                  ObjectWeapons::possibleToAttack(obj, t.forceAttacking() ? ATTACK_CONTINUED | ATTACK_FORCED : (unsigned)ATTACK_CONTINUED, enemy, a.lastCommandSource());
 		nothingInRange = !enemy || !t.isAnyWeaponInRangeOf(*enemy);
 		if (!enemy || !able || (!isPrimaryEnemy && nothingInRange) || enemy->getTeam() != t.victimInitialTeam())
 		{

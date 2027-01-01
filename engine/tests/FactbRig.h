@@ -21,7 +21,8 @@
 
 namespace factb
 {
-inline void prepareStartedSkirmish(const std::string &faction, NewGameStart &start, bool idleOpponent = false);
+inline void prepareStartedSkirmish(const std::string &faction, NewGameStart &start, bool idleOpponent = false, const std::string &map = "map mp fall back 4p",
+	int localStart = 0);
 
 // lane FACT-C: while a StartedScope lives, every HudGame made without an explicit choice runs a started skirmish whose slot 1 is a human that never sends
 // a command (the FACT-C cases run the long sweeps on the lobby's start without the opponent's raids)
@@ -47,12 +48,16 @@ struct HudGame
 
 	// `started`: the HUD on a started skirmish (prepareStartedSkirmish: the starting base and its castle, slot 1 the enemy) instead of the bare map
 	// (lane FACT-C: `started` defaults to an open StartedScope, whose start has the idle opponent)
-	HudGame(hudtest::SharedWorld &s, const char *faction, bool started = startedByDefault()) : rig(s, "map mp fall back 4p", faction)
+	// `map`, `localStart`: a started skirmish on another map, slot 0 at start position 0 or 1 (at Helm's Deep 0 is the fortress, 1 its attacker); `text`: the
+	// labels, and with them the buttons' hotkeys
+	HudGame(hudtest::SharedWorld &s, const char *faction, bool started = startedByDefault(), const char *map = "map mp fall back 4p", int localStart = 0,
+		GameTextSource *text = nullptr)
+		: rig(s, "map mp fall back 4p", faction)
 	{
 		if (started)
 		{
 			start = std::make_unique<NewGameStart>(RandomAlgorithm::ZH_CarryChain);
-			prepareStartedSkirmish(faction, *start, startedByDefault());
+			prepareStartedSkirmish(faction, *start, startedByDefault(), map, localStart);
 			auto scope = s.world->enterContext();
 			rig.input.reset();
 			rig.game->logic().reset();
@@ -71,7 +76,7 @@ struct HudGame
 		{
 			enemy = rig.game->players().findPlayerWithName("Player_2");
 		}
-		InGameHud::Config cfg{ *rig.game, *s.world, *s.mount->fs, services, rig.view, s.mouse, s.meta, nullptr };
+		InGameHud::Config cfg{ *rig.game, *s.world, *s.mount->fs, services, rig.view, s.mouse, s.meta, text };
 		hud = std::make_unique<InGameHud>(cfg);
 		std::string error;
 		REQUIRE_MESSAGE(hud->boot(&error), error);
@@ -360,7 +365,7 @@ struct HudGame
 // A skirmish set up as the lobby starts it (NewGame::prepareNewGame): `faction` in slot 0 (human) and an easy AI FactionMen in slot 1, on fall back 4p.
 // LiveGame::Options::start with it places every occupied slot's starting base and unpacks its castle (RW 0x62AD24)
 // lane FACT-C: `idleOpponent` makes slot 1 a second human that never sends a command
-inline void prepareStartedSkirmish(const std::string &faction, NewGameStart &start, bool idleOpponent)
+inline void prepareStartedSkirmish(const std::string &faction, NewGameStart &start, bool idleOpponent, const std::string &map, int localStart)
 {
 	hudtest::SharedWorld &s = hudtest::shared();
 	auto scope = s.world->enterContext();
@@ -383,7 +388,7 @@ inline void prepareStartedSkirmish(const std::string &faction, NewGameStart &sta
 		return -1;
 	};
 	NewGameMessage m;
-	m.game.mapName = "maps/map mp fall back 4p/map mp fall back 4p.map";
+	m.game.mapName = "maps/" + map + "/" + map + ".map";
 	m.game.seed = 5;
 	m.game.startingCash = 1000;
 	for (int i = 0; i < 2; ++i)
@@ -394,7 +399,7 @@ inline void prepareStartedSkirmish(const std::string &faction, NewGameStart &sta
 		sl.accepted = true;
 		sl.playerTemplate = templateIndex(i == 0 ? faction : "FactionMen");
 		REQUIRE(sl.playerTemplate >= 0);
-		sl.startPos = i;
+		sl.startPos = i == 0 ? localStart : 1 - localStart;
 		sl.color = i;
 	}
 	REQUIRE_MESSAGE(NewGame::prepareNewGame(m, s.world->playerTemplates(), settings, maps, RandomAlgorithm::ZH_CarryChain, start, &error), error);

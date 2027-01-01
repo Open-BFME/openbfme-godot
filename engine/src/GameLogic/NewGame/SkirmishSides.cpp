@@ -171,6 +171,7 @@ bool SkirmishSides::build(const SidesList &mapSides, const SkirmishGameInfo &inf
 		Dict &d = side.dict;
 		d.setAsciiString("playerName", name);
 		d.setBool("playerIsHuman", slot.isHuman() || slot.isCommander());
+		d.setBool("playerIsPreorder", slot.isPreorder);
 		if (slot.isCommander())
 		{
 			d.setBool("playerIsCommander", true); // OpenBFME (Commander v2): a human to the logic, never the local player
@@ -289,7 +290,7 @@ std::vector<std::string> SkirmishSides::stopLines()
 {
 	return {
 		"[S-271] skirmish sides: built from the RotWK 2.01 disassembly (RW 0x73193D, 0x627C1F, 0x626E1F; S-001 caveat); the map's Player_N sides are dropped with their scripts and "
-		"build lists (the script lane's), playerAIType / livingWorldPlayerID / the preorder flag are not set, a Player's night colour and AI difficulty are stored "
+		"build lists (the script lane's), playerAIType / livingWorldPlayerID are not set, a Player's night colour and AI difficulty are stored "
 		"and not acted on",
 	};
 }

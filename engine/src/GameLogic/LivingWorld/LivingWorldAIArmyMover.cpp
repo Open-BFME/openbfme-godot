@@ -23,6 +23,7 @@
 
 #include "Common/NumericState.h"
 #include "GameLogic/LivingWorld/LivingWorldAutoResolveBattle.h"
+#include "GameLogic/LivingWorld/LivingWorldEditionRules.h"
 #include "GameLogic/LivingWorld/LivingWorldLogic.h"
 #include "GameLogic/SimMath.h"
 
@@ -35,6 +36,7 @@ namespace
 {
 const char *const kMoverFile =
 	"E:\\Builds\\BFME2X\\Code\\production\\Code\\GameEngine\\Source\\GameLogic\\System\\LivingWorld\\LivingWorldAISupport\\LivingWorldAIArmyMover.cpp";
+const char *const kMoverFileBfme2 = "C:\\projects\\bfme2patch103\\bfme2\\Code\\GameEngine\\Source\\GameLogic\\System\\LivingWorld\\LivingWorldAISupport\\LivingWorldAIArmyMover.cpp"; // BFME2 0xC70EE8
 
 bool hasOrder(const std::vector<AIArmyOrder> &orders, int armyId)
 {
@@ -85,7 +87,9 @@ std::vector<int> LivingWorldAI::victoryRegions(int team) const
 
 void LivingWorldAI::defeatCapitals(int playerId, std::vector<int> &out) const
 {
-	// RW 0x90216E -> 0x901AA3: a PlayerDefeatCondition of the player's team with LoseIfCapitalLost puts the player's capital in FRONT (once)
+	// RW 0x90216E -> 0x901AA3: a PlayerDefeatCondition of the player's team with LoseIfCapitalLost puts the player's capital in FRONT (once); BFME2
+	// (0x8FD4D4 -> 0x8FCDCF) at the end
+	const bool front = EditionRules::aiCapitalsFirst(m_logic.edition());
 	const PlayerState &p = m_logic.players()[(size_t)playerId];
 	for (const Condition &c : m_logic.victoryConditions(0))
 	{
@@ -100,7 +104,7 @@ void LivingWorldAI::defeatCapitals(int playerId, std::vector<int> &out) const
 			{
 				continue;
 			}
-			if (out.empty())
+			if (out.empty() || !front)
 			{
 				out.push_back(cap);
 			}
@@ -133,7 +137,9 @@ int LivingWorldAI::pathStep(int player, int from, int to) const
 int LivingWorldAI::winTestBattle(int region, int maxDist, int player, int armyId, int difficulty)
 {
 	LivingWorldLogic &L = m_logic;
-	// the collector RW 0x9A4A7F
+	const GameEdition edition = L.edition();
+	const char *const file = EditionRules::bfme2(edition) ? kMoverFileBfme2 : kMoverFile;
+	// the collector RW 0x9A4A7F (BFME2 0x99BE1F)
 	std::vector<int> friendly, enemy, players;
 	auto addPlayer = [&](int owner) {
 		if (std::find(players.begin(), players.end(), owner) == players.end())
@@ -167,7 +173,7 @@ int LivingWorldAI::winTestBattle(int region, int maxDist, int player, int armyId
 					else
 					{
 						const int chance = difficulty == 3 ? 1 : difficulty == 2 ? 0 : 2;
-						if (d == 0 || random(0, chance, kMoverFile, 340) == 0)
+						if (d == 0 || this->random(0, chance, file, EditionRules::aiTestBattleDrawLine(edition)) == 0)
 						{
 							enemy.push_back(a->id);
 							addPlayer(a->owner);
@@ -203,13 +209,16 @@ int LivingWorldAI::winTestBattle(int region, int maxDist, int player, int armyId
 		}
 	};
 	auto succeeded = [&](int w) {
+		if (EditionRules::bfme2(edition) && owner < 0)
+		{
+			return true; // BFME2 0x99C326
+		}
 		const int ref = owner >= 0 ? owner : (players.empty() ? -1 : players.front());
 		if (ref < 0)
 		{
 			return true;
 		}
-		const bool al = allied(ref, player);
-		return (al && w == 0) || (!al && w == 1);
+		return EditionRules::aiTestBattleWon(edition, allied(ref, player), w);
 	};
 	auto simulate = [&](const std::vector<int> &armies, int battle) {
 		const int ref = owner >= 0 ? owner : players.front();

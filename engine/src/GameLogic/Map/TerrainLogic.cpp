@@ -4,7 +4,9 @@
 
 #include "GameLogic/Map/TerrainLogic.h"
 
+#include "Common/NumericState.h"
 #include "GameLogic/SimMath.h"
+#include "Libraries/WWVegas/WWMath/quat.h"
 
 #include <algorithm>
 #include <cmath>
@@ -71,77 +73,44 @@ float TerrainLogic::getGroundHeight(float x, float y, Coord3D *normal) const
 		return getClipHeight(ix, iy) * MAP_HEIGHT_SCALE;
 	}
 
+	// RW 0x46A698 .. 0x46A71C (SSE): the two products first, then the corner both differences are taken from, then the scale
 	const std::uint16_t *data = m_map->m_data.data();
-	int idx = ix + iy * xExtent;
-	float p0 = data[idx];
-	float p2 = data[idx + xExtent + 1];
-	if (fy > fx) // test if we are in the upper triangle
-	{
-		float p3 = data[idx + xExtent];
-		height = (p3 + (1.0f - fy) * (p0 - p3) + fx * (p2 - p3)) * MAP_HEIGHT_SCALE;
-	}
-	else
-	{
-		// we are in the lower triangle
-		float p1 = data[idx + 1];
-		height = (p1 + fy * (p2 - p1) + (1.0f - fx) * (p0 - p1)) * MAP_HEIGHT_SCALE;
-	}
+	const int idx = ix + iy * xExtent;
+	const float p0 = (float)data[idx], p2 = (float)data[idx + xExtent + 1];
+	const bool upper = fy > fx;
+	const float corner = (float)(upper ? data[idx + xExtent] : data[idx + 1]);
+	const float along = upper ? SimMath::mulf32(SimMath::subf32(p2, corner), fx) : SimMath::mulf32(SimMath::subf32(p2, corner), fy);
+	const float across = SimMath::mulf32(SimMath::subf32(p0, corner), SimMath::subf32(1.0f, upper ? fy : fx));
+	height = SimMath::mulf32(SimMath::addf32(SimMath::addf32(across, along), corner), MAP_HEIGHT_SCALE); // RW 0xBDB8EC
 
 	if (normal)
 	{
 		//		9		  8
-		//10	3-----2		7
+		//		3-----2		7
 		//	  |    /|
 		//		|/    |
 		//11	0-----1		6
 		//		4			5
-		int idx4 = ix + (iy - 1) * xExtent;
-		int idx0 = ix + iy * xExtent;
-		int idx3 = ix + iy * xExtent + xExtent;
-		int idx9 = ix + (iy + 2) * xExtent;
-		float d0 = data[idx0];
-		float d1 = data[idx0 + 1];
-		float d2 = data[idx3 + 1];
-		float d3 = data[idx3];
-		float d4 = data[idx4];
-		float d5 = data[idx4 + 1];
-		float d6 = data[idx0 + 2];
-		float d7 = data[idx3 + 2];
-		float d8 = data[idx9 + 1];
-		float d9 = data[idx9];
-		float d10 = data[idx3 - 1];
-		float d11 = data[idx0 - 1];
-
-		float deltaZ_X0 = d1 - d11;
-		float deltaZ_X1 = d6 - d0;
-		float deltaZ_X2 = d7 - d3;
-		float deltaZ_X3 = d6 - d0;
-
-		float deltaZ_Y0 = d3 - d4;
-		float deltaZ_Y1 = d2 - d5;
-		float deltaZ_Y2 = d8 - d1;
-		float deltaZ_Y3 = d9 - d0;
-		(void)d10;
-
-		// Interpolate to get the smoothed valued.
-		float deltaZ_X_Left = deltaZ_X0 * (1.0f - fx) + fx * deltaZ_X3;
-		float deltaZ_X_Right = deltaZ_X1 * (1.0f - fx) + fx * deltaZ_X2;
-		float deltaZ_X = (float)(deltaZ_X_Left * (1.0 - fy) + fy * deltaZ_X_Right);
-
-		float deltaZ_Y_Left = deltaZ_Y0 * (1.0f - fx) + fx * deltaZ_Y3;
-		float deltaZ_Y_Right = deltaZ_Y1 * (1.0f - fx) + fx * deltaZ_Y2;
-		float deltaZ_Y = (float)(deltaZ_Y_Left * (1.0 - fy) + fy * deltaZ_Y_Right);
-
-		// l2r = (2*XY/SCALE, 0, dX), n2f = (0, 2*XY/SCALE, dY); normal = normalize(cross(l2r, n2f))
-		const float k = 2 * MAP_XY_FACTOR / MAP_HEIGHT_SCALE;
-		// cross((k,0,dX),(0,k,dY)) = (0*dY - dX*k, dX*0 - k*dY, k*k - 0*0)
-		float cx = 0 * deltaZ_Y - deltaZ_X * k;
-		float cy = deltaZ_X * 0 - k * deltaZ_Y;
-		float cz = k * k;
-		float len = std::sqrt(cx * cx + cy * cy + cz * cz);
-		normal->x = cx / len;
-		normal->y = cy / len;
-		normal->z = cz / len;
+		const std::uint16_t *r0 = data + idx, *r3 = r0 + xExtent, *r4 = r0 - xExtent, *r9 = r3 + xExtent;
+		// RW 0x46A72A .. 0x46A84F (x87 PC24 on the sample differences, fild): each slope = (left * (1 - fx) + right * fx), the two rows by 1 - fy and fy, times the scale
+		const double ox = NumericState::pc24SubW(1.0, (double)fx), oy = NumericState::pc24SubW(1.0, (double)fy);
+		auto slope = [&](int low0, int low1, int high0, int high1) {
+			const double high = NumericState::pc24MulW(NumericState::pc24AddW(NumericState::pc24MulW((double)high0, ox), NumericState::pc24MulW((double)high1, (double)fx)), (double)fy);
+			const double low = NumericState::pc24MulW(NumericState::pc24AddW(NumericState::pc24MulW((double)low0, ox), NumericState::pc24MulW((double)low1, (double)fx)), oy);
+			return (float)NumericState::pc24MulW(NumericState::pc24AddW(low, high), (double)MAP_HEIGHT_SCALE);
+		};
+		const int d6 = (int)r0[2] - (int)r0[0];
+		const float slopeX = slope((int)r0[1] - (int)r0[-1], d6, d6, (int)r3[2] - (int)r3[0]);
+		const float slopeY = slope((int)r3[0] - (int)r4[0], (int)r9[0] - (int)r0[0], (int)r3[1] - (int)r4[1], (int)r9[1] - (int)r0[1]);
+		// RW 0x46A813 .. 0x46A8C8: cross((20, 0, slopeX), (0, 20, slopeY)) = (-20 slopeX, -20 slopeY, 400), its squares y first (SSE), times WWMath::Inv_Sqrt
+		constexpr float kTwoCells = 20.0f; // RW 0xBDBC6C: 2 * MAP_XY_FACTOR
+		const float cx = SimMath::subf32(SimMath::mulf32(slopeY, 0.0f), SimMath::mulf32(slopeX, kTwoCells));
+		const float cy = SimMath::subf32(SimMath::mulf32(slopeX, 0.0f), SimMath::mulf32(slopeY, kTwoCells));
+		const float len2 = SimMath::addf32(SimMath::addf32(SimMath::mulf32(cy, cy), SimMath::mulf32(cx, cx)), 160000.0f); // RW 0xBDBC9C
+		const double inv = (double)BFME2_Inverse_Sqrt(len2);
+		normal->x = (float)NumericState::pc24MulW((double)cx, inv);
+		normal->y = (float)NumericState::pc24MulW((double)cy, inv);
+		normal->z = (float)NumericState::pc24MulW(400.0, inv); // RW 0xBDBCA0
 	}
 	return height;
 }
@@ -456,25 +425,61 @@ const Waypoint *TerrainLogic::findWaypointByName(const std::string &name) const
 	return nullptr;
 }
 
-namespace
+// TARGET RW 0x70E911 (lane PATH-2): the polygon's box (the virtual at RW 0x47D9EB; that it is the min / max of the points is INFERRED) rejects first; then each edge from point i to point i - 1 (point n - 1 for i = 0):
+// a horizontal edge is skipped, an edge with both ends left of the point is skipped, the ends are ordered by y (RW 0x70CAD5 swaps them), the edge
+// counts when ay < py <= by and (py - ay) * (bx - ax) >= (px - ax) * (by - ay) (SSE float32, each product rounded); every counted edge toggles.
+bool TerrainLogic::pointInWaterArea(const std::vector<Point2F> &poly, float x, float y)
 {
-// Even-odd rule point in polygon (non-convex allowed).
-bool pointInPolygon(const std::vector<Point2F> &poly, float x, float y)
-{
+	if (poly.empty())
+	{
+		return false;
+	}
+	float loX = poly[0].x, loY = poly[0].y, hiX = poly[0].x, hiY = poly[0].y;
+	for (const Point2F &p : poly)
+	{
+		if (p.x < loX) loX = p.x;
+		if (p.y < loY) loY = p.y;
+		if (p.x > hiX) hiX = p.x;
+		if (p.y > hiY) hiY = p.y;
+	}
+	if (loX > x || loY > y || x > hiX || y > hiY)
+	{
+		return false;
+	}
 	bool inside = false;
 	const size_t n = poly.size();
-	for (size_t i = 0, j = n - 1; i < n; j = i++)
+	for (size_t i = 0; i < n; ++i)
 	{
-		const Point2F &a = poly[i];
-		const Point2F &b = poly[j];
-		if (((a.y > y) != (b.y > y)) && (x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x))
+		Point2F a = poly[i];
+		Point2F b = poly[i > 0 ? i - 1 : n - 1];
+		if (a.y == b.y)
 		{
-			inside = !inside;
+			continue;
 		}
+		if (x > a.x && x > b.x)
+		{
+			continue;
+		}
+		if (a.y > b.y)
+		{
+			const Point2F t = a;
+			a = b;
+			b = t;
+		}
+		if (y > b.y || a.y >= y)
+		{
+			continue;
+		}
+		const float lhs = SimMath::mulf32(SimMath::subf32(y, a.y), SimMath::subf32(b.x, a.x));
+		const float rhs = SimMath::mulf32(SimMath::subf32(x, a.x), SimMath::subf32(b.y, a.y));
+		if (lhs < rhs)
+		{
+			continue;
+		}
+		inside = !inside;
 	}
 	return inside;
 }
-} // namespace
 
 bool TerrainLogic::getStandingWaterHeight(float x, float y, float &waterZ) const
 {
@@ -482,15 +487,24 @@ bool TerrainLogic::getStandingWaterHeight(float x, float y, float &waterZ) const
 	{
 		return false;
 	}
+	// RW 0x67DAE6 with RW 0x681F0A: only water above the ground here counts, the highest of it (strict: the first of equal heights stays); `waterZ` is left
+	// alone without any
+	float best = getGroundHeight(x, y);
+	bool found = false;
 	for (const StandingWaterArea &a : m_chunks->standingWaterAreas)
 	{
-		if (a.points.size() >= 3 && pointInPolygon(a.points, x, y))
+		const float z = (float)a.waterHeight;
+		if (z > best && pointInWaterArea(a.points, x, y))
 		{
-			waterZ = (float)a.waterHeight;
-			return true;
+			best = z;
+			found = true;
 		}
 	}
-	return false;
+	if (found)
+	{
+		waterZ = best;
+	}
+	return found;
 }
 
 bool TerrainLogic::isUnderwater(float x, float y, float z) const

@@ -319,7 +319,11 @@ MessageDisposition MetaEventTranslator::translate(const ClientMessage &msg)
 					m_ctx.stream.append(map.meta); // an autorepeat of a known key is eaten without a meta message
 					noteMeta(map.meta);
 				}
-				disp = MessageDisposition::Destroy;
+				// Attack Move is the selected command button's accelerator. The meta
+				// itself is a no-op (RW 0x8207A0). Let HotKey see the press as
+				// well as the release so the player can aim while holding the key.
+				disp = map.meta == CMSG_META_TOGGLE_ATTACKMOVE && t == CMSG_RAW_KEY_DOWN
+					? MessageDisposition::Keep : MessageDisposition::Destroy;
 				break;
 			}
 		}

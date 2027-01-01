@@ -69,7 +69,7 @@ TEST_CASE("path target rule: a lone unit whose victim is a horde member passes t
 	}
 }
 
-TEST_CASE("path target rule: the goal object alone and the current victim alone each make the relation; the Faithful search still refuses")
+TEST_CASE("path target rule: the goal object alone and the current victim alone each make the relation")
 {
 	CombatWorld w;
 	Object *a = w.unit("SwordHorde", 'A', 300, 300);
@@ -102,6 +102,4 @@ TEST_CASE("path target rule: the goal object alone and the current victim alone 
 	CHECK(lself.ignoresAsTarget(adapterOf(c)));
 	CHECK(lself.ignoresAsTarget(adapterOf(w.membersOf(c).back())));
 	CHECK_FALSE(lself.ignoresAsTarget(adapterOf(b)));
-	// the relation is applied by the search only in Uber (UBER-PATH): the Faithful pathfinder keeps S-164
-	CHECK_FALSE(w.logic->aiWorld()->pathfinder().uberLimits());
 }

@@ -93,6 +93,7 @@
 
 #pragma once
 
+#include "Common/GameEdition.h"
 #include "Common/INIDataTypes.h"
 #include "GameLogic/ObjectTypes.h"
 #include "GameLogic/SkirmishAI/AIThreatFinder.h"
@@ -235,6 +236,8 @@ int enemyOfGroup(const AISkirmishPlayer &ai);
 // RW 0x6AA5F5 -> 0x8F47EB: the AIPlayer's enemy player (Player + 0x2FC vslot 0x30). The answer is cached for 25 logic frames; when the cache is due the
 // port runs the acquire (RW 0x8F457D). Null when the AI has no enemy
 const Player *enemyPlayer(GameLogic &logic, AISkirmishPlayer &ai);
+// RW 0x68B36F: the object's goal object while its AI's current state is active; null without one
+const Object *activeGoalOf(GameLogic &logic, const Object &o);
 // AIPlayer + 0x90's update (RW 0x9A3366): recruiting and hand-over of the tactic teams
 void updateTeamBuilder(GameLogic &logic, AISkirmishPlayer &ai);
 // the brain's update (RW 0x6C74C2); `first` is the group's first AI (the target chooser's owner)
@@ -255,6 +258,8 @@ void pincerWaypointsForTest(GameLogic &logic, AITactic &tac, const Coord3D &star
 // test hook (lane RAI-TL-2): RW 0x9B8160's roam destination (the economy structure within 900 of the base, else a point 400 from the first
 // DOZER_FACTORY at the drawn angle); false when neither exists. Consumes the body's draws.
 bool roamDestinationForTest(GameLogic &logic, AISkirmishPlayer &ai, const Object &unit, Coord3D &out);
+// test hook: the names of the offensive prototypes of an edition, in the order the generator makes them (SkirmishAIEditionRules::rotwkAttackTactics)
+std::vector<std::string> offensiveTacticsForTest(GameEdition edition);
 // test hook (lane RAI-SIEGE): an offensive prototype's vslot 1 applicability by its name, RW 0x9EF9AF's common path-to-object check included
 bool offensiveAppliesForTest(GameLogic &logic, const AISkirmishPlayer &ai, const AIBrainState &b, const char *kind, const AITarget &target);
 // test hooks (lane RAI-TL): FarmKillSquad's farm / production target choice (RW 0x9BBA51 / 0x9BB5E4), and the whole choice with its line-0x8B draw;

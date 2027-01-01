@@ -96,6 +96,11 @@ OpenContain::OpenContain(Thing *thing, const ModuleData *data, const OpenContain
 
 OpenContain::~OpenContain() = default;
 
+void OpenContain::resetContainEnabled()
+{
+	m_enabled = m_open->m_enabled;
+}
+
 const ObjectStatusMaskType *OpenContain::getObjectStatusOfContained() const
 {
 	return &openData().m_objectStatusOfContained.mask; // RW 0x865C15: data + 0x58
@@ -292,7 +297,7 @@ bool OpenContain::openContainAdd(Object *obj)
 	// - the rider is no longer listed: the container's own death path took it out (OpenContain::onDie with EjectPassengersOnDeath -> removeAllContained)
 	//   and ran the exit already; linking it now would point it at a dead container;
 	// - the rider or the container is destroyed: link it, then the container's own removal (contain slot 0xA4), as onDestroy's step would with + 0x27C set.
-	if (!isContainedHere(*obj))
+	if (!isEntryListed(*obj))
 	{
 		return false;
 	}
@@ -1168,8 +1173,9 @@ const char *OpenContain::shipStop()
 	       "test and their exit to the shore): not ported are the boarding AI (AIPrepareForBoarding RW 0x74403F / 0x756651, the SHIP branch of "
 	       "AIMoveToPositionAndEnterState RW 0x751A8A / 0x756452: the destination adjustment, the ship's states 0x46 / 0x47 and its shore test, "
 	       "privateMoveToPositionAmphibious RW 0x66B564) and the angled exit path RW 0x77122F that the exit states' byte RW 0xDE9064 selects; "
-	       "OpenBFME boundary policy: a ship/rider exit with only zero-initialized destinations retains ordinary path checks instead of a straight leg, and a rider "
-	       "whose machine goal is zero-initialized (no boarding AI set it) ends its exit path at the shore point instead of following that goal";
+	       "OpenBFME boundary policy: the exit from a ship that was never asked to move (its zero-initialized destination) retains ordinary path checks instead of a "
+	       "straight leg, and a rider whose machine goal is zero-initialized (let out without an exit command) ends its exit path at the shore point instead of "
+	       "following that goal";
 }
 
 // lane SHIP-1, RW 0x868516 .. 0x868733 (OpenContain::exitObjectViaDoor with NumberOfExitPaths 0 and a SHIP container). TARGET FACTS (RotWK game.dat, S-001):
@@ -1220,9 +1226,9 @@ void OpenContain::exitShipToShore(const Object &ship, Object &rider)
 	rider.setOrientation(angle);
 	if (!ai->isContained())
 	{
-		// merge queue q37: a rider whose machine goal is still zero-initialized (the boarding AI that would set it, AIMoveToPositionAndEnterState's SHIP
-		// branch, is unported: S-4160) does not follow that goal: the exit path ends at Q. With the rebuilt paths (RW 0x767B0E) the [Q, Q] legs end and
-		// FindClosestPath (RW 0x6FB869) finds a leg towards the map's (0, 0), so the landed riders walked off the shore towards the map's corner
+		// The exit commands 0x1A and 0x3E give the rider's machine its container as the goal (RW 0x66468F / 0x664767), and a goal object sets the goal position too
+		// (RW 0x8DB7E9): the landed riders walk from Q to the ground nearest to the ship. OpenBFME policy (S-4160, merge queue q37): a rider let out without a command,
+		// its machine goal still zero-initialized, does not follow that goal to the map's (0, 0): its exit path ends at Q
 		const bool noGoal = goal.x == 0.0f && goal.y == 0.0f && goal.z == 0.0f;
 		std::vector<Coord3D> path{ q, q };
 		if (!noGoal)
@@ -1230,14 +1236,10 @@ void OpenContain::exitShipToShore(const Object &ship, Object &rider)
 			path.push_back(goal);
 		}
 		ai->aiFollowPath(path, const_cast<Object *>(&ship), CMD_FROM_AI, true);
-		// OpenBFME integration guard requested in #133: an untouched ship and
-		// rider have zero-initialized destinations, not an authored exit lane.
-		// Keep the ordinary search for that absent lane; do not reinterpret a
-		// real production exit or a nonzero ship/rider destination.
+		// OpenBFME integration guard requested in #133: a ship that was never asked to move has a zero-initialized destination, not an authored exit lane.
+		// Keep the ordinary search for that absent lane; do not reinterpret a real production exit or a nonzero ship destination.
 		const Coord3D requested = shipAI->mover().requestedDestination();
-		if (requested.x == 0.0f && requested.y == 0.0f && requested.z == 0.0f &&
-		    goal.x == 0.0f && goal.y == 0.0f && goal.z == 0.0f &&
-		    q.x == 0.0f && q.y == 0.0f && q.z == 0.0f)
+		if (requested.x == 0.0f && requested.y == 0.0f && requested.z == 0.0f && q.x == 0.0f && q.y == 0.0f && q.z == 0.0f)
 		{
 			ai->setCanPathThroughUnits(false);
 		}

@@ -52,5 +52,6 @@ TEST_CASE("attack aim: a residual angle inside half the locomotor's turn rate en
 		}
 	}
 	MESSAGE("turn rate " << turnRate << " rad/frame, residual " << residual << ", aim delta " << weapons->aimDelta() << ", first shot after " << firedAt << " frames");
-	CHECK(firedAt == 9); // the aim ends at once, then the PreAttackDelay and the arrow's flight
+	// pin: accuracy/attack-approach-move-ability: the attack machine begins by aiming (RW 0x7486FD / BFME2 0x746D17), so the whole sequence is a frame earlier (was 9)
+	CHECK(firedAt == 8); // the aim ends at once, then the PreAttackDelay and the arrow's flight
 }

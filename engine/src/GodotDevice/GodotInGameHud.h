@@ -85,6 +85,9 @@ public:
 	Dictionary get_placement() const;
 	// lane BUILD-5: the MiscAudio field names the input asked to play since the last call (InGameUI::takeMiscSounds), e.g. BadBuildingPlacementSound
 	PackedStringArray take_misc_sounds();
+	// the local player's hero notices since the last call (GameClient/HeroNotices.h): [{ kind "show_text", type, message, image, timeout_ms }], requests of
+	// AptMenuPlayer.notification_box
+	Array take_hero_notices();
 	// lane BUILD-5: the pointer as drawn now { name, direction, hidden, texture (null: none), hot } (proof screenshots draw it: a capture omits the OS pointer)
 	Dictionary get_cursor_image() const;
 	// lane BUILD-5 r2: the placement ghost as drawn (PlacementGhostRenderer::state): { template, castle, anchored, arrow, icons: [...], errors: [...] }

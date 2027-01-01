@@ -670,13 +670,9 @@ AIAttackFollowWaypointPathState::~AIAttackFollowWaypointPathState()
 	}
 }
 
-// RW 0x74E083: idle 0 (the default), the crate 0x27 (not ported, S-1189), the attack 10; each ends in idle
 std::unique_ptr<AIStateMachine> AIAttackFollowWaypointPathState::makeAttackMachine()
 {
-	std::unique_ptr<AIStateMachine> m = std::make_unique<AIStateMachine>(ai(), "AIAttackFollowMachine");
-	m->defineState(AI_IDLE, makeHuntIdleState(*m), AI_IDLE, AI_IDLE);
-	m->defineState(AI_ATTACK_OBJECT, std::make_unique<AIAttackState>(*m, false, true, false), AI_IDLE, AI_IDLE);
-	return m;
+	return makeAttackThenIdleMachine(ai(), "AIAttackFollowMachine");
 }
 
 bool AIAttackFollowWaypointPathState::attackMachineIdle() const

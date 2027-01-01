@@ -200,21 +200,18 @@ TEST_CASE("huge battle retail: the radar finds the attacked objects of more than
 	CHECK(rig.logic().getObjectCount() > 1024); // tolerance: only that the fight is big enough for the job pool's path; the results are compared exactly above
 	CHECK(most > 50); // tolerance: only that the fight had attacked objects to find
 
-	// a siege tower makes its crew while it is created, so the list has the crew (the higher ids) before the tower: hit together, they keep that order
-	std::string err;
-	Object *tower = rig.game->createObject("MordorSiegeTower", rig.local->getPlayerIndex(), Coord3D{ 2400.0f, 900.0f, 0 }, 0.0f, &err);
-	REQUIRE_MESSAGE(tower, err);
-	std::vector<Object *> group{ tower };
-	for (Object *o = rig.logic().getLastObject(); o && o->getID() >= tower->getID(); o = o->getPrevObject())
+	// an object made under a given id lower than the others' stands at the list's end all the same: hit together with the last of the attacked, they keep that order
+	Object *const before = attackedInList(rig.logic()).back();
+	ObjectID freeId = 1;
+	while (rig.logic().findObjectByID(freeId))
 	{
-		if (o != tower)
-		{
-			group.push_back(o);
-		}
+		++freeId;
 	}
-	REQUIRE(group.size() > 1); // tolerance: only that the tower brought a crew
-	REQUIRE(rig.logic().getLastObject() == tower);
-	for (Object *o : group)
+	REQUIRE(freeId < before->getID()); // tolerance: only that the ids and the list disagree about the order of the two
+	Object *const late = rig.logic().newObject(before->getTemplate(), rig.local->getDefaultTeam(), ObjectStatusMaskType{}, freeId);
+	REQUIRE(late);
+	REQUIRE(rig.logic().getLastObject() == late);
+	for (Object *o : { late, before })
 	{
 		DamageInfo hit;
 		hit.m_input.m_sourcePlayerMask = 1u << rig.game->players().findPlayerWithName("Player_2")->getPlayerIndex();
@@ -223,9 +220,7 @@ TEST_CASE("huge battle retail: the radar finds the attacked objects of more than
 		o->attemptDamage(hit);
 	}
 	const std::vector<Object *> walked = attackedInList(rig.logic());
-	const auto ofGroup = std::count_if(walked.begin(), walked.end(), [&](Object *o) { return std::find(group.begin(), group.end(), o) != group.end(); });
-	REQUIRE((size_t)ofGroup == group.size());
-	REQUIRE(walked.back() == tower);
+	REQUIRE(std::vector<Object *>(walked.end() - (std::ptrdiff_t)std::min<size_t>(2, walked.size()), walked.end()) == std::vector<Object *>{ before, late });
 	CHECK(radar.objectsAttacked(rig.logic()) == walked);
 }
 

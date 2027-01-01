@@ -19,10 +19,13 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/HordeAIUpdate.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/SkirmishAI/SkirmishAIManager.h"
+#include "GameLogic/StructureEditionRules.h"
 #include "Libraries/WWVegas/WWMath/quat.h"
 
 #include <cstddef>
@@ -155,6 +158,28 @@ bool QueueProductionExitUpdate::getNaturalRallyPoint(Coord3D *out, bool offset) 
 	return true;
 }
 
+namespace
+{
+// RW 0x6EF225 / BFME2 0x6EDE5B (snapPosition): the point goes to the middle (an even footprint: the corner) of its cell, at the height of the layer the object
+// stands on there (RW 0x680A75). The cell is not clamped to the map (RW 0x6E8CE6), unlike Pathfinder::snapPosition's. Without a map to path on there are no cells
+void snapToCell(Object &obj, Coord3D &p)
+{
+	AIWorld *world = obj.logic().aiWorld();
+	if (!world || !world->mapReady())
+	{
+		return;
+	}
+	Pathfinder &pf = world->pathfinder();
+	const PathfindObject &who = world->adapterFor(obj);
+	int radius = 0;
+	bool center = false;
+	pf.getRadiusAndCenter(&who, radius, center); // RW 0x6ECFC5
+	const PathfindLayerEnum layer = pf.getLayerAt(who, p);
+	const ICoord2D cell = Pathfinder::worldToCellUnclamped(&p, center);
+	pf.adjustCoordToCell(cell.x, cell.y, center, p, layer); // RW 0x6EA0CB
+}
+} // namespace
+
 // RW 0x8A3DD5
 void QueueProductionExitUpdate::exitObjectViaDoor(Object *newObj, ExitDoorType)
 {
@@ -251,7 +276,11 @@ void QueueProductionExitUpdate::exitObjectViaDoor(Object *newObj, ExitDoorType)
 		{
 			Coord3D t;
 			getNaturalRallyPoint(&t, true);
-			path.push_back(t); // snapPosition (RW 0x6EF225) is the pathfinder's: not applied (S-202)
+			if (!producer->getTemplate()->bfme1Data()) // BFME1's own copy (RVA 0x2D0F00) was not read for it: its point stays as it is
+			{
+				snapToCell(*newObj, t); // RW 0x8A4156 / BFME2 0x8A0A8A
+			}
+			path.push_back(t);
 			tmp = t;
 		}
 		const bool useRally = !isHordeKind && host == nullptr;
@@ -311,6 +340,10 @@ void QueueProductionExitUpdate::exitObjectViaDoor(Object *newObj, ExitDoorType)
 	{
 		Coord3D t;
 		getNaturalRallyPoint(&t, true);
+		if (!producer->getTemplate()->bfme1Data()) // as above
+		{
+			snapToCell(*newObj, t); // RW 0x8A4285 / BFME2 0x8A0BB9
+		}
 		newObj->teleportTo(&t, false); // RW 0x8A4294: RW 0x696E63(pos, 0): the AI idles (source 2 with IS_LEAVING_FACTORY, else 0) and drops its path
 		m_lastExitId = newObj->getID();
 		newObj->setStatus(kUnselectable, true);
@@ -352,7 +385,7 @@ void QueueProductionExitUpdate::setRallyPoint(const Coord3D *pos)
 	m_rallyPointExists = true;
 }
 
-// RW 0x8A3BF8
+// RW 0x8A3BF8 / BFME2 0x8A0547
 void QueueProductionExitUpdate::releaseLastExit()
 {
 	Object *producer = getObject();
@@ -372,11 +405,13 @@ void QueueProductionExitUpdate::releaseLastExit()
 		host->setStatus(kUnderConstruction, false);
 		return;
 	}
-	// RW 0x8A3C4A: the return-to-formation call is skipped only when `c && !UseReturnToFormation`; c's second part (RW 0x6A950B over a vector of the
-	// player manager) is not recovered (S-202), c is the first part: the controlling player is a human
+	// RW 0x8A3C4A: the return-to-formation call is skipped only when `c && !UseReturnToFormation`; c: the controlling player is a human, or (in RW/BFME2,
+	// RW 0x6A950B / BFME2 0x6A8AB1; BFME1's own copy was not read for this) one a skirmish AI plays
 	Player *pl = producer->getControllingPlayer();
-	const bool c = pl != nullptr && pl->getPlayerType() == PLAYER_HUMAN;
-	if (!(c && !m_data->m_useReturnToFormation))
+	const bool bfme1 = producer->getTemplate() && producer->getTemplate()->bfme1Data();
+	const bool c = pl != nullptr && (pl->getPlayerType() == PLAYER_HUMAN || (!bfme1 && logic.skirmishAI().findAI(pl->getPlayerIndex()) != nullptr));
+	const bool returned = !(c && !m_data->m_useReturnToFormation);
+	if (returned)
 	{
 		AICommand cmd;
 		cmd.type = AICMD_HORDE_RETURN_TO_FORMATION;
@@ -388,6 +423,16 @@ void QueueProductionExitUpdate::releaseLastExit()
 	{
 		return;
 	}
+	if (!StructureEditionRules::hordeMarchesToRallyAtOnce(logic.edition()))
+	{
+		// BFME2 0x8A065C .. 0x8A0665: the point is only stored in the horde (slot 0x244). HordeAIUpdate::update takes it; a horde object with another AI never does
+		if (HordeAIUpdate *hordeAI = dynamic_cast<HordeAIUpdate *>(host->getAIUpdateInterface()))
+		{
+			hordeAI->storeRallyPoint(m_rallyPoint, !returned);
+		}
+		return;
+	}
+	// RW 0x8A3D23 .. 0x8A3D32, after the same store (RW 0x8A3D1D), which that order makes idle (HordeAIUpdate.h)
 	if (hasAIModule(*host))
 	{
 		AICommand cmd;

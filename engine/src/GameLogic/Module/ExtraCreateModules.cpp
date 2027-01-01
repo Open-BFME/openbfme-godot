@@ -107,10 +107,10 @@ void InheritUpgradeCreate::onBuildComplete()
 	Object *obj = getObject();
 	GameLogic &logic = obj->logic();
 	Player *own = obj->getControllingPlayer();
-	// RW 0x8BD76C: ThePartitionManager within Radius, distance type 1 (FROM_CENTER_3D), unsorted, with the ObjectFilter as the one partition filter (vtable RW 0xBE4CC8,
+	// RW 0x8BD76C: ThePartitionManager within Radius, distance type 1 (FROM_BOUNDINGSPHERE_2D), unsorted, with the ObjectFilter as the one partition filter (vtable RW 0xBE4CC8,
 	// the owner's view); every hit then needs the same controlling player and all the upgrade bits (lane MODULES-2)
 	PartitionFilterFn filter([&](Object &o) { return ObjectFilterMatch::allows(logic, m_data->m_objectFilter, o, own); });
-	for (const PartitionHit &hit : logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_radius, FROM_CENTER_3D, { &filter }, ITER_FASTEST))
+	for (const PartitionHit &hit : logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_radius, FROM_BOUNDINGSPHERE_2D, { &filter }, ITER_FASTEST))
 	{
 		Object *other = hit.object;
 		if (other->getControllingPlayer() != own || !other->getUpgradeMask().testForAll(m_data->m_upgrade)) // RW 0x8BD792 / 0x6AACB3

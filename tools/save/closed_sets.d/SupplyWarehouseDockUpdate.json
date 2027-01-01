@@ -1,0 +1,3 @@
+{
+ "GameLogic/Module/SupplyWarehouseDockUpdate.cpp::SupplyWarehouseDockUpdate::xfer::m_boxesStored#1": "open: a count of boxes (StartingBoxes and the script action WAREHOUSE_SET_VALUE may give any int32, a negative one included; never an index)"
+}

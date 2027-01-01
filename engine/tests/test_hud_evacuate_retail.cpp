@@ -136,15 +136,21 @@ Bombardment bombard(int slot, int frames)
 		a.run(1);
 		Object *c = a.logic.findObjectByID(catapultId);
 		REQUIRE(c);
-		if (!a.logic.findObjectByID(towerId) || tower->isEffectivelyDead() || !a.logic.findObjectByID(hordeId) || archers->isEffectivelyDead())
+		if (!a.logic.findObjectByID(towerId) || tower->isEffectivelyDead())
 		{
-			break; // a destroyed tower ejects its garrison (EjectPassengersOnDeath, RW 0x867120); the rocks can kill the archers inside
+			break; // a destroyed tower ejects its garrison (EjectPassengersOnDeath, RW 0x867120)
 		}
 		b.lost = health - tower->getBodyModule()->getHealth();
 		if (b.framesToDamage < 0 && b.lost > 0.0f)
 		{
 			b.framesToDamage = f;
 			b.weapon = c->getWeapons()->currentWeapon()->getTemplate()->getName();
+		}
+		// pin: accuracy/attack-approach-move-ability: the moved random draws (RW 0x753755, RW 0x7489B6) put the first rock where it kills every archer inside as it hits the
+		// tower, so the hit is noted before this check (was: the second rock killed them)
+		if (!a.logic.findObjectByID(hordeId) || archers->isEffectivelyDead())
+		{
+			break; // the rocks can kill the archers inside
 		}
 		if (!archers->getContainedBy())
 		{

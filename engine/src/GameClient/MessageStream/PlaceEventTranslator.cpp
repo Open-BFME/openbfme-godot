@@ -41,7 +41,7 @@ bool port(GameLogic &logic, const ThingTemplate &tt)
 }
 
 // Coord2D::toAngle (RW 0x405406, BFME2 decomp coord2d.cpp:420, tier A): 0 for a zero vector, else acos of x / length clamped to [-1, 1], negative for y < 0.
-// The angle goes into MSG_DOZER_CONSTRUCT, so it is computed with the deterministic maths (RotWK's ACos RW 0x42F4F0 is the CRT's: parity is stop S-167)
+// The angle goes into MSG_DOZER_CONSTRUCT, so it is computed with the deterministic maths (RotWK's ACos RW 0x42F4F0 is the CRT's, which SimMath::acosDet is)
 float toAngle(float x, float y)
 {
 	const float len = SimMath::length2d(x, y);
@@ -89,7 +89,7 @@ std::vector<std::string> PlaceEventTranslator::stopLines()
 {
 	return {
 		"[S-1770] wall line build (QA2-FIX): RotWK's PlaceEventTranslator line build branch is ported (RW 0x83E911 .. 0x83E9B8: MSG_WALL_HUB_CONSTRUCT_SPAN from the hub to the "
-		"click with the build button's Options; the flag of RW 0x6A2D26); not ported: the release's restricted-area test (RW 0x707141, code 8) and the wall's "
+		"click with the build button's Options; the flag of RW 0x6A2D26); not ported: the wall's "
 		"line ghost (RW 0x6A2D38 ff); the build button is kept with the placement instead of being the GUI command (RW 0x94089B)" };
 }
 
@@ -177,7 +177,11 @@ void PlaceEventTranslator::handleBuildPlacements(bool judge)
 	// RW 0x6A3939: the legality only on odd client frames (TheGameClient vslot 0x7C & 1), at the drawable's site with the slot's angle (RW 0x6A39D7 .. 0x6A3A02)
 	if (judge && (m_ctx.ui.clientFrame() & 1))
 	{
-		const LegalBuildCode code = BuildPlacement::isLocationLegalToBuild(m_ctx.logic, shown, *tt->getFinalOverride(), angle, ghostOptions(), builder, nullptr);
+		LegalBuildCode code = BuildPlacement::isLocationLegalToBuild(m_ctx.logic, shown, *tt->getFinalOverride(), angle, ghostOptions(), builder, nullptr);
+		if (BuildPlacement::ghostInTheWay(m_ctx.logic, shown, *tt, angle, *builder))
+		{
+			code = LBC_OBJECTS_IN_THE_WAY; // RW 0x6A3A57 .. 0x6A3A65
+		}
 		m_ctx.ui.setPlaceLegalCode((int)code);
 	}
 }
@@ -257,12 +261,17 @@ MessageDisposition PlaceEventTranslator::leftClick(const ClientMessage &msg)
 			endPlacement(); // RW 0x83E7E9: vslot 0xDC(0, 0)
 			return MessageDisposition::Keep;
 	}
-	if (lineBuild)
+	// RW 0x83E80D: isLocationLegalToBuild (slot 0x44) with 0x49F; a line build skips it (RW 0x83E7FE)
+	LegalBuildCode code = LBC_OK;
+	if (!lineBuild)
 	{
-		return releaseLineBuild(*tt, *builder); // lane QA2-FIX: RW 0x83E911 (a line build skips the legality test, RW 0x83E7FE)
+		code = BuildPlacement::isLocationLegalToBuild(m_ctx.logic, location, *tt->getFinalOverride(), angle, placeOptions(), builder, nullptr);
 	}
-	// RW 0x83E80D: isLocationLegalToBuild (slot 0x44) with 0x49F (the restricted-area code 8 of RW 0x707141 is not ported: S-1770)
-	const LegalBuildCode code = BuildPlacement::isLocationLegalToBuild(m_ctx.logic, location, *tt->getFinalOverride(), angle, placeOptions(), builder, nullptr);
+	// RW 0x83E829 .. 0x83E880: a remembered building at the site, for a line build too
+	if (BuildPlacement::ghostInTheWay(m_ctx.logic, location, *tt, angle, *builder))
+	{
+		code = LBC_OBJECTS_IN_THE_WAY;
+	}
 	if (code != LBC_OK)
 	{
 		// RW 0x83EA4E: displayCantBuildMessage, RW 0x83EAC5: MiscAudio + 0xE8 (BadBuildingPlacementSound), RW 0x83EB02: setPlacementStart(null); the mode stays
@@ -272,6 +281,10 @@ MessageDisposition PlaceEventTranslator::leftClick(const ClientMessage &msg)
 		m_ctx.ui.requestMiscSound("BadBuildingPlacementSound");
 		m_ctx.ui.setPlacementStart(nullptr);
 		return MessageDisposition::Destroy;
+	}
+	if (lineBuild)
+	{
+		return releaseLineBuild(*tt, *builder); // lane QA2-FIX: RW 0x83E911
 	}
 	// lane BUILD-5 r2: a PORT's site and angle snap to the shore after the legality test (RW 0x83E8D4 .. 0x83E8FF: getPortTransform RW 0x794C63)
 	float placeAngle = angle;
