@@ -151,6 +151,8 @@ DENYLIST = {
     "fortress_exit_test.gd": "manual: requires private retail assets and a live skirmish",
     "water_normal_test.gd": "manual: requires GPU rendering for fixed-input water normals",
     "draw_cull_test.gd": "manual: requires GPU rendering and a frame_pre_draw for the draw-cull compaction",
+    "moving_texture_cull_test.gd": "manual: needs private RotWK/BFME2 assets and a frame_pre_draw; the moving textures of a model that leaves and enters the view",
+    "shadow_caster_cull_test.gd": "manual: needs private RotWK/BFME2 assets and GPU rendering; compares the picture with and without the shadow casters left out",
     "model_levels_battle_test.gd": "manual: needs private RotWK/BFME2 assets and GPU rendering; two worlds fight the same battle, with and without lighter model versions",
     "model_levels_test.gd": "manual: needs private RotWK/BFME2 assets, GPU rendering and a frame_pre_draw for the choice of a model's version",
     "standing_water_test.gd": "manual: requires private retail assets and GPU water rendering",
