@@ -7,7 +7,9 @@
 // formation was last refreshed more than 5 frames ago (BFME1 hard-codes 5; RotWK reads LOGICFRAMES_PER_SECOND), the contain's updateFormation(1) runs, which
 // stamps the frame and sends the member pass round again: members that have been displaced walk back to their slots. The base AIUpdateInterface::update
 // runs last.
-// STANCE-1: the IS_LEAVING_FACTORY retirement (RW 0x89E38A..0x89E3B4) is ported. NOT PORTED (S-222): the saved rally/reform branch, the "ready" notification of idle hordes (iface 0x98) and the per-frame horde tick
+// STANCE-1: the IS_LEAVING_FACTORY retirement (RW 0x89E38A..0x89E3B4) is ported. The stored rally point (RW 0x89E3B9 .. 0x89E3E8 / BFME2 0x89ABF9 .. 0x89AC28, the same code) is
+// ported for BFME2 1.06, whose buildings only store it (storeRallyPoint). RotWK's building orders the horde to the point itself, and that order takes IS_LEAVING_FACTORY off the
+// horde, so the branch finds nothing to do there. NOT PORTED (S-222): the "ready" notification of idle hordes (iface 0x98) and the per-frame horde tick
 // (iface 0xDC: the melee tick of M2).
 
 #pragma once
@@ -61,6 +63,8 @@ public:
 	// lane MOVE-2 r3 (S-1502): RW 0x870A1B, the melee part of the contain's update (RW 0x872FD8): the engaged target gone -> the melee ends (slot 0x138); else the
 	// melee behaviour's update (slot 0x14: Amoeba RW 0x9902A1, HoldGround RW 0x98B7CC) and the horde turns to face the target (or its horde)
 	void containMeleeUpdate();
+	// lane UBER-MT (Enhanced only): the reach checks of the members (RW 0x6F2956) that containMeleeUpdate will ask for, on the job pool before the list's pass
+	void prepareMelee();
 	// lane MOVE-2 r3: the melee behaviour's slot 0x34, read by the contain's slot 7 (RW 0x877D89) while the horde melees: Amoeba RW 0x98F819 hands out the member
 	// record's destination when its flag (+ 0x39) is set; HoldGround RW 0x8F8014 none (the member keeps its formation slot)
 	bool meleeDestination(ObjectID member, Coord3D &out) const;
@@ -68,6 +72,15 @@ public:
 	// (RW 0x9B501B), so a member at its melee destination always turns to the formation's facing and is never put on it; HoldGround's 0x1C is false
 	bool meleeAlwaysTurns() const;
 	ObjectID engagedTarget() const { return m_engagedTarget; }
+	// The rally point a BFME2 1.06 building leaves with the horde it has made (HordeContainInterface slot 0x244, BFME2 0x868C60: horde contain + 0x1DC / + 0x1E8; the port keeps
+	// it here, with its one reader marchToStoredRally). `menWalkOut`: the building did not return the men to formation, so they still walk to their places
+	void storeRallyPoint(const Coord3D &pos, bool menWalkOut)
+	{
+		m_storedRally = pos;
+		m_hasStoredRally = true;
+		m_rallyAfterWalk = menWalkOut;
+	}
+	const Coord3D *storedRallyPoint() const { return m_hasStoredRally ? &m_storedRally : nullptr; }
 	// ---- lane HORDE-2: what HordeMemberCollide (RW 0x8C0518) asks the horde of a member (RW HordeContainInterface slots; the port keeps the melee target id and the readiness
 	// expiry here: RW +0x16C / +0x170 are the cache this class keeps as m_cacheTarget / m_cacheExpiry) ----
 	// slot 0x16C: the melee target id (0 when none)
@@ -80,6 +93,8 @@ public:
 	// 100 (edge distance) of this horde. The cache lives on the horde object in both: RW in its contain (+ 0x16C / + 0x170), the port in its HordeAIUpdate, with
 	// the same writers (setMeleeTargetID, the refresh, the end of the melee RW 0x86C0F9; lane FLEECHASE-1: the ready test RW 0x98FA8E writes none); lane DECOMP-1 closed S-586
 	bool isInCurrentMelee(Object *t);
+	// lane UBER-MT: isInCurrentMelee(t) is true by its horde test alone (never true when isInCurrentMelee is false). It fills no geometry cache, so the job pool may ask
+	bool isInCurrentMeleeWithHordeOf(const Object *t) const;
 	// slot 0x15C RW 0x86D614: a member is attacking (AI slot 0x1BC) with IS_MELEE_ATTACKING
 	bool hasMeleeAttackingMember() const;
 	unsigned long long contactRefreshes() const { return m_contactRefreshes; }
@@ -126,8 +141,21 @@ private:
 	ObjectID m_cacheTarget = 0;
 	unsigned m_cacheExpiry = 0;
 	std::vector<MemberRecord> m_records;
+	struct PreparedReach
+	{
+		ObjectID member;
+		ObjectID enemy; ///< INVALID_ID: none in reach
+	};
+	Object *reachOf(Object &member, Object &target); ///< the member's reach check: prepareMelee's answer of this frame, else made now
+	std::vector<PreparedReach> m_preparedReach;      ///< not state: used in the frame that made it
+	unsigned m_preparedFrame = 0;
+	ObjectID m_preparedTarget = 0;
 	MeleeStats m_stats;
 	unsigned long long m_contactRefreshes = 0; ///< HORDE-2: readiness refreshes by member contact
+	Coord3D m_storedRally{ 0.0f, 0.0f, 0.0f }; ///< BFME2 horde contain + 0x1DC
+	bool m_hasStoredRally = false;             ///< BFME2 horde contain + 0x1E8
+	bool m_rallyAfterWalk = false;             ///< the men walk to their places first (BFME2: they are still in the set of interface + 0x54)
+	bool marchToStoredRally(ContainModuleInterface &contain, HordeContainInterface &horde);
 
 protected:
 	void updateBeforeBase() override;

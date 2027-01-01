@@ -102,6 +102,10 @@ PathfindCellInfo *PathfindCellInfoPool::get(PathfindCell *cell, const ICoord2D &
 		info->m_obstacleIsFence = 0;
 		info->m_obstacleIsTransparent = 0;
 		info->m_blockedByAlly = 0;
+		if (m_logIssued)
+		{
+			m_issued.push_back(info);
+		}
 	}
 	else
 	{
@@ -115,6 +119,18 @@ void PathfindCellInfoPool::release(PathfindCellInfo *info)
 	info->m_pathParent = m_firstFree;
 	m_firstFree = info;
 	info->m_isFree = 1;
+}
+
+void PathfindCellInfoPool::reclaimIssued()
+{
+	for (PathfindCellInfo *info : m_issued)
+	{
+		if (!info->m_isFree) // a record given back and handed out again is listed twice
+		{
+			release(info);
+		}
+	}
+	m_issued.clear();
 }
 
 int PathfindCellInfoPool::freeCount() const
@@ -223,6 +239,24 @@ bool PathfindCell::allocateInfo(PathfindCellInfoPool &pool, const ICoord2D &pos)
 		return m_info != nullptr;
 	}
 	return true;
+}
+
+void PathfindCell::copyForSearch(const PathfindCell &from, PathfindCellInfoPool &pool, const ICoord2D &pos)
+{
+	*this = from;
+	m_info = nullptr;
+	const PathfindCellInfo *theirs = from.m_info;
+	if (theirs == nullptr || !allocateInfo(pool, pos))
+	{
+		return;
+	}
+	m_info->m_obstacleID = theirs->m_obstacleID;
+	m_info->m_obstacleIsFence = theirs->m_obstacleIsFence;
+	m_info->m_obstacleIsTransparent = theirs->m_obstacleIsTransparent;
+	for (int k = 0; k < OCC_KIND_COUNT; ++k)
+	{
+		m_info->m_occupants[k] = theirs->m_occupants[k];
+	}
 }
 
 bool PathfindCell::hasAnyOccupant() const

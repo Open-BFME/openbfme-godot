@@ -25,6 +25,7 @@
 
 #include "GameLogic/LivingWorld/LivingWorldAI.h"
 
+#include "GameLogic/LivingWorld/LivingWorldEditionRules.h"
 #include "GameLogic/LivingWorld/LivingWorldLogic.h"
 #include "GameLogic/SimMath.h"
 
@@ -142,6 +143,13 @@ void LWAIWorldInformation::gather(const LivingWorldLogic &logic)
 	{
 		AIPlayerInfo &pi = players[p];
 		pi.treasury = logic.treasury((int)p);
+		if (!EditionRules::aiPlansByTreasury(logic.edition()))
+		{
+			// BFME2 GatherWorldInformation 0x90366B (0x903A2D .. 0x903A59): the armies' and queued points, the limit, the template's MaxWorldCP
+			pi.usedCP = logic.commandPointsUsed((int)p);
+			pi.limitCP = logic.commandPointLimit((int)p);
+			pi.maxCP = logic.maxWorldCommandPoints((int)p);
+		}
 		for (const auto &e : regionsByOwner)
 		{
 			pi.regionCount += e.first == (int)p ? 1 : 0;

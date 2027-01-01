@@ -12,6 +12,7 @@
 #include "GameLogic/Armor.h"
 #include "GameLogic/ArmorSet.h"
 #include "GameLogic/Damage.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Object/RetailObjectWorld.h"
 #include "GameLogic/ObjectFilter.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -83,6 +84,7 @@ public:
 	bool victimFlankedBySource() override { return false; }
 	bool sourceFlankedByVictim() override { return false; }
 	bool weaponSourceIsVictim() override { return false; }
+	bool suicideWeaponKillsItsShooter() override { return CombatEditionRules::suicideWeaponKillsItsShooter(GameEdition::RotWK201); }
 	std::uint32_t sourcePlayerMask() override { return 0; }
 	unsigned weaponSourceID() override { return 0; }
 };

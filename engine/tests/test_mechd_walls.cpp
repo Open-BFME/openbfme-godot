@@ -329,7 +329,10 @@ TEST_CASE("mechd: a footman ordered onto a Helm's Deep wall top goes up a deploy
 		dai->aiIdle(CMD_FROM_AI);
 		dai->mover().destroyPath();
 	}
-	const Coord3D dp{ onWall.x - 2.0f, onWall.y - 12.0f, pf.getLayerHeight(onWall.x - 2.0f, onWall.y - 12.0f, wallLayer) };
+	// Keep the defender on the wall deck: the prior cross-wall offset landed outside the top and resolved to ground elevation.
+	const float defenderX = onWall.x - wb[0] * 10.0f;
+	const float defenderY = onWall.y - wb[3] * 10.0f;
+	const Coord3D dp{ defenderX, defenderY, pf.getLayerHeight(defenderX, defenderY, wallLayer) };
 	defender->setPosition(&dp);
 	if (AIUpdateInterface *dai = defender->getAIUpdateInterface())
 	{

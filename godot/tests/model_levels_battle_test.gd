@@ -15,7 +15,7 @@ const HORDES_PER_SIDE := 16
 const FRAMES := 450
 const CHECK_EVERY := 30
 const DELTA := 1.0 / 30.0
-const HEIGHT := 300.0 # the camera above the battle: near enough for all three versions
+const HEIGHT := 150.0 # the camera above the battle: near enough for all three versions
 
 var _failures := 0
 

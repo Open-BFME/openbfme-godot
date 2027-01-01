@@ -42,9 +42,9 @@
 //     behave alike (no edition variant).
 //   * ZH (donor): the same fields, the same steps and the same never-set m_everFired.
 // WHAT IS INFERENCE (OpenBFME, stop S-7591):
-//   * the contacts: the port calls onCollide from its own contact passes (AIWorld::processCollisions for the AI units, S-581 / S-780), not from RW's
-//     collision manager (RW 0xB6D060, every registered object without INERT / NO_COLLIDE): a FireWeaponCollide object without an AI (or inside the AI
-//     pass's exclusions: IMMOBILE, out of the world) meets nothing;
+//   * the contacts, Enhanced mode only: the port calls onCollide from its own contact passes (AIWorld::processCollisions for the AI units, S-581 / S-780),
+//     so a FireWeaponCollide object without an AI (or inside the AI pass's exclusions: IMMOBILE) meets nothing there. In Original mode they are the
+//     collision manager's (CollisionManager.h, RW 0xB6D060: every registered object without INERT / NO_COLLIDE), as retail's;
 //   * the weapon template is looked up by name in the constructor (RW resolves it at the parse: the same template unless a later INI replaces it);
 //   * a missing template (no CollideWeapon, or a name the store lacks): RW's loadAmmoNow (RW 0x6CEE0F) first calls computeBonus RW 0x6CA7AC, which
 //     reads the null template's + 0xE0 (RW 0x6CA7E8) and crashes at the first contact that passes shouldFireWeapon; the port reports a named

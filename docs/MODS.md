@@ -65,7 +65,8 @@ objects.
   loaded is refused: move it into the mod folder.
 - The mod is fingerprinted when it is loaded: every archive and every loose file, by name, size and MD5. Editing a mod file while the game
   runs is an error; restart instead.
-- **What has to match to play together (profile 3, lane PROFILE-3).** Lobbies, replays and saves compare what the simulation reads: every
+- **What has to match to play together (profile 3, lane PROFILE-3; profile 4 adds the game edition).** Lobbies, replays and saves compare the
+  game edition (RotWK 2.01 or BFME2 1.06) and what the simulation reads: every
   file under `data\ini\`, `data\scripts\`, `bases\` (the AI's base layouts) and `libraries\` (the AI's script libraries), every
   file in a map's folder except its pictures and strings (the map, `map.ini`, `scripts.lua` ...), and every model under `art\w3d\`, as
   the game resolves them with the mod loaded. A test traces every file a retail game and a mod game read and fails on any file outside
@@ -220,7 +221,7 @@ button. `--asset-packs`, `--asset-pack-on=<name>` and `--asset-pack-off=<name>` 
 - **Lighter versions for large battles.** The games ship many soldiers three times: `gumaarms_skn.w3d`, a lighter `gumaarms_sknm.w3d` and the
   lightest `gumaarms_sknl.w3d`. A pack that brings a more detailed soldier should bring all three. Members of a horde whose draw module says
   `StaticModelLODMode = Yes` are drawn with the version that fits their size on the screen: the most detailed one whose average triangle
-  still covers a pixel. Their shadow uses the version that fits the shadow map. All three need the same parts on the same bones (one part
+  still covers 4 pixels. Their shadow uses the version that fits the shadow map. All three need the same parts on the same bones (one part
   may have another name) with the same materials, and the lighter ones must come from the same pack. If the pack has the full model only, it is
   drawn at every size, because the game's own lighter files would show another soldier.
 - **Which file wins.** The base game, then `--mod-install`, then `-mod`, then the asset packs. A pack draws over a mod's file of the same

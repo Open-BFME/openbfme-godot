@@ -11,6 +11,7 @@
 #include "Common/PlayerList.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "Common/Xfer.h"
+#include "GameLogic/EconomyEditionRules.h"
 #include "GameLogic/EconomyStops.h"
 #include "GameLogic/ExperienceLevels.h"
 #include "GameLogic/GameLogic.h"
@@ -177,6 +178,21 @@ int Economy::applyIncomeMultipliers(const Player &owner, float amountF) const
 	return applyHandicapMoney(owner, NumericState::cvttss2si(amountF));
 }
 
+int Economy::autoDepositAmount(const Player &owner, int depositAmount, float bonus) const
+{
+	if (!EconomyEditionRules::autoDepositTruncatesBeforeMultiplier(m_logic.edition()))
+	{
+		return applyIncomeMultipliers(owner, NumericState::sseMul(NumericState::sseFromInt32(depositAmount), bonus));
+	}
+	// BFME2 0x89A4E6 .. 0x89A53A: fild amount; fmul bonus; _ftol2; in a multiplayer game fild that (unsigned); fmul the multiplier; _ftol2
+	std::uint32_t amount = NumericState::ftol2Low32(NumericState::pc24MulW((double)depositAmount, (double)bonus));
+	if (isMultiplayerGame())
+	{
+		amount = NumericState::ftol2Low32(NumericState::pc24MulW(NumericState::fildU32(amount), (double)multiPlayMoneyMult(livePlayableCount(false))));
+	}
+	return applyHandicapMoney(owner, (std::int32_t)amount);
+}
+
 int Economy::awardBounty(Player &killerOwner, Object *killer, const Object &victim)
 {
 	if (!killer)
@@ -272,11 +288,12 @@ void Economy::initCommandPoints(Player &player)
 	}
 	const bool evil = player.getPlayerTemplate() ? player.getPlayerTemplate()->m_evil : false; // RW 0x6AA432: template + 0x1BC
 	const bool kind3 = m_context.gameKind == 3;
-	const bool mp = isMultiplayerCommandPointGame();
+	const bool splitByKind = EconomyEditionRules::commandPointsSplitByGameKind(m_logic.edition());
+	const bool mp = splitByKind ? isMultiplayerCommandPointGame() : isMultiplayerGame();
 	CommandPointsSource src;
-	if (kind3 && mp)
+	if (mp && (kind3 || !splitByKind))
 	{
-		// RW 0x6A7E11 .. 0x6A7ECC: the MPn pair of the live player count (with the territory counters), n >= 8 -> MP8, ... n == 3 -> MP3, else MP2
+		// RW 0x6A7E11 .. 0x6A7ECC / BFME2 0x6A720C .. 0x6A72BA: the MPn pair of the live player count (with the territory counters), n >= 8 -> MP8, ... n == 3 -> MP3, else MP2
 		const int n = livePlayableCount(true);
 		const int slot = n >= 8 ? 6 : n >= 7 ? 5 : n >= 6 ? 4 : n >= 5 ? 3 : n == 4 ? 2 : n == 3 ? 1 : 0;
 		const EconomySettings::Pair &good = m_settings.goodMP[slot];
@@ -287,7 +304,7 @@ void Economy::initCommandPoints(Player &player)
 		src.territoryEvilTerm = CpMath::mul(player.commandPoints().getTerritoryEvil(), bad.start);
 		src.territoryGoodTerm = CpMath::mul(player.commandPoints().getTerritoryGood(), good.start);
 	}
-	else if (!kind3 && mp)
+	else if (mp)
 	{
 		// RW 0x6A7CEB: the Living World branch chooses the MP2 pair and adds the world's own terms (not ported: S-254)
 		const EconomySettings::Pair &chosen = evil ? m_settings.evilMP[0] : m_settings.goodMP[0];
@@ -296,7 +313,7 @@ void Economy::initCommandPoints(Player &player)
 	}
 	else
 	{
-		// RW 0x6A7ED1: a human player of a campaign game, or a computer player
+		// RW 0x6A7ED1 / BFME2 0x6A72BF: a human player of a campaign game, or a computer player
 		const EconomySettings::Pair &chosen = player.getPlayerType() == PLAYER_HUMAN ? (evil ? m_settings.evilSolo : m_settings.goodSolo) : (evil ? m_settings.evilAI : m_settings.goodAI);
 		src.start = chosen.start;
 		src.cap = chosen.cap;
@@ -369,6 +386,47 @@ void Economy::objectLost(Player &player, const Object &obj)
 	else
 	{
 		player.commandPoints().removeUsage(commandPointUsageOf(obj));
+	}
+}
+
+void Economy::moveCommandPoints(Player &from, Player &to, const Object &obj, bool contents)
+{
+	objectLost(from, obj);
+	objectGained(to, obj);
+	const ContainModuleInterface *contain = contents ? obj.getContain() : nullptr;
+	const ContainModuleInterface::ContainedItemsList *items = contain ? contain->getContainedItemsList() : nullptr; // slot 0x118
+	if (items)
+	{
+		for (const Object *item : *items)
+		{
+			moveCommandPoints(from, to, *item, true);
+		}
+	}
+}
+
+void Economy::handOverCommandPoints(Player *from, Player *to, const Object &obj)
+{
+	static const int hordeMember = ObjectTemplateInfoBuilder::objectStatusIndex("HORDE_MEMBER"); // 0x26
+	if (EconomyEditionRules::ownerChangeMovesCommandPoints(m_logic.edition()) || !from || !to || (hordeMember >= 0 && obj.testStatus((unsigned)hordeMember)))
+	{
+		return;
+	}
+	moveCommandPoints(*from, *to, obj, true);
+}
+
+void Economy::handOverTeamCommandPoints(Player *from, Player *to, const std::vector<Object *> &members)
+{
+	static const int horde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE"); // template + 0x115, 0x20
+	if (EconomyEditionRules::ownerChangeMovesCommandPoints(m_logic.edition()) || !from || !to || from == to)
+	{
+		return;
+	}
+	for (const Object *member : members)
+	{
+		if (horde < 0 || !member->isKindOf((unsigned)horde))
+		{
+			moveCommandPoints(*from, *to, *member, true);
+		}
 	}
 }
 

@@ -143,7 +143,7 @@ void CastleUpgrade::giveToWallsInRange(const UpgradeTemplate *u)
 		}
 		return false;
 	});
-	for (const PartitionHit &hit : logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_wallUpgradeRadius, FROM_CENTER_3D, { &anyWall }, ITER_FASTEST))
+	for (const PartitionHit &hit : logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_wallUpgradeRadius, FROM_BOUNDINGSPHERE_2D, { &anyWall }, ITER_FASTEST))
 	{
 		if (hit.object->getControllingPlayer() == obj->getControllingPlayer()) // RW 0x8BAA77 .. 0x8BAA89
 		{

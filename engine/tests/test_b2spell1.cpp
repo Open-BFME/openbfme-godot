@@ -17,7 +17,7 @@
 
 TEST_CASE("b2spell1 MAP GOOD Rivendell: the local player has GoodSpellBook, 5 points and GoodSpellStoreCommandSet's 16 powers, the first four for sale")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	campaigntest::Mission m;
 	m.loadCampaignMission(*s, "GOOD_CAMPAIGN", 0);
 	m.step(5);
@@ -48,5 +48,5 @@ TEST_CASE("b2spell1 MAP GOOD Rivendell: the local player has GoodSpellBook, 5 po
 	CHECK(store.buttons()[2].cost == 5);
 	InGameSpellBookModel bar;
 	REQUIRE(bar.refresh(s->world->commands(), m.logic(), *p));
-	CHECK(bar.buttons().size() == 25u); // GoodSpellBookCommandSet; none owned before a purchase
+	CHECK(bar.buttons().size() == 26u); // BFME2 1.06 GoodSpellBookCommandSet (includes slot 26 Command_SpellBookElvenWoodMP); none owned before a purchase
 }

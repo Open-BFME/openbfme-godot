@@ -10,6 +10,7 @@ The simulation, the network and the replays are not involved. This is drawing on
 
 - Members of hordes are drawn with the most detailed version of their model (`X`, `XM`, `XL`) whose average triangle still covers a pixel. The choice is made
   per soldier and per frame, from the model's own triangles and surface (`engine/src/Libraries/WWVegas/WW3D2/modellevels.h`), without a distance setting.
+  Since 2026-12-28 the limit is 4 pixels, not one: `2026-12-28-model-levels-earlier.md`. The numbers below were measured with one pixel.
 - The shadow maps draw the version whose average triangle covers a texel.
 - A lighter file is used only when it shows the same soldier. The conditions, and the units that stay as they are, are in `docs/stops/S-7777.md`.
 

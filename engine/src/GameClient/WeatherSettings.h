@@ -12,7 +12,9 @@
 
 #include <string>
 
-struct WeatherSetting
+// Not named WeatherSetting: WeatherSetting.h has a struct of that name without the two bookkeeping members at the end. Two different structs with one name
+// share their inline functions at link time, and this constructor then wrote past the end of the other, smaller object.
+struct MapWeatherSetting
 {
 	std::string snowTexture = "EXSnowFlake.tga";                                  // +0x18
 	float snowFrequencyScaleX = 0.0533f;                                          // +0x1C

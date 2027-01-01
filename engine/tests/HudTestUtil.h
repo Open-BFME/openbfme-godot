@@ -53,6 +53,39 @@ struct SharedWorld
 	MetaMap meta;
 };
 
+inline void initShared(SharedWorld &s, retailtest::Mount *mount)
+{
+	s.mount = mount;
+	if (s.mount && s.mount->fs)
+	{
+		s.world = std::make_unique<RetailObjectWorld>(*s.mount->fs);
+		if (!s.world->load(&s.error))
+		{
+			s.world.reset();
+		}
+		else if (!MapObjectGameData::load(*s.mount->fs, s.options, &s.error) || !MapObjectGameData::loadPlayerTemplates(*s.mount->fs, s.options, &s.error)
+			|| !MapCreationHooks::load(*s.mount->fs, s.options.creationScripts, &s.error))
+		{
+			s.world.reset();
+		}
+		else if (!MouseSettings::load(*s.mount->fs, s.mouse, &s.error))
+		{
+			s.world.reset();
+		}
+		else
+		{
+			s.metaEnv = std::make_unique<INIEnvironment>();
+			s.metaEnv->fileSystem = s.mount->fs.get();
+			s.meta.registerBlocks(*s.metaEnv);
+			// the default map then the language's (retail data: Data\INI\CommandMap.ini has one block, the English archive's CommandMap.ini 94)
+			if (!s.meta.load(*s.metaEnv, "Data\\INI\\CommandMap.ini", &s.error) || !s.meta.load(*s.metaEnv, "CommandMap.ini", &s.error))
+			{
+				s.world.reset();
+			}
+		}
+	}
+}
+
 inline SharedWorld &shared()
 {
 	static SharedWorld s;
@@ -60,35 +93,19 @@ inline SharedWorld &shared()
 	if (!built)
 	{
 		built = true;
-		s.mount = retailtest::pureMount();
-		if (s.mount && s.mount->fs)
-		{
-			s.world = std::make_unique<RetailObjectWorld>(*s.mount->fs);
-			if (!s.world->load(&s.error))
-			{
-				s.world.reset();
-			}
-			else if (!MapObjectGameData::load(*s.mount->fs, s.options, &s.error) || !MapObjectGameData::loadPlayerTemplates(*s.mount->fs, s.options, &s.error)
-				|| !MapCreationHooks::load(*s.mount->fs, s.options.creationScripts, &s.error))
-			{
-				s.world.reset();
-			}
-			else if (!MouseSettings::load(*s.mount->fs, s.mouse, &s.error))
-			{
-				s.world.reset();
-			}
-			else
-			{
-				s.metaEnv = std::make_unique<INIEnvironment>();
-				s.metaEnv->fileSystem = s.mount->fs.get();
-				s.meta.registerBlocks(*s.metaEnv);
-				// the default map then the language's (retail data: Data\INI\CommandMap.ini has one block, the English archive's CommandMap.ini 94)
-				if (!s.meta.load(*s.metaEnv, "Data\\INI\\CommandMap.ini", &s.error) || !s.meta.load(*s.metaEnv, "CommandMap.ini", &s.error))
-				{
-					s.world.reset();
-				}
-			}
-		}
+		initShared(s, retailtest::pureMount());
+	}
+	return s;
+}
+
+inline SharedWorld &bfme2Shared()
+{
+	static SharedWorld s;
+	static bool built = false;
+	if (!built)
+	{
+		built = true;
+		initShared(s, retailtest::bfme2Mount());
 	}
 	return s;
 }
@@ -96,6 +113,19 @@ inline SharedWorld &shared()
 inline bool haveWorld(const char *what)
 {
 	SharedWorld &s = shared();
+	if (!s.mount)
+	{
+		retailtest::printSkip(what);
+		return false;
+	}
+	REQUIRE_MESSAGE(s.mount->fs != nullptr, s.mount->error);
+	REQUIRE_MESSAGE(s.world != nullptr, s.error);
+	return true;
+}
+
+inline bool haveBfme2World(const char *what)
+{
+	SharedWorld &s = bfme2Shared();
 	if (!s.mount)
 	{
 		retailtest::printSkip(what);

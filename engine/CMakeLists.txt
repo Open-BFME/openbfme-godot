@@ -522,6 +522,7 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/LogicModules.cpp
     src/GameLogic/Module/FadeAndDieOrnamentUpdate.cpp
     src/GameLogic/Object/Contain/HordeContainRuntime.cpp
+    src/GameLogic/Object/DrawableParts.cpp
     src/GameLogic/GameLogicSettings.cpp
     src/GameLogic/MapObjectLoop.cpp
     src/GameClient/Drawable.cpp
@@ -656,6 +657,7 @@ add_library(openbfme SHARED
     src/GodotDevice/GodotGameWorldPrewarm.cpp # PERF-4: client model prewarm, excluded from the sim audit
     # FX-1: FXLists and particle systems
     src/GodotDevice/GodotFXPlayer.cpp
+    src/GodotDevice/GodotParticleObjects.cpp # its DRAWABLE particles' models
     src/GodotDevice/GodotShaderBudget.cpp # SHADER-BUDGET-1
     # START-1: the new-game message and the load screen as Godot data
     ${OPENBFME_START_GODOT_SOURCES}
@@ -729,6 +731,7 @@ endif()
 # ---- unit tests --------------------------------------------------------------------------
 if(OPENBFME_BUILD_TESTS)
 include(cmake/AudioFixtures.cmake)
+include(cmake/TestProgram.cmake) # OPENBFME_TEST_HALF, openbfme_tests_run()
 # Every .cpp of tests/ is built into the test program, so a new test file needs no entry here (the glob is checked again at every build). The ones named
 # below are programs of their own.
 file(GLOB OPENBFME_TEST_SOURCES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} tests/*.cpp)
@@ -739,12 +742,13 @@ if(UNIX AND NOT APPLE)
 else()
     list(REMOVE_ITEM OPENBFME_TEST_SOURCES tests/test_linux_runtime_shims.cpp)
 endif()
+openbfme_select_test_half(OPENBFME_TEST_SOURCES)
 add_executable(openbfme_tests ${OPENBFME_TEST_SOURCES})
 target_link_libraries(openbfme_tests PRIVATE openbfme_core)
 # a separate process for the independent-process determinism test of lua_pushusertag userdata (tests/test_lua_runtime.cpp)
 add_executable(openbfme_lua_probe tests/lua_userdata_probe.cpp)
 target_link_libraries(openbfme_lua_probe PRIVATE openbfme_lua)
-add_dependencies(openbfme_tests openbfme_lua_probe)
+openbfme_tests_run(openbfme_lua_probe)
 target_compile_definitions(openbfme_tests PRIVATE OPENBFME_LUA_PROBE_EXE="$<TARGET_FILE:openbfme_lua_probe>")
 if(WIN32)
     # the real shlwapi path calls are the oracle for Win32Path (tests/test_win32path.cpp)
@@ -843,6 +847,12 @@ target_link_libraries(openbfme_eval_harness PRIVATE openbfme_core)
 target_include_directories(openbfme_eval_harness PRIVATE src tests)
 target_compile_definitions(openbfme_eval_harness PRIVATE OPENBFME_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 openbfme_sim_register_target(openbfme_eval_harness)
+# the fights AIArsenal is fitted to, also by name only
+add_executable(openbfme_ai_duel EXCLUDE_FROM_ALL ../tools/ai_v2/duel.cpp tests/RetailTestMount.cpp tests/StartTestUtil.cpp)
+target_link_libraries(openbfme_ai_duel PRIVATE openbfme_core)
+target_include_directories(openbfme_ai_duel PRIVATE src tests)
+target_compile_definitions(openbfme_ai_duel PRIVATE OPENBFME_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+openbfme_sim_register_target(openbfme_ai_duel)
 
 # the contract holds for every target that carries simulation code or links it: nothing added to a target after its registration may override it
 openbfme_sim_check_targets()

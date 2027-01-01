@@ -1,11 +1,12 @@
-## Headless test of lane BFME2CAMP1: the BFME2 Good / Evil campaigns start from BFME2's own main menu (the BFME2 menu style, Options.ini
+## Headless test of edition-bound linear campaigns: BFME2 Good / Evil run under BFME2 1.06; Angmar remains in RotWK 2.01. The BFME2 campaigns start
+## from BFME2's own main menu (the BFME2 menu style, Options.ini
 ## OpenBFMEMainMenuStyle = bfme2) with the player's clicks: Solo Play, BFME2 MainMenu.apt's SoloPlayNav.GoodCampaign (or EvilCampaign), the movie's
 ## LevelOfDifficulty choice -> AptMainMenu::GoodCampaign / EvilCampaign (RotWK's RW 0x91AF46 / 0x91AF69 -> RW 0x91BE05 / 0x91BDA6: GOOD_CAMPAIGN /
 ## EVIL_CAMPAIGN at that difficulty, game.gd start_bfme2_campaign), then the campaign's opening movie (skipped as by Esc) and its first mission:
 ##   1. Good, Easy: GOOD_CAMPAIGN at difficulty 0, Good_Campaign_Intro, then MAP GOOD Rivendell in game;
 ##   2. Evil, Hard: EVIL_CAMPAIGN at difficulty 2, then MAP EVIL Lorien;
-##   3. (an OpenBFME addition, AptMainMenu.h ExtraRows) the BFME2 style's added Angmar Campaign row, Easy: ANGMAR_CAMPAIGN at difficulty 0;
-##   4. the RotWK style (the default Options.ini) and its added Good Campaign row, Medium: GOOD_CAMPAIGN at difficulty 1;
+##   3. RotWK 2.01's Angmar Campaign in its own edition and menu, Easy: ANGMAR_CAMPAIGN at difficulty 0;
+##   4. the RotWK skin over BFME2 1.06 data still exposes the BFME2 Good campaign and starts GOOD_CAMPAIGN at difficulty 1;
 ##   5. the campaign's carry-over (scripts/campaign_save_test.gd "carry"): Rivendell won, its auto-save, Next Mission: High Pass spawns the carried
 ##      Glorfindel and Gloin.
 ## scenes/game.tscn runs as a child process with an isolated Options.ini.
@@ -17,6 +18,7 @@ extends SceneTree
 
 var _failures := 0
 var _options := ""
+var _original_edition := ""
 
 
 func _initialize() -> void:
@@ -72,6 +74,8 @@ func _run() -> int:
 	var f := FileAccess.open(_options, FileAccess.WRITE)
 	f.store_string("OpenBFMEMainMenuStyle = bfme2\n")
 	f.close()
+	_original_edition = OS.get_environment("OPENBFME_EDITION")
+	OS.set_environment("OPENBFME_EDITION", "bfme2")
 	# 1. the Good campaign at Easy
 	var t1 := _game(["--campaign-click=GoodCampaign:Easy", "--movie-skip-after=3000", "--shell-pictures-quit=2"])
 	_check(_clicked(t1, ["SoloPlayNav", "SoloPlayNav.GoodCampaign", "LevelOfDifficulty.Easy"]), "1: Solo Play, Good Campaign, Easy were clicked")
@@ -84,23 +88,29 @@ func _run() -> int:
 	_check(_clicked(t2, ["SoloPlayNav", "SoloPlayNav.EvilCampaign", "LevelOfDifficulty.Hard"]), "2: Solo Play, Evil Campaign, Hard were clicked")
 	_check(t2.contains("CAMPAIGN start EVIL_CAMPAIGN (difficulty 2): 8 missions"), "2: BFME2's Evil button started EVIL_CAMPAIGN at Hard (8 missions)")
 	_check(t2.contains("SHELL PICTURES in game (campaign EVIL_CAMPAIGN 0)"), "2: the first mission (MAP EVIL Lorien) is in game")
-	# 3. the BFME2 style's Angmar Campaign row (a copy of its Good Campaign row sending AptMainMenu::Expansion1Campaign)
+	# 3. RotWK's own edition and menu keep Angmar isolated from BFME2's Good/Evil records.
+	OS.set_environment("OPENBFME_EDITION", "rotwk")
+	f = FileAccess.open(_options, FileAccess.WRITE)
+	f.store_string("OpenBFMEMainMenuStyle = rotwk\n")
+	f.close()
 	var t3 := _game(["--campaign-click=Expansion1Campaign:Easy", "--movies=off", "--shell-pictures-quit=2"])
-	_check(_clicked(t3, ["SoloPlayNav", "SoloPlayNav.Expansion1Campaign", "LevelOfDifficulty.Easy"]), "3: Solo Play, Angmar Campaign, Easy were clicked (BFME2 style)")
-	_check(t3.contains("CAMPAIGN start ANGMAR_CAMPAIGN (difficulty 0): 8 missions"), "3: the added row started ANGMAR_CAMPAIGN at Easy")
-	# 4. the RotWK style: its Good Campaign row (a copy of its Angmar row sending AptMainMenu::GoodCampaign)
+	_check(_clicked(t3, ["SoloPlayNav", "SoloPlayNav.Expansion1Campaign", "LevelOfDifficulty.Easy"]), "3: Solo Play, Angmar Campaign, Easy were clicked (RotWK style)")
+	_check(t3.contains("CAMPAIGN start ANGMAR_CAMPAIGN (difficulty 0): 8 missions"), "3: RotWK's native row started ANGMAR_CAMPAIGN at Easy")
+	# 4. a different menu skin still offers BFME2's Good campaign from BFME2 data.
+	OS.set_environment("OPENBFME_EDITION", "bfme2")
 	f = FileAccess.open(_options, FileAccess.WRITE)
 	f.store_string("OpenBFMEMainMenuStyle = rotwk\n")
 	f.close()
 	var t4 := _game(["--campaign-click=GoodCampaign:Medium", "--movies=off", "--shell-pictures-quit=2"])
-	_check(_clicked(t4, ["SoloPlayNav", "SoloPlayNav.GoodCampaign", "LevelOfDifficulty.Medium"]), "4: Solo Play, Good Campaign, Medium were clicked (RotWK style)")
-	_check(t4.contains("CAMPAIGN start GOOD_CAMPAIGN (difficulty 1): 8 missions"), "4: the added row started GOOD_CAMPAIGN at Medium")
+	_check(_clicked(t4, ["SoloPlayNav", "SoloPlayNav.GoodCampaign", "LevelOfDifficulty.Medium"]), "4: Solo Play, Good Campaign, Medium were clicked (RotWK skin)")
+	_check(t4.contains("CAMPAIGN start GOOD_CAMPAIGN (difficulty 1): 8 missions"), "4: the BFME2 campaign started at Medium under BFME2 data")
 	_check(t4.contains("SHELL PICTURES in game (campaign GOOD_CAMPAIGN 0)"), "4: MAP GOOD Rivendell is in game")
 	# 5. the carry-over from Rivendell to High Pass
 	var saves := directory.path_join("save")
 	DirAccess.make_dir_recursive_absolute(saves)
 	var t5 := _game(["--campaign=GOOD_CAMPAIGN", "--mission=0", "--campaign-win", "--save-dir=" + saves, "--campsave-test=carry", "--movies=off"])
 	_check(t5.contains("CAMPSAVE1 RESULT: ok"), "5: Rivendell won, its carry-over saved and spawned in High Pass")
+	OS.set_environment("OPENBFME_EDITION", _original_edition)
 	for file in DirAccess.get_files_at(saves):
 		DirAccess.remove_absolute(saves.path_join(file))
 	DirAccess.remove_absolute(saves)

@@ -70,7 +70,7 @@ UpdateSleepTime DelayedLuaEventUpdate::update()
 
 	std::vector<ObjectID> targets;
 	const ObjectID selfID = me->getID();
-	const PartitionHits hits = logic.partition().iterateObjectsInRange(*me->getPosition(), m_radius, FROM_CENTER_3D, { &filter }, ITER_SORTED_NEAR_TO_FAR);
+	const PartitionHits hits = logic.partition().iterateObjectsInRange(*me->getPosition(), m_radius, FROM_CENTER_2D, { &filter }, ITER_SORTED_NEAR_TO_FAR);
 	for (const PartitionHit &hit : hits)
 	{
 		if (hit.object && hit.object->getID() != selfID)

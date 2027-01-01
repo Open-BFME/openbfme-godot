@@ -19,8 +19,8 @@ namespace
 {
 const char *const kStop =
 	"[S-5601] DeflectSpecialPower (RW 0x8C9A86 update, 0x8C99DB initiate, 0x8C9A3C onCollide) is ported whole, but nothing in the data starts it (the shield wall button "
-	"is commented out) and the deflectable projectiles are NO_COLLIDE, which the collision manager does not pair (RW 0x68E31F): its onCollide is called only by the AI "
-	"units' contact pass, where it does nothing. INFERENCE from the data";
+	"is commented out) and the deflectable projectiles are NO_COLLIDE, which the collision manager does not pair (RW 0x68E31F): its onCollide "
+	"is called only for other objects, where it does nothing. INFERENCE from the data";
 
 // RW 0x68BE97: the object's locomotor speed (RW 0x68B34C: the current locomotor's speed per frame when above zero, else 0) is above 0.1 (RW 0xBD83D4)
 bool isMoving(Object &obj)

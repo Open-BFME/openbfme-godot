@@ -114,6 +114,7 @@ void Pathfinder::classifyFence(PathfindObject &obj, bool insert)
 
 void Pathfinder::classifyObjectFootprint(PathfindObject &obj, bool insert, bool keepGateFlag)
 {
+	++m_structVersion; // lane UBER-MT: footprints, wall pieces, raised layers
 	if (obj.isKindOf(PK_BRIDGE_TOWER) || obj.isKindOf(PK_PROJECTILE) || obj.isKindOf(PK_DO_NOT_CLASSIFY))
 	{
 		return;
@@ -132,6 +133,13 @@ void Pathfinder::classifyObjectFootprint(PathfindObject &obj, bool insert, bool 
 		}
 		removeUnitFromPathfindMap(obj);
 		classifyWall(obj, false); // lane WALL-1: a wall piece's tops and ramps leave with it (none when it never classified any)
+	}
+	else
+	{
+		if (!m_uberLimits) // Original: RW 0x936B7D -> 0x68B44B; Enhanced keeps its newer placement pass and reservation timing
+		{
+			updatePos(obj); // a unit put on the map takes its position cell here; for an ambient animal (INERT) this is the only time
+		}
 	}
 	if (!obj.isKindOf(PK_STRUCTURE))
 	{

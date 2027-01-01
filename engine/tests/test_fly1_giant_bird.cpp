@@ -621,7 +621,7 @@ TEST_CASE("fly1 retail: every template of the retail data with a GiantBirdAIUpda
 	}
 }
 
-TEST_CASE("fly1 retail: the skirmish AI's attack-move (AITacticalAI: the group move, then armAttackMove) flies a fell beast toward a point and it strikes the enemy barracks it meets")
+TEST_CASE("fly1 retail: the skirmish AI's attack-move (AITacticalAI: the group's attack-move) flies a fell beast toward a point and it strikes the enemy barracks it meets")
 {
 	OPENBFME_REQUIRE_START(s);
 	FlyArena arena(*s, "FactionMordor", "FactionMen");
@@ -635,8 +635,7 @@ TEST_CASE("fly1 retail: the skirmish AI's attack-move (AITacticalAI: the group m
 	arena.step(2);
 	const float full = health(barracks);
 	// RW 0x8F17EE AIGroup::groupAttackMoveToPosition: the member's attack move (AI command 0xF -> RW 0x76A09D: GiantBirdAttackMoveToState 0x3FB)
-	ai->aiMoveToPosition(Coord3D{ 2300.0f, 800.0f, 0.0f }, CMD_FROM_AI);
-	REQUIRE(ai->armAttackMove(ai->stateMachine().goalPosition(), CMD_FROM_AI));
+	REQUIRE(ai->aiAttackMoveToPosition(Coord3D{ 2300.0f, 800.0f, 0.0f }, CMD_FROM_AI));
 	CHECK(ai->currentStateId() == (unsigned)GiantBirdAIUpdate::STATE_ATTACK_MOVE);
 	int f = 0;
 	for (; f < 400 && health(barracks) == full; ++f)

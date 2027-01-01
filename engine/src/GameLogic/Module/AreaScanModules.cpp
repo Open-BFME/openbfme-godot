@@ -32,8 +32,8 @@ const char *const kLargeGroupFile = "LargeGroupBonusUpdate.cpp"; // RW 0xC63A68 
 
 const char *const kStop =
 	"[S-1023] area scans: LargeGroupBonusUpdate (RW 0x8938D9) and PassiveAreaEffectBehavior (RW 0x887DF7) run on ThePartitionManager; not ported: "
-	"LargeGroupBonusUpdate's FlagSubObjectNames (client sub objects) and the horde's second member list (horde slot 0x180 also counts the ids at HordeContain + "
-	"0x54 / + 0x150, S-486); PassiveAreaEffectBehavior's NonStackable (the body's last heal frame, body slot 0x48, as S-858: the heal stacks) and the AntiCategories "
+	"LargeGroupBonusUpdate's FlagSubObjectNames (client sub objects) and the horde's men on their way into or out of a garrison (horde slot 0x180 also counts the ids at "
+	"HordeContain + 0x54, S-486); PassiveAreaEffectBehavior's NonStackable (the body's last heal frame, body slot 0x48, as S-858: the heal stacks) and the AntiCategories "
 	"disable (RW 0x804FCC, S-633): both noted when met; the construction test is the object's UNDER_CONSTRUCTION status (RW 0x68C3E6 asks the first module answering "
 	"behavior slot 0x80 first)";
 
@@ -200,6 +200,71 @@ LargeGroupBonusUpdate::LargeGroupBonusUpdate(Thing *thing, const LargeGroupBonus
 	setWakeFrame(obj, UPDATE_SLEEP(first));
 }
 
+// lane UBER-MT (Enhanced only): update's scan, on the job pool before the pass. The upgrade gate of Edain Unchained (update) keeps its scan to itself
+void LargeGroupBonusUpdate::prepareUpdate()
+{
+	Object *obj = getObject();
+	GameLogic &logic = obj->logic();
+	static const int kInfantry = kindBit("INFANTRY"), kCavalry = kindBit("CAVALRY");
+	const bool unit = (kInfantry >= 0 && obj->isKindOf((unsigned)kInfantry)) || (kCavalry >= 0 && obj->isKindOf((unsigned)kCavalry));
+	if (!scanDue(unit, logic.getFrame()) || ModEngineFeatures::has(ModEngineFeature::EdainUnchainedLargeGroupBonus))
+	{
+		return;
+	}
+	scanGroup(m_groupHits);
+	m_preparedFrame = logic.getFrame();
+}
+
+void LargeGroupBonusUpdate::scanGroup(std::vector<GroupHit> &out)
+{
+	Object *obj = getObject();
+	GameLogic &logic = obj->logic();
+	const Player *owner = obj->getControllingPlayer();
+	// RW 0x89396E: RW 0xC0F374 (bit 3: never set), RW 0xC10E20, RW 0xC10E14 (the same controlling player), RW 0xC63870 (a horde with an allowed member)
+	// the filter's member count of each accepted object, kept for the sum below (performance: the hits of an unsorted scan are the accepted objects in
+	// acceptance order, so the count need not be recomputed; the same pure function either way)
+	m_scanCounts.clear();
+	PartitionFilterFn filter([&](Object &o) {
+		if (o.isEffectivelyDead() || o.getControllingPlayer() != owner)
+		{
+			return false;
+		}
+		unsigned n = hordeMembersAllowed(logic, o, m_data->m_hordeMemberFilter);
+		// lane MODS-3, edain-unchained.large-group-bonus CountLooseObjects (0xEE7240 / 0xEE7275 / 0xEE72F5): with a valid HordeMemberFilter
+		// an object with no contain counts 1 when ObjectFilter::testTemplate (RW 0x763543) accepts its template for its player and the scanner's
+		if (n == 0 && m_data->m_countLooseObjects && ModEngineFeatures::has(ModEngineFeature::EdainUnchainedLargeGroupBonus) &&
+			ObjectFilterMatch::isValid(&m_data->m_hordeMemberFilter) && !o.getContain() &&
+			ObjectFilterMatch::allows(logic, m_data->m_hordeMemberFilter, o.getTemplate(), o.getControllingPlayer(), owner))
+		{
+			n = 1;
+		}
+		if (n > 0)
+		{
+			m_scanCounts.push_back(std::make_pair(&o, n));
+		}
+		return n > 0;
+	});
+	// lane UBER-2A, Uber only: the filter accepts only the owner's objects, which lie on the owner's layer or on layer -1 (walked always): the other players'
+	// trees are skipped. The hits and their order are the same (an unsorted scan lists them layer by layer); Uber rule change: an object whose owner
+	// changed since the frame's partition update is looked for on its old layer
+	const int ownerIndex = owner ? owner->getPlayerIndex() : -1;
+	PartitionFilterLayers ownerLayer(ownerIndex >= 0 && ownerIndex < PartitionManager::kLayerCount - 1 ? 1u << ownerIndex : 0u);
+	// lane UBER-3W, Uber only: the filter above accepts only an object with a horde contain; that test (pure, no counting) goes first and the walk asks it
+	// before the distance, so the hordes' soldiers around (some thirty for every horde in reach) cost no square root. The same hits in the same order
+	PartitionFilterHordeContain hordeOnly;
+	const PartitionHits hits = logic.uber()
+		? logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_radius, FROM_BOUNDINGSPHERE_3D, { &hordeOnly, &filter, &ownerLayer }, ITER_FASTEST)
+		: logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_radius, FROM_BOUNDINGSPHERE_3D, { &filter }, ITER_FASTEST);
+	out.clear();
+	for (size_t i = 0; i < hits.size(); ++i)
+	{
+		Object *hit = hits[i].object;
+		// RW 0x8939D8: horde slot 0x180
+		// (the filter recorded every accepted object's count in acceptance order, the loose objects' 1 included)
+		out.push_back(GroupHit{ hit, (i < m_scanCounts.size() && m_scanCounts[i].first == hit) ? m_scanCounts[i].second : hordeMembersAllowed(logic, *hit, m_data->m_hordeMemberFilter) });
+	}
+}
+
 UpdateSleepTime LargeGroupBonusUpdate::update()
 {
 	// RW 0x8938D9
@@ -238,52 +303,26 @@ UpdateSleepTime LargeGroupBonusUpdate::update()
 			return UPDATE_SLEEP(1);
 		}
 	}
-	if (unit || m_data->m_updateRate + m_lastScan < now)
+	if (scanDue(unit, now))
 	{
 		m_lastScan = now;
-		const Player *owner = obj->getControllingPlayer();
-		// RW 0x89396E: RW 0xC0F374 (bit 3: never set), RW 0xC10E20, RW 0xC10E14 (the same controlling player), RW 0xC63870 (a horde with an allowed member)
-		// the filter's member count of each accepted object, kept for the sum below (performance: the hits of an unsorted scan are the accepted objects in
-		// acceptance order, so the count need not be recomputed; the same pure function either way)
-		m_scanCounts.clear();
-		PartitionFilterFn filter([&](Object &o) {
-			if (o.isEffectivelyDead() || o.getControllingPlayer() != owner)
-			{
-				return false;
-			}
-			unsigned n = hordeMembersAllowed(logic, o, m_data->m_hordeMemberFilter);
-			// lane MODS-3, edain-unchained.large-group-bonus CountLooseObjects (0xEE7240 / 0xEE7275 / 0xEE72F5): with a valid HordeMemberFilter
-			// an object with no contain counts 1 when ObjectFilter::testTemplate (RW 0x763543) accepts its template for its player and the scanner's
-			if (n == 0 && m_data->m_countLooseObjects && ModEngineFeatures::has(ModEngineFeature::EdainUnchainedLargeGroupBonus) &&
-				ObjectFilterMatch::isValid(&m_data->m_hordeMemberFilter) && !o.getContain() &&
-				ObjectFilterMatch::allows(logic, m_data->m_hordeMemberFilter, o.getTemplate(), o.getControllingPlayer(), owner))
-			{
-				n = 1;
-			}
-			if (n > 0)
-			{
-				m_scanCounts.push_back(std::make_pair(&o, n));
-			}
-			return n > 0;
-		});
-		// lane UBER-2A, Uber only: the filter accepts only the owner's objects, which lie on the owner's layer or on layer -1 (walked always): the other players'
-		// trees are skipped. The hits and their order are the same (an unsorted scan lists them layer by layer); Uber rule change: an object whose owner
-		// changed since the frame's partition update is looked for on its old layer
-		const int ownerIndex = owner ? owner->getPlayerIndex() : -1;
-		PartitionFilterLayers ownerLayer(ownerIndex >= 0 && ownerIndex < PartitionManager::kLayerCount - 1 ? 1u << ownerIndex : 0u);
-		// lane UBER-3W, Uber only: the filter above accepts only an object with a horde contain; that test (pure, no counting) goes first and the walk asks it
-		// before the distance, so the hordes' soldiers around (some thirty for every horde in reach) cost no square root. The same hits in the same order
-		PartitionFilterHordeContain hordeOnly;
-		const PartitionHits hits = logic.uber()
-			? logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_radius, FROM_BOUNDINGSPHERE_3D, { &hordeOnly, &filter, &ownerLayer }, ITER_FASTEST)
-			: logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_radius, FROM_BOUNDINGSPHERE_3D, { &filter }, ITER_FASTEST);
-		unsigned count = 0;
-		for (size_t i = 0; i < hits.size(); ++i)
+		if (logic.uber() && m_preparedFrame == now)
 		{
-			const Object *hit = hits[i].object;
-			// RW 0x8939D8: horde slot 0x180
-			// (the filter recorded every accepted object's count in acceptance order, the loose objects' 1 included)
-			count += (i < m_scanCounts.size() && m_scanCounts[i].first == hit) ? m_scanCounts[i].second : hordeMembersAllowed(logic, *hits[i].object, m_data->m_hordeMemberFilter);
+			// enhanced-only (lane UBER-MT): the scan is of the start of the pass; what died or changed its owner since does not count
+			const Player *owner = obj->getControllingPlayer();
+			m_groupHits.erase(std::remove_if(m_groupHits.begin(), m_groupHits.end(), [owner](const GroupHit &h) {
+				return h.object->isEffectivelyDead() || h.object->getControllingPlayer() != owner;
+			}), m_groupHits.end());
+		}
+		else
+		{
+			scanGroup(m_groupHits);
+		}
+		m_preparedFrame = 0;
+		unsigned count = 0;
+		for (const GroupHit &h : m_groupHits)
+		{
+			count += h.members;
 		}
 		m_lastCount = count;
 		if (count < (unsigned)(m_data->m_count - 1))
@@ -292,7 +331,7 @@ UpdateSleepTime LargeGroupBonusUpdate::update()
 			m_reached = false;
 			// RW 0x893A30: a neighbour within RubOffRadius that reached the count passes the bonus on (its active and reached bytes, RW 0x8936BB)
 			const float rub2 = SimMath::pc24Mul(m_data->m_rubOffRadius, m_data->m_rubOffRadius);
-			for (const PartitionHit &h : hits)
+			for (const GroupHit &h : m_groupHits)
 			{
 				LargeGroupBonusUpdate *other = findModuleOf<LargeGroupBonusUpdate>(*h.object);
 				if (!other || !(other->m_active && other->m_reached))

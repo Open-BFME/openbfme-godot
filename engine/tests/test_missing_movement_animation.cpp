@@ -310,10 +310,7 @@ TEST_CASE("movement animation retail: BFME2 movement repairs use BFME2 data")
 	auto *mount = retailtest::bfme2Mount();
 	if (!mount) { retailtest::printSkip("movement animation BFME2"); return; }
 	REQUIRE_MESSAGE(mount->fs, mount->error);
-	// Existing registered stop in BFME2's strategic campaign parser; unit / draw data still loads.
-	// Pin it explicitly so this renderer test cannot mask any additional load failure.
-	const auto result = sweep(*mount->fs, "BFME2", {
-		"[S-1321] Living World field 'AddPlayer' is not ported (its retail parser was not read)" });
+	const auto result = sweep(*mount->fs, "BFME2", {}); // BFME2 1.06 loads without an INI error
 	const auto &cycles = result.cycles;
 	CHECK(cycles.count("GondorCavalry") == 1);
 	CHECK(cycles.count("GondorFaramir") == 1);

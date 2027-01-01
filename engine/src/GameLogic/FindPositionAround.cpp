@@ -103,7 +103,7 @@ bool FindPosition::tryPosition(GameLogic &logic, const Coord3D &center, float di
 		PartitionFilterFn wouldCollide([&](Object &o) { // RW 0xC112C8 -> 0x66139C: allowed when the overlap equals the filter's flag (1)
 			return NotifyCrushModules::geometriesOverlap(probeShapes, pos, angle, o.geometryShapes(), *o.getPosition(), o.getOrientation());
 		});
-		const PartitionHits hits = logic.partition().iterateObjectsInRange(pos, kObjectScan, FROM_CENTER_3D, { &wouldCollide }, ITER_FASTEST);
+		const PartitionHits hits = logic.partition().iterateObjectsInRange(pos, kObjectScan, FROM_BOUNDINGSPHERE_2D, { &wouldCollide }, ITER_FASTEST);
 		for (const PartitionHit &h : hits)
 		{
 			const Object *o = h.object;

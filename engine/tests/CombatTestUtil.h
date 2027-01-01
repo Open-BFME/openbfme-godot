@@ -487,8 +487,8 @@ struct CombatWorld : movetest::MoveWorld
 {
 	WeaponStores stores;
 
-	explicit CombatWorld(const char *extraObjects = "", int cells = 100)
-		: movetest::MoveWorld(cells, cells)
+	explicit CombatWorld(const char *extraObjects = "", int cells = 100, bool bfme1 = false)
+		: movetest::MoveWorld(cells, cells, "", bfme1)
 	{
 		stores.install();
 		w.fx.env.blocks.registerBlock("Weapon", [](INI *ini) { WeaponStore::parseWeaponTemplateDefinitionGlobal(ini); });

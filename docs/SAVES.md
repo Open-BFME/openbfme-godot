@@ -862,7 +862,10 @@ and review counts describe those runs, not fixed counts for every build.
   S-4220), registered in `GameLogic/GameLogicSnapshot.cpp` in place of their declarations:
   - `obfme:Partition` (lists 0 and 1; `PartitionManager::xfer`): the region and scale, the entry list (newest first), the dirty list and every node's count
     and list **in their order** (re-inserting would reverse equal-cell orders, which decide every range query's hits). A load reads into a pending record;
-    the post-process (every block loaded, the objects there) makes the entries again and links each to its object by id.
+    the post-process (every block loaded, the objects there) makes the entries again and links each to its object by id. In Original mode the partition's
+    version is 2 and the collision manager's state follows in the same block (`CollisionManager::xfer`: records, both end lists, the dirty list, pairs and
+    contacts in their order, which decides who is told of a contact first). Version 1 (Enhanced mode, and every save from before) has none: the load
+    registers the objects of the world again in the object list's order.
   - `obfme:Emotions` (list 0; `EmotionWorld::xfer`): the SCARY / HERO list in its order (RW 0x835B0A moves the last id into a removed one's place) and the
     report's counters; the post-process checks every id. The per-object nuggets are the EmotionTrackerUpdate module's (SAVE-4b).
   - `obfme:AIWorld` (list 0; `AIWorld::xfer`): the AI modules' object ids first (another set is refused before anything changes), the pathfinder
@@ -1048,7 +1051,9 @@ and T3 (Linux and Windows bytes equal) cover it.
   game its log records is started; `LiveGame::loadSnapshot` loads the snapshot over it, checks the frame and the header's state hash, and is ready
   at once: no frame of the log runs. **Transactional:** the started game's own snapshot is kept first; a refused block, frame or hash puts it back
   (checked by its state hash) and the load fails named ("the save's snapshot is refused: ..."); a game that cannot be put back is closed (no frame
-  runs any more) and the host discards it, never a half-loaded game. The client is told every object's model conditions, and the buffs come back from the save's client part (S-5011).
+  runs any more) and the host discards it, never a half-loaded game. The client is told every object's model
+  conditions and the lasting parts requests of its drawable (`GameLogic/Object/DrawableParts.h`, `Object::xfer` version 6), and
+  the buffs come back from the save's client part (S-5011).
 - **Verify mode** (`CommandLogLoad::setVerifyLog`, `openbfme_peer --verify-log`; off by default): the save is caught up from its log as an old save
   is, and at F the caught-up game's snapshot must equal the save's byte for byte (T2 across the two load paths).
 - **Log-only saves** catch up as before (case 2), provided the engine compatibility id and data/rules identity still match. A snapshot does not

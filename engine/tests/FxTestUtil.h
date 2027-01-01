@@ -66,12 +66,14 @@ public:
 	}
 	void playFXList(const std::string &name, const Coord3D &pos, const Matrix3D *) override { plays.push_back({ name, pos }); }
 	bool hasFXList(const std::string &name) override { return fxLists.count(name) != 0; }
+	bool hasRenderObject(const std::string &name) override { return models.count(name) != 0; }
 
 	RecordingRandom rng;
 	std::uint32_t frame = 0;
 	std::uint32_t objectId = 0;
 	float ground = 0.0f;
 	std::set<std::string> fxLists;
+	std::set<std::string> models; ///< the render objects that exist
 	std::vector<std::pair<std::string, Coord3D>> plays;
 };
 

@@ -50,6 +50,7 @@ struct SkirmishGameSlot
 	std::u16string name;
 	bool accepted = false;
 	bool hasMap = true;
+	bool isPreorder = false; ///< this player's preorder entitlement; copied to playerIsPreorder at game start
 	int color = -1;          // index into SkirmishSetupSource::colors(), -1 random
 	int startPos = -1;       // -1 random
 	int playerTemplate = -1; // index into SkirmishSetupSource::factions(), PLAYERTEMPLATE_RANDOM / _OBSERVER
@@ -141,7 +142,8 @@ struct SkirmishGameSlot
 	bool operator==(const SkirmishGameSlot &o) const
 	{
 		return state == o.state && name == o.name && accepted == o.accepted && hasMap == o.hasMap && color == o.color && startPos == o.startPos
-			&& playerTemplate == o.playerTemplate && teamNumber == o.teamNumber && handicap == o.handicap && hasCreateAHero == o.hasCreateAHero && createAHero == o.createAHero;
+			&& playerTemplate == o.playerTemplate && teamNumber == o.teamNumber && handicap == o.handicap && isPreorder == o.isPreorder && hasCreateAHero == o.hasCreateAHero &&
+			createAHero == o.createAHero;
 	}
 };
 

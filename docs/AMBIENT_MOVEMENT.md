@@ -29,12 +29,11 @@ SALT_LICK center; ordinary civilian wandering chooses offsets within
 WanderDistance. Active orders are preserved. Origin state participates in
 native saves and the simulation hash.
 
-The port is checked against RotWK's own functions (RW 0x882058, 0x8ACAFA) and
-is explicitly incomplete (S-5910): WildBeast acquisition remains unported. An
+The port is checked against RotWK's own functions (RW 0x882058, 0x8ACAFA). An
 animal flees with aiFleeFromObject (RW 0x881FF3, AI state 20) and returns to its
-origin when it stands off the ground layer (RW 0x881FCC). WildBeast
-acquisition is refused with that report rather than treated as civilian
-wandering. This does not add arbitrary movement to static scenery or replace
+origin when it stands off the ground layer (RW 0x881FCC). WanderAIUpdate has its
+own class since (GameLogic/Module/WanderAIUpdate.h), with the WildBeast's attacks
+and its saved state; AmbientAIUpdate is the animals' alone. This does not add arbitrary movement to static scenery or replace
 map-scripted cinematic paths.
 
 Validation covers clockwise/counterclockwise flight, ground-to-air ascent,
@@ -62,8 +61,7 @@ only image addresses and source paths differ. KindOf eligibility, idle
 check, selectable flag, WildBeast branch and XY random draws agree.
 
 This comparison supports using the matching Open-BFME-2 source to describe
-these target functions. It does not establish full runtime parity: WildBeast
-acquisition remains S-5910, and
+these target functions. It does not establish full runtime parity (S-5910), and
 the available target executable retains the disputed-provenance caveat S-001.
 No binary bytes or disassembly are included here.
 

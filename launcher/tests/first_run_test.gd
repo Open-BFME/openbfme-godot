@@ -156,7 +156,13 @@ func _run() -> void:
 	await settle()
 	check(app._demo == "", "not a screenshot demo: real first startup")
 	match scenario:
-		"no-install", "found", "unsupported-version", "wrong-language", "no-network", "update-down":
+		"no-install":
+			check(app._games_screen._found_title.text == "NOT SET YET", "discovery runs when the game starts")
+			app._show_games({"found": false, "source": "config", "rotwk": "Missing/RotWK", "bfme2": "Missing/BFME2"})
+			check(app._games_screen._found_title.text == "NOT FOUND", "a missing saved path is still reported")
+			check(app._play_screen._games_status.text == "Not found", "Play also reports a missing saved path")
+			app._refresh_games()
+		"found", "unsupported-version", "wrong-language", "no-network", "update-down":
 			pass
 		"disk-full":
 			# Fault injection at the UI completion boundary; never fill the developer's disk.
@@ -192,7 +198,7 @@ func _run() -> void:
 		_:
 			check(false, "unknown scenario")
 	var key_text := {
-		"no-install": ["Not found", "Download the games"],
+		"no-install": ["Not set yet", "Press Play", "Download the games"],
 		"found": ["Folders found", "checked when the game starts"],
 		"unsupported-version": ["Folders found", "checked when the game starts"],
 		"wrong-language": ["Folders found", "checked when the game starts"],

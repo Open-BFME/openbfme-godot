@@ -59,8 +59,12 @@ public:
 	bool isEventBlockedByTimeout(int index, double nowMs) const;
 	// RW 0x5DCCEB (Eva::isEventAboutToPlay, Eva.cpp:534): false for an unknown event; INFERENCE (S-247): the event waits in the queue
 	bool isEventAboutToPlay(int index) const;
-	// the space bar: the next jump-to-location (false: none)
-	bool nextJumpToLocation(double nowMs, Coord3D *position);
+	// the positions the space bar jumps through (RW 0x5DD80A .. 0x5DD826: an event that started to play, counts as a jump-to location and has a position adds
+	// it): those played since the last call, oldest first; the client's radar keeps the list (Radar::updateEvaPositions, S-1674). At most kMaxJumpPositions
+	// wait when nobody takes them (OpenBFME's bound)
+	static constexpr size_t kMaxJumpPositions = 64;
+	std::vector<Coord3D> takeJumpPositions();
+	const MiscEvaData &rules() const { return m_ini.eva.miscEvaData(); }
 
 	struct Counters
 	{
@@ -77,11 +81,6 @@ private:
 		Coord3D position;
 		bool hasPosition;
 	};
-	struct JumpTo
-	{
-		Coord3D position;
-		double atMs;
-	};
 	void blockOthers(const EvaEventRecord &record, double nowMs);
 
 	AudioIniState &m_ini;
@@ -96,8 +95,6 @@ private:
 	std::vector<double> m_lastReported; ///< per event index; negative = never
 	std::vector<std::pair<bool, Coord3D>> m_lastPlayedPos; ///< per event index: the position it last played at
 	AudioHandle m_speech = 0;
-	std::vector<JumpTo> m_jumpTo;
-	size_t m_jumpIndex = 0;
-	double m_lastJumpMs = -1.0;
+	std::vector<Coord3D> m_jumpPositions; ///< takeJumpPositions
 	Counters m_counters;
 };

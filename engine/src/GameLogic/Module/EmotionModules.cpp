@@ -496,13 +496,29 @@ bool onWallLayer(GameLogic &logic, const Coord3D &pos)
 }
 } // namespace
 
-void EmotionTrackerUpdate::tauntScan(Object *&taunt, float &closest)
+// lane UBER-MT (Enhanced only): update's own tests up to its taunt scan, then the search
+void EmotionTrackerUpdate::prepareUpdate()
+{
+	Object *obj = getObject();
+	GameLogic &logic = obj->logic();
+	if (obj->getContainedBy() || m_forcedFrames > 1 || m_scanCountdown > 1 || m_data->m_tauntAndPointUpdateDelay == 0 || !logic.partition().isRegistered(*obj))
+	{
+		return;
+	}
+	m_threatsKnown = false;
+	const TauntSearch t = tauntSearch();
+	m_threatsKnown = false; // update computes its own
+	m_preparedFrame = logic.getFrame();
+	m_preparedFound = t.found ? t.found->getID() : INVALID_ID;
+	m_preparedSeen = t.seen;
+}
+
+EmotionTrackerUpdate::TauntSearch EmotionTrackerUpdate::tauntSearch()
 {
 	resetSeerTemplate(); // lane PERF-HD: canSee's template memo is this scan's
 	// RW 0x8B58B1 .. 0x8B59D1
 	Object *obj = getObject();
 	GameLogic &logic = obj->logic();
-	logic.emotions().countTauntScan();
 	// the tracker filter RW 0x8B4FEA / 0x8B50F0: the object, its player, the threats, the remembered target (+ 0x1C), "an enemy was seen" (+ 0x20)
 	int enemyThreat = 0;
 	unsigned friendThreat = 0;
@@ -590,6 +606,33 @@ void EmotionTrackerUpdate::tauntScan(Object *&taunt, float &closest)
 			found = logic.partition().getClosestObject(*obj->getPosition(), m_data->m_tauntAndPointDistance, FROM_CENTER_2D, { &tracker, &sees, &visible }); // RW 0xA39090
 		}
 	}
+	return TauntSearch{ found, seen };
+}
+
+void EmotionTrackerUpdate::tauntScan(Object *&taunt, float &closest)
+{
+	Object *obj = getObject();
+	GameLogic &logic = obj->logic();
+	logic.emotions().countTauntScan();
+	TauntSearch t;
+	bool prepared = logic.uber() && m_preparedFrame == logic.getFrame();
+	if (prepared && m_preparedFound != INVALID_ID)
+	{
+		// enhanced-only (lane UBER-MT): the search is of the start of the pass; a target that died or changed sides since is searched for again
+		t.found = logic.findObjectByID(m_preparedFound);
+		prepared = t.found && !t.found->isEffectivelyDead() && t.found->isInWorld() && obj->getRelationship(*t.found) == ENEMIES;
+	}
+	if (prepared)
+	{
+		t.seen = m_preparedSeen;
+	}
+	else
+	{
+		t = tauntSearch();
+	}
+	m_preparedFrame = 0;
+	Object *const found = t.found;
+	const bool seen = t.seen;
 	if (!found)
 	{
 		m_requested[EMOTION_TAUNT] = false;

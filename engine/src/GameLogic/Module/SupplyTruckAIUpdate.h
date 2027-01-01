@@ -2,9 +2,9 @@
 // Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0 (GameLogic/Module/SupplyTruckAIUpdate.h: the interfaces).
 //
 // The supply truck interface (lane LUMBER1): what the supply-truck machine, the harvest and dock states, the resource gathering manager and the supply center
-// dock ask an AI that carries supplies. In RotWK only WorkerAIUpdate implements it (AI + 0x4AC, vtable RW 0xC6ABC8; AI vslots 0x178 / 0x17C return it,
-// RW 0x82C61B / 0x8AA349); SupplyTruckAIUpdate and HordeWorkerAIUpdate (the other implementers in ZH / BFME2) are not used by retail RotWK data and stay
-// UnportedModules. The slot order below is RotWK's (each slot's RW body in the comment); ZH has no harvest slots and no tree index.
+// dock ask an AI that carries supplies. WorkerAIUpdate implements it (AI + 0x4AC, vtable RW 0xC6ABC8; AI vslots 0x178 / 0x17C return it, RW 0x82C61B /
+// 0x8AA349), and SupplyTruckAIUpdate (SupplyTruckAIUpdateModule.h, vtable RW 0xC699A0), which no retail data uses. The slot order below is RotWK's (each slot's
+// RW body, the worker's, in the comment); ZH has no harvest slots and no tree index.
 //
 // WorkerAIInterface (AI + 0x4B0, vtable RW 0xC6ABC4, one slot; AI vslot 0x190): exitingSupplyTruckState (RW 0x8AE461), which the supply-truck machine's IDLE
 // state calls on entry (RW 0x8AA301).

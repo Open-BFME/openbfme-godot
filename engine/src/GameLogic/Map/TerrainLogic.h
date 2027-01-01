@@ -107,9 +107,10 @@ public:
 	const Waypoint *findWaypointByName(const std::string &name) const;
 	const std::vector<Waypoint> &waypoints() const { return m_waypoints; }
 
-	// Height of the standing water containing (x,y) (world Z), if any. Polygons may be non-convex.
+	// Height of the standing water over the ground at (x,y) (world Z), if any (RW 0x67DAE6: water below the ground is none).
 	bool getStandingWaterHeight(float x, float y, float &waterZ) const;
 	bool isUnderwater(float x, float y, float z) const;
+	static bool pointInWaterArea(const std::vector<Point2F> &poly, float x, float y); // RW 0x70E911
 
 private:
 	const WorldHeightMap *m_map = nullptr;

@@ -134,10 +134,12 @@ inline double sqrtd(double x)
 	return std::sqrt(x);
 }
 
-// RW 0x403111: sqrt((double)(x*x + y*y + z*z)) with the sum formed in float32, left to right.
+// RW 0x403111 / BFME2 0x403571: sqrt((double)(x*x + y*y + z*z)) with the sum formed in float32, left to right. The CRT's sqrt (MSVCR71 0x7C34437A) is an
+// fsqrt that keeps the caller's precision control, 24 bits in both games: the root is a float32 value (a float32 argument: rounding the binary64 root again
+// gives the same bits).
 inline double length3d(float x, float y, float z)
 {
-	return sqrtd((double)sumSquares3(x, y, z));
+	return (double)(float)sqrtd((double)sumSquares3(x, y, z));
 }
 
 // Square root of the float32 sum of squares in the retail order (RW 0x403111 without the z term), stored as float32 (lane PATH-1, stop S-167).
@@ -261,30 +263,10 @@ inline float sinDet(float a)
 }
 
 
-// Deterministic arc cosine in double (lane START-1). RETAIL: the starting unit placement calls MSVCR71 acos (RW 0xA3D6C2 -> IAT 0xBD0568, called at RW 0x62AF7E). Built
-// from IEEE + - * / and the correctly rounded sqrt only, in a fixed order (two half angle reductions, then a Taylor series of degree 23 on |t| <= tan(pi/16)), so
-// every compiler gives the same bits; error < 2e-16 (NOT the CRT's bits: parity is stop S-167, like sinCosDet). A value outside [-1, 1] is the CRT's domain error, the
-// x87 default NaN (0xFFF8000000000000, "indefinite"). Registered facade implementation.
-inline double atanDetUnit(double t) // atan for 0 <= t <= 1
-{
-	const double t1 = t / (1.0 + std::sqrt(1.0 + t * t));
-	const double t2 = t1 / (1.0 + std::sqrt(1.0 + t1 * t1));
-	const double r = t2 * t2;
-	double p = -1.0 / 23.0;
-	p = 1.0 / 21.0 + r * p;
-	p = -1.0 / 19.0 + r * p;
-	p = 1.0 / 17.0 + r * p;
-	p = -1.0 / 15.0 + r * p;
-	p = 1.0 / 13.0 + r * p;
-	p = -1.0 / 11.0 + r * p;
-	p = 1.0 / 9.0 + r * p;
-	p = -1.0 / 7.0 + r * p;
-	p = 1.0 / 5.0 + r * p;
-	p = -1.0 / 3.0 + r * p;
-	p = 1.0 + r * p;
-	return 4.0 * (t2 * p);
-}
-
+// MSVCR71 acos (0x7C34394E, the same DLL in both games), the wide result: fpatan of fsqrt((1 + x) * (1 - x)) over x. The CRT keeps the caller's
+// precision control, so the sum, the difference, the product and the root are each rounded to 24 bits and only the arc tangent is wide: acos(0x3F3504F2)
+// stored as float32 is 0x3F490FDD, one step above the correctly rounded arc cosine. A value outside [-1, 1] is the CRT's domain error, the x87 default NaN
+// (0xFFF8000000000000, "indefinite"). Registered facade implementation.
 inline double acosDet(double x)
 {
 	if (!(x >= -1.0 && x <= 1.0))
@@ -294,19 +276,16 @@ inline double acosDet(double x)
 		std::memcpy(&nan, &indefinite, sizeof nan);
 		return nan;
 	}
-	const double halfPi = 1.5707963267948966;
 	if (x == 1.0)
 	{
 		return 0.0;
 	}
 	if (x == -1.0)
 	{
-		return 2.0 * halfPi;
+		return 3.1415926535897932;
 	}
-	// acos(x) = 2 atan(sqrt((1 - x) / (1 + x)))
-	const double t = std::sqrt((1.0 - x) / (1.0 + x));
-	const double a = t <= 1.0 ? atanDetUnit(t) : halfPi - atanDetUnit(1.0 / t);
-	return 2.0 * a;
+	const double root = NumericState::sqrtPC24(NumericState::pc24MulW(NumericState::pc24AddW(1.0, x), NumericState::pc24SubW(1.0, x)));
+	return NumericState::atan2DD(root, x);
 }
 
 // The retail conversion of a colour channel (RGBColor -> 8 bit): RW 0x5EEB8B / 0x5EEB9D -> 0x783106 / 0x78311E -> 0x4049C3: an x87 multiply by 255.0

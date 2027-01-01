@@ -7,6 +7,8 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/WeaponState.h"
 #include "GameLogic/Locomotor.h"
@@ -15,6 +17,7 @@
 #include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/Module/InvisibilityModules.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/System/InvisibilityManager.h"
@@ -373,14 +376,13 @@ void AIGroup::groupMoveToPosition(const Coord3D &posIn, bool addWaypoint, Comman
 		{
 			if (haveFinalAngle)
 			{
-				Coord3D taken;
-				if (ai->aiMoveToPositionAndOrientate(dest, finalAngle, source, &taken) && attackMove)
+				if (attackMove)
 				{
-					// RW 0x94E72B's per-object step sends an attack-move (RW 0x770CA5, range 0x7FFFFFFF) when the formation order's attack flag is set
-					// (BFME2 MoveToFormationGroupOrder::rva00547E5C, RVA 0x547E5C: aiAttackMoveToPositionAndFaceDirection instead of the plain move). The port runs it as
-					// the accepted oriented move plus its attack-move toward the installed (clipped) goal; a refused member keeps its earlier intent.
-					// The native attack-move-and-face state and the formation attack-team routing (S-4463) are not ported
-					ai->armAttackMove(taken, source);
+					ai->aiAttackMoveToPositionAndFaceDirection(dest, finalAngle, source); // RW 0x94E72B -> 0x770CA5, unlimited shots
+				}
+				else
+				{
+					ai->aiMoveToPositionAndOrientate(dest, finalAngle, source);
 				}
 			}
 			else
@@ -409,6 +411,7 @@ void AIGroup::groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &sl
 		Object *obj;
 		AIUpdateInterface *ai;
 		Coord3D dest;
+		bool exact;
 	};
 	std::vector<AcceptedSlot> accepted;
 	accepted.reserve(slots.size());
@@ -435,23 +438,19 @@ void AIGroup::groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &sl
 		{
 			world->pathfinder().removeGoal(world->adapterFor(*o));
 		}
-		accepted.push_back(AcceptedSlot{ o, ai, clampWaypointPosition(slot.position) });
+		accepted.push_back(AcceptedSlot{ o, ai, clampWaypointPosition(slot.position), slot.exact });
 	}
 	// Pass 2: issue each member's oriented move (and attack-move when flagged; RW 0x94E72B / BFME2 0x947E5C).
-	// aiMoveToPositionAndOrientate executes acceptCommand(...) once per member.
+	// The order itself executes acceptCommand(...) once per member.
 	for (const AcceptedSlot &entry : accepted)
 	{
-		Coord3D taken;
-		if (entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source, &taken))
+		// Enhanced, a battalion of a battle line (`exact`): the same order at the very place it got
+		const bool taken = entry.exact ? entry.ai->aiMoveToPlace(entry.dest, finalAngle, source, attackMove)
+		                 : attackMove  ? entry.ai->aiAttackMoveToPositionAndFaceDirection(entry.dest, finalAngle, source)
+		                               : entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source);
+		if (taken && source == CMD_FROM_PLAYER)
 		{
-			if (source == CMD_FROM_PLAYER)
-			{
-				delayMoodCheckForStealth(*entry.obj, *entry.ai);
-			}
-			if (attackMove)
-			{
-				entry.ai->armAttackMove(taken, source);
-			}
+			delayMoodCheckForStealth(*entry.obj, *entry.ai);
 		}
 	}
 }
@@ -495,7 +494,27 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 			PathfindObject &adapter = world->adapterFor(*o);
 			// RW TerrainLogic vslot 0x1C at the point's layer (RW 0x680A75; lane WALL-2: a wall top's, a ramp's or a walkway's height, the terrain elsewhere)
 			Coord3D p{ pos.x, pos.y, pf.getLayerHeight(pos.x, pos.y, pf.getLayerAt(pos.x, pos.y, pos.z)) };
-			if (!pf.adjustDestination(adapter, ai->locomotorInfo(), &p, &pos))
+			if (pf.uberLimits() && adapter.isKindOf(PK_LARGE_RECTANGLE_PATHFIND))
+			{
+				// Enhanced: the place is looked for and reserved at one heading, so the reserved rectangles do not overlap (docs/UBER.md, SPREAD)
+				const float heading = SimMath::pc24Add(ObjectKnockback::relativeAngle2D(*o, p), o->getOrientation());
+				if (!pf.adjustDestinationForOrder(adapter, ai->locomotorInfo(), &p, &pos, &heading))
+				{
+					p = pos;
+				}
+				pf.updateGoalAngle(adapter, &p, heading, LAYER_GROUND);
+				if (adapter.isKindOf(PK_HORDE))
+				{
+					attackMove ? (void)ai->aiAttackMoveToPosition(p, source) : ai->aiMoveToPosition(p, source);
+				}
+				else // it stops as its place was reserved
+				{
+					const float angle = pf.goalAngle(o->getID());
+					(void)(attackMove ? ai->aiAttackMoveToPositionAndFaceDirection(p, angle, source) : ai->aiMoveToPositionAndOrientate(p, angle, source));
+				}
+				continue;
+			}
+			if (!pf.adjustDestinationForOrder(adapter, ai->locomotorInfo(), &p, &pos))
 			{
 				p = pos;
 			}
@@ -512,11 +531,85 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 			dest = p;
 		}
 		// RW 0x94DF1B: the order's attack flag (+ 0x24) picks the attack-move (RW 0x696266(dest, 0x7FFFFFFF, 0)), else aiMoveToPosition(dest, 0) (RW 0x66C4CA)
-		ai->aiMoveToPosition(dest, source);
 		if (attackMove)
 		{
-			ai->armAttackMove(ai->stateMachine().goalPosition()); // the port's attack-move (lane COMBAT-1, S-328)
+			ai->aiAttackMoveToPosition(dest, source);
 		}
+		else
+		{
+			ai->aiMoveToPosition(dest, source);
+		}
+	}
+}
+
+// RW 0x771A7D / BFME2 0x76F757. The group is the selection, so a battalion
+// gets one move order and its members still use the normal formation logic.
+void AIGroup::groupScatter(CommandSourceType source)
+{
+	AIWorld *world = m_logic.aiWorld();
+	if (!world || !world->mapReady())
+	{
+		return;
+	}
+	// RW 0x76EEC1 / BFME2 0x76D14F: the mean includes immobile AI objects,
+	// but excludes held objects. Retail multiplies each sum by the reciprocal.
+	Coord2D center{};
+	int count = 0;
+	static const int rampage = CombatNames::weaponSetBit("RAMPAGE");
+	std::vector<PartitionHit> movers;
+	movers.reserve(m_members.size());
+	for (Object *o : m_members)
+	{
+		if (o->isDisabledByType(DISABLED_HELD))
+		{
+			continue;
+		}
+		const Coord3D &p = *o->getPosition();
+		center.x = SimMath::addf32(center.x, p.x);
+		center.y = SimMath::addf32(center.y, p.y);
+		++count;
+		// Check the move gates (RW 0x667174, RW 0x66B3FD) before releasing any
+		// reservations. aiMoveToPosition still performs the actual command acceptance.
+		if (o->getAIUpdateInterface()->allowedToRespondToCommand(source, 0) && GarrisonRules::isMobile(*o) &&
+			!BitFlagsTest(o->getWeaponSetFlags(), (size_t)rampage))
+		{
+			movers.push_back({ o, 0.0f });
+		}
+	}
+	if (movers.empty())
+	{
+		return;
+	}
+	const float invCount = SimMath::divf32(1.0f, (float)count);
+	center.x = SimMath::mulf32(center.x, invCount);
+	center.y = SimMath::mulf32(center.y, invCount);
+	for (PartitionHit &hit : movers)
+	{
+		world->pathfinder().removeGoal(world->adapterFor(*hit.object));
+		const Coord3D &p = *hit.object->getPosition();
+		hit.distSqr = SimMath::sumSquares2(SimMath::subf32(p.x, center.x), SimMath::subf32(p.y, center.y));
+	}
+	// RW 0x771B59 / BFME2 0x76F833: iterator order 2. Each step shifts the
+	// reference X slightly, giving even a unit at the center a direction.
+	PartitionManager::sortHits(movers, ITER_SORTED_FAR_TO_NEAR);
+	for (const PartitionHit &hit : movers)
+	{
+		Object &o = *hit.object;
+		Coord3D goal = *o.getPosition();
+		center.x = SimMath::subf32(center.x, 0.01f);
+		float dx = SimMath::subf32(goal.x, center.x), dy = SimMath::subf32(goal.y, center.y);
+		// Coord2D::normalize, RW 0x403312 / BFME2 0x40378A.
+		const float length = SimMath::fstpDword(SimMath::sqrtPC24((double)SimMath::sumSquares2(dx, dy)));
+		if (length != 0.0f)
+		{
+			const float invLength = SimMath::divf32(1.0f, length);
+			dx = SimMath::mulf32(dx, invLength);
+			dy = SimMath::mulf32(dy, invLength);
+		}
+		const float radius = world->adapterFor(o).getGeometry().boundingCircleRadius();
+		goal.x = SimMath::addf32(goal.x, SimMath::mulf32(SimMath::mulf32(dx, radius), 4.0f));
+		goal.y = SimMath::addf32(goal.y, SimMath::mulf32(SimMath::mulf32(dy, radius), 4.0f));
+		o.getAIUpdateInterface()->aiMoveToPosition(goal, source);
 	}
 }
 
@@ -545,8 +638,7 @@ const char *AIGroup::forceAttackStopLine()
 		"SpawnBehaviorInterface slot 4 (RW 0x863807), the contain module's "
 		"weapon lock pass-through (Object::setWeaponLock / releaseWeaponLock, contain slots 0x168 / 0x16C) and the AI hook of the lock, the object form's "
 		"reserved-id branch (victim id 99999999 with the GameData flag + 0xBC: TerrainLogic RW 0x68449B makes a real object of the terrain prop at the click "
-		"and attacks it), the outside-the-playable-area refusal (Object + 0x458 bit 3 is never set); INFERENCE: PartitionFilterPossibleToAttack of the "
-		"ContinueAttackRange search is the non-forced canAttackObject";
+		"and attacks it), the outside-the-playable-area refusal (Object + 0x458 bit 3 is never set)";
 }
 
 bool AIGroup::isIdle() const
@@ -632,23 +724,18 @@ void AIGroup::groupAttackMoveToPosition(const Coord3D &pos, int maxShots, Comman
 			return; // the group marched; RW 0x774E2F's tail does not run
 		}
 	}
-	// NOT PORTED (follow-up): RW 0x774E96 .. 0x774ED8 gives each member with an AI aiAttackMoveToPosition(pos, maxShots, source) (RW 0x696266) when
-	// Object::isAbleToAttack (RW 0x691269), else aiMoveToPosition(pos, source) (RW 0x66C4CA); the port keeps lane COMBAT-1's group attack-move here
-	groupMoveToPosition(pos, false, source, false, 0.0f, true);
+	// RW 0x774E96 .. 0x774ED8: every member gets the point itself
 	for (Object *o : m_members)
 	{
 		if (AIUpdateInterface *ai = o->getAIUpdateInterface())
 		{
-			ai->armAttackMove(ai->stateMachine().goalPosition(), source);
-			if (maxShots != 0x7FFFFFFF)
+			if (o->isAbleToAttack()) // RW 0x691269
 			{
-				if (ObjectWeapons *w = o->getWeapons())
-				{
-					if (Weapon *cur = w->currentWeapon())
-					{
-						cur->setMaxShotCount(maxShots);
-					}
-				}
+				ai->aiAttackMoveToPosition(pos, source, maxShots);
+			}
+			else
+			{
+				ai->aiMoveToPosition(pos, source);
 			}
 		}
 	}
@@ -877,6 +964,11 @@ void AIGroup::cohereMoveSpeed(bool withLeader)
 
 void AIGroup::clearTemporarySpeedCaps()
 {
+	// Enhanced's battle lines cap a group's speed in every edition (AICommands::battleLineMove) and count on the next order to free it
+	if (!CombatEditionRules::ordersMatchAndFreeGroupSpeeds(m_logic.edition()) && !m_logic.uber())
+	{
+		return;
+	}
 	for (Object *o : m_members)
 	{
 		AIUpdateInterface *ai = o->getAIUpdateInterface();

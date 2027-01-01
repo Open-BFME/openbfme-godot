@@ -603,7 +603,10 @@ void RespawnUpdate::onDeath()
 	const Object::ModelConditionBits none{};
 	obj->clearAndSetModelConditionFlags(none, m_data->m_deathAnim); // RW 0x5E3BA5
 	emitFX(logic, "RespawnUpdate DeathFX", m_data->m_deathFX, *obj);
-	// (RW 0x8B37D7: TheInGameUI's hero death notice, client)
+	if (ObjectClientHooks *hooks = logic.clientHooks()) // RW 0x8B381F
+	{
+		hooks->announceDeath(*obj);
+	}
 	obj->setDisabled(kDisabledParalyzed, (UnsignedInt)UPDATE_SLEEP_FOREVER); // RW 0x692432(4): no end frame
 	obj->friend_setEffectivelyDead(true);                                   // RW 0x68D950(1)
 	obj->setStatus(kStatusUnselectable, true);                              // RW 0x62684D(3, 1)
@@ -662,7 +665,17 @@ void RespawnUpdate::onRevived(const Object *producer)
 		duration = m_data->m_initialSpawnAnimationTime;
 		emitFX(logic, "RespawnUpdate InitialSpawnFX", m_data->m_initialSpawnFX, *obj);
 	}
-	// (RW 0x8B3911 / 0x8B3936: TheInGameUI notices, client)
+	if (ObjectClientHooks *hooks = logic.clientHooks())
+	{
+		if (m_initialSpawn)
+		{
+			hooks->announceBirth(*obj); // RW 0x8B3923
+		}
+		else
+		{
+			hooks->announceRespawn(*obj); // RW 0x8B3958
+		}
+	}
 	m_state = STATE_SPAWN_ANIMATION;
 	const RespawnRule *rule = m_data->ruleFor(rankOfObject());
 	if (!rule)
