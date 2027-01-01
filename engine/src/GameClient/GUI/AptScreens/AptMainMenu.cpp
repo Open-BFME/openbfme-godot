@@ -12,6 +12,7 @@
 #include "GameClient/GUI/ShellServices.h"
 #include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/Credits.h"
+#include "GameClient/LinearCampaign.h"
 #include "Common/INIException.h"
 #include "Common/ArchiveFileSystem.h"
 #include "Common/BfmeGame.h"
@@ -118,7 +119,7 @@ const UnavailableScreen kUnavailableScreens[] = {
 	{ "GoodCampaign", "BFME1 Good campaign (Living World)", "OpenBFME does not have it yet" },
 	{ "EvilCampaign", "BFME1 Evil campaign (Living World)", "OpenBFME does not have it yet" },
 	// lane CAMPMENU-1: not Expansion1Campaign / BonusCampaign: the host starts them (godot/scripts/campaign_flow.gd). BFME2's Good / Evil campaigns (BFME2
-	// MainMenu.apt's GoodCampaign / EvilCampaign, hidden while godot/scripts/game.gd BFME2_CAMPAIGNS is off) are refused by these names
+	// MainMenu.apt's GoodCampaign / EvilCampaign, hidden when absent from the mounted campaign legend) are refused by these names
 	{ "BFME2GoodCampaign", "The BFME2 Good campaign", "OpenBFME does not have it yet" },
 	{ "BFME2EvilCampaign", "The BFME2 Evil campaign", "OpenBFME does not have it yet" },
 	{ "Tutorial", "The War of the Ring tutorial", "OpenBFME does not have it yet" }, // lane BFME2CAMP1: Basic / Advanced start (game.gd)
@@ -197,15 +198,16 @@ struct ListPlan
 	const char *source;         // the row copied
 	const char *insertAbove;    // the copies go right above this row (the rows above it move up)
 	const char *names[2];       // the copies from the bottom up
+	const char *campaigns[2];   // records the mounted edition must have loaded
 	const char *labels[2];
 	int lockedUntilBonus;       // index of the copy disabled until the bonus unlock, -1 none
 };
 
 const ListPlan kPlans[] = {
 	{ "bfme2", "GoodCampaignButton", "Expansion1CampaignButton", "GoodCampaign", "LoadGame", { "BonusCampaign", "Expansion1Campaign" },
-		{ "$BonusCampaign", "$Expansion1Campaign" }, 0 },
+		{ "ANGMAR_BONUS_CAMPAIGN", "ANGMAR_CAMPAIGN" }, { "$BonusCampaign", "$Expansion1Campaign" }, 0 },
 	{ "rotwk", "Expansion1CampaignButton", "GoodCampaignButton", "Expansion1Campaign", "Expansion1Campaign", { "GoodCampaign", "EvilCampaign" },
-		{ "$GoodCampaign", "$EvilCampaign" }, -1 },
+		{ "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" }, { "$GoodCampaign", "$EvilCampaign" }, -1 },
 };
 
 bool sameMatrix(const AptMatrix &a, const AptMatrix &b)
@@ -363,6 +365,10 @@ void AptMainMenu::updateExtraRows()
 		if (!plan)
 		{
 			return;
+		}
+		if (!m_env || !m_env->linearCampaigns || !m_env->linearCampaigns->find(plan->campaigns[0]) || !m_env->linearCampaigns->find(plan->campaigns[1]))
+		{
+			return; // the selected skin's extra rows exist only when this edition loaded both campaign records
 		}
 		for (const char *side : plan->names)
 		{

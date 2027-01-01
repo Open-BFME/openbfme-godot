@@ -366,7 +366,7 @@ public:
 	Dictionary get_member(int level, const String &path, const String &name);
 	// lane DEVPORT-8 (MENUSTYLE-1): a property of the clip at `path` on `level` set as ActionScript's `clip.<name> = value` does (AptCharacterInst::setProperty:
 	// _visible, _x, _y, _alpha ...); false when there is no such clip or property. game.gd hides BFME2's own MainMenu.apt campaign buttons with it when the
-	// BFME2 campaigns are switched off (game.gd BFME2_CAMPAIGNS, on since lane BFME2CAMP1)
+	// BFME2 campaign buttons are hidden unless the mounted campaign legend loaded both BFME2 records (EDITION-1)
 	bool set_clip_property(int level, const String &path, const String &name, double value);
 	// the game text of `label` ({ found, text }; a missing label is the retail "MISSING: 'label'" text and found false)
 	Dictionary fetch_text(const String &label);

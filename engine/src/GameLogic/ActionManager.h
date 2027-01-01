@@ -79,8 +79,9 @@ bool canDoSpecialPower(Object &obj, const SpecialPowerTemplate *power);
 bool canDoSpecialPowerAtObject(Object &obj, Object *target, CommandSourceType source, const SpecialPowerTemplate *power, unsigned options,
                                bool checkSourceRequirements, bool *unported = nullptr, bool displayRead = false);
 
-// PR 284: RW 0x82CEFB getEnterMessage(target, selection) (BFME2 decomp ActionManager::getEnterMessage 0x0041C5F6, same shape): the kind of enter a
-// selection makes into `target`, the hint message types RotWK's unit voice switches on (RW 0x8DF50D). `selection`: the selected objects in selection order
+// PR 284: RW 0x82CEFB getEnterMessage(target, selection) (BFME2 0x81C5F6, tier B same-shape): the kind of enter a selection makes into `target`, the hint
+// message values the unit voice picker switches on (RW 0x8DEDBB, BFME2 0x8DAAFD). AudioEditionRules selects the edition's exact return values.
+// `selection`: the selected objects in selection order
 // (RW walks the drawable list; null entries are not passed).
 //   * no selection, or a target without a contain module (Object + 0x258): ENTER;
 //   * the contain holds something (vslot 0x114(0) > 0) and the first selected object's controlling player is not the target's (RW 0x68B678): CONTEST when
