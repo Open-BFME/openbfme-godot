@@ -196,7 +196,9 @@ struct ListPlan
 	const char *ownFunction;    // the movie's own campaign function that identifies it (and is absent from the other movie)
 	const char *otherFunction;  // a function of the other movie (its absence is checked too)
 	const char *source;         // the row copied
-	const char *insertAbove;    // the copies go right above this row (the rows above it move up)
+	const char *insertAbove;    // the copies go right above this row when the native campaign rows remain shown
+	const char *ownNames[2];    // the movie's own native campaign rows from the bottom up
+	const char *ownCampaigns[2];// the campaign records those native rows represent
 	const char *names[2];       // the copies from the bottom up
 	const char *campaigns[2];   // records the mounted edition must have loaded
 	const char *labels[2];
@@ -204,10 +206,14 @@ struct ListPlan
 };
 
 const ListPlan kPlans[] = {
-	{ "bfme2", "GoodCampaignButton", "Expansion1CampaignButton", "GoodCampaign", "LoadGame", { "BonusCampaign", "Expansion1Campaign" },
-		{ "ANGMAR_BONUS_CAMPAIGN", "ANGMAR_CAMPAIGN" }, { "$BonusCampaign", "$Expansion1Campaign" }, 0 },
-	{ "rotwk", "Expansion1CampaignButton", "GoodCampaignButton", "Expansion1Campaign", "Expansion1Campaign", { "GoodCampaign", "EvilCampaign" },
-		{ "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" }, { "$GoodCampaign", "$EvilCampaign" }, -1 },
+	{ "bfme2", "GoodCampaignButton", "Expansion1CampaignButton", "GoodCampaign", "LoadGame",
+		{ "GoodCampaign", "EvilCampaign" }, { "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" },
+		{ "BonusCampaign", "Expansion1Campaign" }, { "ANGMAR_BONUS_CAMPAIGN", "ANGMAR_CAMPAIGN" },
+		{ "$BonusCampaign", "$Expansion1Campaign" }, 0 },
+	{ "rotwk", "Expansion1CampaignButton", "GoodCampaignButton", "Expansion1Campaign", "Expansion1Campaign",
+		{ "BonusCampaign", "Expansion1Campaign" }, { "ANGMAR_BONUS_CAMPAIGN", "ANGMAR_CAMPAIGN" },
+		{ "GoodCampaign", "EvilCampaign" }, { "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" },
+		{ "$GoodCampaign", "$EvilCampaign" }, -1 },
 };
 
 bool sameMatrix(const AptMatrix &a, const AptMatrix &b)
@@ -383,6 +389,8 @@ void AptMainMenu::updateExtraRows()
 		return;
 	}
 	const bool wantAdded = hasLinearCampaign(m_env, plan->campaigns[0]) && hasLinearCampaign(m_env, plan->campaigns[1]);
+	const bool hideOwn = m_env && !m_env->availableLinearCampaigns.empty() &&
+		!(hasLinearCampaign(m_env, plan->ownCampaigns[0]) && hasLinearCampaign(m_env, plan->ownCampaigns[1]));
 	if (wantAdded && !m_extraRows.installed)
 	{
 		for (const char *side : plan->names)
@@ -404,7 +412,7 @@ void AptMainMenu::updateExtraRows()
 		moved.clear();
 	}
 	const bool hideWar = warOfTheRingHidden();
-	if (!wantAdded && !hideWar)
+	if (!wantAdded && !hideOwn && !hideWar)
 	{
 		return;
 	}
@@ -427,6 +435,10 @@ void AptMainMenu::updateExtraRows()
 	AptCharacterInst *source = nav->childByName(plan->source);
 	AptCharacterInst *below = nav->childByName(plan->insertAbove);
 	AptCharacterInst *added[2] = { nav->childByName(plan->names[0]), nav->childByName(plan->names[1]) };
+	AptCharacterInst *ownHidden[2] = {
+		hideOwn ? nav->childByName(plan->ownNames[0]) : nullptr,
+		hideOwn ? nav->childByName(plan->ownNames[1]) : nullptr,
+	};
 	AptCharacterInst *load = nav->childByName("LoadGame");
 	if (!source || !below || !load || !isRow(source) || !isRow(below) || !isRow(load))
 	{
@@ -483,23 +495,41 @@ void AptMainMenu::updateExtraRows()
 			++m_extraRows.rowsAdded;
 		}
 	}
+	int ownHiddenCount = 0;
+	float ownTopTy = loadBase.ty;
+	for (AptCharacterInst *&c : ownHidden)
+	{
+		if (!isRow(c))
+		{
+			c = nullptr;
+			continue;
+		}
+		ownTopTy = ownHiddenCount == 0 ? baseOf(moved, *c).ty : std::min(ownTopTy, baseOf(moved, *c).ty);
+		++ownHiddenCount;
+		if (c->visible)
+		{
+			c->visible = false;
+			windows().apt().markVisualDirty();
+		}
+	}
 	// lane STABLEQA-1: a Stable build hides War of the Ring's row (both movies list it above the insertion row); the rows above it move down one place
-	// (or up one place fewer when extra rows are added) so they close its gap, and the frame grows/shrinks by (added - hidden) rows
+	// (or up one place fewer when extra rows are added) so they close its gap, and the frame grows/shrinks by net row delta
 	AptCharacterInst *hidden = hideWar ? nav->childByName("WarOfTheRing") : nullptr;
 	hidden = isRow(hidden) && baseOf(moved, *hidden).ty < belowBase.ty ? hidden : nullptr;
 	const float hiddenTy = hidden ? baseOf(moved, *hidden).ty : 0.0f;
-	const float grow = (float)((wantAdded ? 2 : 0) - (hidden ? 1 : 0)) * step;
+	const int campaignDelta = (wantAdded ? 2 : 0) - ownHiddenCount;
+	const float grow = (float)(campaignDelta - (hidden ? 1 : 0)) * step;
 	if (hidden && hidden->visible)
 	{
 		hidden->visible = false;
 		windows().apt().markVisualDirty();
 	}
-	// shift native rows above the insertion point / hidden row
+	// shift visible native rows to reflect net campaign additions/removals and any hidden War of the Ring row
 	float rowsTop = 0;
 	bool haveRowsTop = false;
 	for (AptCharacterInst *c : nav->children())
 	{
-		if (c == added[0] || c == added[1] || c == hidden || !isRow(c))
+		if (c == added[0] || c == added[1] || c == hidden || c == ownHidden[0] || c == ownHidden[1] || !isRow(c))
 		{
 			continue;
 		}
@@ -510,7 +540,19 @@ void AptMainMenu::updateExtraRows()
 			rowsTop = haveRowsTop ? std::min(rowsTop, y0) : y0;
 			haveRowsTop = true;
 		}
-		const int shiftRows = (wantAdded && base.ty < belowBase.ty ? 2 : 0) - (hidden && base.ty < hiddenTy ? 1 : 0);
+		int shiftRows = 0;
+		if (campaignDelta > 0 && base.ty < belowBase.ty)
+		{
+			shiftRows += campaignDelta;
+		}
+		else if (campaignDelta < 0 && ownHiddenCount > 0 && base.ty < ownTopTy)
+		{
+			shiftRows += campaignDelta;
+		}
+		if (hidden && base.ty < hiddenTy)
+		{
+			shiftRows -= 1;
+		}
 		if (shiftRows != 0)
 		{
 			AptMatrix to = base;
@@ -520,6 +562,9 @@ void AptMainMenu::updateExtraRows()
 	}
 	if (wantAdded)
 	{
+		// When the movie's own two campaign rows are hidden (cross-edition skin), place the mounted edition's two rows directly into their slots above LoadGame.
+		const float insertBaseTy = ownHiddenCount == 2 ? loadBase.ty : belowBase.ty;
+		const bool rowVisible = load->visible;
 		for (int i = 0; i < 2; ++i)
 		{
 			if (!added[i])
@@ -527,15 +572,15 @@ void AptMainMenu::updateExtraRows()
 				continue;
 			}
 			AptMatrix to = sourceBase;
-			to.ty = belowBase.ty + (float)(i + 1) * step;
+			to.ty = insertBaseTy + (float)(i + 1) * step;
 			const bool colorChanged = !std::equal(added[i]->color.mul, added[i]->color.mul + 4, source->color.mul) ||
 				!std::equal(added[i]->color.add, added[i]->color.add + 4, source->color.add);
-			if (!sameMatrix(added[i]->matrix, to) || added[i]->visible != source->visible || colorChanged)
+			if (!sameMatrix(added[i]->matrix, to) || added[i]->visible != rowVisible || colorChanged)
 			{
 				windows().apt().markVisualDirty();
 			}
 			added[i]->matrix = to;
-			added[i]->visible = source->visible;
+			added[i]->visible = rowVisible;
 			added[i]->color = source->color;
 		}
 		// a copy disabled until the bonus unlock (RotWK: MainMenuUnlockBonusCampaign, RW 0x91BB6B): the row's own "_disable" state

@@ -1979,9 +1979,9 @@ func _hide_bfme2_campaign_buttons() -> void:
 	for clip in buttons.visible:
 		if not _shell.set_clip_property(top, clip, "_visible", 0.0):
 			print("GAME stop: the BFME2 campaign button ", clip, " could not be hidden")
-	# the list without its two rows: Load Game moves up into the first hidden row (EvilCampaign's), so the list has no hole
-	# (Skirmish, War of the Ring, Load Game; the nav's frame keeps its five-row size)
-	if "SoloPlayNav.EvilCampaign" in buttons.found:
+	# When the mounted edition provides RotWK's campaigns under the BFME2 skin, AptMainMenu replaces GoodCampaign / EvilCampaign in place with
+	# BonusCampaign / Expansion1Campaign and LoadGame stays at the bottom row; only collapse LoadGame upward when no replacement rows occupy those slots.
+	if "SoloPlayNav.EvilCampaign" in buttons.found and not _has_rotwk_campaigns():
 		var evil_y: Dictionary = _shell.get_member(top, "SoloPlayNav.EvilCampaign", "_y")
 		var load_y: Dictionary = _shell.get_member(top, "SoloPlayNav.LoadGame", "_y")
 		if evil_y.get("found", false) and load_y.get("found", false) and str(load_y.value) != str(evil_y.value):
@@ -1997,6 +1997,10 @@ func _hide_bfme2_campaign_buttons() -> void:
 ## else "" once the campaign has started
 func _has_bfme2_campaigns() -> bool:
 	return _campaign_flow != null and not _campaign_flow.missions_of("GOOD_CAMPAIGN").is_empty() and not _campaign_flow.missions_of("EVIL_CAMPAIGN").is_empty()
+
+
+func _has_rotwk_campaigns() -> bool:
+	return _campaign_flow != null and not _campaign_flow.missions_of("ANGMAR_CAMPAIGN").is_empty() and not _campaign_flow.missions_of("ANGMAR_BONUS_CAMPAIGN").is_empty()
 
 
 func start_bfme2_campaign(alignment: String, argument: String = "") -> String:

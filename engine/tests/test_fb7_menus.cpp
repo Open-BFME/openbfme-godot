@@ -3325,32 +3325,54 @@ TEST_CASE("edition1 menu retail: RotWK's native Solo Play list does not gain BFM
 	CHECK_FALSE(menu->extraRows().installed);
 }
 
-TEST_CASE("edition1 menu retail: cross-edition skins install extra campaign rows from ShellEnvironment's owned snapshot after LinearCampaignManager is gone")
+TEST_CASE("edition1 menu retail: cross-edition skins replace unavailable native campaign rows in place from ShellEnvironment's owned snapshot")
 {
 	OPENBFME_REQUIRE_RETAIL(mount);
 	retailtest::Mount *bfme2 = retailtest::bfme2Mount();
 	REQUIRE(bfme2);
 	REQUIRE_MESSAGE(bfme2->fs, bfme2->error);
 	AptRetail bfme2Only{ *bfme2->fs };
-	// RotWK skin showing BFME2 campaigns from a value-owned snapshot (immune to RetailObjectWorld::reloadState)
+	// RotWK skin showing BFME2 campaigns from a value-owned snapshot: Good/Evil replace Bonus/Expansion1 in place, LoadGame/WarOfTheRing/Skirmish keep their 5-row positions
 	{
+		ShellFx baseFx(mount, "");
+		SoloPlay baseSp = openSoloPlay(baseFx);
 		ShellFx fx(mount, "");
 		fx.environment.availableLinearCampaigns = { "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" };
 		SoloPlay sp = openSoloPlay(fx);
 		REQUIRE(sp.rows["GoodCampaign"]);
 		REQUIRE(sp.rows["EvilCampaign"]);
+		CHECK(sp.rows["GoodCampaign"]->globallyVisible());
+		CHECK(sp.rows["EvilCampaign"]->globallyVisible());
+		CHECK_FALSE(sp.rows["BonusCampaign"]->globallyVisible());
+		CHECK_FALSE(sp.rows["Expansion1Campaign"]->globallyVisible());
+		CHECK(sp.rows["LoadGame"]->matrix.ty == baseSp.rows["LoadGame"]->matrix.ty);
+		CHECK(sp.rows["GoodCampaign"]->matrix.ty == baseSp.rows["BonusCampaign"]->matrix.ty);
+		CHECK(sp.rows["EvilCampaign"]->matrix.ty == baseSp.rows["Expansion1Campaign"]->matrix.ty);
+		CHECK(sp.rows["WarOfTheRing"]->matrix.ty == baseSp.rows["WarOfTheRing"]->matrix.ty);
+		CHECK(sp.rows["Skirmish"]->matrix.ty == baseSp.rows["Skirmish"]->matrix.ty);
 		auto *menu = dynamic_cast<AptMainMenu *>(fx.shell->top());
 		REQUIRE(menu);
 		CHECK(menu->extraRows().installed);
 		CHECK(menu->extraRows().movie == "rotwk");
 	}
-	// BFME2 skin showing RotWK campaigns from a value-owned snapshot
+	// BFME2 skin showing RotWK campaigns from a value-owned snapshot: Bonus/Expansion1 replace Good/Evil in place, LoadGame stays at the bottom
 	{
+		ShellFx baseFx(bfme2Only, "");
+		SoloPlay baseSp = openSoloPlay(baseFx);
 		ShellFx fx(bfme2Only, "");
 		fx.environment.availableLinearCampaigns = { "ANGMAR_CAMPAIGN", "ANGMAR_BONUS_CAMPAIGN" };
 		SoloPlay sp = openSoloPlay(fx);
 		REQUIRE(sp.rows["Expansion1Campaign"]);
 		REQUIRE(sp.rows["BonusCampaign"]);
+		CHECK(sp.rows["Expansion1Campaign"]->globallyVisible());
+		CHECK(sp.rows["BonusCampaign"]->globallyVisible());
+		CHECK_FALSE(sp.rows["GoodCampaign"]->globallyVisible());
+		CHECK_FALSE(sp.rows["EvilCampaign"]->globallyVisible());
+		CHECK(sp.rows["LoadGame"]->matrix.ty == baseSp.rows["LoadGame"]->matrix.ty);
+		CHECK(sp.rows["BonusCampaign"]->matrix.ty == baseSp.rows["GoodCampaign"]->matrix.ty);
+		CHECK(sp.rows["Expansion1Campaign"]->matrix.ty == baseSp.rows["EvilCampaign"]->matrix.ty);
+		CHECK(sp.rows["WarOfTheRing"]->matrix.ty == baseSp.rows["WarOfTheRing"]->matrix.ty);
+		CHECK(sp.rows["Skirmish"]->matrix.ty == baseSp.rows["Skirmish"]->matrix.ty);
 		auto *menu = dynamic_cast<AptMainMenu *>(fx.shell->top());
 		REQUIRE(menu);
 		CHECK(menu->extraRows().installed);

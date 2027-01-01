@@ -162,10 +162,13 @@ func _check_campaign_buttons(style: String) -> void:
 		check(shown.has("GoodCampaign") == bfme2_campaigns and shown.has("EvilCampaign") == bfme2_campaigns, "bfme2: Good/Evil rows follow mounted data: %s" % [shown])
 		var expected_visible := ["SoloPlayNav.GoodCampaign", "SoloPlayNav.EvilCampaign"] if bfme2_campaigns else []
 		check(native.get("visible", []) == expected_visible, "bfme2: campaign clips follow mounted data: %s" % JSON.stringify(native))
+	var rotwk_campaigns: bool = game._has_rotwk_campaigns()
 	if style == "rotwk":
-		check(game.campaign_entry("GoodCampaign").is_empty() and game.campaign_entry("EvilCampaign").is_empty(), "rotwk: BFME2 campaign rows are absent from RotWK data: %s" % [game.solo_play_entries()])
+		check(game.campaign_entry("GoodCampaign").is_empty() == (not bfme2_campaigns) and game.campaign_entry("EvilCampaign").is_empty() == (not bfme2_campaigns),
+			"rotwk: BFME2 campaign rows follow mounted data: %s" % [game.solo_play_entries()])
 	if style == "bfme2":
-		check(game.campaign_entry("Expansion1Campaign").is_empty(), "bfme2: Angmar row is absent from BFME2 data: %s" % [game.solo_play_entries()])
+		check(game.campaign_entry("Expansion1Campaign").is_empty() == (not rotwk_campaigns),
+			"bfme2: Angmar row follows mounted data: %s" % [game.solo_play_entries()])
 	if opened:
 		await _close_list(nav)
 
