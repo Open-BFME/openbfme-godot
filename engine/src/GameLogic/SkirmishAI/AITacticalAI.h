@@ -93,6 +93,7 @@
 
 #pragma once
 
+#include "Common/GameEdition.h"
 #include "Common/INIDataTypes.h"
 #include "GameLogic/ObjectTypes.h"
 #include "GameLogic/SkirmishAI/AIThreatFinder.h"
@@ -257,6 +258,8 @@ void pincerWaypointsForTest(GameLogic &logic, AITactic &tac, const Coord3D &star
 // test hook (lane RAI-TL-2): RW 0x9B8160's roam destination (the economy structure within 900 of the base, else a point 400 from the first
 // DOZER_FACTORY at the drawn angle); false when neither exists. Consumes the body's draws.
 bool roamDestinationForTest(GameLogic &logic, AISkirmishPlayer &ai, const Object &unit, Coord3D &out);
+// test hook: the names of the offensive prototypes of an edition, in the order the generator makes them (SkirmishAIEditionRules::rotwkAttackTactics)
+std::vector<std::string> offensiveTacticsForTest(GameEdition edition);
 // test hook (lane RAI-SIEGE): an offensive prototype's vslot 1 applicability by its name, RW 0x9EF9AF's common path-to-object check included
 bool offensiveAppliesForTest(GameLogic &logic, const AISkirmishPlayer &ai, const AIBrainState &b, const char *kind, const AITarget &target);
 // test hooks (lane RAI-TL): FarmKillSquad's farm / production target choice (RW 0x9BBA51 / 0x9BB5E4), and the whole choice with its line-0x8B draw;

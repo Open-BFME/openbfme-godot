@@ -216,7 +216,7 @@ bool FillDamageInfo(const DamageNugget &nugget, const WeaponTemplate &weapon, Nu
 	{
 		kill = true;
 	}
-	if (host.weaponSourceIsVictim() && (weapon.m_affectsMask & WEAPON_KILLS_SELF))
+	if (host.suicideWeaponKillsItsShooter() && host.weaponSourceIsVictim() && (weapon.m_affectsMask & WEAPON_KILLS_SELF)) // RW 0x90E603 .. 0x90E61A
 	{
 		kill = true;
 	}

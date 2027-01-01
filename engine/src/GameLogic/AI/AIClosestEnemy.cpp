@@ -11,6 +11,7 @@
 #include "Common/NumericState.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatLineOfSight.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
@@ -834,6 +835,7 @@ Object *findClosestEnemy(Object &me, const Coord3D &pos, float range, unsigned q
 		portalMemo.emplace(&myAi->adapter());
 	}
 	const float modifier = logic.settings().attackPriorityDistanceModifier;     // AIData + 0x54
+	const bool passOverPlainWalls = CombatEditionRules::targetSearchPassesOverPlainWalls(logic.edition());
 	Object *best = nullptr;
 	float bestScore = 0.0f, bestP = 0.0f;
 	bool bestPathable = false;
@@ -872,7 +874,7 @@ Object *findClosestEnemy(Object &me, const Coord3D &pos, float range, unsigned q
 				continue;
 			}
 		}
-		if (kind(hit, n.wallSegment) && !kind(hit, n.canAttack))
+		if (passOverPlainWalls && kind(hit, n.wallSegment) && !kind(hit, n.canAttack)) // RW 0x700C55 .. 0x700C68
 		{
 			continue;
 		}

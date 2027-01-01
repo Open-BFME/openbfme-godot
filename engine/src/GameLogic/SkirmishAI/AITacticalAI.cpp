@@ -840,6 +840,14 @@ enum OffensiveKind
 };
 constexpr OffensiveKind kOffensivePrototypes[] = { SIMPLE_ATTACK, SIMPLE_ATTACK, FORMATION_ATTACK, FORMATION_ATTACK, FLANK_ATTACK, PINCER_ATTACK, FEINT_ATTACK,
 	BASE_PENETRATION, SIMPLE_SIEGE, SIEGE_GATES };
+// BFME2 1.06's list (BFME2 0x905E5D .. 0x905F6E; SkirmishAIEditionRules::rotwkAttackTactics)
+constexpr OffensiveKind kOffensivePrototypesBfme2[] = { SIMPLE_ATTACK, FLANK_ATTACK, SIMPLE_SIEGE, SIEGE_GATES, BASE_PENETRATION };
+std::vector<OffensiveKind> offensivePrototypes(GameEdition edition)
+{
+	return SkirmishAIEditionRules::rotwkAttackTactics(edition)
+		? std::vector<OffensiveKind>(std::begin(kOffensivePrototypes), std::end(kOffensivePrototypes))
+		: std::vector<OffensiveKind>(std::begin(kOffensivePrototypesBfme2), std::end(kOffensivePrototypesBfme2));
+}
 const char *const kOffensiveNames[] = { "SimpleAttack", "FormationAttack", "FlankAttack", "PincerAttack", "FeintAttack", "AIBasePenetrationTroopsTactic",
 	"SimpleSiege", "SiegeGates", "SimpleExpansion", "SimpleDefense" };
 const char *const kExpansionBuilding = "MenFortress"; // RW 0x9B51E9: the literal RW 0xC899B4, whatever the AI's side
@@ -1129,8 +1137,13 @@ void enemyStructureTactic(GameLogic &logic, AISkirmishPlayer &ai, AIBrainState &
 		return;
 	}
 	const AITarget &t = owner.targets[(size_t)targetIndex];
+	if (!SkirmishAIEditionRules::rotwkAttackTactics(logic.edition()))
+	{
+		logic.noteStop("[S-7940] BFME2 1.06 skirmish AI: what its siege and base tactics ask and recruit (BFME2 0x9DC8A2, 0x9A99D7, 0x9A9F70, 0x9A9CA3, 0x9A9A89) is not "
+			"ported: they run with RotWK's tests and team sizes");
+	}
 	std::vector<OffensiveKind> applicable;
-	for (OffensiveKind kind : kOffensivePrototypes)
+	for (OffensiveKind kind : offensivePrototypes(logic.edition()))
 	{
 		if (tacticApplies(logic, kind, ai, b, t, player))
 		{
@@ -3676,6 +3689,16 @@ bool AITacticalAI::offensiveAppliesForTest(GameLogic &logic, const AISkirmishPla
 		}
 	}
 	throw std::logic_error(std::string("AITacticalAI: no offensive prototype named ") + kind);
+}
+
+std::vector<std::string> AITacticalAI::offensiveTacticsForTest(GameEdition edition)
+{
+	std::vector<std::string> out;
+	for (const OffensiveKind kind : offensivePrototypes(edition))
+	{
+		out.push_back(kOffensiveNames[kind]);
+	}
+	return out;
 }
 
 Object *AITacticalAI::farmTargetForTest(GameLogic &logic, const AITactic &tac, int enemy)
