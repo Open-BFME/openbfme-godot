@@ -31,6 +31,7 @@
 #include "GameClient/FXList.h"
 #include <atomic>
 #include "GameLogic/BitFlags.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
@@ -2158,9 +2159,9 @@ void WeaponFireSpecialAbilityUpdate::startUnpacking()
 	if (!(m_wf->m_skipContinue && m_triggerCount != 0))
 	{
 		setCondition(*getObject(), specialWeaponCondition(), true);
-		if (isHorde(*getObject()))
+		if (isHorde(*getObject()) && CombatEditionRules::specialWeaponConditionReachesHordeMembers(getObject()->logic().edition()))
 		{
-			++m_unported; // RW 0x6944A5: the horde passes the condition to its members (S-859)
+			++m_unported; // RW 0x6944A5: RotWK's horde passes the condition to its members (S-859); BFME2 1.06's does not (BFME2 0x89283E)
 		}
 	}
 	if (m_wf->m_playWeaponPreFireFX)

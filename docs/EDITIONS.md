@@ -103,6 +103,18 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 | script engine | what a unit counts for in `SKIRMISH_VALUE_IN_AREA` and the threat level scripts | its own threat, by rank and health (RW `0x7E7EDB`, `0x69609F`, `0x7A5B03`) | its template's `ThreatLevel` (`0x7E7303`, `0x695844`, `0x7A2DBB`) | the same test; `test_script_threat.cpp` |
 | script engine | a team whose units are all `SUPPORT` | joins its owner's default team (RW `0x7A2508 .. 0x7A2560`) | stays as it is (`0x79F0E3`) | the same test |
 | script engine | a team's order list and threat order | written and expired every frame (RW `0x7A2567 .. 0x7A2577`) | no such list (`0x7A3C1E`) | the same test |
+| combat | a SUICIDE weapon that hits its own shooter (`CombatEditionRules.h`, as all the combat rows without a name) | kills it, whatever the damage (RW `0x90E603 .. 0x90E61A`) | deals it the damage, no more (`0x908493 .. 0x908497`) | `test_bfme2_combat_weapons_parity.cpp` |
+| combat | `MetaImpactNugget`'s `AffectHordes` | a shock wave also takes the battalion object (RW `0x9100A3`, `0x910128`, `0x9109A9 .. 0x9109EC`) | no such row: the men alone (`0x909E76 .. 0x909E81`) | the same test |
+| combat | `AffectHordeMembers` of `AttributeModifierNugget` and `ParalyzeNugget` | the nugget goes on to every man (RW `0x90EB15`, `0x90F193`) | no such row: the object that was hit (`0x908987`, `0x908FA8`). A battalion still hands modifiers that are not `LEVEL` to its men, in both games (RW `0x870EB5`, `0x86DBD8`) | the same test |
+| combat | `ParalyzeNugget` and the status `IGNORE_PARALYZE_NUGGET` | protects (RW `0x90F0F4`) | no such status (`0x908F1E`) | the same test |
+| combat | `ParalyzeNugget`'s `FreezeAnimation` | `USER_FROZEN` in place of `USER_PARALYZED` (RW `0x90F356`) | always `USER_PARALYZED` (`0x908FA8`) | the same test |
+| combat | `SlowDeathBehavior`'s `DoNotRandomizeMidpoint` | the middle of the death is at half its length (RW `0x86107E`) | always drawn between 35% and 65% (`0x85E04A .. 0x85E08B`) | the same test |
+| combat | `WeaponChangeSpecialPowerModule` on a battalion | every man changes too (RW `0x8C8420`) | the battalion object alone (`0x8C40BA`) | the same test |
+| combat | the model condition of a battalion's special weapon | also for its men (RW `0x895F4A .. 0x895FBF`, `0x8960B6`; not ported, `S-859`) | the battalion object alone (`0x89283E`, `0x892930`) | the same test |
+| combat | a plain `WALL_SEGMENT` in the search for a target | passed over (RW `0x700C55`) | a target like any other (`0x6FF5F9`) | the same test |
+| combat | a player's orders and the speeds of a group | an attack-move matches them (RW `0x77AAEE`), the next order frees them (RW `0x76FD04`, `0x77A342`) | neither (`0x778584`, `0x778596`, `0x779693`, `0x778608`, `0x777EDB`, `0x777F55`, `0x778A65`) | the same test |
+| combat | a unit near its target and its group's speed (`AIAttackState::leavesGroupSpeedNearTarget`) | a human player's unit leaves it (RW `0x75110F .. 0x7511D7`) | stays at it (`0x74F758`) | `test_attack_approach_move_parity.cpp` |
+| skirmish AI | the attack tactics it draws from (`SkirmishAIEditionRules.h`) | ten, with `FormationAttack`, `PincerAttack` and `FeintAttack` (RW `0x90BE31`) | five, each once (`0x905E5D .. 0x905F6E`); what its siege and base tactics ask is not ported (`S-7940`) | `test_bfme2_combat_weapons_parity.cpp` |
 | client shell | absent GameData `ShellMapOn` | an error (RotWK's data sets it) | GlobalData's constructor default 1 (`0x6369FD`) | `test_bfme2mode0.cpp` |
 | economy | command points in a multiplayer game (`EconomyEditionRules.h`, as all the economy rows) | the multiplayer pair of the player count only for game kind 3; the two player pair for the other kinds; the solo and AI numbers in a War of the Ring battle (RW `0x6A7C86`) | the pair of the live player count in every multiplayer game (`0x6A71BC`) | `test_bfme2_edition_economy_fields.cpp` |
 | economy | `AutoDepositUpdate` income | truncated once, after the multiplayer multiplier (RW `0x89DC9C`) | truncated before the multiplier and again after it, so it can pay 1 less (`0x89A4E3`) | the same test |
@@ -153,6 +165,32 @@ foundation, self-building, rebuild hole, collapse, topple, gate door and wall
 upgrade code behaves the same in both games. The census still counts some of it
 as divergent or RotWK-only, because the mapped ranges also hold small
 neighbouring functions, line numbers or changed struct sizes.
+
+### Combat and weapons
+
+Every function the combat, weapon, armour, damage and attack code cites was
+compared in both `game.dat` files. The real differences are the `combat` rows
+above, the two rows in code of their own (the pre-landing scare and the attack
+tactics), and BFME2's siege and base tactics (`S-7940`). The damage amount, the
+armour, the damage effects, the rate of fire, range and pre-attack of a weapon,
+the choice of a weapon set, the firing tracker and the projectiles behave the
+same in both games. The census still counts many of them as divergent or
+RotWK-only. RotWK has one more damage type (28, BFME2 27), six more damage
+effect types and a wider upgrade mask, so its structs and tables are larger;
+and the mapped ranges also hold small neighbouring functions, line numbers or
+vtable slots. The functions the census lists as BFME2-only in this code hold no
+rule of their own: RotWK has the same code under another address, or they are
+getters, constructors and the sizes of name lists.
+
+The audit also read three differences that belong to other systems. They still
+run by RotWK's rules in a BFME2 game:
+
+- a ship takes the lobby's handicap in RotWK only (RW `0x6940D2`, BFME2 the
+  test ends at `0x6938A4`; objects);
+- `PlayerHealSpecialPower` starts its own recharge in RotWK only (RW
+  `0x8CC5D2 .. 0x8CC5DC`, BFME2 `0x8C8198`; special powers);
+- BFME2's own group speed has no band for leaders (BFME2 `0x76DF92`, RW
+  `0x77005F`; AI).
 
 ### The oracle check (deliverable d)
 
@@ -208,7 +246,8 @@ check, and no game file goes to a hosted runner.
    - AI 148
    - objects / modules 124
    - engine core 107
-   - combat 45
+   - combat 45 (**done** but BFME2's siege and base tactics, `S-7940`; see the
+     `combat` variants above)
    - script engine 35 (**done**, see the variants above)
    - horde 27
    - INI 20 (**done**, see the variants above; the client's drawing too)
