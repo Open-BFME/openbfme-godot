@@ -3337,6 +3337,7 @@ TEST_CASE("edition1 menu retail: cross-edition skins replace unavailable native 
 		ShellFx baseFx(mount, "");
 		SoloPlay baseSp = openSoloPlay(baseFx);
 		ShellFx fx(mount, "");
+		fx.environment.edition = GameEdition::BFME2_106; // the data with these two campaigns: the Angmar commands it lacks must not take their rows away
 		fx.environment.availableLinearCampaigns = { "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" };
 		SoloPlay sp = openSoloPlay(fx);
 		REQUIRE(sp.rows["GoodCampaign"]);

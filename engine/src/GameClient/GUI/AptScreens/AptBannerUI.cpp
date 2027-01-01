@@ -2,6 +2,7 @@
 // See GameClient/GUI/AptScreens/AptBannerUI.h (WOTR2 milestone 7 step 5).
 
 #include "GameClient/GUI/AptScreens/AptBannerUI.h"
+#include "GameClient/GUI/AptEditionRules.h"
 
 #include "GameClient/GUI/WindowManager.h"
 #include "Libraries/Source/Apt/AptValue.h"
@@ -9,12 +10,13 @@
 #include <cstdio>
 #include <cstdlib>
 
-AptBannerUI::AptBannerUI(WindowManager &windows, Shell &shell, std::vector<Banner> banners)
+AptBannerUI::AptBannerUI(WindowManager &windows, Shell &shell, std::vector<Banner> banners, GameEdition edition)
 	: AptScreen(windows, shell, "BannerUI.apt", "AptBannerUI"), m_banners(std::move(banners))
 {
-	if (m_banners.size() > 4)
+	const size_t slots = (size_t)AptEditionRules::bannerSlots(edition);
+	if (m_banners.size() > slots)
 	{
-		m_banners.resize(4); // CreateBanner RW 0x616AF0: slots 0 .. 3
+		m_banners.resize(slots); // CreateBanner RW 0x616AF0: slots 0 .. 3; BFME2 0x616DBC: 0 and 1
 	}
 	m_slots.resize(m_banners.size());
 	registerCommand("AptBannerUI::OnInitialized", [this](const std::string &) { onInitialized(); });

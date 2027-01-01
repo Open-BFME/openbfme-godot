@@ -3,6 +3,7 @@
 // See GUI/AptScreens/AptStats.h (lane ONLINEHUB-1).
 
 #include "GameClient/GUI/AptScreens/AptStats.h"
+#include "GameClient/GUI/AptEditionRules.h"
 
 #include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/GUI/Gadget.h"
@@ -182,12 +183,10 @@ void AptStats::registerAll()
 	{
 		const std::string color = "FactionColor" + std::to_string(i);
 		const std::string level = "FactionLevel" + std::to_string(i);
-		if (m_windows.registerProvider(color, [i](const std::string &, std::string &value, bool setting) {
+		if (m_windows.registerProvider(color, [this, i](const std::string &, std::string &value, bool setting) {
 				if (!setting)
 				{
-					// RW 0x9EFFB7
-					static const char *const colors[7] = { "0x0E75D6", "0x12AC7F", "0xC0B60A", "0x646464", "0xD00303", "0xF5772A", "0x80B4FF" };
-					value = i < 7 ? colors[i] : "0xFFFFFFFF";
+					value = AptEditionRules::statsFactionColor(m_env.edition, i); // RW 0x9EFFB7, BFME2 0x9DCFCE
 				}
 				return true;
 			}))

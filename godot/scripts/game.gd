@@ -4868,9 +4868,11 @@ func _net_disconnect_tick(dc: Dictionary) -> void:
 				for sl in _world.net_chat_info().get("slots", []):
 					if sl.get("local", false):
 						me = String(sl.name)
+			# (BFME2 1.06 says it in fixed English words: NetworkEditionRules)
 			var left: String = _hud.chat_text("Network:PlayerLeftGame") if _hud != null else ""
-			if not left.is_empty():
-				_world.net_disconnect_chat(left.replace("%ls", me).replace("%s", me))
+			var quit_line: String = _world.net_disconnect_quit_line(left, me)
+			if not quit_line.is_empty():
+				_world.net_disconnect_chat(quit_line)
 			_world.net_disconnect_quit()
 		elif a.kind == "chat": # lane CHAT-1: the disconnect screen's chat (RW 0x9196B9 -> sendDisconnectChat)
 			print("GAME NET disconnect chat sent: ", JSON.stringify(_world.net_disconnect_chat(String(a.text))))

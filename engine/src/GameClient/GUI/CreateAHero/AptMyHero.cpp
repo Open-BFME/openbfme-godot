@@ -7,6 +7,7 @@
 #include "Common/Thing/ThingFactory.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/CreateAHeroHeroList.h"
+#include "GameClient/GUI/AptEditionRules.h"
 #include "GameClient/GUI/GameTextSource.h"
 #include "GameClient/GUI/LoadScreenInfo.h"
 #include "GameClient/GUI/WindowManager.h"
@@ -59,17 +60,21 @@ int suffixIndex(const std::string &name, const std::string &prefix)
 }
 } // namespace
 
-AptMyHero::AptMyHero(const CreateAHeroSystem &system, WindowManager *windows, const GameTextSource *text)
-	: m_system(system), m_windows(windows), m_text(text)
+AptMyHero::AptMyHero(const CreateAHeroSystem &system, WindowManager *windows, const GameTextSource *text, GameEdition edition)
+	: m_system(system), m_windows(windows), m_text(text), m_edition(edition)
 {
 	// RW 0x80C572(0, 0, 0, "", -1, 0xFF707070, -1)
 	m_hero.primaryColor = 0xFFFFFFFFu;
 	m_hero.secondaryColor = 0xFF707070u;
 	m_hero.tertiaryColor = 0xFFFFFFFFu;
 	m_hero.flags = CreateAHeroHero::LOAD_FLAGS;
-	for (const char *t : { "APT:MyHeroName", "APT:MyHeroClass", "APT:MyHeroType", "APT:MyHeroAttribPoints", "APT:MyHeroCost" })
+	for (const char *t : { "APT:MyHeroName", "APT:MyHeroClass", "APT:MyHeroType", "APT:MyHeroAttribPoints" })
 	{
 		setText(t, u" "); // RW 0x9C0150 ..: DAT_00BD16E4 = L" "
+	}
+	if (AptEditionRules::createAHeroShowsBuildCost(m_edition))
+	{
+		setText("APT:MyHeroCost", u" "); // RW 0x9C02DB; BFME2 0x9B12C5 has no such text
 	}
 }
 
@@ -423,7 +428,7 @@ void AptMyHero::notify()
 	}
 }
 
-std::vector<std::string> AptMyHero::providerNames()
+std::vector<std::string> AptMyHero::providerNames(GameEdition edition)
 {
 	std::vector<std::string> out;
 	for (int i = 0; i < NUM_ATTRIBUTE_BARS; ++i)
@@ -439,7 +444,10 @@ std::vector<std::string> AptMyHero::providerNames()
 	out.push_back("MyHero::MaxAttribute");
 	out.push_back("MyHero::MaxAwards");
 	out.push_back("MyHero::IsSystemHero");
-	out.push_back("MyHero::HeroBuildCost");
+	if (AptEditionRules::createAHeroShowsBuildCost(edition))
+	{
+		out.push_back("MyHero::HeroBuildCost"); // RW 0x9C0527
+	}
 	return out;
 }
 
@@ -508,7 +516,7 @@ bool AptMyHero::provide(const std::string &name, std::string &value) const
 		value = m_hero.isSystemHero ? "1" : "0";
 		return true;
 	}
-	if (name == "MyHero::HeroBuildCost")
+	if (name == "MyHero::HeroBuildCost" && AptEditionRules::createAHeroShowsBuildCost(m_edition))
 	{
 		value = dec(buildCost());
 		return true;

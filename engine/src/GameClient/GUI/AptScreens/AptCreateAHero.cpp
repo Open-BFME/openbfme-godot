@@ -2,6 +2,7 @@
 // The Create-a-Hero builder screen (lane CAH-1). See GameClient/GUI/AptScreens/AptCreateAHero.h for the target facts.
 
 #include "GameClient/GUI/AptScreens/AptCreateAHero.h"
+#include "GameClient/GUI/AptEditionRules.h"
 #include "GameClient/GUI/AptMessageBox.h"
 
 #include "GameClient/ControlBarCommands.h"
@@ -135,8 +136,9 @@ const char *stateTooltip(int state) // RW 0xDB919C
 
 // ---- CahPowers ----------------------------------------------------------------------------------------------------------------------------------------------------
 
-void CahPowers::build(CreateAHeroHero &hero, const CreateAHeroSystem &system)
+void CahPowers::build(CreateAHeroHero &hero, const CreateAHeroSystem &system, GameEdition edition)
 {
+	m_hasNoPower = AptEditionRules::createAHeroHasNoPowerChoice(edition);
 	m_cells.clear();
 	m_rows.clear();
 	m_chosen.clear();
@@ -147,7 +149,10 @@ void CahPowers::build(CreateAHeroHero &hero, const CreateAHeroSystem &system)
 	{
 		return;
 	}
-	m_noPower.button = TheCommandStore->findCommandButton("Command_SpecialAbilityNoPowerDummy"); // RW 0x9C3786 (the name RW 0xC8AED4)
+	if (m_hasNoPower)
+	{
+		m_noPower.button = TheCommandStore->findCommandButton("Command_SpecialAbilityNoPowerDummy"); // RW 0x9C3786 (the name RW 0xC8AED4)
+	}
 	// RW 0x61900A: the template's leading buttons
 	if (const CommandSet *t = TheCommandStore->findCommandSet(system.commandSetTemplate))
 	{
@@ -314,6 +319,10 @@ bool CahPowers::select(Cell *cell, CreateAHeroHero &hero)
 	if (!cell)
 	{
 		cell = &m_noPower;
+	}
+	if (cell == &m_noPower && !m_hasNoPower)
+	{
+		return false; // BFME2 0x9B3676: every choice is a power
 	}
 	if (cell->selected || (int)m_chosen.size() >= MAX_POWERS)
 	{
@@ -527,7 +536,7 @@ AptCreateAHero::AptCreateAHero(WindowManager &windows, Shell &shell, ShellEnviro
 	}
 	else
 	{
-		m_myHero = std::make_unique<AptMyHero>(*m_env.createAHero->system, &windows, m_env.gameText);
+		m_myHero = std::make_unique<AptMyHero>(*m_env.createAHero->system, &windows, m_env.gameText, m_env.edition);
 		m_myHero->onChanged = [this]() {
 			bumpDisplay();
 			refreshTexts();
@@ -705,8 +714,11 @@ void AptCreateAHero::refreshTexts()
 		windows().setAptText("APT:MyHeroType", loadScreenU16ToUtf8(fetchOrMissing(m_env.gameText, sub->nameTag)));
 		windows().setAptText("APT:HeroTypeDescription", loadScreenU16ToUtf8(fetchOrMissing(m_env.gameText, sub->descriptionTag)));
 	}
-	const int cost = m_myHero->buildCost();
-	windows().setAptText("APT:MyHeroCost", cost >= 0 ? std::to_string(cost) : std::string(" "));
+	if (AptEditionRules::createAHeroShowsBuildCost(m_env.edition))
+	{
+		const int cost = m_myHero->buildCost();
+		windows().setAptText("APT:MyHeroCost", cost >= 0 ? std::to_string(cost) : std::string(" "));
+	}
 	// DONOR AptMyHero::rva005B0725: use the preview drawable's portrait;
 	// HPGandalf is the explicit default until that drawable supplies an image.
 	// The device returns the applied model-state portrait after each revision.
@@ -810,19 +822,22 @@ void AptCreateAHero::registerAll()
 		}
 		return true;
 	});
-	registerProvider("AptCreateAHero::SuppressCAHPromo", [this](const std::string &, std::string &value, bool setting) {
-		CreateAHeroScreenContext *ctx = m_env.createAHero;
-		if (setting)
-		{
-			if (ctx)
+	if (AptEditionRules::createAHeroHasPromoPage(m_env.edition))
+	{
+		registerProvider("AptCreateAHero::SuppressCAHPromo", [this](const std::string &, std::string &value, bool setting) {
+			CreateAHeroScreenContext *ctx = m_env.createAHero;
+			if (setting)
 			{
-				ctx->suppressPromo = value == "true" || value == "1";
+				if (ctx)
+				{
+					ctx->suppressPromo = value == "true" || value == "1";
+				}
+				return true;
 			}
+			value = ctx && ctx->suppressPromo ? "1" : "0";
 			return true;
-		}
-		value = ctx && ctx->suppressPromo ? "1" : "0";
-		return true;
-	});
+		});
+	}
 	// the movie's OnInitialized (CreateAHero.apt's root calls GameCode('OnInitialized')): INFERENCE (S-1405): the screens' generic handler, an empty body
 	// (RW 0x9F3A3C: `ret 4`, as AptLanLobby::OnInitialized); the name is not in the binary's AptCreateAHero string table
 	registerCommand("AptCreateAHero::OnInitialized", [](const std::string &) {});
@@ -840,7 +855,7 @@ void AptCreateAHero::registerAll()
 	});
 
 	// ---- the MyHero providers (RW 0x9C00E7) ----
-	for (const std::string &name : AptMyHero::providerNames())
+	for (const std::string &name : AptMyHero::providerNames(m_env.edition))
 	{
 		registerProvider(name, [this](const std::string &n, std::string &value, bool setting) {
 			if (setting || !m_myHero)
@@ -1110,7 +1125,10 @@ void AptCreateAHero::registerAll()
 			m_keepPowers = atoiArg(a) - 1;
 		}
 	});
-	registerCommand("AptCreateAHero::OnNoPowerSelect", [this](const std::string &) { m_pendingPower = &m_powers.noPower(); });
+	if (AptEditionRules::createAHeroHasNoPowerChoice(m_env.edition))
+	{
+		registerCommand("AptCreateAHero::OnNoPowerSelect", [this](const std::string &) { m_pendingPower = &m_powers.noPower(); }); // RW 0x9C34D4
+	}
 	registerCommand("AptCreateAHero::PowersIconsUpdate", [this](const std::string &) { m_powersDirty = true; });
 	registerCommand("AptCreateAHero::OnPowerSelectionComplete", [this](const std::string &) { completePowers(); });
 	registerCommand("AptCreateAHero::OnResetBttn", [this](const std::string &) { m_keepPowers = 0; });
@@ -1273,7 +1291,7 @@ void AptCreateAHero::showPage(char page)
 					m_editingExisting = true;
 				}
 				m_showClassHero = false;
-				m_powers.build(m_myHero->hero(), *m_env.createAHero->system);
+				m_powers.build(m_myHero->hero(), *m_env.createAHero->system, m_env.edition);
 				m_powersDirty = true;
 			}
 			break;
@@ -1368,7 +1386,7 @@ void AptCreateAHero::selectHero(int index)
 	invoke("EnableCustomizeButtons", { e->system ? "false" : "true" });
 	bumpDisplay(true);
 	refreshTexts();
-	invoke("UpdateHeroBuildCost", { std::to_string(m_myHero->buildCost()) });
+	updateBuildCost();
 }
 
 void AptCreateAHero::fillHeroList()
@@ -1626,7 +1644,18 @@ std::string AptCreateAHero::firstAvailablePower()
 
 void AptCreateAHero::chooseNoPower()
 {
-	m_pendingPower = &m_powers.noPower();
+	if (AptEditionRules::createAHeroHasNoPowerChoice(m_env.edition))
+	{
+		m_pendingPower = &m_powers.noPower();
+	}
+}
+
+void AptCreateAHero::updateBuildCost()
+{
+	if (m_myHero && AptEditionRules::createAHeroShowsBuildCost(m_env.edition))
+	{
+		invoke("UpdateHeroBuildCost", { std::to_string(m_myHero->buildCost()) }); // RW 0x9C1168
+	}
 }
 
 void AptCreateAHero::refreshPowersPage()
@@ -1695,12 +1724,12 @@ void AptCreateAHero::refreshPowersPage()
 		}
 		setImage("PalantirBttn_" + std::to_string(i + 1), powerIcon(b)); // RW 0x9C1270(button, "PalantirBttn", i, -1)
 	}
-	setImage("CAHNoPower", powerIcon(m_powers.noPower().button)); // RW 0x9C2061
-	invoke("SetPowersSelectedNum", { std::to_string(m_powers.chosenCount()) });
-	if (m_myHero)
+	if (AptEditionRules::createAHeroHasNoPowerChoice(m_env.edition))
 	{
-		invoke("UpdateHeroBuildCost", { std::to_string(m_myHero->buildCost()) });
+		setImage("CAHNoPower", powerIcon(m_powers.noPower().button)); // RW 0x9C2061
 	}
+	invoke("SetPowersSelectedNum", { std::to_string(m_powers.chosenCount()) });
+	updateBuildCost();
 	// the wizard line (APT:HeroPowersWizard, the movie's OnNewWizardMessage; labels RW 0xC8AD2C .. 0xC8AE00). INFERENCE (S-1404): which label when: the first,
 	// the second, the next power by its rank, the palantir full, no available power, the selection complete
 	std::string wizard;

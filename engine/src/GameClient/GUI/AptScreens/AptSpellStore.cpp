@@ -3,6 +3,7 @@
 // AptSpellStore. See GameClient/GUI/AptScreens/AptSpellStore.h for the target facts. Lane SPELL-2.
 
 #include "GameClient/GUI/AptScreens/AptSpellStore.h"
+#include "GameClient/GUI/AptEditionRules.h"
 
 #include "Common/Player.h"
 #include "Common/PlayerScience.h"
@@ -10,6 +11,7 @@
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/GUI/GameTextSource.h"
 #include "GameClient/GUI/LoadScreenInfo.h"
+#include "GameLogic/GameLogic.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -176,7 +178,8 @@ int AptSpellStore::computeLayout() const
 	const PlayerTemplate *pt = m_player->getPlayerTemplate();
 	if (pt && pt->m_evil)
 	{
-		return pt->getName() == "FactionAngmar" ? 3 : 1; // RW 0x822E1A (a name compare in the binary)
+		const bool angmar = m_logic && AptEditionRules::spellStoreHasAngmarLayout(m_logic->edition()) && pt->getName() == "FactionAngmar";
+		return angmar ? 3 : 1; // RW 0x822E1A (a name compare in the binary); BFME2 0x83C933 has no Angmar case
 	}
 	return 0;
 }

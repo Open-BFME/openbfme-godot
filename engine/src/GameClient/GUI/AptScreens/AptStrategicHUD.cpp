@@ -2,6 +2,7 @@
 // See GameClient/GUI/AptScreens/AptStrategicHUD.h.  Lane WOTR-2.
 
 #include "GameClient/GUI/AptScreens/AptStrategicHUD.h"
+#include "GameClient/GUI/AptEditionRules.h"
 
 #include "GameClient/GUI/AptMessageBox.h"
 
@@ -666,7 +667,10 @@ void AptStrategicHUD::writeStats()
 		windows().setAptText(name, value);
 	};
 	record(0, formatOne(text("STRATEGICHUD:StatsTreasury"), std::to_string(m_stats.treasury), 0.0, false));
-	record(6, formatOne(text("STRATEGICHUD:StatsTreasuryIncome"), std::to_string(m_stats.income), 0.0, false));
+	if (AptEditionRules::strategicHudShowsIncome(m_env.edition))
+	{
+		record(6, formatOne(text("STRATEGICHUD:StatsTreasuryIncome"), std::to_string(m_stats.income), 0.0, false)); // RW 0x984070; BFME2 0x979E82 has no such line
+	}
 	record(4, formatOne(text("STRATEGICHUD:StatsResourceMultiplier"), std::string(), (double)m_stats.resourceMultiplier, true));
 	record(5, formatOne(text("STRATEGICHUD:StatsPowerPoints"), std::to_string(m_stats.powerPoints), 0.0, false));
 	for (int i = 0; i < 3; ++i)
