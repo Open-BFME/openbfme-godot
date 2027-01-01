@@ -645,6 +645,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // is made and each start draws the generator (RW 0x753755, RW 0x7489B6 / BFME2 0x751C48, 0x746FD0), and the attack, approach and attack-move states hash their new fields.
 // Later frames also move because an attack starts by aiming (RW 0x7486FD / BFME2 0x746D17), an attack-move is the state 0x21 (RW 0x755798 / BFME2 0x753C8B) and a battalion's
 // member keeps its detour (RW 0x66CC8C .. 0x66CCD0). Re-measured on merged main ef065815f with OPENBFME_PERF1_REGEN=1.
+// pin: banner carriers take their MorphCondition look and locomotor set as they join the horde (RW 0x86BF96 -> 0x89A5C5), not in their first update, and a reform
+// leaves the leader, the banner carrier and a machine on their places (RW 0x877ED7 -> 0x86C4BE): the big battle moves from vector frame 120, the skirmish from
+// 792, the allied blob is unchanged. Re-measured on merged main cf84ff735 (#896 included) with OPENBFME_PERF1_REGEN=1 and confirmed by a second run.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
