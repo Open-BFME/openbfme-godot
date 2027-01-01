@@ -20,7 +20,7 @@ const char *const kShoreScanStaleEdge =
 	"for the first row, the port starts it at 0 (INFERENCE)";
 // S-161 layers
 const char *const kLayers =
-	"S-161 the raised layers 2 .. 15 of the bridge kind (BridgeBehavior: cells of their own, ClassifyBridgeCells RW 0x768AE9 and its cell types 5 / 6, the "
+	"S-161 the raised layers 2 .. 15 of the bridge kind (a bridge's cells of their own, ClassifyBridgeCells RW 0x768AE9 and its cell types 5 / 6, the "
 	"bridge part of getLayerForDestination RW 0x680A75) are not modelled: the port never makes a CELL_IMPASSABLE cell; the RaisedWallMesh walkways are (lane "
 	"WALL-2, S-4856), the ground grid's wall tops (0x11 .. 0x40) and ramps (0x10) are (lane WALL-1, S-4840), and so are the portals (lane WALL-2, S-4857)";
 // lane MOVE-3: the blocked unit's path patch (S-1830)

@@ -910,7 +910,8 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 		return;
 	}
 	if (executeUnitAction(engine, a, name) || executeOrderAction(engine, a, name) || executeCampaignAction(engine, a, name) || executeSiegeAction(engine, a, name) ||
-		executeThreatFinderAction(engine, a, name)) // PORT 17 (issue #73): case 556, RW 0x7C68AA
+		executeThreatFinderAction(engine, a, name) || // PORT 17 (issue #73): case 556, RW 0x7C68AA
+		executeCaveAction(engine, a, name))
 	{
 		return;
 	}

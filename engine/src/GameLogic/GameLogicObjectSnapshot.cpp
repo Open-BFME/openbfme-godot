@@ -5,7 +5,8 @@
 // declared for this lane. All are OpenBFME native blocks (S-4190): none of these classes is a 1:1 port of its retail counterpart.
 //   obfme:Objects          every object (GameLogic::xferObjects, Object::xfer and the module xfers)
 //   obfme:UpdateScheduler  the scheduler's vectors and the destroy list (GameLogic::xferScheduler)
-//   obfme:TunnelTracker    every player's tunnel network (TunnelTracker::xfer, retail's layout RW 0x8FA569)
+//   obfme:TunnelTracker    every player's tunnel network (TunnelTracker::xfer, retail's layout RW 0x8FA569); in version 2, written only when a game has
+//                          any of them, the caves, the bridges and the mineshaft networks
 //   obfme:Combat, obfme:SellList, obfme:Experience, obfme:Invisibility, obfme:DamageOverTime   the object-side subsystems
 //
 // TARGET FACTS: retail's CHUNK_GameLogic (RW 0x6308F3, (1, 8)) holds the object table of contents (GameLogic::xferObjectTOC RW 0x62EF07: template names
@@ -39,11 +40,15 @@
 #include "GameLogic/BuildAssistantSell.h"
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/ExperienceWorld.h"
+#include "GameLogic/Map/LogicBridge.h"
+#include "GameLogic/Module/MineshaftPortalNetworkManager.h"
 #include "GameLogic/Module/UpdateModule.h"
+#include "GameLogic/Object/Contain/CaveContain.h"
 #include "GameLogic/Object/Contain/TunnelContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/SnapshotXfer.h"
+#include "GameLogic/System/CaveSystem.h"
 #include "GameLogic/System/DOTManager.h"
 #include "GameLogic/System/InvisibilityManager.h"
 
@@ -56,26 +61,46 @@ namespace
 class ObjectSideSnapshot : public Snapshot
 {
 public:
-	explicit ObjectSideSnapshot(std::function<void(Xfer &)> fn) : m_fn(std::move(fn)) {}
+	ObjectSideSnapshot(GameState &state, std::function<void(Xfer &)> fn, std::function<void()> post = nullptr)
+		: m_state(state), m_fn(std::move(fn)), m_post(std::move(post))
+	{
+	}
 	void crc(Xfer *x) override { m_fn(*x); }
-	void xfer(Xfer *x) override { m_fn(*x); }
-	void loadPostProcess() override {}
+	void xfer(Xfer *x) override
+	{
+		m_fn(*x);
+		if (m_post && x->isLoading())
+		{
+			m_state.addPostProcessSnapshot(this);
+		}
+	}
+	void loadPostProcess() override
+	{
+		if (m_post)
+		{
+			m_post();
+		}
+	}
 
 private:
+	GameState &m_state;
 	std::function<void(Xfer &)> m_fn;
+	std::function<void()> m_post;
 };
 } // namespace
 
 void GameLogic::registerObjectSnapshotBlocks()
 {
 	GameState &gs = *m_gameState;
-	auto provide = [&](const char *token, std::function<void(Xfer &)> fn) {
-		gs.provideOwnedSnapshot(token, std::make_unique<ObjectSideSnapshot>(std::move(fn)), "SAVE-4b");
+	auto provide = [&](const char *token, std::function<void(Xfer &)> fn, std::function<void()> post = nullptr) {
+		gs.provideOwnedSnapshot(token, std::make_unique<ObjectSideSnapshot>(gs, std::move(fn), std::move(post)), "SAVE-4b");
 	};
 	provide("obfme:Objects", [this](Xfer &x) { xferObjects(x); });
 	provide("obfme:UpdateScheduler", [this](Xfer &x) { xferScheduler(x); });
 	provide("obfme:TunnelTracker", [this](Xfer &x) {
-		SnapshotXfer::version(x, 1, 1);
+		const bool shared = !m_caves->empty() || !m_bridges->empty() || !m_mineshafts->empty();
+		XferVersion v{ 1, (std::uint8_t)(x.isLoading() || shared ? 2 : 1) };
+		x.xferVersion(v);
 		std::int32_t players = x.isLoading() ? 0 : m_players.getPlayerCount();
 		x.xferInt(&players);
 		if (players != m_players.getPlayerCount())
@@ -105,7 +130,12 @@ void GameLogic::registerObjectSnapshotBlocks()
 		}
 		if (x.isLoading())
 		{
-			validateTunnelNetworks(loaded);
+			std::vector<const TunnelTracker *> networks;
+			for (const std::unique_ptr<TunnelTracker> &network : loaded)
+			{
+				networks.push_back(network.get());
+			}
+			validateTunnelNetworks(networks, false);
 		}
 		for (int i = 0; i < players && x.isLoading(); ++i)
 		{
@@ -116,7 +146,18 @@ void GameLogic::registerObjectSnapshotBlocks()
 				p->tunnelTracker() = *loaded[(size_t)i];
 			}
 		}
-	});
+		if (v.current >= 2)
+		{
+			xferSharedNetworks(x);
+		}
+		else if (x.isLoading())
+		{
+			m_caves->reset();
+			m_bridges->clear();
+			m_mineshafts->reset();
+			validateTunnelNetworks({}, true);
+		}
+	}, [this]() { m_mineshafts->validateLoadedNetworks(); });
 	provide("obfme:Combat", [this](Xfer &x) { m_combat->xfer(x); });
 	provide("obfme:SellList", [this](Xfer &x) { m_sell->xfer(x); });
 	provide("obfme:Experience", [this](Xfer &x) { m_experience->xfer(x); });
@@ -306,11 +347,34 @@ void GameLogic::xferObjects(Xfer &x)
 	m_players.teams().friend_setLoadedMembers(loadedMembers);
 }
 
+void GameLogic::xferSharedNetworks(Xfer &x)
+{
+	m_caves->xfer(x, *this);
+	if (x.isLoading())
+	{
+		std::vector<const TunnelTracker *> networks;
+		for (unsigned i = 0; i < m_caves->size(); ++i)
+		{
+			networks.push_back(m_caves->trackerForCaveIndex(i));
+		}
+		validateTunnelNetworks(networks, true);
+	}
+	m_bridges->xfer(x);
+	m_mineshafts->xfer(x);
+}
+
 // The tunnel networks a load read agree with the objects before any is installed: each tunnel id names a tunnel (an object with a TunnelContain), listed by
 // one network once; each rider is in one network once, and its container is one of that network's tunnels; every object a tunnel contains is a rider of
 // the network listing that tunnel
-void GameLogic::validateTunnelNetworks(const std::vector<std::unique_ptr<TunnelTracker>> &networks)
+// (`ofCaves`: the caves' networks, by cave index; their occupant may have no container, its last cave being gone: CaveSystem.h)
+void GameLogic::validateTunnelNetworks(const std::vector<const TunnelTracker *> &networks, bool ofCaves)
 {
+	const char *const kind = ofCaves ? "cave" : "tunnel";
+	auto nameOf = [&](size_t n) { return (ofCaves ? "cave index " : "player ") + std::to_string(n) + "'s " + kind + " network"; };
+	auto isEntrance = [&](const Object &o) {
+		ContainModuleInterface *contain = const_cast<Object &>(o).getContain();
+		return ofCaves ? dynamic_cast<const CaveContain *>(contain) != nullptr : dynamic_cast<const TunnelContain *>(contain) != nullptr;
+	};
 	std::map<ObjectID, size_t> networkOfTunnel, networkOfRider;
 	for (size_t n = 0; n < networks.size(); ++n)
 	{
@@ -318,16 +382,21 @@ void GameLogic::validateTunnelNetworks(const std::vector<std::unique_ptr<TunnelT
 		{
 			continue;
 		}
+		if (networks[n]->tunnelCount() != networks[n]->tunnelIds().size())
+		{
+			throw XferException(nameOf(n) + " says it has " + std::to_string(networks[n]->tunnelCount()) + " " + kind + "s, but lists "
+			                    + std::to_string(networks[n]->tunnelIds().size()));
+		}
 		for (ObjectID id : networks[n]->tunnelIds())
 		{
 			const Object *t = findObjectByID(id);
-			if (!t || !dynamic_cast<const TunnelContain *>(const_cast<Object *>(t)->getContain()))
+			if (!t || !isEntrance(*t))
 			{
-				throw XferException("player " + std::to_string(n) + "'s tunnel network lists tunnel " + std::to_string(id) + ", which is not a tunnel of the snapshot");
+				throw XferException(nameOf(n) + " lists " + kind + " " + std::to_string(id) + ", which is not a " + kind + " of the snapshot");
 			}
 			if (!networkOfTunnel.emplace(id, n).second)
 			{
-				throw XferException("tunnel " + std::to_string(id) + " is listed twice by the tunnel networks");
+				throw XferException(kind + (" " + std::to_string(id)) + " is listed twice by the " + kind + " networks");
 			}
 		}
 	}
@@ -341,21 +410,25 @@ void GameLogic::validateTunnelNetworks(const std::vector<std::unique_ptr<TunnelT
 		{
 			if (!networkOfRider.emplace(r->getID(), n).second)
 			{
-				throw XferException("rider " + std::to_string(r->getID()) + " is in two tunnel networks");
+				throw XferException("rider " + std::to_string(r->getID()) + " is in two " + kind + " networks");
 			}
 			const Object *c = r->getContainedBy();
+			if (!c && ofCaves)
+			{
+				continue;
+			}
 			const auto t = c ? networkOfTunnel.find(c->getID()) : networkOfTunnel.end();
 			if (t == networkOfTunnel.end() || t->second != n)
 			{
-				throw XferException("player " + std::to_string(n) + "'s tunnel network lists rider " + std::to_string(r->getID()) + ", whose container "
-					+ (c ? std::to_string(c->getID()) : std::string("(none)")) + " is not one of its tunnels");
+				throw XferException(nameOf(n) + " lists rider " + std::to_string(r->getID()) + ", whose container "
+					+ (c ? std::to_string(c->getID()) : std::string("(none)")) + " is not one of its " + kind + "s");
 			}
 		}
 	}
 	for (const Object *o = m_objectHead; o; o = o->getNextObject())
 	{
 		const Object *c = o->getContainedBy();
-		if (!c || !dynamic_cast<const TunnelContain *>(const_cast<Object *>(c)->getContain()))
+		if (!c || !isEntrance(*c))
 		{
 			continue;
 		}
@@ -363,14 +436,14 @@ void GameLogic::validateTunnelNetworks(const std::vector<std::unique_ptr<TunnelT
 		const auto r = networkOfRider.find(o->getID());
 		if (t == networkOfTunnel.end() || r == networkOfRider.end() || r->second != t->second)
 		{
-			throw XferException("object " + std::to_string(o->getID()) + " is inside tunnel " + std::to_string(c->getID()) + ", whose network does not list it");
+			throw XferException("object " + std::to_string(o->getID()) + " is inside " + kind + " " + std::to_string(c->getID()) + ", whose network does not list it");
 		}
 	}
 }
 
 // Both sides of every staged link agree before any is installed: each object names one container (or none); a rider is listed by one contain only, and
-// that contain's object is the rider's container; an object whose container is not a tunnel is listed by that container's contain (a tunnel network's
-// riders are its player's TunnelTracker's: obfme:TunnelTracker checks those). Then every link is installed in the saved order.
+// that contain's object is the rider's container; an object whose container is not a tunnel or a cave is listed by that container's contain (those riders are
+// the network's TunnelTracker's: obfme:TunnelTracker checks them). Then every link is installed in the saved order.
 void GameLogic::installSnapshotLinks(std::vector<SnapshotLink> &links)
 {
 	std::map<ObjectID, ObjectID> containerOf;
@@ -415,7 +488,8 @@ void GameLogic::installSnapshotLinks(std::vector<SnapshotLink> &links)
 			continue;
 		}
 		const Object *c = findObjectByID(kv.second);
-		if (c && dynamic_cast<const TunnelContain *>(const_cast<Object *>(c)->getContain()))
+		ContainModuleInterface *contain = c ? const_cast<Object *>(c)->getContain() : nullptr;
+		if (dynamic_cast<const TunnelContain *>(contain) || dynamic_cast<const CaveContain *>(contain))
 		{
 			continue;
 		}

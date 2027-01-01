@@ -317,6 +317,28 @@ float ObjectGeometry::maxHeightAbovePosition(const std::vector<Shape> &shapes)
 	return best;
 }
 
+float ObjectGeometry::maxHeightBelowPosition(const std::vector<Shape> &shapes)
+{
+	float best = 0.0f;
+	for (const Shape &s : shapes)
+	{
+		if (s.active && s.type == SHAPE_SPHERE && s.majorRadius > best)
+		{
+			best = s.majorRadius;
+		}
+	}
+	return best;
+}
+
+void ObjectGeometry::halfExtents(const std::vector<Shape> &shapes, float &major, float &minor)
+{
+	float lo[3], hi[3];
+	localBox(shapes, lo, hi);
+	const float nx = -lo[0], ny = -lo[1];
+	major = hi[0] <= nx ? nx : hi[0];
+	minor = ny < hi[1] ? hi[1] : ny;
+}
+
 void ObjectGeometry::localBox(const std::vector<Shape> &shapes, float lo[3], float hi[3])
 {
 	// RW 0xAD2040

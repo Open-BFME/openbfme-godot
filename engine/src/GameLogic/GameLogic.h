@@ -111,6 +111,9 @@ class DOTManager;
 class TerrainTrees;
 class ThreatFinderManager; // PORT 17
 class TaintManager;
+class CaveSystem;
+class LogicBridges;
+class MineshaftPortalNetworkManager;
 class SkirmishAIManager;
 class ShroudManager;
 class PartitionManager;
@@ -541,6 +544,14 @@ public:
 	// while a cell is painted
 	TaintManager &taint() { return *m_taint; }
 	const TaintManager &taint() const { return *m_taint; }
+	// TheCaveSystem (GameLogic/System/CaveSystem.h), TheTerrainLogic's bridges (GameLogic/Map/LogicBridge.h) and TheMineshaftPortalNetworkManager
+	// (GameLogic/Module/MineshaftPortalNetworkManager.h): each is hashed (its own section) and saved (block obfme:TunnelTracker) only while it is not empty
+	CaveSystem &caves() { return *m_caves; }
+	const CaveSystem &caves() const { return *m_caves; }
+	LogicBridges &bridges() { return *m_bridges; }
+	const LogicBridges &bridges() const { return *m_bridges; }
+	MineshaftPortalNetworkManager &mineshafts() { return *m_mineshafts; }
+	const MineshaftPortalNetworkManager &mineshafts() const { return *m_mineshafts; }
 	// lane TAINTAREA-1: TheTerrainLogic's radius clear RW 0x683393 (BFME2 TerrainLogic::rva00282CFB): the grid's cells of `mode` (every painter's for -1)
 	// within `radius` turn neutral, the TAINTEFFECT objects within it are destroyed and the map's trees within it are retired (GameLogic/Map/TerrainTaint.cpp)
 	void clearTaintArea(const Coord3D &pos, float radius, int mode);
@@ -1204,6 +1215,9 @@ private:
 	std::unique_ptr<TerrainTrees> m_trees;               // lane SPELL-3
 	std::unique_ptr<ThreatFinderManager> m_threatFinders; // PORT 17: RW 0xDE8888
 	std::unique_ptr<TaintManager> m_taint;               // lane TAINTAREA-1
+	std::unique_ptr<CaveSystem> m_caves;
+	std::unique_ptr<LogicBridges> m_bridges;
+	std::unique_ptr<MineshaftPortalNetworkManager> m_mineshafts;
 	std::unique_ptr<ScriptEngine> m_scriptEngine;        // lane SCRIPT-1
 	CastleTemplateStore m_castleTemplates;
 	std::set<std::string, std::less<>> m_notedStops;
@@ -1270,7 +1284,8 @@ private:
 	std::vector<SnapshotLink> *m_snapshotLinks = nullptr;   // lane SAVE-4b: see stagingSnapshotLinks
 	bool m_creatingSnapshotObjects = false;                 // see creatingSnapshotObjects
 	void installSnapshotLinks(std::vector<SnapshotLink> &links); // lane SAVE-4b: validate both sides of every staged link, then install them
-	void validateTunnelNetworks(const std::vector<std::unique_ptr<TunnelTracker>> &networks); // lane SAVE-4b (obfme:TunnelTracker)
+	void validateTunnelNetworks(const std::vector<const TunnelTracker *> &networks, bool ofCaves); // lane SAVE-4b (obfme:TunnelTracker): by player, or by cave index
+	void xferSharedNetworks(Xfer &x); // version 2 of obfme:TunnelTracker: the caves, the bridges, the mineshafts
 	void deleteObjectForLoad(Object *obj); // lane SAVE-4b: the object goes without its death (GameLogic::reset's per-object step)
 	void registerSave4dBlocks(GameState &gs); // lane SAVE-4d (GameLogicSnapshot4d.cpp)
 public:

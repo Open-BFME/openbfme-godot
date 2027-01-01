@@ -39,6 +39,7 @@
 #include "GameLogic/Module/GiantBirdAIUpdate.h"
 #include "GameLogic/Module/HordeAIUpdate.h"
 #include "GameLogic/Module/InvisibilityModules.h"
+#include "GameLogic/Module/MineshaftPortalBehaviour.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
@@ -2271,6 +2272,19 @@ void AIUpdateInterface::revealDisguiseOnClimb()
 void AIUpdateInterface::idleFromAI()
 {
 	aiIdle(CMD_FROM_AI);
+}
+
+void AIUpdateInterface::expectAtMineshaft(PathfindObjectID exit)
+{
+	if (MineshaftPortalBehaviour *portal = MineshaftPortalBehaviour::of(getObject()->logic().findObjectByID((ObjectID)exit)))
+	{
+		portal->addObjectToExit(*getObject());
+	}
+}
+
+void AIUpdateInterface::enterContainerFromAI(PathfindObjectID container)
+{
+	aiEnter(getObject()->logic().findObjectByID((ObjectID)container), CMD_FROM_AI);
 }
 
 bool AIUpdateInterface::setModelCondition(const char *name, bool on)

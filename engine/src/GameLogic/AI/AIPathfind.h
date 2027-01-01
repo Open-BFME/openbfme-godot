@@ -161,8 +161,8 @@ public:
 	// lane WALL-2: Path::GetNextPortalID (BFME2 WB 0xf1d500, RW 0x765710): the waypoint id of the first node from the current one that carries one
 	int nextPortalID() const;
 	// lane WALL-2: Path::AdvancePastPortal (BFME2 WB 0xf1d2b0): the current node becomes the node of `portal`, then the nodes after it that carry ids while
-	// their next one does too; the tail when none is left; t = 0
-	void advancePastPortal(int portal);
+	// their next one does too; the tail when none is left; t = 0. True when a node was passed (RW 0x767E36 lists the passed ids)
+	bool advancePastPortal(int portal);
 	// lane WALL-2: RW 0x765522 (Path::hasInvalidPortals, called through RW 0x76573F): a node's waypoint id names no waypoint any more
 	bool hasInvalidPortals() const;
 	// lane WALL-2: RW 0x765522 itself (cached by RW at + 0x24): a node of the optimised chain from the head carries a waypoint id
@@ -1285,16 +1285,19 @@ public:
 	// ---- lane WALL-2: portal waypoints (AIPathfindPortals.cpp) ----
 	// THE PORTAL API (for DynamicPortalBehaviour, FakePathfindPortalBehaviour and the siege lane's ladders and towers, which plug in through the first of them):
 	//   1. createWaypoint(w): a dynamic waypoint (RW Waypoint ctor RW 0x6829B0 with id 0x7FFFFFFE): `w` is copied, its id becomes the next of the counter
-	//      (0x40000000 at each newMap); returns the id;
+	//      (0x40000000 at each newMap); returns the id. `portal` false: the constructor's portal flag is cleared (the mineshafts, RW 0x7751FC);
 	//   2. addWaypointLink(from, to) (RW 0x67262C Waypoint::addLink) and setWaypointNext(a, b) (the intermediate chain, `b`'s portal flag cleared);
+	//      removeWaypointLink(from, to) (RW 0x774FD0) takes the first link to `to` out, waypointLinksTo(from, to) (RW 0x775014) asks for one;
 	//   3. addPortal(id) (RW 0x6EA42D): the waypoint's cell (centred, RW 0x6E8CE6) on the ground grid gets it when the cell has no portal yet, and the cell's
 	//      zone block lists it; the waypoint's portal flag is set either way;
 	//   4. removePortal(id) (RW 0x6EA48A) and destroyWaypoint(id) undo it; then pathsLostPortals() (RW 0x6E8454) asks every unit whose path crosses a
 	//      waypoint that is gone to react (PathfindWorld::onPathLostPortals).
 	// A search crosses a portal at its start cell to every link's cell (checkChangeLayers), the unit walks the link's intermediates (the path's waypoint nodes).
-	int createWaypoint(const PathfindWaypoint &w);
+	int createWaypoint(const PathfindWaypoint &w, bool portal = true);
 	void destroyWaypoint(int id);
 	bool addWaypointLink(int from, int to);
+	void removeWaypointLink(int from, int to);
+	bool waypointLinksTo(int from, int to) const;
 	void setWaypointNext(int a, int b);
 	void addPortal(int id);
 	void removePortal(int id);

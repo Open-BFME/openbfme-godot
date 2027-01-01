@@ -1,0 +1,6 @@
+{
+ "GameLogic/Module/MineshaftPortalBehaviour.cpp::MineshaftPortalBehaviour::xfer::m_waypoint#1": "open: a waypoint id this module made, or NO_ID; the pathfinder and the networks take it only by lookup (an unknown one is no waypoint)",
+ "GameLogic/Module/MineshaftPortalNetworkManager.cpp::MineshaftPortalNetworkManager::xfer::player#1": "open: a player index as a map key, only compared with the index of a player of the game",
+ "GameLogic/Module/MineshaftPortalNetworkManager.cpp::MineshaftPortalNetworkManager::xfer::portals#1": "open: waypoint ids; update() skips one the pathfinder does not know, the rest only compares them",
+ "GameLogic/Object/Contain/CaveContain.cpp::CaveContain::xfer::m_caveIndex#1": "open: any int as in the INI; CaveSystem::trackerForCaveIndex answers null beyond its networks and registerNewCave refuses an index it cannot hold"
+}

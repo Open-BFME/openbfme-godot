@@ -198,6 +198,9 @@ public:
 	// one of its player's network). Public for MSG_EXIT (RW 0x77ACF3, TUNNEL-1); declared in its old place so the virtual order stays the same
 	virtual bool isContainedHere(const Object &obj) const;
 protected:
+	// openContainAdd's own question (the port's): the rider it just listed is still listed. CaveContain lists its riders in its network while its slot 0xE8 answers
+	// from its own empty list
+	virtual bool isEntryListed(const Object &obj) const { return isContainedHere(obj); }
 	// contain slot 0xB0(obj) (OpenContain RW 0x865C15: the data's ObjectStatusOfContained; SiegeEngineContain RW 0x87ED55: a crew member's ObjectStatusOfCrew)
 	virtual const ObjectStatusMaskType &statusMaskFor(const Object *obj) const;
 	// RW 0x8674C2's body (main slot 0x74 of the horde contains calls it directly). False when the rider is not inside afterwards: it was in a container

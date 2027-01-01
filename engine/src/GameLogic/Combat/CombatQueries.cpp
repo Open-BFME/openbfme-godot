@@ -100,11 +100,8 @@ float boxDistanceSquared2D(const Object &box, const Object &other)
 		}
 	}
 	// GeometryInfo + 0x24 / + 0x28 (RW 0xAD2860): the larger of hi and -lo of the box around the active shapes (RW 0xAD2040), in x and in y
-	float lo[3], hi[3];
-	ObjectGeometry::localBox(shapes, lo, hi);
-	const float nx = -lo[0], ny = -lo[1];
-	const float major = hi[0] <= nx ? nx : hi[0];
-	const float minor = ny < hi[1] ? hi[1] : ny;
+	float major, minor;
+	ObjectGeometry::halfExtents(shapes, major, minor);
 	// the matrix (Object + 0x8, rows of four) is the basis (row major): + 0x8 / + 0x18 / + 0x28 its X axis, + 0xC / + 0x1C / + 0x2C its Y axis
 	const float *m = box.getBasis();
 	const Coord3D &p = *other.getPosition();

@@ -35,6 +35,10 @@
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/System/ThreatFinder.h" // PORT 17
 #include "GameLogic/System/TaintManager.h"
+#include "GameLogic/Map/LogicBridge.h"
+#include "GameLogic/Module/BridgeBehavior.h"
+#include "GameLogic/Module/MineshaftPortalNetworkManager.h"
+#include "GameLogic/System/CaveSystem.h"
 #include "GameLogic/Module/ObjectHelper.h"
 #include "GameLogic/Module/SquishCollide.h"
 #include "GameLogic/Module/UnportedModule.h"
@@ -82,6 +86,9 @@ GameLogic::GameLogic(ThingFactory &things, ModuleFactory &modules, PlayerList &p
 	, m_trees(std::make_unique<TerrainTrees>(*this)) // lane SPELL-3
 	, m_threatFinders(std::make_unique<ThreatFinderManager>()) // PORT 17: RW 0xDE8888
 	, m_taint(std::make_unique<TaintManager>()) // lane TAINTAREA-1 (BFME2 0x6C08F0 / RW 0xAD4A50)
+	, m_caves(std::make_unique<CaveSystem>())
+	, m_bridges(std::make_unique<LogicBridges>(*this))
+	, m_mineshafts(std::make_unique<MineshaftPortalNetworkManager>(*this))
 	, m_scriptEngine(std::make_unique<ScriptEngine>(*this)) // lane SCRIPT-1
 	, m_parallelUpdate(std::make_unique<ParallelUpdate>(*this)) // lane UBER-MT
 	, m_evaScans(std::make_unique<EvaDamage::ScanMemory>())
@@ -747,6 +754,7 @@ void GameLogic::update(int phase)
 			StartingBase::updateLivingWorldReinforcements(*this); // WOTR2 milestone 7: ArmySummarySystem::update RW 0x80F4D3 (from RW 0x62EBEA)
 		}
 		m_skirmishAI->update(); // RW 0x62EBEF: TheSkirmishAIManager vslot 0x28, one of that row's subsystems (after the victory conditions; lane AI-1)
+		m_mineshafts->update(); // RW 0x62EBFA: TheMineshaftPortalNetworkManager, before TheTeamFactory
 	}
 	if (phase == 1)
 	{
@@ -1081,6 +1089,7 @@ void GameLogic::destroyObject(Object *obj)
 	// stop AI locomotion and the path: the AI update interface is not ported (S-142)
 	m_objectsToDestroy.push_back(obj);
 	obj->friend_onDestroy();
+	m_caves->forget(*obj); // an occupant that has no cave any more (the containers let their own riders go)
 }
 
 void GameLogic::friend_replaceUpdateModule(UpdateModule *old, UpdateModule *replacement)
@@ -1159,6 +1168,10 @@ void GameLogic::processDestroyList()
 			{
 				aura->onDeleteClearTaint();
 			}
+			else if (BridgeBehavior *bridge = dynamic_cast<BridgeBehavior *>(m.get()))
+			{
+				bridge->destroyTowersOnDelete();
+			}
 		}
 		// the pathfinder's map removal (RW 0x6E85FB): not ported (PATH-1 hooks in through the object's modules)
 		unlinkObject(obj);
@@ -1167,6 +1180,10 @@ void GameLogic::processDestroyList()
 		++m_destroyedTotal;
 	}
 	m_objectsToDestroy.clear();
+	if (!m_bridges->empty())
+	{
+		m_bridges->updateDamageStates();
+	}
 }
 
 // lane BACKLOG3 (S-2452): see GameLogic.h
@@ -1290,6 +1307,9 @@ void GameLogic::reset()
 	m_activeBoundary.store(0, std::memory_order_relaxed); // MAP_SWITCH_BORDER: a map load makes boundary 0 active (RW 0x4629AA); its grids are the new map's
 	m_threatFinders->reset(); // PORT 17: the map's named threat areas go with their objects
 	m_taint->reset(); // lane TAINTAREA-1: GameLogic::reset RW 0x62D2FF -> RW 0xAD4BB0 (the grid shrinks to one cell; its cell size stays)
+	m_caves->reset();
+	m_bridges->reset();
+	m_mineshafts->reset();
 	m_scriptEngine->reset(); // lane SCRIPT-1
 }
 
@@ -1670,6 +1690,18 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 	{
 		// lane TAINTAREA-1: retail's GameLogic::getCRC (RW 0x625886) transfers TheTaintManager; here only while a cell is painted (a game without keeps its hash)
 		section("taint manager", [&](StateHasher &x) { m_taint->crc(x); });
+	}
+	if (!m_caves->empty())
+	{
+		section("caves", [&](StateHasher &x) { m_caves->crc(x); });
+	}
+	if (!m_bridges->empty())
+	{
+		section("bridges", [&](StateHasher &x) { m_bridges->crc(x); });
+	}
+	if (!m_mineshafts->empty())
+	{
+		section("mineshafts", [&](StateHasher &x) { m_mineshafts->crc(x); });
 	}
 	section("large group audio", [&](StateHasher &x) { m_largeGroupAudio.crc(x); }); // lane AUDIO-4: TheLargeGroupAudio's gate (+ 0x38 / + 0x3C)
 	// lane SCRIPT-1: a game without map scripts keeps its hash; NAMED_SET_TOPPLE_DIRECTION's points outlive a game (RW + 0x1A598 is never reset, as

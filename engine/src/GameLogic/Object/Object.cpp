@@ -1484,6 +1484,11 @@ void Object::setDisabled(unsigned type, UnsignedInt untilFrame)
 	{
 		setModelConditionState(kParalyzedCondition, true);
 	}
+	// RW 0x690A01 .. 0x690A1D: the contain's rider (slot 0x120, RiderChangeContain's) is disabled with its vehicle
+	if (Object *rider = m_contain ? m_contain->friend_getRider() : nullptr)
+	{
+		rider->setDisabled(type, untilFrame);
+	}
 	if (!wasDisabled)
 	{
 		RadarUpgrade::onDisabledEdge(*this, true); // RW 0x690A2C
@@ -1500,6 +1505,12 @@ void Object::clearDisabled(unsigned type)
 	if (type != DISABLED_HELD)
 	{
 		pauseAllSpecialPowers(false);
+	}
+	// RW 0x69256B .. 0x692591: a type set forever (0x3FFFFFFF) leaves the contain's rider (slot 0x120) too
+	Object *rider = m_contain ? m_contain->friend_getRider() : nullptr;
+	if (rider && m_disabledExpire[type] == (UnsignedInt)UPDATE_SLEEP_FOREVER)
+	{
+		rider->clearDisabled(type);
 	}
 	m_disabledExpire[type] = 0;
 	m_disabled &= ~(1u << type);
