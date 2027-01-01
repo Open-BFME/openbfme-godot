@@ -13,6 +13,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/DockUpdate.h"
 #include "GameLogic/Module/SupplyTruckAIUpdate.h"
+#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
@@ -58,9 +59,8 @@ void eraseFirst(std::list<ObjectID> &l, std::list<ObjectID>::iterator it)
 
 std::string ResourceGatheringManager::stopLine()
 {
-	return "[S-5202] ResourceGatheringManager (lane LUMBER1, Player + 0x304): SupplyWarehouseDockUpdate is not ported (SupplyWarehouseCreate is ported; no RotWK retail "
-		   "object uses either): a warehouse dock is refused by canTransferSuppliesAt (RW 0x82C5A6 reads its boxes); findBestSupplyCenter's erase of a missing "
-		   "center through the warehouse list (RW 0x8FACB1, ZH's bug) removes the node, the warehouse list's size counter it decrements is not modelled";
+	return "[S-5202] ResourceGatheringManager (lane LUMBER1, Player + 0x304): findBestSupplyCenter's erase of a missing center through the warehouse list "
+		   "(RW 0x8FACB1, ZH's bug) removes the node, the warehouse list's size counter it decrements is not modelled";
 }
 
 void ResourceGatheringManager::reset()
@@ -105,12 +105,10 @@ bool ResourceGatheringManager::canTransferSuppliesAt(Object *worker, Object *doc
 	{
 		return false;
 	}
-	const bool warehouse = hasModule(*dock, "SupplyWarehouseDockUpdate");
-	if (warehouse)
+	const auto *warehouse = dynamic_cast<const SupplyWarehouseDockUpdate *>(dock->findModule("SupplyWarehouseDockUpdate"));
+	if (warehouse && (warehouse->getBoxesStored() == 0 || dock->getRelationship(*worker) == ENEMIES))
 	{
-		// RW 0x82C66C: the warehouse's boxes (+ 0x88) and the relationship (RW 0x68D7AB): SupplyWarehouseDockUpdate is not ported (S-5202)
-		dock->logic().noteStop(stopLine());
-		return false;
+		return false; // RW 0x82C66C (BFME2 0x81BD67): the boxes (+ 0x88), then the dock's side towards the worker's (RW 0x68D7AB)
 	}
 	const bool center = hasModule(*dock, "SupplyCenterDockUpdate");
 	if (center)
@@ -120,7 +118,7 @@ bool ResourceGatheringManager::canTransferSuppliesAt(Object *worker, Object *doc
 			return false; // RW 0x82C6CC .. 0x82C6EE
 		}
 	}
-	if (!center)
+	if (!warehouse && !center)
 	{
 		return false; // RW 0x82C6F3
 	}

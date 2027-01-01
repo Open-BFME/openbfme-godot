@@ -11,7 +11,7 @@
   {"area": "Audio", "stops": ["S-1242", "S-246", "S-248"], "text": "Some sounds are missing: units being damaged, scripted music and parts of the big-battle ambience."},
   {"area": "Campaign", "stops": ["S-1710"], "text": "Movies have no subtitles."},
   {"area": "Interface", "stops": ["S-130", "S-455"], "text": "Menus are laid out for 1024x768 and scaled: at other window sizes text and click targets can be slightly off."},
-  {"area": "Interface", "stops": ["S-2451", "S-2452"], "text": "Radar: attacks, mission scripts and finished buildings raise pings, but the Ring and beacon markers and the stealth alerts are missing."},
+  {"area": "Interface", "stops": ["S-2452"], "text": "Radar: attacks, mission scripts, finished buildings and the Ring raise pings, but the stealth alerts are missing."},
   {"area": "Replays and LAN", "stops": ["S-1063"], "text": "The score screen's graphs are simplified."},
   {"area": "Interface", "stops": ["S-2521"], "text": "Hero bar: a Create-a-Hero hero shows its class's icon, not its own picture."},
   {"area": "Interface", "stops": ["S-4612", "S-4610"], "text": "Help boxes and tool tips: a hero's help does not count battles fought, and the main menu's My Heroes and Quit buttons show no tool tip. The lobby, staging and map list tool tips (players, map results, passwords), the Create-a-Hero builder's power tips, the in-game disband and rename tips, the control bar's resource, command point and menu button tips and the War of the Ring map's tool tips are not shown yet."},

@@ -110,6 +110,9 @@ public:
 		NameKeyType classKey = NAMEKEY_INVALID;
 	};
 	ResolvedModule resolveClientModule(const std::string &name, ModuleType type);
+	// The same for a drawable the client makes by itself (GameClient/LiveFX's lasers), at any time the logic is held: no key is made and nothing is counted, so
+	// a peer that shows the drawable keeps the keys of one that does not. An unresolved answer (mt null) when the class is not registered
+	ResolvedModule findClientModule(const std::string &name, ModuleType type) const;
 	static std::unique_ptr<Module> newResolvedModule(Thing *thing, const ResolvedModule &resolved, const std::string &name, const ModuleData *data);
 
 	// how many UNPORTED modules were ever made, by class name (stop S-140), and the registered classes that have a runtime class

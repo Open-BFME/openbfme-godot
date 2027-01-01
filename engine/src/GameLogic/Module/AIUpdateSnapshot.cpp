@@ -83,7 +83,8 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	// has one
 	// version 11 (TEAM_REACHED_WAYPOINTS_END): the completed waypoint (RW AI + 0x13C, saved by RW 0x66767D .. 0x6676BB as the waypoint's id, 0x7FFFFFFF
 	// for none), after the v8 .. v10 slots, last, written only by an AI that has one (set until its next AI update)
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_completedWaypoint >= 0 ? 11 : m_guardObject != INVALID_ID ? 10 : attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
+	// version 12: the allowed to chase flag (RW AI + 0x3C1, saved by RW 0x667A2E), last, written only by an AI that has it set (an assault transport's member)
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_allowedToChase ? 12 : m_completedWaypoint >= 0 ? 11 : m_guardObject != INVALID_ID ? 10 : attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
 	for (std::uint32_t &w : m_luaConditionSnapshot)
@@ -389,6 +390,14 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	else if (loading)
 	{
 		m_completedWaypoint = -1; // a version 2 .. 10 snapshot predates the field (or was written with none)
+	}
+	if (v.current >= 12)
+	{
+		x.xferBool(&m_allowedToChase);
+	}
+	else if (loading)
+	{
+		m_allowedToChase = false; // a version 2 .. 11 snapshot predates the field (or was written without it)
 	}
 }
 

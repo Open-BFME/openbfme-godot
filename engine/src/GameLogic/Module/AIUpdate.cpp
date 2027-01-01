@@ -1116,7 +1116,7 @@ void AIUpdateInterface::aiMoveToPositionEvenIfSleeping(const Coord3D &pos, Comma
 // Execution still uses the existing march representation (S-328), but must replace a busy unit's march.
 bool AIUpdateInterface::aiAttackMoveToPosition(const Coord3D &pos, CommandSourceType source)
 {
-	if (!acceptCommand(source, 0xF)) return false;
+	if (!acceptCommand(source, 0xF, nullptr, &pos)) return false;
 	RoutedCommand command;
 	command.type = 0xF;
 	command.position = pos;
@@ -1284,7 +1284,7 @@ void AIUpdateInterface::aiMoveToObject(Object *target, CommandSourceType source)
 // B1 AIUpdate.cpp:4722
 void AIUpdateInterface::aiIdle(CommandSourceType source)
 {
-	if (!acceptCommand(source, -1))
+	if (!acceptCommand(source, kCommandIdle))
 	{
 		return; // lane MODULES-3: RW 0x667174
 	}
@@ -2466,6 +2466,10 @@ void AIUpdateInterface::crc(StateHasher &h) const
 	{
 		h.addU32(0x3C7u);
 	}
+	if (m_allowedToChase) // RW AI + 0x3C1, hashed while set
+	{
+		h.addU32(0x3C1u);
+	}
 	if (m_completedWaypoint >= 0) // RW AI + 0x13C, hashed while set (one AI update at most)
 	{
 		h.addU32(0x13Cu);
@@ -2546,7 +2550,7 @@ void AIUpdateInterface::registerClasses(ModuleFactory &modules)
 			continue;
 		}
 		const bool horde = name == "HordeAIUpdate";
-		modules.bindModuleProc(name, MODULETYPE_BEHAVIOR, [horde, name](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &info) -> std::unique_ptr<Module> {
+		modules.bindModuleProc(name, MODULETYPE_BEHAVIOR, [horde](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &info) -> std::unique_ptr<Module> {
 			// a logic without an AIWorld (the LOGIC-1 fixtures) has no pathfinder to move on: the class is then the explicit unported module of S-140, as before
 			if (!thing->asObject() || !thing->asObject()->logic().aiWorld())
 			{
@@ -2555,10 +2559,6 @@ void AIUpdateInterface::registerClasses(ModuleFactory &modules)
 			if (horde)
 			{
 				return std::make_unique<HordeAIUpdate>(thing, data);
-			}
-			if (name == "WanderAIUpdate")
-			{
-				return std::make_unique<AmbientAIUpdate>(thing, data, false);
 			}
 			return std::make_unique<AIUpdateInterface>(thing, data);
 		});

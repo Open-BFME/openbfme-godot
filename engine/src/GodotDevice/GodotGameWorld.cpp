@@ -7560,6 +7560,12 @@ Dictionary GameWorld::get_fx_report() const
 		d["played"] = played;
 		d["skipped"] = skipped;
 		d["missing_fx_lists"] = missingLists;
+		Array laserErrors;
+		for (const std::string &n : st.laserErrors)
+		{
+			laserErrors.push_back(toGodot(n));
+		}
+		d["laser_errors"] = laserErrors;
 		d["unresolved_particle_systems"] = missingSystems; // lane FX-3: names retail also resolves to NULL (RW 0x73AECB): not played, as in retail
 		d["fire_fx_at_bone"] = (int64_t)st.fireFXAtBone;
 		d["fire_fx_on_object"] = (int64_t)st.fireFXOnObject;

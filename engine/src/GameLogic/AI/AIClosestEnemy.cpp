@@ -680,6 +680,12 @@ bool allowsBuildingTarget(const Object &seeker, Object &target)
 	return filter.allow(target);
 }
 
+bool allowsStealthTarget(const Object &seeker, Object &target)
+{
+	StealthFilter filter(seeker);
+	return filter.allow(target);
+}
+
 bool isSignificantBuildingTarget(Object &target)
 {
 	InsignificantBuildingsFilter filter;

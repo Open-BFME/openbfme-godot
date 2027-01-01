@@ -549,9 +549,10 @@ public:
 	// (virtual: AI vtable slot 148, isAllowedToRespondToAiCommands; lane SIEGE-1: SiegeAIUpdate overrides it, RW 0x893C80)
 	virtual bool allowedToRespondToCommand(CommandSourceType source, int command) const;
 	// lane AUDIO-3 r2: aiDoCommand's entry: the gate, then (passed) the module's own reaction before the command runs (commandAccepted). Every ai* command calls this
-	bool acceptCommand(CommandSourceType source, int command, Object *target = nullptr)
+	// `position`: the command's position, for the commands a subclass reads it of before the gate (the attack-move 0xF)
+	bool acceptCommand(CommandSourceType source, int command, Object *target = nullptr, const Coord3D *position = nullptr)
 	{
-		commandArriving(); // lane LUMBER1: what a subclass's aiDoCommand does before the gate (WorkerAIUpdate RW 0x8AE798)
+		commandArriving(source, command, target, position); // lane LUMBER1: what a subclass's aiDoCommand does before the gate (WorkerAIUpdate RW 0x8AE798)
 		if (!allowedToRespondToCommand(source, command))
 		{
 			return false;
@@ -572,11 +573,24 @@ public:
 	// lane MOVE-2: the command number of a move variant whose RotWK number is not identified (the group move with a final angle, a queued waypoint): the gate
 	// treats it as an unknown command (-1), HordeAIUpdate's member hand-off (RW 0x89E169) as a move (INFERENCE, S-1501)
 	static const int kCommandUnidentifiedMove = -2;
+	static const int kCommandIdle = 5; // AICMD_IDLE (AICommandInterface::aiIdle RW 0x5E821A / BFME2 0x5E8A38)
 	// a command passed the gate and is about to run (RotWK DozerAIUpdate::aiDoCommand RW 0x88E44F cancels its task on a player command; HordeAIUpdate::aiDoCommand
 	// RW 0x89E169 makes its members busy, lane MOVE-2); `target` is the command's object (attack commands 0xB / 0xC), else null; default nothing
 	virtual void commandAccepted(CommandSourceType source, int command, Object *target) { (void)source; (void)command; (void)target; }
-	// lane LUMBER1: a command arrives, before aiDoCommand's gate (WorkerAIUpdate RW 0x8AE798 clears its harvest model conditions there); default nothing
-	virtual void commandArriving() {}
+	// lane LUMBER1: a command arrives, before aiDoCommand's gate (WorkerAIUpdate RW 0x8AE798 clears its harvest model conditions there, AssaultTransportAIUpdate
+	// RW 0x892E3C notes what its members have to do); default nothing
+	virtual void commandArriving(CommandSourceType source, int command, Object *target, const Coord3D *position)
+	{
+		(void)source;
+		(void)command;
+		(void)target;
+		(void)position;
+	}
+	// RW AI + 0x3C1 (BFME2 the same offset), "allowed to chase": false from the constructor (RW 0x66EDE5), set by an AssaultTransportAIUpdate on the members it
+	// sends out (setter RW 0x8929E8 / BFME2 0x88F358) and cleared when they leave its list. With it a human player's unit that the AI commands also picks targets
+	// out of its weapon's reach (the mood scan's filter RW 0x662E2B) and follows them (RW 0x7459B7). Saved (AI snapshot version 12), hashed while set
+	bool isAllowedToChase() const { return m_allowedToChase; }
+	void setAllowedToChase(bool on) { m_allowedToChase = on; }
 	// lane APPROACHGIVEUP-1: RW AI + 0x3C7, "the victim came from a mood scan": set (1) right after a scan hands its target to an attack (the idle state RW
 	// 0x755539, the attack-move RW 0x7558AB, the attack-follow waypoint path RW 0x755E77, the formation march RW 0x750067, the giant bird's follow path RW
 	// 0x76B428; the approach's turret retarget RW 0x74A32D / 0x74A4E1 / 0x74AFDE is not ported, S-7162), cleared by the constructor (RW 0x66F001) and by
@@ -750,6 +764,7 @@ private:
 	bool m_victimAutoAcquired = false;    // RW + 0x3C7 (lane APPROACHGIVEUP-1)
 	int m_completedWaypoint = -1;         // RW + 0x13C (completedWaypoint above)
 	bool m_fastCower = false;             // RW + 0x3C4
+	bool m_allowedToChase = false;        // RW + 0x3C1 (isAllowedToChase above)
 	unsigned m_minCowerTime = 0, m_maxCowerTime = 0;
 	bool m_animalInterface = false, m_animalAfraidOfCastles = true; ///< lane CASTLEAREA-1 (see hasAnimalInterface)
 	// lane GARRISON-2: the turret's data (the AI module's `Turret` block, the raw module data) and the turret (RW AI + 0x20C, made by the AI constructor RW 0x66ECFE)
