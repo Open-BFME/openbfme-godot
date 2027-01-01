@@ -10,6 +10,7 @@
 #include "Common/Player.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Combat/CombatState.h"
@@ -93,6 +94,7 @@ public:
 	bool victimFlankedBySource() override { return m_source && m_victim && HordeFlank::isFlankedBy(*m_victim, *m_source); }
 	bool sourceFlankedByVictim() override { return m_source && m_victim && HordeFlank::isFlankedBy(*m_source, *m_victim); }
 	bool weaponSourceIsVictim() override { return m_source && m_source == m_victim; }
+	bool suicideWeaponKillsItsShooter() override { return CombatEditionRules::suicideWeaponKillsItsShooter(m_logic.edition()); }
 	std::uint32_t sourcePlayerMask() override
 	{
 		const Player *p = m_source ? m_source->getControllingPlayer() : nullptr;
@@ -490,7 +492,7 @@ int kindIndex(const char *name)
 
 // RW 0x910070 shouldDeliver(source, victim): no TREE (template + 0x113 bit 6) or STRUCTURE (+ 0x108 bit 7); a HORDE (+ 0x114 bit 13) only with AffectHordes; not
 // shockwave-proof (RW 0x68E16A(cyclonic)); ShockwaveResistance * 0.2 (RW 0xD9F61C, SSE) below ShockWaveAmount, or cyclonic and SHIP; not contained, unless by a HORDE
-// and without AffectHordes; alive: not OnlyWhenJustDied, then the base test RW 0x90D77C; dead: the body (+ 0x25C) slot 0x44 (ActiveBody's last damage frame + 0xAC) at
+// and without AffectHordes (RotWK's row, off in BFME2 1.06: CombatEditionRules::nuggetsCanReachHordes); alive: not OnlyWhenJustDied, then the base test RW 0x90D77C; dead: the body (+ 0x25C) slot 0x44 (ActiveBody's last damage frame + 0xAC) at
 // least TheGameLogic's frame (+ 0x40), then the base test
 bool shouldDeliver(GameLogic &logic, const MetaImpactNugget &n, const WeaponTemplate &w, const Object *source, Object *victim)
 {
@@ -499,7 +501,8 @@ bool shouldDeliver(GameLogic &logic, const MetaImpactNugget &n, const WeaponTemp
 	{
 		return false;
 	}
-	if (victim->isKindOf((unsigned)kTree) || victim->isKindOf((unsigned)kStructure) || (!n.m_affectHordes && victim->isKindOf((unsigned)kHorde)))
+	const bool affectHordes = n.m_affectHordes && CombatEditionRules::nuggetsCanReachHordes(logic.edition());
+	if (victim->isKindOf((unsigned)kTree) || victim->isKindOf((unsigned)kStructure) || (!affectHordes && victim->isKindOf((unsigned)kHorde)))
 	{
 		return false;
 	}
@@ -515,7 +518,7 @@ bool shouldDeliver(GameLogic &logic, const MetaImpactNugget &n, const WeaponTemp
 	}
 	if (const Object *c = victim->getContainedBy())
 	{
-		if (!c->isKindOf((unsigned)kHorde) || n.m_affectHordes)
+		if (!c->isKindOf((unsigned)kHorde) || affectHordes)
 		{
 			return false;
 		}
@@ -816,7 +819,7 @@ bool outsideSourceArc(float arc, const Object *source, const Object &victim)
 // slot 6 RW 0x90EE10, the apply RW 0x90EAF9). `sourceId` stands for RW's source argument (its + 8 is all the nugget reads of it). ----
 namespace AttributeModifier
 {
-// RW 0x90EAF9 (source, victim): with AffectHordeMembers (+ 0x160) a HORDE (template + 0x115 bit 5) with a contain first passes every member (its contain's list,
+// RW 0x90EAF9 (source, victim): with AffectHordeMembers (+ 0x160; RotWK only, CombatEditionRules::nuggetsCanReachHordes) a HORDE (template + 0x115 bit 5) with a contain first passes every member (its contain's list,
 // slot 0x118) through this same function; then DamageArc (+ 0x154) below pi (RW 0xBDD388) with a source keeps a victim whose direction from the source lies
 // within the arc around the source's x axis (matrix + 8 / + 0x18 / + 0x28); then a named list (+ 0x148) is added for its own duration (RW 0x68F1A8(name, -1)) and,
 // when the victim has its AttributeModifierPoolUpdate (RW 0x68C4A6) and the list a positive Duration (TheAttributeModifierStore RW 0x614470 / 0x614495),
@@ -825,7 +828,7 @@ void apply(GameLogic &logic, const AttributeModifierNugget &n, ObjectID sourceId
 {
 	static const int kHorde = MetaImpact::kindIndex("HORDE");
 	Object *source = sourceId != INVALID_ID ? logic.findObjectByID(sourceId) : nullptr;
-	if (n.m_affectHordeMembers && victim.isKindOf((unsigned)kHorde) && victim.getContain())
+	if (n.m_affectHordeMembers && CombatEditionRules::nuggetsCanReachHordes(logic.edition()) && victim.isKindOf((unsigned)kHorde) && victim.getContain())
 	{
 		std::vector<ObjectID> members;
 		for (Object *m : *victim.getContain()->getContainedItemsList())
@@ -923,13 +926,13 @@ void deliver(GameLogic &logic, const AttributeModifierNugget &n, const WeaponTem
 // AttributeModifierNugget's, read in RotWK) ----
 namespace Paralyze
 {
-// RW 0x90F0E8: a victim with status IGNORE_PARALYZE_NUGGET (101, RW 0x44DDEC) no; the base test RW 0x90D77C; a victim with model condition BURNINGDEATH
+// RW 0x90F0E8: a victim with status IGNORE_PARALYZE_NUGGET (101, RW 0x44DDEC; RotWK only, CombatEditionRules::paralyzeHasAnImmunityStatus) no; the base test RW 0x90D77C; a victim with model condition BURNINGDEATH
 // (544, RW 0x46E918) no
 bool applicable(GameLogic &logic, const ParalyzeNugget &n, const WeaponTemplate &w, const Object *source, Object &victim)
 {
 	static const int kIgnore = CombatNames::status("IGNORE_PARALYZE_NUGGET");
 	static const int kBurningDeath = CombatNames::modelCondition("BURNINGDEATH");
-	if (kIgnore >= 0 && victim.testStatus((unsigned)kIgnore))
+	if (CombatEditionRules::paralyzeHasAnImmunityStatus(logic.edition()) && kIgnore >= 0 && victim.testStatus((unsigned)kIgnore))
 	{
 		return false;
 	}
@@ -940,7 +943,8 @@ bool applicable(GameLogic &logic, const ParalyzeNugget &n, const WeaponTemplate 
 	return !victim.testModelCondition(kBurningDeath);
 }
 
-// RW 0x90F177 (source, victim): with AffectHordeMembers (+ 0x159) a HORDE with a contain first passes every member here; the source-axis arc (+ 0x150); then
+// RW 0x90F177 (source, victim): with AffectHordeMembers (+ 0x159) a HORDE with a contain first passes every member here (this and FreezeAnimation are RotWK's
+// alone: CombatEditionRules); the source-axis arc (+ 0x150); then
 // setDisabledUntil(FreezeAnimation (+ 0x158) ? USER_FROZEN : USER_PARALYZED, now + Duration (+ 0x14C)) (RW 0x6907F1), ParalyzeFX (+ 0x154) on the victim
 // (RW 0x4B1B5A); a garrisonable contain (slot 0x10) orders every occupant with an AI out: a HORDE aiHordeExit(victim, 0) (RW 0x775AFB), anything not held in
 // a horde (RW 0x6939DF) aiExit(victim, 0) (RW 0x7716C1)
@@ -948,7 +952,7 @@ void apply(GameLogic &logic, const ParalyzeNugget &n, ObjectID sourceId, Object 
 {
 	static const int kHorde = MetaImpact::kindIndex("HORDE");
 	Object *source = sourceId != INVALID_ID ? logic.findObjectByID(sourceId) : nullptr;
-	if (n.m_affectHordeMembers && victim.isKindOf((unsigned)kHorde) && victim.getContain())
+	if (n.m_affectHordeMembers && CombatEditionRules::nuggetsCanReachHordes(logic.edition()) && victim.isKindOf((unsigned)kHorde) && victim.getContain())
 	{
 		std::vector<ObjectID> members;
 		for (Object *m : *victim.getContain()->getContainedItemsList())
@@ -967,7 +971,8 @@ void apply(GameLogic &logic, const ParalyzeNugget &n, ObjectID sourceId, Object 
 	{
 		return;
 	}
-	victim.setDisabled(n.m_freezeAnimation ? DISABLED_USER_FROZEN : DISABLED_USER_PARALYZED, logic.getFrame() + n.m_duration);
+	const bool freeze = n.m_freezeAnimation && CombatEditionRules::paralyzeCanFreezeTheAnimation(logic.edition());
+	victim.setDisabled(freeze ? DISABLED_USER_FROZEN : DISABLED_USER_PARALYZED, logic.getFrame() + n.m_duration);
 	if (FXEventLog::isFXName(n.m_paralyzeFX))
 	{
 		logic.fxEvents().emit(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "ParalyzeNugget ParalyzeFX", logic.getFrame(), n.m_paralyzeFX, victim));

@@ -7,6 +7,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/WeaponState.h"
@@ -963,6 +964,11 @@ void AIGroup::cohereMoveSpeed(bool withLeader)
 
 void AIGroup::clearTemporarySpeedCaps()
 {
+	// Enhanced's battle lines cap a group's speed in every edition (AICommands::battleLineMove) and count on the next order to free it
+	if (!CombatEditionRules::ordersMatchAndFreeGroupSpeeds(m_logic.edition()) && !m_logic.uber())
+	{
+		return;
+	}
 	for (Object *o : m_members)
 	{
 		AIUpdateInterface *ai = o->getAIUpdateInterface();
