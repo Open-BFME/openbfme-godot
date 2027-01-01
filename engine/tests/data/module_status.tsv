@@ -592,11 +592,11 @@ UpgradeSoundSelectorClientBehavior	ClientBehavior	ported
 
 VeterancyCrateCollide	Behavior	ported
 
-W3DBoatWakeModelDraw	Draw	missing
+W3DBoatWakeModelDraw	Draw	parsed-only
 
 W3DBuffDraw	Draw	missing
 
-W3DDebrisDraw	Draw	missing
+W3DDebrisDraw	Draw	parsed-only
 
 W3DDefaultDraw	Draw	parsed-only
 
@@ -604,17 +604,17 @@ W3DFloorDraw	Draw	parsed-only
 
 W3DHordeModelDraw	Draw	parsed-only
 
-W3DLaserDraw	Draw	missing
+W3DLaserDraw	Draw	parsed-only
 
 W3DLightDraw	Draw	parsed-only
 
-W3DProjectileStreamDraw	Draw	missing
+W3DProjectileStreamDraw	Draw	parsed-only
 
 W3DPropDraw	Draw	parsed-only
 
 W3DQuadrupedDraw	Draw	parsed-only
 
-W3DRopeDraw	Draw	missing
+W3DRopeDraw	Draw	parsed-only
 
 W3DSailModelDraw	Draw	parsed-only
 
