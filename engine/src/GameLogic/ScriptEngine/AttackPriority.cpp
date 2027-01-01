@@ -148,9 +148,15 @@ float AttackPriorityInfo::doModPriorityByCombatChain(float priority, const Objec
 	const SkirmishAIStore *store = logic.skirmishAI().store();
 	const SkirmishAIData &data = store ? store->data() : constructedSkirmishData();
 	int category = AIThreatFinder::threatCategory(*target.getTemplate());
-	if (mode >= 0 && category < 0 && target.isKindOfName("STRUCTURE"))
+	// Retail leaves missing ThreatBreakdown at -1 (AIThreatFinder::threatCategory,
+	// RW 0x73FE59). In RotWK data GondorFarm and MordorOrcPit lack that block,
+	// yet the ARCHER chain has an explicit STRUCTURE entry (see the retail test).
+	// Enhanced-only inference for the weapon toggle: consult that entry for
+	// otherwise unclassified buildings. Do not reclassify the target globally,
+	// override authored AIKindOf, or change acquisition for unrelated hunters.
+	if (mode >= 0 && category == -1 && target.isKindOfName("STRUCTURE"))
 	{
-		category = kStructure; // Enhanced-only: unclassified buildings still use the selected chain's STRUCTURE row.
+		category = kStructure;
 	}
 	float m = combatChainModifier(data.combatChains[chain], category);
 	if (m == -1.0f) // RW 0xBD19DC, fucomip equal (ordered)

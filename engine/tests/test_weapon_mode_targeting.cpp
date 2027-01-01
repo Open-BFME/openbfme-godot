@@ -1,6 +1,9 @@
 // OpenBFME. GPL-3.0. Enhanced-only targeting for melee/bow toggles, both editions.
 #include "doctest.h"
 #include "CombatTestUtil.h"
+#include "StartTestUtil.h"
+#include "Common/Thing/ThingFactory.h"
+#include "GameLogic/SkirmishAI/AIThreatFinder.h"
 #include "GameLogic/AI/AIClosestEnemy.h"
 #include "GameLogic/ScriptEngine/AttackPriority.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
@@ -186,4 +189,18 @@ TEST_CASE("weapon mode targeting: a secondary-only bow switches back to an uncla
 	CHECK(info->getPriority(*rider, *building, true) == 0.0f);
 	WeaponSetToggle::setObjectWeaponSetFlag(*rider, WeaponSetToggle::WEAPONSET_TOGGLE_1, false);
 	CHECK(info->getPriority(*rider, *building, true) == 36.0f);
+}
+
+TEST_CASE("weapon mode targeting: RotWK archer priorities name structures missing a threat classification")
+{
+	OPENBFME_REQUIRE_START(s);
+	const auto &archer = s->world->skirmishAI().data().combatChains[1];
+	CHECK(archer.targetTypes[0] == 6);
+	CHECK(archer.targetPriorityModifiers[0] == -1.0f);
+	for (const char *name : { "GondorFarm", "MordorOrcPit" })
+	{
+		const auto *building = s->world->things().findTemplate(name);
+		REQUIRE(building);
+		CHECK(AIThreatFinder::threatCategory(*building) == -1);
+	}
 }
