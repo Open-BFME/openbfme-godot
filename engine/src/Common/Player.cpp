@@ -237,6 +237,10 @@ void Player::crc(StateHasher &h) const
 	{
 		h.addBool(m_unitsShouldHunt); // lane DECOMP-2: hashed only once set (PLAYER_HUNT), so games without it keep their hash
 	}
+	if (m_isPreorder)
+	{
+		h.addBool(true); // PreorderCreate reads this at construction completion; false preserves existing game hashes.
+	}
 	// lane CAMP-1: the attacked-by flags, hashed only when one is set (a game without player damage keeps its hash)
 	for (int i = 0; i < kAttackedBySlots; ++i)
 	{
@@ -802,12 +806,12 @@ void Player::checkLoadedIndices(int playerCount) const
 
 void Player::xfer(Xfer &x, TeamFactory &teams)
 {
-	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points, 5 AI team seconds, 6 spell recharge modifier count, and 7
-	// the radar counts.
+	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points, 5 AI team seconds, 6 spell recharge modifiers, 7 radar counts,
+	// and 8 preorder entitlement.
 	// Write the lowest version that holds the player's state.
 	const bool hasRadarState = m_radarCount != 0 || m_disableProofRadarCount != 0;
-	const std::uint8_t saveVer = hasRadarState ? 7 : (m_spellRechargeModifierCount != 0) ? 6 : (m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2)));
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 7 : saveVer) };
+	const std::uint8_t saveVer = m_isPreorder ? 8 : (hasRadarState ? 7 : (m_spellRechargeModifierCount != 0) ? 6 : (m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2))));
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 8 : saveVer) };
 	x.xferVersion(v);
 	// the identity the START made: checked, never overwritten
 	std::int32_t index = m_index;
@@ -1034,6 +1038,14 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	{
 		m_radarCount = 0; // an older snapshot predates RadarUpgrade (or saved a player without radars)
 		m_disableProofRadarCount = 0;
+	}
+	if (v.current >= 8)
+	{
+		x.xferBool(&m_isPreorder);
+	}
+	else if (x.isLoading())
+	{
+		m_isPreorder = false;
 	}
 }
 

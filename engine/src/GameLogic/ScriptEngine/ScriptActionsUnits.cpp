@@ -91,6 +91,7 @@
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Damage.h"
+#include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -646,7 +647,9 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		Player *p = ScriptConditions::firstPlayer(engine, param(a, 1).stringValue);
 		if (o && p && p->getDefaultTeam())
 		{
+			Player *from = o->getControllingPlayer();
 			o->setTeam(p->getDefaultTeam());
+			engine.logic().economy().handOverCommandPoints(from, p, *o); // BFME2 0x7BD8E6 .. 0x7BD8F9
 		}
 		return true;
 	}
@@ -661,6 +664,7 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		if (from->getControllingPlayer() != to->getControllingPlayer())
 		{
 			engine.note("[S-1180] TEAM_MERGE_INTO_TEAM between players: the team's player change (RW 0x7A00DA) is not ported; the members change team");
+			engine.logic().economy().handOverTeamCommandPoints(from->getControllingPlayer(), to->getControllingPlayer(), ScriptConditions::members(*from));
 		}
 		for (int pass = 0; pass < 3; ++pass)
 		{

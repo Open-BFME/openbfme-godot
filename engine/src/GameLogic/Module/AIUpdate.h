@@ -141,6 +141,7 @@ public:
 	// B1 aiAttackObject (AIUpdate.cpp privateAttackObject): clears the machine and enters the weapon choice before AI_ATTACK_OBJECT, or the squad attack on a battalion; false when the order is refused
 	// `maxShotsToFire`: the command's shot limit (AICommandParms m_intValue, RW 0x66C536), set on the current weapon once the state is entered
 	bool aiAttackObject(Object *victim, CommandSourceType source, int maxShotsToFire = 0x7FFFFFFF);
+	void aiGetHealed(Object *healDepot, CommandSourceType source);
 	bool aiForceAttackObject(Object *victim, CommandSourceType source, int maxShotsToFire = 0x7FFFFFFF); // retail callers pass NO_MAX_SHOTS_LIMIT or forward one
 	// RW 0x66D658: a unit that fights already, or marches attacking (state 0x21 / 0x3D), only takes the new goal object and drops its path unless the victim
 	// is `fleeing` (RW 0x7468D5); any other gets an attack order from the AI
@@ -162,8 +163,9 @@ public:
 	// the module is being destroyed: the machine's exits run on an object whose drawable the world hooks already removed (they must not touch its model condition)
 	bool isDestroying() const { return m_destroying; }
 	bool isAttacking() const;
-	// the attack-move (AIAttackMove.h): AI command 0xF (RW 0x696266), and 0x51 with a final angle (RW 0x770CA5); false when refused
+	// the attack-move (AIAttackMove.h): AI command 0xF (RW 0x696266), 0x49 (RW 0x007C80EF / BFME2 0x007C7653), and 0x51 with a final angle (RW 0x770CA5); false when refused
 	bool aiAttackMoveToPosition(const Coord3D &goal, CommandSourceType source, int maxShots = 0x7FFFFFFF);
+	bool aiAttackMoveToObject(Object *goal, CommandSourceType source);
 	bool aiAttackMoveToPositionAndFaceDirection(const Coord3D &goal, float angle, CommandSourceType source, int maxShots = 0x7FFFFFFF);
 	bool attackMoveActive() const { return attackMoveState() != nullptr; }
 	const class AIAttackMoveToState *attackMoveState() const; ///< the current state when it is the attack-move, else null

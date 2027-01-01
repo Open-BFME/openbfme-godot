@@ -605,6 +605,16 @@ bool SkirmishGameSetup::setSlotHandicap(int slot, int handicap)
 	return true;
 }
 
+bool SkirmishGameSetup::setSlotPreorder(int slot, bool preorder)
+{
+	if (slot < 0 || slot >= MAX_SLOTS || slot >= m_info.mapStartCount || !m_info.slots[slot].isOccupied())
+	{
+		return false;
+	}
+	m_info.slots[slot].isPreorder = preorder;
+	return true;
+}
+
 bool SkirmishGameSetup::setSlotCreateAHero(int slot, const CreateAHeroHero *hero, std::string *error)
 {
 	if (slot < 0 || slot >= MAX_SLOTS || slot >= m_info.mapStartCount)

@@ -58,6 +58,7 @@
 #include "GameLogic/Combat/WeaponDelivery.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/Economy.h"
+#include "GameLogic/EconomyEditionRules.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
@@ -1189,16 +1190,14 @@ void Object::setCapturedTeam(Team *team)
 	}
 }
 
-// RW 0x696F0A: the command points follow the owner (RW 0x6914B7: the old owner loses the object, the new one gains it, both without looking at the `counted` byte)
-// unless the object is only temporarily defected; then every module learns of the capture (the module slot at + 0x24, called with the two players)
+// RW 0x696F0A / BFME2 0x6966A0: in RotWK the command points follow the owner (RW 0x6914B7) unless the object is only temporarily defected (EconomyEditionRules.h:
+// BFME2 moves them elsewhere); then every module learns of the capture (the module slot at + 0x24, called with the two players)
 void Object::onOwnerChanged(Player *oldOwner, Player *newOwner)
 {
 	const int defected = ObjectTemplateInfoBuilder::objectStatusIndex("TEMPORARILY_DEFECTED");
-	if (!(defected >= 0 && testStatus((unsigned)defected)) && oldOwner && newOwner)
+	if (EconomyEditionRules::ownerChangeMovesCommandPoints(m_logic.edition()) && !(defected >= 0 && testStatus((unsigned)defected)) && oldOwner && newOwner)
 	{
-		Economy &economy = m_logic.economy();
-		economy.objectLost(*oldOwner, *this);
-		economy.objectGained(*newOwner, *this);
+		m_logic.economy().moveCommandPoints(*oldOwner, *newOwner, *this, false);
 	}
 	// RW 0x6AE049 .. 0x6AE068 (the gaining half of the owner change): a new owner that is not the neutral player collects the AutoDepositUpdate's initial capture bonus
 	if (newOwner && newOwner != m_logic.players().getNeutralPlayer())

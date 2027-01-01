@@ -281,6 +281,7 @@ ThingTemplate *ThingFactory::newOverride(ThingTemplate *thingTemplate)
 
 void ThingFactory::reset()
 {
+	m_crates.reset();
 	// ZH ThingFactory.cpp:209-238: drop override chains and templates that exist only for the last map
 	bumpNameGeneration(); // lane EDAINMAPS-3: names, override chains and templates go away
 	std::vector<ThingTemplate *> keep;
@@ -394,6 +395,7 @@ void ThingFactory::parseObjectDefinition(INI *ini, const std::string &name, cons
 
 void ThingFactory::registerBlocks(INIBlockRegistry &registry)
 {
+	m_crates.registerBlock(registry); // CrateData is read for CreateCrateDie (BFME2 0x0035CFEA)
 	// B1 Source/Common/INI/INIObject.cpp: the three headers all end in parseObjectDefinition
 	registry.registerBlock("Object", [this](INI *ini) {
 		const std::string name = ini->getNextToken();

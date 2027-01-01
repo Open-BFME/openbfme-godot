@@ -224,6 +224,21 @@ bool AIUpdateInterface::aiAttackMoveToPosition(const Coord3D &pos, CommandSource
 	return attackMoveCommand(c, nullptr);
 }
 
+bool AIUpdateInterface::aiAttackMoveToObject(Object *target, CommandSourceType source)
+{
+	if (!target)
+	{
+		return false;
+	}
+	RoutedCommand c;
+	c.type = 0x49; // RW 0x007C80EF / BFME2 0x007C7653 (AICommandInterface::aiAttackMoveToObject)
+	c.position = *target->getPosition();
+	c.target = target;
+	c.source = source;
+	c.maxShots = 0x7FFFFFFF;
+	return attackMoveCommand(c, nullptr);
+}
+
 bool AIUpdateInterface::aiAttackMoveToPositionAndFaceDirection(const Coord3D &pos, float angle, CommandSourceType source, int maxShots)
 {
 	RoutedCommand c;
@@ -238,7 +253,7 @@ bool AIUpdateInterface::aiAttackMoveToPositionAndFaceDirection(const Coord3D &po
 // RW 0x66C0B9 (AI vslot 0x38). The client's "enter state attack move" voice (RW 0x66B2F5) is not here
 bool AIUpdateInterface::attackMoveCommand(const RoutedCommand &c, const float *angle)
 {
-	if (!acceptCommand(c.source, c.type, nullptr, &c.position))
+	if (!acceptCommand(c.source, c.type, c.target, &c.position))
 	{
 		return false; // RW 0x667174
 	}
@@ -256,7 +271,7 @@ bool AIUpdateInterface::attackMoveCommand(const RoutedCommand &c, const float *a
 	goalPositionClipped(c.position, c.source, goal);
 	m_machine->clear();
 	m_machine->setGoalPosition(goal);
-	m_machine->setGoalObject(INVALID_ID);
+	m_machine->setGoalObject(c.target ? c.target->getID() : INVALID_ID);
 	if (angle)
 	{
 		m_machine->setGoalAngle(*angle);

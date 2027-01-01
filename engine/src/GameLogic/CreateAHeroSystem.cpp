@@ -19,6 +19,7 @@
 #include "Common/Xfer.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/Economy.h"
+#include "GameLogic/EconomyEditionRules.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Object/Object.h"
@@ -669,8 +670,8 @@ void CreateAHeroGame::assign(Player &player, const CreateAHeroHero &hero)
 	m_heroes[playerKey(player)] = hero;
 	m_choices.erase(playerKey(player));
 	// the record's power cost (+ 0x134; RW 0x73C2C3 computes it on the first build cost query when it is 0: the buttons do not change, so computing it here
-	// gives the same number)
-	player.setCreateAHeroSurcharge(powerCost(hero));
+	// gives the same number). BFME2 never charges it (EconomyEditionRules.h)
+	player.setCreateAHeroSurcharge(EconomyEditionRules::createAHeroCostsItsPowers(m_logic.edition()) ? powerCost(hero) : -1);
 }
 
 void CreateAHeroGame::startGame()

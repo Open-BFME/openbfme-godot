@@ -25,6 +25,7 @@
 #include "GameClient/FXPlayback.h"
 #include "GameClient/GUI/GameTextSource.h"
 #include "GameClient/LaserUpdate.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLaserDraw.h"
 #include "GameClient/LiveFX.h"
 #include "GameClient/LogicSnapshot.h"
 #include "GameClient/MouseoverTooltip.h"
@@ -1300,9 +1301,24 @@ TEST_CASE("supply ai client: a laser between two points holds its particle syste
 	LaserUpdate &laser = r.make("Beam");
 	const Coord3D start{ 0.0f, 10.0f, 20.0f }, end{ 100.0f, 30.0f, 60.0f };
 	REQUIRE(laser.initLaser(r, 0, &start, &end));
+	W3DLaserDrawModuleData drawData;
+	drawData.m_outerBeamWidth = 4.0f;
+	W3DLaserDraw draw(drawData);
+	CHECK(draw.syncFromUpdate(laser));
+	CHECK(draw.templateWidth() == 2.0f);
+	CHECK(draw.effectiveWidth() == 2.0f);
+	CHECK(draw.state().start.x == start.x);
+	CHECK(draw.state().start.y == start.y);
+	CHECK(draw.state().start.z == start.z);
+	CHECK(draw.state().end.x == end.x);
+	CHECK(draw.state().end.y == end.y);
+	CHECK(draw.state().end.z == end.z);
+	CHECK(draw.state().updateCount == 1u);
+	CHECK_FALSE(laser.isDirty());
+	CHECK_FALSE(draw.syncFromUpdate(laser));
 	CHECK(laser.expiryFrame() == 130u); // 100 + 0.03 * 1000
 	CHECK(laser.widthScalar() == 1.0f);
-	CHECK(laser.isDirty());
+	CHECK_FALSE(laser.isDirty());
 	CHECK(same(laser.startPos(), start));
 	CHECK(same(laser.endPos(), end));
 	CHECK(same(*r.drawables[0]->getPosition(), Coord3D{ 50.0f, 20.0f, 40.0f }));

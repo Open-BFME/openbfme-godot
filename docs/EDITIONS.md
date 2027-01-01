@@ -8,7 +8,8 @@ The engine is growing two editions with their own rules (owner decision,
   decompilation is the reading aid.
 - **RotWK 2.01** is BFME2 plus its differences (`RW 0x...` cites).
 
-Today every game runs RotWK's rules. BFME1 is frozen in maintenance-only
+Today a BFME2 game runs RotWK's rules except for the variants listed under
+"The edition variants so far". BFME1 is frozen in maintenance-only
 experimental mode (RotWK's rules on BFME1 data, stop `S-5017`; see
 `docs/BFME1.md#scope--maintenance-freeze`).
 
@@ -25,7 +26,8 @@ player-visible option yet. The data decides the edition: `isBfme2Data`
 (`engine/src/Common/GameEdition.h`) recognises BFME2 1.06's archives by their
 legend (`SubsystemLegend.ini` and `AwardSystem.ini` without RotWK's
 `SubsystemLegendExpansion1.ini`). The INI load then reads BFME2's legend; the
-rules are still RotWK's. Any other value of the switch is an error.
+rules are RotWK's, but for the variants listed below. Any other value of the
+switch is an error.
 
 Because the data identity already covers every mounted archive, a BFME2 game
 and a RotWK game can never join, replay or load each other's saves by mistake.
@@ -37,8 +39,8 @@ The tests are `engine/tests/test_bfme2mode0.cpp` (BFME2_INSTALL) and
 `tools/re/test_edition_census.py`.
 
 1. **BFME2 1.06 alone loads.** Every INI, every template and every BFME2
-   map's object list load with one named error. The named list in the test
-   (`namedIniErrors`) holds it; its history is below.
+   map's object list load without an error. The named list in the test
+   (`namedIniErrors`) is empty; its history is below.
 2. **A BFME2-map AI-vs-AI skirmish is deterministic.** Two Medium computers
    play on BFME2's own Evendim for 3000 frames. They play twice, and the two
    runs agree on every frame hash. The same digest comes out on two CI hosts.
@@ -50,11 +52,17 @@ The tests are `engine/tests/test_bfme2mode0.cpp` (BFME2_INSTALL) and
 
 BFME2 1.06 alone loads 4,238 templates with **no INI error**. Its 120 maps
 place 123,461 objects, and every one of them resolves (no unresolved template,
-no `map.ini` or read error). Since merge queue q34 the named list in the test
-has one line: the War of the Ring branch's Living World parser reads
-`Data\INI\Campaigns\RiskCampaign.ini`, and its `AddPlayer` row is one of
-S-1321's unported Living World rows (RW 0x6E309A's table), so the file stops
-there as retail stops a file on a row it cannot parse.
+no `map.ini` or read error). The named list in the test is empty.
+
+The last named error was `Data\INI\Campaigns\RiskCampaign.ini`. Its
+`WOTRTutorial` campaign has the rows `AddPlayer` and `Tutorial`, which no
+other campaign of either game uses and the Living World parser had left as
+stop S-1321. Both games have the same code for them, so both are now read in
+both editions: `AddPlayer` (RW `0x6E309A`, BFME2 `0x6E1D22`) and `Tutorial`
+(RW `0x7FAA42`, BFME2 `0x7F9258`). The campaign is read, not played (S-7880):
+it is not in the list of scenarios, as in retail, where a campaign with a
+tutorial is never offered (RW `0x7B9551`, BFME2 `0x7B8B2A`). BFME2 1.06
+therefore offers 43 scenarios. RotWK 2.01 still offers its 15.
 
 The first run with RotWK's field tables had two errors, both from one cause.
 `BezierProjectileBehavior`'s row `PreLandingEmotionAffectsAllies` is in BFME2
@@ -79,9 +87,24 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 | projectiles | pre-landing scare relationship mask (`BezierProjectileBehaviorModuleData::preLandingRelationshipMask`) | 7, every object (RW `0x85F31A`) | 3 (enemies, neutral), or 7 with `PreLandingEmotionAffectsAllies` (`0x85C2B8 .. 0x85C2D4`) | `test_bfme2mode0.cpp`; the one BFME2 user, `MordorCatapultHumanHeadsProjectile`, says `No` |
 | hordes | a man who joins a horde takes its rank (`HordeContain::menJoinAtItsRank`) | yes (RW `0x872D50`) | no: only his kind's experience in the horde counts (`0x86FA46` has no such call) | `test_horde_replacement_men.cpp` |
 | client shell | absent GameData `ShellMapOn` | an error (RotWK's data sets it) | GlobalData's constructor default 1 (`0x6369FD`) | `test_bfme2mode0.cpp` |
+| economy | command points in a multiplayer game (`EconomyEditionRules.h`, as all the economy rows) | the multiplayer pair of the player count only for game kind 3; the two player pair for the other kinds; the solo and AI numbers in a War of the Ring battle (RW `0x6A7C86`) | the pair of the live player count in every multiplayer game (`0x6A71BC`) | `test_bfme2_edition_economy_fields.cpp` |
+| economy | `AutoDepositUpdate` income | truncated once, after the multiplayer multiplier (RW `0x89DC9C`) | truncated before the multiplier and again after it, so it can pay 1 less (`0x89A4E3`) | the same test |
+| economy | a Create-a-Hero's build cost | its template's cost plus its powers (RW `0x73C28F`) | its template's cost (`0x73A69A`) | the same test |
+| economy | a dead Create-a-Hero's revival cost | its build cost times `HeroRevivalDiscount` (RW `0x780F21`) | its `RespawnRules` cost, as any hero (`0x77EA7B`) | the same test |
+| economy | a PRODUCTION modifier on a producer | is added to the progress each frame (RW `0x8A1EBC`) | divides the total time, truncated (`0x89CDBC`, `0x89E6D8`) | the same test |
+| economy | which entry of a production queue runs | first one that has made a part of its units (RW `0x8A0732`) | no such pass: a dozer or a ready hero goes in front of it (`0x89CFEB`) | the same test |
+| economy | the price of an OBJECT upgrade | kept on the producer (RW `0x8A1106`) | not kept (`0x89D867`) | the same test |
+| economy | command points of an object that changes its owner | move in every owner change, for this object alone (RW `0x696F2D`) | stay with the old owner (`0x6966A0`), except when a player's assets (`0x6AEBE7`), a team (`0x79D9AE`) or a unit by script (`0x7BD8E6`) are handed over, each with all it contains (`0x690DBB`) | the same test |
+
+The other functions the economy, hero cost and production code cites were
+compared in both `game.dat` files too, and behave the same: the supply center,
+the warehouses, the terrain resources, `RefundDie`, the cost modifiers, the
+money crate, the bounty, and the upgrade and hero prices and times. The census
+still counts some of them as divergent, because their mapped ranges also hold
+small neighbouring functions or changed struct sizes.
 
 What still plays by RotWK's rules in a BFME2 game is everything else,
-including the 573 divergent functions below.
+including the other divergent functions below.
 
 Under the switch the real client runs a BFME2 skirmish end to end on BFME2
 1.06's archives alone: BFME2's menus, its skirmish lobby, the load screen and
@@ -129,10 +152,13 @@ check, and no game file goes to a hosted runner.
      refusal does not name the edition yet;
    - a player-visible choice in the launcher and skirmish setup;
    - BFME2 campaigns moved onto the BFME2 edition.
-2. **BFME2 field tables** (small): BFME2 1.06 data needs only one BFME2 row
-   today (`PreLandingEmotionAffectsAllies`, done in Phase 0). Mods for BFME2
-   need the rest: a table diff between the binaries, one BFME2 row per field
-   RotWK dropped.
+2. **BFME2 field tables** (**done**): every INI field table of BFME2 1.06's
+   `game.dat` (570 tables) was paired with its RotWK 2.01 table (574) and
+   compared row by row, 5,260 rows with the same token. RotWK dropped exactly
+   one row: `PreLandingEmotionAffectsAllies`, registered in Phase 0. So no
+   other BFME2 row is needed, for BFME2 1.06's own data or for its mods. The
+   other direction is open: a row RotWK added also loads from BFME2 data,
+   where BFME2 1.06 would stop.
 3. **Real divergences: 573 functions**, ported per subsystem:
    - AI 148
    - objects / modules 124
@@ -142,7 +168,7 @@ check, and no game file goes to a hosted runner.
    - horde 27
    - INI 20
    - castles 15
-   - economy 8
+   - economy 8 (**done**, see the variants above)
    - ...
 
    They break down into 319 edited (branches), 90 constants, 67 calls and 86

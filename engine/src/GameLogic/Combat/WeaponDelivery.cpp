@@ -18,6 +18,7 @@
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/AssistedTargetingUpdate.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
@@ -53,6 +54,14 @@
 
 namespace
 {
+float assistanceDistanceSquared(const Coord3D &a, const Coord3D &b)
+{
+	const float dx = SimMath::subf32(a.x, b.x);
+	const float dy = SimMath::subf32(a.y, b.y);
+	const float dz = SimMath::subf32(a.z, b.z);
+	return SimMath::addf32(SimMath::addf32(SimMath::mulf32(dx, dx), SimMath::mulf32(dy, dy)), SimMath::mulf32(dz, dz));
+}
+
 const char *const kWeaponCpp = "Weapon.cpp"; // the retail file string (RW 0xC18320): the call log keys on the line numbers
 
 // the NuggetDamageHost of one (source, victim) pair
@@ -2327,7 +2336,33 @@ void ObjectWeaponDelivery::fireProjectileDetonation(const WeaponBonus &bonus, co
 	DeliverNuggets(logic, m_source->getID(), *m_weapon, bonus, victim, &target.victimPosition, true, &logic.combat().counters().unportedNuggets);
 }
 
-// RW 0x6CAB32 processRequestAssistance: RequestAssistRange (retail data: a few weapons) asks allies to help; the AI lane's reaction is not ported (S-325)
-void ObjectWeaponDelivery::requestAssistance(const WeaponShotTarget &)
+// RequestAssistRange dispatch: RW 0x006CAB32 / BFME2 0x006C9DF5.
+void ObjectWeaponDelivery::requestAssistance(const WeaponShotTarget &target)
 {
+	Object *victim = target.hasVictim ? m_source->logic().findObjectByID(target.victimID) : nullptr;
+	Player *owner = m_source->getControllingPlayer();
+	const float range = m_weapon->m_requestAssistRange;
+	if (!owner || !victim || range == 0.0f)
+	{
+		return;
+	}
+	GameLogic &logic = m_source->logic();
+	const float radius = range < 0.0f ? SimMath::subf32(0.0f, range) : range;
+	const float rangeSquared = SimMath::mulf32(range, range);
+	const PartitionHits hits = logic.partition().iterateObjectsInRange(*m_source->getPosition(), radius, FROM_CENTER_2D, {}, ITER_FASTEST);
+	for (const PartitionHit &hit : hits)
+	{
+		Object *helper = hit.object;
+		if (helper == m_source || helper->getControllingPlayer() != owner ||
+		    !ObjectFilterMatch::isEquivalentTo(helper->getTemplate(), m_source->getTemplate()) ||
+		    assistanceDistanceSquared(*helper->getPosition(), *m_source->getPosition()) > rangeSquared)
+		{
+			continue;
+		}
+		auto *assist = dynamic_cast<AssistedTargetingUpdate *>(helper->findModule("AssistedTargetingUpdate"));
+		if (assist && assist->isFreeToAssist())
+		{
+			assist->assistAttack(m_source, victim);
+		}
+	}
 }

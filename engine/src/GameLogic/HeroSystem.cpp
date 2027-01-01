@@ -13,6 +13,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/EconomySettings.h"
 #include "GameLogic/Economy.h"
+#include "GameLogic/EconomyEditionRules.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/HeroModules.h"
 #include "GameLogic/Module/SpecialAbilityModules.h"
@@ -158,7 +159,7 @@ int HeroSystem::addDeadHero(Player &player, Object &obj, const RespawnUpdate &re
 	r.seconds = respawn.ruleSeconds();     // RW 0x780EA4
 	r.deadImage = respawn.deadImage();     // RW 0x780F00 .. 0x780F06: + 0x00 = RespawnUpdate vslot 0x38 (RW 0x8B33E4)
 	static const int kCreateAHero = ObjectTemplateInfoBuilder::kindOfIndex("CREATE_A_HERO");
-	if (kCreateAHero >= 0 && obj.isKindOf((unsigned)kCreateAHero) && TheCreateAHeroSystem)
+	if (kCreateAHero >= 0 && obj.isKindOf((unsigned)kCreateAHero) && TheCreateAHeroSystem && EconomyEditionRules::createAHeroRevivalIsDiscounted(obj.logic().edition()))
 	{
 		// lane HERO-2, RW 0x780F21 .. 0x780F5E: a CREATE_A_HERO with a controlling player: calcCostToBuild(player, 0, -1) (with the record's surcharge)
 		// * TheCreateAHeroSystem's HeroRevivalDiscount (+ 0x1CC, 75) / 100, unsigned
