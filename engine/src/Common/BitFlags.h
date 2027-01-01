@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // BitFlags<NUMBITS>: a fixed-size bit set with the operations the sparse matcher and the INI bit-string parsers need.
 // Port of the interface of ZH GameEngine/Include/Common/BitFlags.h (m_bits is a std::bitset there; the storage here is an
@@ -123,7 +124,17 @@ public:
 	}
 	bool anyIntersectionWith(const BitFlags &that) const { return countIntersection(that) != 0; }
 	bool testForAny(const BitFlags &that) const { return anyIntersectionWith(that); }
-	bool testForAll(const BitFlags &that) const { return countInverseIntersection(that) == 0; }
+	bool testForAll(const BitFlags &that) const // countInverseIntersection(that) == 0, without the counting
+	{
+		for (int w = 0; w < NUM_WORDS; ++w)
+		{
+			if (~m_words[w] & that.m_words[w])
+			{
+				return false;
+			}
+		}
+		return true;
+	}
 	bool testForNone(const BitFlags &that) const { return !anyIntersectionWith(that); }
 
 	// ZH BitFlags::clear(const BitFlags&) / set(const BitFlags&): remove / add every bit of the argument.

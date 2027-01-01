@@ -114,6 +114,33 @@ void Object::setWeaponSetFlag(int bit, bool on)
 	}
 }
 
+// RW 0x68DECA (on) / 0x6911B7 (off)
+void Object::setWeaponSetFlags(const WeaponConditionFlags &mask, bool on)
+{
+	if (m_weapons)
+	{
+		m_weapons->setWeaponSetFlags(mask, on);
+	}
+	else
+	{
+		for (size_t i = 0; i < m_weaponlessSetFlags.size(); ++i)
+		{
+			m_weaponlessSetFlags[i] = on ? (m_weaponlessSetFlags[i] | mask[i]) : (m_weaponlessSetFlags[i] & ~mask[i]);
+		}
+	}
+	if (on)
+	{
+		return;
+	}
+	for (int bit = 0; bit < 0x68; ++bit) // RW 0x6911D8 .. 0x691212
+	{
+		if ((mask[(size_t)bit >> 5] & (1u << (bit & 31))) != 0 && testModelCondition(bit))
+		{
+			setModelConditionState(bit, false);
+		}
+	}
+}
+
 namespace WeaponSetToggle
 {
 int modelConditionForWeaponSetBit(int bit)
@@ -208,8 +235,8 @@ std::vector<std::string> acceptanceStops()
 		"[S-1672] weapon set toggle (HUD-4): MSG_WEAPONSET_TOGGLE (RW 0x77B529), the button's message (RW 0x9412C8) and availability (RW 0x942FC6) and "
 		"Object::setWeaponSetFlag / clearWeaponSetFlag (RW 0x691059 / 0x691106: the model condition of RW 0xC16958, SWAPPING_TO_WEAPONSET_n) are ported; "
 		"INFERENCE: the group is the player's selection minus the objects that are gone or not his (AICommands::selection); BINARY FACT: the toggle button shows "
-		"its second ButtonImage while the object has a FlagsUsedForToggle flag (RW 0x75D22E updates the image index); not ported: the immediate image update "
-		"on the press itself (client), the other callers of the weapon set flag setters still skip the model condition",
+		"its second ButtonImage while the object has a FlagsUsedForToggle flag (RW 0x75D22E updates the image index); not ported: the "
+		"other callers of the weapon set flag setters still skip the model condition",
 	};
 }
 } // namespace WeaponSetToggle

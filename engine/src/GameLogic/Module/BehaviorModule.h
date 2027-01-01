@@ -152,9 +152,17 @@ public:
 	// RW 0xC5C9F0). The defaults are OpenContain's answers; a contain class that is not ported answers through UnportedBehaviorModule (no contain at all) ----
 	// slot 0x10 isGarrisonable: GarrisonContain RW 0x8BD372 true, OpenContain RW 0x9188EB false (TunnelContain RW 0xC5DCE0 + 0x10: RW 0x9188EB false, lane UI-1)
 	virtual bool isGarrisonable() const { return false; }
+	// slot 0x130: the free garrison point nearest to `target` (GarrisonContain RW 0x87B7E3 / BFME2 0x878547; false: none)
+	virtual bool calcBestGarrisonPosition(Coord3D &out, const Coord3D &target) const { (void)out; (void)target; return false; }
 	// PR 284: slot 0x30, asked by ActionManager::getEnterMessage (RW 0x82CFB5): SlaughterHordeContain RW 0xC5F0D0 and CitadelSlaughterHordeContain RW
 	// 0xC5F2E8 + 0x30 = RW 0x8BD372 true; every other contain table of RW 0xC59AF0 .. 0xC5F688 + 0x30 = RW 0x9188EB false
 	virtual bool isSlaughterContain() const { return false; }
+	// slot 0x18 isHealContain, asked by canEnterObject (RW 0x82CD71 / BFME2 0x81C2D0) and the client's cursor: HealContain's table RW 0xC5A3C8 holds RW 0x8BD372
+	// (true), OpenContain's RW 0xC59AF0 and every other contain table RW 0x9188EB (false)
+	virtual bool isHealContain() const { return false; }
+	// slot 0x120 friend_getRider, asked by Object::setDisabled / clearDisabled (RW 0x690A0D / 0x692577): RiderChangeContain RW 0x881CB5 (BFME2 0x87EA26), its
+	// first rider; OpenContain RW 0x851E97 (null) and every other contain
+	virtual Object *friend_getRider() const { return nullptr; }
 	// lane UI-1: slot 0xC8 isDisplayedOnControlBar (the control bar's transport inventory RW 0x943D6F -> RW 0x94251F asks it): OpenContain RW 0x9188EB false;
 	// GarrisonContain / HordeGarrisonContain, TransportContain / HordeTransportContain, SiegeEngineContain / HordeSiegeEngineContain and TunnelContain RW 0x8BD372
 	// true (their contain tables RW 0xC5C698, 0xC5C9F0, 0xC5A690, 0xC5C370, 0xC5D668, 0xC5DA10, 0xC5DCE0). HordeContain's table was not read: false (INFERENCE:
@@ -204,6 +212,10 @@ public:
 	// lane IDLE-1: contain vslot 0xB8, asked by the idle mood scan (RW 0x66844A) of the object that owns this contain when that object is itself contained:
 	// false for OpenContain, its plain heirs and HordeContain (RW 0x9188EB), SiegeEngineContain's CrewAllowedToFire (RW 0x87EDA9: data + 0x1A0)
 	virtual bool moodScanWhileContained() const { return false; }
+	// slots 0xFC / 0x100 (asked by GarrisonUpgrade, RW 0x8B9A13 / 0x8B9A8C; BFME2 0x004B5886 / 0x004B58FF): the contain's enabled byte (interface + 0xBE)
+	// takes `enabled` (RW 0x867AB4), or goes back to the data's Enabled (RW 0x86583C). A contain without that byte does nothing
+	virtual void setContainEnabled(bool enabled) { (void)enabled; }
+	virtual void resetContainEnabled() {}
 };
 
 // ZH CreateModuleInterface: onCreate runs for every create module, in list order, after the object's constructor (spec 5.3 step 3;
@@ -226,6 +238,7 @@ public:
 
 class UpgradeMux;
 class ProjectileUpdateInterface;
+class DelayedUpgradeUpdateInterface; // GameLogic/Module/DelayedUpgrade.h
 
 // RW 0x794F69: behavior slot 0x2C returns this interface; its first slot
 // returns SpawnUnitBehavior's UnitName (RW 0x8BC992).
@@ -246,6 +259,9 @@ public:
 
 	virtual BodyModuleInterface *getBody() { return nullptr; }
 	virtual CollideModuleInterface *getCollide() { return nullptr; }
+	// what the collision manager tells of a contact (RW 0x68EEC3 asks the slot getCollide stands for). The AI and a projectile answer this one alone: the users of
+	// getCollide (the Uber profile's passes, canEnterObject's wouldLikeToCollideWith) do not expect their collide interfaces
+	virtual CollideModuleInterface *getContact() { return getCollide(); }
 	virtual ContainModuleInterface *getContain() { return nullptr; }
 	virtual CreateModuleInterface *getCreate() { return nullptr; }
 	virtual DamageModuleInterface *getDamage() { return nullptr; }
@@ -258,6 +274,9 @@ public:
 	virtual ExitInterface *getExitInterface() { return nullptr; }
 	// lane LUMBER1: slot 0x58 of the +0xC interface: the dock interface of a DockUpdate (Object::getDockUpdateInterface, RW 0x68C383)
 	virtual class DockUpdateInterface *getDockUpdateInterface() { return nullptr; }
+	// slot 0x54 of the +0xC interface: what DelayedUpgrade (RW 0x8B7E34 / BFME2 0x004B3CC2) asks every module for. Every behaviour interface table of both
+	// binaries answers null here (RW 0x851E97 / BFME2 0x000D43D0), DelayedWeaponSetUpgradeUpdate's included (see DelayedUpgrade.h)
+	virtual DelayedUpgradeUpdateInterface *getDelayedUpgradeUpdateInterface() { return nullptr; }
 	// the production queue of a ProductionUpdate (RW 0x68C327 asks for it)
 	virtual ProductionUpdateInterface *getProductionUpdateInterface() { return nullptr; }
 	// lane BUILD-1: the FoundationAIUpdate interface (RW 0x68C3C3 asks every module through slot 38 of its +0xC interface)

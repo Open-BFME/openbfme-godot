@@ -17,7 +17,7 @@
 // or about to play (RW 0x5DCCEB), the second event (when set) is reported instead; the report is TheEva RW 0x5DD9EE(event, object position +0x38, null). Then
 // RW 0x671DFD (Drawable_extendEvaDamageFarFrame: +0x388 = max(+0x388, frame + EvaEventSecondDamageFarFromFirstTimeoutMS (+0x5A4, frames))) runs on the
 // victim's drawable when EvaEventSecondDamageFarFromFirstScanRange (+0x5A0) is not above 0 or DamagedOwner is -1; otherwise on the drawable of every object
-// ThePartitionManager finds within the scan range of the victim's drawable position (RW 0x676711; distance type 2, FROM_BOUNDINGSPHERE_2D) that the filters
+// ThePartitionManager finds within the scan range of the victim's drawable position (RW 0x676711; distance type 2, FROM_CENTER_3D) that the filters
 // allow: the object's template has the same EvaEventDamagedOwner (RW 0x671E36) and the owner controls it (RW 0x660AFE). The template ctor (RW 0x73FB7A) sets the
 // events to -1, the scan range to 200.0 (RW 0xBE4170) and the timeout to LOGICFRAMES_PER_SECOND x 30 (RW 0xD9F608 x 0x1E).
 //
@@ -35,13 +35,17 @@
 #include "Common/GameCommon.h"
 #include "GameLogic/ObjectTypes.h"
 
+#include <cstdint>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 class GameLogic;
 class Object;
 class Player;
 class ThingTemplate;
+struct Coord3D;
 struct DamageInfo;
 
 struct EvaDamageNotice
@@ -64,6 +68,21 @@ UnsignedInt timeoutFrames(const ThingTemplate &tt);
 // RW 0x694CCC Object::isVisibleTo(player, enemyOnly): the object is visible to `player` (with `enemyOnly`: and an enemy of it; see the .cpp)
 bool isVisibleTo(const GameLogic &logic, const Object &obj, const Player *player, bool enemyOnly);
 
-// the logic half of RW 0x67B4B7's Eva part for a hit that passed the gates on `victim` of the local `owner` (reads only)
-EvaDamageNotice makeNotice(const GameLogic &logic, const Object &victim, const DamageInfo &info, const Player &owner);
+// enhanced-only (lane UBER-MT): the scans of the last second. A battle hits the local player's units hundreds of times a frame, and each hit would look through
+// the units within 200 of it to push their far frames another moment into the next 30 seconds: Enhanced scans once a second for each event and piece of
+// ground, and a hit between two scans is the victim's alone. A piece is 0.7 of the scan's range wide, so on level ground the last scan reached every unit in it.
+// What the client hears about is all it changes: not state, not hashed, not saved
+class ScanMemory
+{
+public:
+	bool due(const std::string &event, const Coord3D &at, float range, UnsignedInt frame); ///< true (and remembered) when this scan is to be made
+	void clear() { m_last.clear(); }
+
+private:
+	std::map<std::pair<std::string, std::uint64_t>, UnsignedInt> m_last; ///< (event, ground piece) -> the frame of its scan
+	UnsignedInt m_swept = 0;
+};
+
+// the logic half of RW 0x67B4B7's Eva part for a hit that passed the gates on `victim` of the local `owner` (reads only). `memory`: Enhanced's, else null
+EvaDamageNotice makeNotice(const GameLogic &logic, const Object &victim, const DamageInfo &info, const Player &owner, ScanMemory *memory = nullptr);
 } // namespace EvaDamage

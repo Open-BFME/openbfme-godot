@@ -23,6 +23,7 @@
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Economy.h"
+#include "GameLogic/LengthEstimate.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
@@ -46,15 +47,6 @@ float distSqr3Sse(const Coord3D &a, const Coord3D &b)
 {
 	const float dx = SimMath::subf32(a.x, b.x), dy = SimMath::subf32(a.y, b.y), dz = SimMath::subf32(a.z, b.z);
 	return SimMath::addf32(SimMath::addf32(SimMath::mulf32(dz, dz), SimMath::mulf32(dy, dy)), SimMath::mulf32(dx, dx));
-}
-
-// TARGET: Coord3D::GetLengthEstimate, RW 0x4035AC: |the larger of x, y| + 0.25 * |the smaller|, then the same with that result and |z| (the 0.25 is
-// RW 0xBD1904; every step is stored as a float32, the x87 runs at 24-bit precision)
-float lengthEstimate3D(float x, float y, float z)
-{
-	const auto absf = [](float a) { return a < 0.0f ? SimMath::subf32(0.0f, a) : a; };
-	const auto estimate = [](float a, float b) { return a > b ? SimMath::addf32(a, SimMath::mulf32(b, 0.25f)) : SimMath::addf32(b, SimMath::mulf32(a, 0.25f)); };
-	return estimate(estimate(absf(x), absf(y)), absf(z));
 }
 
 // the rank of the object's ExperienceTracker (Object + 0x26C, + 0x24). INFERENCE: every retail object has a tracker (ZH Object's constructor makes one); a

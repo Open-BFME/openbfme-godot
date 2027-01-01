@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/RadarMarkerClientUpdate.cpp",
+  "reason": "ClientUpdate module (DrawableModule) that moves a minimap ping with its drawable; presentation only, never mutates simulation state or consumes simulation RNG"
+ }
+]

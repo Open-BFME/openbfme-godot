@@ -43,10 +43,12 @@ public:
 class FoundationAIUpdate : public UpdateModule
 {
 public:
-	OBFME_MODULE_XFER(FoundationAIUpdate) // lane SAVE-4b: UpdateModule's (no state of its own)
+	OBFME_MODULE_XFER(FoundationAIUpdate) // lane SAVE-4b: UpdateModule's, then whether the first update is still to come
 	FoundationAIUpdate(Thing *thing, const FoundationAIUpdateModuleData *data);
 	FoundationAIUpdate *getFoundationAIUpdate() override { return this; }
+	// RW 0x8584DB: the first one adopts the structure standing on the plot and takes the castle's keep id; then an occupant that is gone is cleared. Never sleeps
 	UpdateSleepTime update() override;
+	void crc(StateHasher &hasher) const override;
 	const FoundationAIUpdateModuleData *foundationData() const { return m_foundationData; }
 	// RW 0x858701 (Construction::constructOnPlot)
 	Object *construct(const ThingTemplate &what, const Coord3D &pos, float angle, Player &owner, bool instant);
@@ -58,7 +60,9 @@ public:
 	void onCapture(Player *oldOwner, Player *newOwner) override;
 
 private:
+	void adoptStructureOnSite(); // RW 0x8583E3
 	const FoundationAIUpdateModuleData *m_foundationData;
+	bool m_firstUpdate = true; // + 0x2C: the first update is still to come
 };
 
 class GettingBuiltBehaviorModuleData : public ModuleData
@@ -187,7 +191,7 @@ class BuildingBehavior : public UpdateModule
 public:
 	OBFME_MODULE_XFER(BuildingBehavior) // lane SAVE-4b: UpdateModule's (no state of its own)
 	BuildingBehavior(Thing *thing, const BuildingBehaviorModuleData *data);
-	UpdateSleepTime update() override { return UPDATE_SLEEP_FOREVER; } // the windows are the client's (night glow, fire)
+	UpdateSleepTime update() override; // RW 0x85935C
 	const BuildingBehaviorModuleData *data() const { return m_data; }
 
 private:

@@ -5,20 +5,25 @@
 
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Object/Contain/HordeContainRuntime.h"
 
 #include "Common/Team.h"
 #include "Common/Thing/ThingFactory.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/System/InvisibilityManager.h"
+#include "GameLogic/Map/LogicBridge.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Map/TerrainTrees.h"
 #include "Common/Upgrade.h"
 
+#include <sstream>
+
 namespace
 {
 // the property keys of RW 0x695A06 whose effect is not applied here (the list of GameClient/MapObjectDrawables.cpp, S-110)
-const char *const kUnportedKeys[] = { "objectMaxHPs", "objectVeterancy", "objectExperienceLevel", "objectInitialStance", "objectBasePhase" };
+const char *const kUnportedKeys[] = { "objectMaxHPs", "objectVeterancy", "objectExperienceLevel", "objectInitialStance", "objectBasePhase", "objectRecruitableAI",
+	"objectSelectable", "objectStoppingDistance", "objectVisualRange", "objectShroudClearingDistance" };
 
 void applyContained(Object &obj, const MapObjectDrawable &d, const MapObjectLoop::AfterCreate &after, size_t &contained, size_t &hordes)
 {
@@ -37,6 +42,107 @@ void applyContained(Object &obj, const MapObjectDrawable &d, const MapObjectLoop
 		}
 	}
 }
+
+// Object::updateObjValuesFromMapProperties (RW 0x695A06), in its order. It runs before the object is complete, so what a create module makes then follows
+// these settings: a horde makes its men by the health and the indestructible flag it is given here (HordeContain::createPayload), a transport its passengers by
+// the flag (TransportContain::createPayload)
+void applyMapProperties(Object &obj, const Dict &properties, MapObjectLoopResult &result)
+{
+	bool exists = false;
+	const std::string name = properties.getAsciiString("objectName", &exists);
+	if (exists)
+	{
+		obj.setName(name);
+	}
+	BodyModuleInterface *const body = obj.getBodyModule();
+	ContainModuleInterface *const contain = obj.getContain();
+	const int health = properties.getInt("objectInitialHealth", &exists);
+	if (HordeContainInterface *const horde = contain ? contain->getHordeContainInterface() : nullptr)
+	{
+		horde->setInitialHealth(health); // RW 0x695AC0 .. 0x695AD8: also without the key (0, which costs a horde no man)
+		result.initialHealthApplied += exists ? 1 : 0;
+	}
+	else if (exists && body)
+	{
+		body->setInitialHealth(health);
+		++result.initialHealthApplied;
+	}
+	// lane SCRIPT-3: RW 0x695B35 .. 0x695B5C: objectAggressiveness -> the AI's attitude (RW 0x66E12A)
+	const int aggressiveness = properties.getInt("objectAggressiveness", &exists);
+	if (exists && obj.getAIUpdateInterface())
+	{
+		obj.getAIUpdateInterface()->setAttitude(aggressiveness);
+	}
+	// lane SCRIPT-2: RW 0x695C43 .. 0x695D19, each when the dict has the key (Object::setScriptStatus, RW 0x69317D). objectTargetable's drawable part (vslot 0x34)
+	// is the client's
+	auto scriptStatus = [&](const char *key, std::uint8_t bit, bool inverted) {
+		const bool value = properties.getBool(key, &exists);
+		if (exists)
+		{
+			obj.setScriptStatus(bit, value != inverted);
+		}
+	};
+	scriptStatus("objectEnabled", 1, true);
+	scriptStatus("objectPowered", 2, true);
+	const bool indestructible = properties.getBool("objectIndestructible", &exists);
+	if (exists && body)
+	{
+		body->setIndestructible(indestructible); // body vslot 0x88
+		result.indestructibleApplied += indestructible ? 1 : 0;
+	}
+	scriptStatus("objectUnsellable", 4, false);
+	scriptStatus("objectTargetable", 0x10, false);
+	// lane UPGRADE-1. RW 0x695D87 .. 0x695E41: objectGrantUpgrade0, 1, ... ("%s%d", RW 0xC1222C) while the value is not empty; every name that is an upgrade
+	// is given (Object::giveUpgrade, RW 0x69388B)
+	for (int i = 0;; ++i)
+	{
+		const std::string upgrade = properties.getAsciiString("objectGrantUpgrade" + std::to_string(i));
+		if (upgrade.empty())
+		{
+			break;
+		}
+		if (const UpgradeTemplate *u = TheUpgradeCenter ? TheUpgradeCenter->findUpgrade(upgrade) : nullptr)
+		{
+			obj.giveUpgrade(u);
+			++result.upgradesGranted;
+		}
+	}
+	for (const char *key : kUnportedKeys)
+	{
+		if (properties.known(key))
+		{
+			++result.unportedKeys[key];
+		}
+	}
+}
+
+// RW 0x6946D0 .. 0x69470C -> 0x693A9A: objectUpgradesList, names split at white space. A HORDE (RW 0x693AC6: tt + 0x115 & 0x20) none of whose men has the upgrade
+// gives it to itself and to all of them; every other object gets it itself (RW 0x69388B)
+void applyUpgradesList(Object &obj, const Dict &properties, MapObjectLoopResult &result)
+{
+	static const int kHorde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
+	const bool isHorde = kHorde >= 0 && obj.isKindOf((unsigned)kHorde);
+	ContainModuleInterface *const contain = obj.getContain();
+	HordeContainInterface *const horde = isHorde && contain ? contain->getHordeContainInterface() : nullptr;
+	std::istringstream names(properties.getAsciiString("objectUpgradesList"));
+	for (std::string name; names >> name;)
+	{
+		const UpgradeTemplate *u = TheUpgradeCenter ? TheUpgradeCenter->findUpgrade(name) : nullptr;
+		if (!u || (isHorde && (!horde || horde->hasMemberWithUpgrade(*u))))
+		{
+			continue;
+		}
+		if (horde)
+		{
+			horde->giveUpgrade(u, true);
+		}
+		else
+		{
+			obj.giveUpgrade(u);
+		}
+		++result.upgradesGranted;
+	}
+}
 } // namespace
 
 MapObjectLoopResult MapObjectLoop::create(GameLogic &logic, const LoadedMap &map, const MapObjectDrawables &classified, const AfterCreate &afterCreate)
@@ -45,12 +151,12 @@ MapObjectLoopResult MapObjectLoop::create(GameLogic &logic, const LoadedMap &map
 	result.stops = stopLines();
 	ThingFactory &things = logic.things();
 	PlayerList &players = logic.players();
-	const size_t liveBefore = logic.getObjectCount();
 
 	auto isBridgePass = [](const MapObjectDrawable &d) { return d.info && (d.info->isBridge || d.info->walkOnTopOfWall); };
 
 	for (int pass = 0; pass < 2; ++pass)
 	{
+		const size_t firstOfPass = result.ids.size();
 		for (const MapObjectDrawable &d : classified.drawables)
 		{
 			if (d.hordeMember || (d.fate != MAPOBJ_OBJECT && d.fate != MAPOBJ_OBJECT_BRIDGE) || !d.info)
@@ -102,162 +208,23 @@ MapObjectLoopResult MapObjectLoop::create(GameLogic &logic, const LoadedMap &map
 				obj->setOrientation(d.angle);
 				obj->setPosition(&d.position);
 			}
-			obj->friend_onBuildComplete(); // RW 0x62E176: a map object is complete at birth (the claim of a resource building, ...)
+			if (d.info->isBridge)
+			{
+				logic.bridges().addLandmarkBridge(*obj); // GameLogic's map object loop: TheTerrainLogic's addLandmarkBridgeToLogic RW 0x681A58
+			}
+			applyMapProperties(*obj, o.m_properties, result);
+			AIWorld *const ai = logic.aiWorld();
+			// lane WALL-4, RW 0x62E14C .. 0x62E15F (BFME2 decomp GameLogicInit.cpp:5574): the object takes the layer TheTerrainLogic->getLayerForDestination
+			// (RW 0x680A75) names at its position (Object::setLayer RW 0x68BB9D): a map's unit on a wall top, a ramp or a walkway placed earlier in the list
+			// starts on it. The port keeps a layer for an object with an AI only (the pathfinder's view of a unit)
+			if (AIUpdateInterface *const oai = ai && ai->mapReady() ? obj->getAIUpdateInterface() : nullptr)
+			{
+				oai->setLayer(ai->pathfinder().getLayerAt(oai->adapter(), *obj->getPosition()));
+			}
+			obj->friend_onBuildComplete(); // RW 0x62E176: a map object is complete at birth (a resource building claims, a horde makes its men, ...)
 			team->setActive();             // lane CAMP-1H: RW 0x62E17B .. 0x62E185: its team is activated (its OnCreate script runs at the next team update)
-			// updateObjValuesFromMapProperties (RW 0x695A06): the properties this layer applies
-			bool exists = false;
-			const std::string objName = o.m_properties.getAsciiString("objectName", &exists);
-			if (exists)
+			if (ai)
 			{
-				obj->setName(objName);
-			}
-			const int health = o.m_properties.getInt("objectInitialHealth", &exists);
-			if (exists)
-			{
-				if (BodyModuleInterface *b = obj->getBodyModule())
-				{
-					b->setInitialHealth(health);
-					++result.initialHealthApplied;
-				}
-				else if (health != 100)
-				{
-					++result.unportedKeys["objectInitialHealth (the object has no body module)"];
-				}
-			}
-			// lane SCRIPT-2: RW 0x695C43 .. 0x695D19, each when the dict has the key: objectEnabled -> script status 1 = !value, objectPowered -> 2 = !value
-			// (Object::setScriptStatus, RW 0x69317D), objectIndestructible -> the body's setIndestructible (vslot 0x88), objectUnsellable -> 4 = value,
-			// objectTargetable -> 0x10 = value (then the drawable's vslot 0x34: client)
-			{
-				const struct
-				{
-					const char *key;
-					std::uint8_t bit;
-					bool inverted;
-				} statusKeys[] = { { "objectEnabled", 1, true }, { "objectPowered", 2, true } };
-				for (const auto &k : statusKeys)
-				{
-					const bool v = o.m_properties.getBool(k.key, &exists);
-					if (exists)
-					{
-						obj->setScriptStatus(k.bit, k.inverted ? !v : v);
-					}
-				}
-			}
-			// lane SCRIPT-3: RW 0x695B35 .. 0x695B5C: objectAggressiveness -> the AI's attitude (RW 0x66E12A)
-			const int aggressiveness = o.m_properties.getInt("objectAggressiveness", &exists);
-			if (exists && obj->getAIUpdateInterface())
-			{
-				obj->getAIUpdateInterface()->setAttitude(aggressiveness);
-			}
-			const bool indestructible = o.m_properties.getBool("objectIndestructible", &exists);
-			if (exists)
-			{
-				if (BodyModuleInterface *b = obj->getBodyModule())
-				{
-					b->setIndestructible(indestructible);
-					result.indestructibleApplied += indestructible ? 1 : 0;
-				}
-				// RW 0x86A104 / 0x86B169 (the contain's payload creation): a member made for an indestructible container is made indestructible before it
-				// enters. Retail creates a horde's payload after these properties (its first update); this port makes it with the object, so the members
-				// the payload already holds take the flag here (the same end state)
-				ContainModuleInterface *c = obj->getContain();
-				if (indestructible && c && c->getContainedItemsList())
-				{
-					for (Object *m : *c->getContainedItemsList())
-					{
-						if (m && m->getBodyModule())
-						{
-							m->getBodyModule()->setIndestructible(true);
-						}
-					}
-				}
-			}
-			{
-				const struct
-				{
-					const char *key;
-					std::uint8_t bit;
-				} statusKeys[] = { { "objectUnsellable", 4 }, { "objectTargetable", 0x10 } };
-				for (const auto &k : statusKeys)
-				{
-					const bool v = o.m_properties.getBool(k.key, &exists);
-					if (exists)
-					{
-						obj->setScriptStatus(k.bit, v);
-					}
-				}
-			}
-			for (const char *key : kUnportedKeys)
-			{
-				if (o.m_properties.known(key))
-				{
-					++result.unportedKeys[key];
-				}
-			}
-			// lane UPGRADE-1. RW 0x695D87 .. 0x695E41: objectGrantUpgrade0, 1, ... ("%s%d", RW 0xC1222C) while the value is not empty; every name that is an upgrade
-			// is given (Object::giveUpgrade, RW 0x69388B)
-			for (int i = 0;; ++i)
-			{
-				const std::string name = o.m_properties.getAsciiString("objectGrantUpgrade" + std::to_string(i), &exists);
-				if (name.empty())
-				{
-					break;
-				}
-				if (const UpgradeTemplate *u = TheUpgradeCenter ? TheUpgradeCenter->findUpgrade(name) : nullptr)
-				{
-					obj->giveUpgrade(u);
-					++result.upgradesGranted;
-				}
-			}
-			// RW 0x6946DA -> 0x693A9A: objectUpgradesList, whitespace separated names; an upgrade of a non-HORDE object is given (RW 0x69388B); a HORDE keeps it in
-			// its contain (slots 0xB4 / 0xB8 of RW 0x68C866's interface), which is not ported (S-483): counted
-			const std::string list = o.m_properties.getAsciiString("objectUpgradesList", &exists);
-			if (exists)
-			{
-				static const int kHorde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE"); // RW 0x693AC6: tt + 0x115 & 0x20
-				size_t pos = 0;
-				while (pos < list.size())
-				{
-					const size_t b = list.find_first_not_of(" \t\r\n", pos);
-					if (b == std::string::npos)
-					{
-						break;
-					}
-					size_t e = list.find_first_of(" \t\r\n", b);
-					if (e == std::string::npos)
-					{
-						e = list.size();
-					}
-					pos = e;
-					const UpgradeTemplate *u = TheUpgradeCenter ? TheUpgradeCenter->findUpgrade(list.substr(b, e - b)) : nullptr;
-					if (!u)
-					{
-						continue;
-					}
-					if (kHorde >= 0 && obj->isKindOf((unsigned)kHorde))
-					{
-						++result.unportedKeys["objectUpgradesList on a HORDE (its contain keeps the upgrade, S-483)"];
-					}
-					else
-					{
-						obj->giveUpgrade(u);
-						++result.upgradesGranted;
-					}
-				}
-			}
-			if (AIWorld *ai = logic.aiWorld())
-			{
-				// lane WALL-4, RW 0x62E14C .. 0x62E15F (BFME2 decomp GameLogicInit.cpp:5574): once its properties are applied the object takes the layer
-				// TheTerrainLogic->getLayerForDestination (RW 0x680A75) names at its position (Object::setLayer RW 0x68BB9D): a map's unit on a wall top, a ramp or
-				// a walkway placed earlier in the list starts on it. The port keeps a layer for an object with an AI only (the pathfinder's view of a unit)
-				if (AIUpdateInterface *oai = obj->getAIUpdateInterface())
-				{
-					if (ai->mapReady())
-					{
-						const Coord3D &at = *obj->getPosition();
-						oai->setLayer(ai->pathfinder().getLayerAt(oai->adapter(), at));
-					}
-				}
 				ai->addObjectToPathfindMap(*obj); // RW 0x62E192 -> 0x6E85E9: the footprint of a placed structure enters the pathfinder's map at once (lane BUILD-1)
 			}
 			++result.created;
@@ -271,14 +238,17 @@ MapObjectLoopResult MapObjectLoop::create(GameLogic &logic, const LoadedMap &map
 			}
 			applyContained(*obj, d, afterCreate, result.contained, result.hordes);
 		}
-	}
-	// lane WALL-2: RW 0x62F1A4 (after the properties pass RW 0x695A06) collects the placed objects (RW 0x62DCE4) and broadcasts Object RW 0x694692 with each
-	// one's map properties (RW 0x62F36B): the behaviour modules' slot 45 (DynamicPortalBehaviour's portals). INFERENCE (S-4853): in the creation order
-	for (size_t i = 0; i < result.ids.size(); ++i)
-	{
-		if (Object *obj = logic.findObjectByID(result.ids[i]))
+		// lane WALL-2: each pass ends with Object RW 0x694692 for the objects it made, given their map properties (the bridge pass RW 0x62F36B, before any object of
+		// the second pass exists; the other objects RW 0x62F8EA): the behaviour modules' slot 45 (DynamicPortalBehaviour's portals), then the object's upgrade list.
+		// INFERENCE (S-4853): in the creation order
+		for (size_t i = firstOfPass; i < result.ids.size(); ++i)
 		{
-			obj->friend_onMapPlacement(&map.chunks.objects.at(result.objectIndices[i]).m_properties);
+			if (Object *obj = logic.findObjectByID(result.ids[i]))
+			{
+				const Dict &properties = map.chunks.objects.at(result.objectIndices[i]).m_properties;
+				obj->friend_onMapPlacement(&properties);
+				applyUpgradesList(*obj, properties, result);
+			}
 		}
 	}
 	// lane STEALTH-1: the terrain tree list (RW TheTerrainLogic + 0x578): the loop's KindOf TREE map objects that go to the tree buffer (RW 0x62E44F -> 0x683D89, the
@@ -312,13 +282,12 @@ MapObjectLoopResult MapObjectLoop::create(GameLogic &logic, const LoadedMap &map
 			}
 		}
 	}
-	(void)liveBefore;
 	return result;
 }
 
 std::vector<std::string> MapObjectLoop::stopLines()
 {
 	return {
-		"[S-150] live map objects (the absent-slot cull of RW 0x62DF7B is ported, MAPCULL-1): the order (IsBridge / WALK_ON_TOP_OF_WALL objects first, then the list order), the team lookup without the skirmish name remapping of RW 0x6A9031 (an owner that names no team gets the neutral default team), the application of objectInitialHealth through the body, and the unported property keys are inference or not ported (UPGRADE-1 applies objectGrantUpgrade<n> and objectUpgradesList, RW 0x695D87 / 0x693A9A; a HORDE's list stays with its contain in RW and is counted here, S-483); horde members are made by a live HordeContain (S-149)",
+		"[S-150] live map objects (the absent-slot cull of RW 0x62DF7B is ported, MAPCULL-1): the order (IsBridge / WALK_ON_TOP_OF_WALL objects first, then the list order), the team lookup without the skirmish name remapping of RW 0x6A9031 (an owner that names no team gets the neutral default team) and the unported property keys are inference or not ported; horde members are made by a live HordeContain (S-149)",
 	};
 }

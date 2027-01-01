@@ -4,6 +4,7 @@
 
 #include "GameClient/GUI/Skirmish/SkirmishGameSetup.h"
 #include "GameClient/LocalizedText.h"
+#include "Common/BfmeGame.h"
 #include "Common/ExtendedPlayerColors.h"
 
 #include <algorithm>
@@ -243,6 +244,15 @@ bool SkirmishGameSetup::setMap(const std::string &mapName)
 		m_error = "the map cache has no map '" + mapName + "'";
 		return false;
 	}
+	// mapStartCount keeps at least eight UI rows. A local map change must
+	// instead use the actual number of starts, including on extended maps.
+	if (!m_network && !m_strategic && !m_info.mapName.empty() && m_info.mapName != md->name && md->numPlayers > 0)
+	{
+		for (int i = md->numPlayers; i < MAX_SLOTS; ++i)
+		{
+			m_info.slots[i] = SkirmishGameSlot();
+		}
+	}
 	m_info.mapName = md->name;
 	m_info.mapStartCount = md->numPlayers > LEGACY_MAX_SLOTS ? md->numPlayers : LEGACY_MAX_SLOTS;
 	m_info.mapCRC = md->fileCRC;
@@ -255,6 +265,41 @@ bool SkirmishGameSetup::setMap(const std::string &mapName)
 	return true;
 }
 
+void SkirmishGameSetup::adjustSlotsForMap(SkirmishGameInfo &info, int maxPlayers) const
+{
+	const MapCacheEntry *md = findMap(info.mapName);
+	if (!md)
+	{
+		return;
+	}
+	const int players = std::min(md->numPlayers, maxPlayers);
+	int used = 0, humans = 0;
+	for (const SkirmishGameSlot &s : info.slots)
+	{
+		used += s.isOccupied() ? 1 : 0;
+		humans += s.isHuman() ? 1 : 0;
+	}
+	for (SkirmishGameSlot &s : info.slots)
+	{
+		if (s.isOccupied())
+		{
+			continue;
+		}
+		bool open = players > used;
+		if (open && info.warOfTheRing())
+		{
+			open = humans < 2;
+			humans += open ? 1 : 0; // RW 0x801815: the humans are counted here, not the slots in use
+		}
+		else if (open)
+		{
+			++used;
+		}
+		s = SkirmishGameSlot(); // no name or answers in it: the players' copies of the options carry none for such a slot
+		s.state = open ? SLOT_OPEN : SLOT_CLOSED;
+	}
+}
+
 void SkirmishGameSetup::setPlayerName(const std::u16string &name)
 {
 	m_info.slots[0].name = name;
@@ -262,7 +307,7 @@ void SkirmishGameSetup::setPlayerName(const std::u16string &name)
 
 bool SkirmishGameSetup::commanderOffered() const
 {
-	return !m_network && std::getenv("OPENBFME_COMMANDER") != nullptr;
+	return !m_network && !bfme1Mounted() && std::getenv("OPENBFME_COMMANDER") != nullptr;
 }
 
 std::vector<SkirmishComboEntry> SkirmishGameSetup::playerEntries(int slot) const
@@ -560,6 +605,16 @@ bool SkirmishGameSetup::setSlotHandicap(int slot, int handicap)
 	return true;
 }
 
+bool SkirmishGameSetup::setSlotPreorder(int slot, bool preorder)
+{
+	if (slot < 0 || slot >= MAX_SLOTS || slot >= m_info.mapStartCount || !m_info.slots[slot].isOccupied())
+	{
+		return false;
+	}
+	m_info.slots[slot].isPreorder = preorder;
+	return true;
+}
+
 bool SkirmishGameSetup::setSlotCreateAHero(int slot, const CreateAHeroHero *hero, std::string *error)
 {
 	if (slot < 0 || slot >= MAX_SLOTS || slot >= m_info.mapStartCount)
@@ -580,6 +635,14 @@ bool SkirmishGameSetup::setSlotCreateAHero(int slot, const CreateAHeroHero *hero
 		return false;
 	}
 	return m_info.slots[slot].setCreateAHero(*hero, error);
+}
+
+void SkirmishGameSetup::resetStartSpots()
+{
+	for (SkirmishGameSlot &s : m_info.slots)
+	{
+		s.startPos = -1;
+	}
 }
 
 bool SkirmishGameSetup::setSlotStartPos(int slot, int position)

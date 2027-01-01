@@ -1184,6 +1184,17 @@ void AptOnlineShell::registerOpenPlay(const std::string &page)
 	}
 }
 
+const SkirmishGameInfo *AptOnlineShell::previewGame() const
+{
+	// The setup retains the local host's map even when nobody has advertised
+	// a room. Only show it in setup or for a valid browser selection.
+	if ((m_state == 1 || m_state == 2 || m_state == 3) && m_selectedMap.empty())
+	{
+		return nullptr;
+	}
+	return AptSkirmish::previewGame();
+}
+
 // lane ONLINEUX-1: the server browser's MAP / RULES panel is MpGameSetup's, read only outside a room (lobbyEditable). It showed the player's own last
 // map whatever game was selected, and its map list took clicks that changed nothing: the panel follows the game selected in the list instead (its map
 // chosen in the panel's model, the panel redrawn: the preview, the description, the list's highlight), as retail's custom match page shows the
@@ -1199,34 +1210,43 @@ void AptOnlineShell::showSelectedGameMap()
 	}
 	int selected = -1;
 	GadgetListBoxGetSelected(m_gameList, &selected);
-	if (selected < 0 || selected >= (int)m_rowIds.size())
-	{
-		return;
-	}
 	std::string map;
-	for (const std::vector<OnlineLobbyClient::Listing> *list : { &m_client->mine(), &m_client->games() })
+	if (selected >= 0 && selected < (int)m_rowIds.size())
 	{
-		for (const OnlineLobbyClient::Listing &g : *list)
+		const auto &id = m_rowIds[(size_t)selected];
+		for (const auto *list : { &m_client->mine(), &m_client->games() })
 		{
-			map = g.id == m_rowIds[(size_t)selected] ? g.map : map;
+			for (const auto &entry : *list)
+			{
+				if (entry.id == id)
+				{
+					map = entry.map;
+				}
+			}
 		}
 	}
 	if (map.empty() || !model->findMap(map))
 	{
-		return; // a map the player does not have (the list shows its file name): nothing to show
+		m_selectedMap.clear();
+		updateMapPreview();
+		return;
 	}
-	if (m_selectedMap.empty())
+	if (map == m_selectedMap && map == model->info().mapName)
 	{
-		m_ownMap = model->info().mapName; // the player's own, for a game they create
+		return; // An unchanged lobby announcement keeps the preview and its scroll position.
 	}
+	if (m_ownMap.empty())
+	{
+		m_ownMap = model->info().mapName;
+	}
+	m_selectedMap = map;
 	if (model->info().mapName != map)
 	{
 		SkirmishGameInfo info = model->info();
 		info.mapName = map;
 		model->replaceInfo(info);
-		refreshLobby();
 	}
-	m_selectedMap = map;
+	refreshLobby();
 }
 
 // lane ONLINEUX-1: the home page's ticker. Retail's rows (RW 0x9C8694, BFME2 0x5B9378 byte-matched): APT:TickerField_<i> = the game text of the i-th
@@ -1557,6 +1577,10 @@ void AptOnlineShell::fillGamesList()
 		{
 			GadgetListBoxSetSelected(m_gameList, row);
 		}
+	}
+	if (!keep.empty())
+	{
+		showSelectedGameMap(); // The listing may have changed maps or disappeared.
 	}
 }
 
@@ -1911,6 +1935,7 @@ void AptOnlineShell::enterSetup(bool host)
 	setHostModeText(host ? "1" : "0");
 	m_ready = false;
 	m_startSent = false;
+	m_fitMap.clear();
 	m_chat.clear();
 	syncModel();
 	if (m_client && m_client->gameMode() == SimulationProfile::Uber)
@@ -1926,6 +1951,7 @@ void AptOnlineShell::enterSetup(bool host)
 	{
 		callPage("ClosePassword");
 		callPage("GotoAndPlay", { "_join" });
+		m_challengeRoom = false; // someone else's room
 		m_state = 12;
 	}
 	m_popUp = false;
@@ -2006,18 +2032,21 @@ bool AptOnlineShell::stageSavedWar(const SkirmishGameInfo &saved, const std::vec
 	m_savedSeats = seats;
 	m_client->setSetup(info);
 	const auto &host = info.slots[0];
-	m_client->setOwnSlot(host.playerTemplate, host.color, host.startPos, host.teamNumber, host.handicap);
+	m_client->setOwnSlot(host.playerTemplate, host.color, host.startPos, host.teamNumber, host.handicap, host.isPreorder);
 	for (int s = 1; s < info.serializedSlotCount(); ++s)
 	{
 		const auto &slot = info.slots[s];
 		if (slot.isHuman())
 		{
 			// A scenario that originally allowed only the host can leave this seat closed. A saved player must be able to reclaim it.
-			m_client->setOtherSlot(s, SLOT_OPEN, slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, u"");
+			// SLOT_OPEN sends no slot choices on the wire; startPressed() enforces the reclaimed seat's saved choices including isPreorder.
+			m_client->setOtherSlot(s, SLOT_OPEN, slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, u"", OnlineLobbyClient::kKeep);
 		}
 		else
+		{
 			m_client->setOtherSlot(s, slot.state == SLOT_OPEN ? SLOT_CLOSED : slot.state,
-				slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, slot.name);
+				slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, slot.name, slot.isPreorder);
+		}
 	}
 	return true;
 }
@@ -2057,6 +2086,8 @@ void AptOnlineShell::startPressed()
 			else if (slot.isOccupied() && (slot.playerTemplate != saved.playerTemplate || slot.color != saved.color ||
 				slot.startPos != saved.startPos || slot.teamNumber != saved.teamNumber || slot.handicap != saved.handicap))
 				refusal = narrow(slot.name) + "'s faction, colour, region, team or handicap differs from the saved war";
+			else if (slot.isOccupied() && slot.isPreorder != saved.isPreorder)
+				refusal = narrow(slot.name) + "'s preorder entitlement differs from the saved war";
 			else if (s > 0 && slot.isHuman())
 			{
 				const auto &check = m_client->slotViews()[(size_t)s].resumeCheck;
@@ -2188,7 +2219,8 @@ void AptOnlineShell::pumpClient()
 			{
 				m_state = 5;
 				enterSetup(true);
-				if (!m_challengeTarget.empty())
+				m_challengeRoom = !m_challengeTarget.empty(); // the target goes with the invitation, the room's limit stays
+				if (m_challengeRoom)
 				{
 					m_client->sendInvite(m_challengeTarget, "challenge", m_challengeMode);
 					m_challengeTarget.clear();
@@ -2217,6 +2249,7 @@ void AptOnlineShell::pumpClient()
 			if ((m_state == 6 || m_state == 12 || m_state == 7) && m_client->viewSeq() != m_syncedSeq)
 			{
 				syncModel();
+				fitSlotsToTakenMap();
 			}
 			break;
 		case OnlineLobbyClient::Event::Chat:
@@ -2520,8 +2553,10 @@ void AptOnlineShell::update()
 		break;
 	case 1:
 		// RW 0x9AFA99: the page's OnStartLobby, state 2 (the list)
-		callPage("OnStartLobby");
 		m_state = 2;
+		m_selectedMap.clear();
+		callPage("OnStartLobby");
+		updateMapPreview();
 		m_listDirty = true;
 		break;
 	case 2:
@@ -2559,21 +2594,28 @@ void AptOnlineShell::update()
 			m_state = 2;
 			break;
 		}
-		// the host's slot 0, every other slot open (as the LAN lobby's host start)
+		// the host's slot 0, the other slots as the map has starts (as the LAN lobby's host start)
 		SkirmishGameInfo info = model->info();
 		if (!m_ownMap.empty())
 		{
-			info.mapName = m_ownMap; // lane ONLINEUX-1: the player's own map, not the last game the browser showed
+			// lane ONLINEUX-1: the player's own map, not the last game the browser showed; with its own start count, a room joined before may have had another
+			info.mapName = m_ownMap;
+			if (model->setMap(m_ownMap))
+			{
+				info = model->info();
+			}
 			m_ownMap.clear();
 			m_selectedMap.clear();
 		}
 		info.slots[0].state = SLOT_PLAYER;
+		info.slots[0].startPos = -1; // a new game: no start of the game before (as the LAN lobby's)
+		info.resumeSave.clear(); // nor its saved war
+		info.resumeHash = 0;
 		for (int s = 1; s < MAX_SLOTS; ++s)
 		{
-			info.slots[s] = SkirmishGameSlot();
-			// ONLINE16-FIX: the map's start count closes the rest; ONLINEMENU-1: a challenge room is the two players' own
-			info.slots[s].state = s >= info.mapStartCount || (!m_challengeTarget.empty() && s > 1) ? SLOT_CLOSED : SLOT_OPEN;
+			info.slots[s] = SkirmishGameSlot(); // closed
 		}
+		model->adjustSlotsForMap(info, m_challengeTarget.empty() ? MAX_SLOTS : 2); // ONLINEMENU-1: a challenge room is the two players' own
 		m_client->createGame(name, password, info, 0);
 		m_state = 5;
 		break;
@@ -2633,9 +2675,40 @@ bool AptOnlineShell::cheatModeOffered() const
 	return !m_client || !m_client->privateRoom();
 }
 
+int AptOnlineShell::lobbyPlayerLimit() const
+{
+	return m_challengeRoom ? 2 : MAX_SLOTS;
+}
+
+void AptOnlineShell::fitSlotsToMap()
+{
+	// the lobby may refuse the map (a player or a computer beyond its starts), or still have an earlier one on its way: the slots wait for its answer
+	const SkirmishGameSetup *model = setupModel();
+	if (model && m_client && m_client->inGame() && m_client->amIHost() && model->info().mapName != m_client->gameInfo().mapName)
+	{
+		m_fitMap = model->info().mapName;
+	}
+}
+
+void AptOnlineShell::fitSlotsToTakenMap()
+{
+	SkirmishGameSetup *model = setupModel();
+	if (m_fitMap.empty() || !model || !m_client->inGame() || !m_client->amIHost() || m_client->gameInfo().mapName != m_fitMap)
+	{
+		return;
+	}
+	m_fitMap.clear();
+	model->replaceInfo(m_client->gameInfo());
+	model->adjustSlotsForMap(lobbyPlayerLimit());
+	refreshLobby();
+	lobbyChanged();
+}
+
 void AptOnlineShell::lobbyChanged()
 {
 	// the gadgets changed the model: the differences go to the lobby (the host's setup and the slots that are not players', a player's own slot)
+	const bool startsReset = m_startsReset;
+	m_startsReset = false;
 	SkirmishGameSetup *model = setupModel();
 	if (!m_client || !model || !m_client->inGame())
 	{
@@ -2643,26 +2716,26 @@ void AptOnlineShell::lobbyChanged()
 	}
 	const SkirmishGameInfo &now = model->info();
 	const SkirmishGameInfo &was = m_client->gameInfo();
-	if (m_client->amIHost() && (now.mapName != was.mapName || now.gameMode != was.gameMode || now.scenario != was.scenario ||
+	if (m_client->amIHost() && (startsReset || now.mapName != was.mapName || now.gameMode != was.gameMode || now.scenario != was.scenario ||
 								   now.resumeSave != was.resumeSave || now.resumeHash != was.resumeHash || now.startingCash != was.startingCash ||
 								   now.superweaponRestriction != was.superweaponRestriction || now.legendaryHeroes != was.legendaryHeroes ||
 								   now.scaleCommandPoints != was.scaleCommandPoints || now.rules != was.rules || now.cheatModeOn() != was.cheatModeOn()))
 	{
-		m_client->setSetup(now);
+		m_client->setSetup(now, startsReset);
 	}
 	for (int i = 0; i < MAX_SLOTS; ++i)
 	{
 		const SkirmishGameSlot &a = now.slots[i];
 		const SkirmishGameSlot &b = was.slots[i];
 		const bool changed = a.state != b.state || a.playerTemplate != b.playerTemplate || a.color != b.color || a.startPos != b.startPos ||
-			a.teamNumber != b.teamNumber || a.handicap != b.handicap;
+			a.teamNumber != b.teamNumber || a.handicap != b.handicap || a.isPreorder != b.isPreorder;
 		if (!changed)
 		{
 			continue;
 		}
 		if (i == m_client->localSlot())
 		{
-			m_client->setOwnSlot(a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap); // lane ONLINEMENU-1: the handicap too (S-4552)
+			m_client->setOwnSlot(a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap, a.isPreorder); // lane ONLINEMENU-1: the handicap too (S-4552)
 		}
 		else if (m_client->amIHost() && !b.isHuman())
 		{
@@ -2670,7 +2743,7 @@ void AptOnlineShell::lobbyChanged()
 			{
 				continue; // a player's place is taken by a join, never set
 			}
-			m_client->setOtherSlot(i, a.state, a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap);
+			m_client->setOtherSlot(i, a.state, a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap, a.name, a.isPreorder);
 		}
 	}
 }

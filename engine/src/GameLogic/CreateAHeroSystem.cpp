@@ -11,6 +11,7 @@
 #include "GameLogic/ExperienceLevels.h"
 #include "Common/AsciiString.h"
 #include "Common/INIException.h"
+#include "Common/IniEditionRules.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/StateHash.h"
@@ -18,7 +19,9 @@
 #include "Common/Upgrade.h"
 #include "Common/Xfer.h"
 #include "GameClient/ControlBarCommands.h"
+#include "GameLogic/CoreEditionRules.h"
 #include "GameLogic/Economy.h"
+#include "GameLogic/EconomyEditionRules.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Object/Object.h"
@@ -68,7 +71,7 @@ void parseUsableFactions(INI *ini, void *, void *store, const void *)
 		int found = -1;
 		for (int i = 0; TheCreateAHeroFactionNames[i]; ++i)
 		{
-			if (std::string(t) == TheCreateAHeroFactionNames[i])
+			if (std::string(t) == TheCreateAHeroFactionNames[i] && IniEditionRules::loadHasListName(TheCreateAHeroFactionNames[0], TheCreateAHeroFactionNames[i]))
 			{
 				found = i;
 			}
@@ -669,8 +672,8 @@ void CreateAHeroGame::assign(Player &player, const CreateAHeroHero &hero)
 	m_heroes[playerKey(player)] = hero;
 	m_choices.erase(playerKey(player));
 	// the record's power cost (+ 0x134; RW 0x73C2C3 computes it on the first build cost query when it is 0: the buttons do not change, so computing it here
-	// gives the same number)
-	player.setCreateAHeroSurcharge(powerCost(hero));
+	// gives the same number). BFME2 never charges it (EconomyEditionRules.h)
+	player.setCreateAHeroSurcharge(EconomyEditionRules::createAHeroCostsItsPowers(m_logic.edition()) ? powerCost(hero) : -1);
 }
 
 void CreateAHeroGame::startGame()
@@ -837,11 +840,21 @@ bool CreateAHeroGame::powerLevel(const CreateAHeroHero &hero, int power, const s
 		}
 		return TheExperienceLevelSystem->cloneLevelForTarget(level, newLevel, target, upgrade, std::string()); // RW 0x68AB07
 	}
-	if ((b->m_options & 0x40u) && !b->m_upgradeName.empty()) // NEED_UPGRADE with one upgrade (RW 0x80A23B: the list holds one name)
+	// NEED_UPGRADE whose NeededUpgrade list (button + 0x28) holds exactly one upgrade (RW 0x80A1D8 .. 0x80A1FF, the same in BFME2 1.06, BFME2
+	// 0x8078F0 .. 0x807917): the weapon toggles of the archer and the captain. The list never holds an unknown name (RW 0x73B304)
+	if (!(b->m_options & 0x40u))
 	{
-		return TheExperienceLevelSystem->cloneLevelForTarget(level, newLevel, target, b->m_upgradeName, std::string());
+		return false;
 	}
-	return false;
+	std::vector<std::string> needed;
+	for (const std::string &name : b->m_neededUpgrade)
+	{
+		if (findUpgrade(name))
+		{
+			needed.push_back(name);
+		}
+	}
+	return needed.size() == 1 && TheExperienceLevelSystem->cloneLevelForTarget(level, newLevel, target, needed.front(), std::string());
 }
 
 void CreateAHeroGame::buildLevels(CreateAHeroHero &hero, Object &obj)
@@ -859,6 +872,26 @@ void CreateAHeroGame::buildLevels(CreateAHeroHero &hero, Object &obj)
 		++levels;
 	}
 	std::vector<bool> touched((size_t)levels + 1, false);
+	if (CoreEditionRules::heroPowersEndAtFirstEmptySlot(m_logic.edition())) // BFME2 0x808150
+	{
+		for (int i = 1; i <= CreateAHeroHero::POWER_COUNT && !hero.powers[(size_t)(i - 1)].commandButton.empty(); ++i) // 0x808244 .. 0x8082FC
+		{
+			const std::string level = "CreateAHeroLevel" + std::to_string(i);
+			if (powerLevel(hero, i - 1, level, level + "_" + hero.uniqueID, target, obj) && i <= levels)
+			{
+				touched[(size_t)i] = true; // 0x8082CF
+			}
+		}
+		for (int i = 1; i <= levels; ++i) // 0x808302 .. 0x8083C4: then the levels no power touched
+		{
+			const std::string level = "CreateAHeroLevel" + std::to_string(i);
+			if (!touched[(size_t)i])
+			{
+				TheExperienceLevelSystem->cloneLevelForTarget(level, level + "_" + hero.uniqueID, target, std::string(), std::string());
+			}
+		}
+		return;
+	}
 	for (int i = 1; i <= CreateAHeroHero::POWER_COUNT; ++i)
 	{
 		const std::string level = "CreateAHeroLevel" + std::to_string(i);
@@ -983,11 +1016,16 @@ void CreateAHeroGame::buildCommandSetNamed(Object &obj, const CreateAHeroHero &h
 			}
 		}
 	}
+	const bool gapEnds = CoreEditionRules::heroPowersEndAtFirstEmptySlot(m_logic.edition());
 	for (int slot = 0; slot < CommandSet::MAX_BUTTONS; ++slot)
 	{
 		bool found = false;
 		for (const CreateAHeroPower &p : hero.powers)
 		{
+			if (gapEnds && p.commandButton.empty())
+			{
+				break; // BFME2 0x807833 .. 0x80783A
+			}
 			if (p.commandButton.empty() || p.buttonIndex != (std::uint32_t)slot)
 			{
 				continue;

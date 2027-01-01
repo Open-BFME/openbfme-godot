@@ -9,11 +9,10 @@
 //   * TreeDraw / PropDraw / FloorDraw - static models (W3DTreeDraw.h). Dynamic tree behaviour is S-111.
 //   * W3DDefaultDraw - a retail release build draws nothing (ZH W3DDefaultDraw.cpp: its render object exists only under
 //                  LOAD_TEST_ASSETS, and the retail INI bodies are empty).
-//   * the others (Light, Streak, Buff, Tornado, Laser, Debris, ProjectileStream, BoatWake, Rope) are effects driven by game state
-//                  (a projectile, a buff, a death) and are reported as NOT DRAWN, never silently skipped (stop S-113).
+//   * the other effect draws keep an explicit client data/state report while their geometry stays outside the device renderer (S-7860 / S-7800).
 //
-// registerTypedDrawModuleData binds every class that has typed module data (ModuleFactory::bindTypedData<T>); the remaining
-// draw classes keep the factory's RawModuleData (their bodies are consumed to their End by the binary's own tables).
+// registerTypedDrawModuleData binds every class that has typed module data (ModuleFactory::bindTypedData<T>); empty typed data classes
+// represent the retail modules with no field table. Remaining draw classes use RawModuleData.
 
 #pragma once
 
@@ -29,7 +28,7 @@ enum W3DDrawKind
 	W3D_DRAWKIND_PROP,        ///< W3DPropDraw
 	W3D_DRAWKIND_FLOOR,       ///< W3DFloorDraw
 	W3D_DRAWKIND_NOTHING,     ///< W3DDefaultDraw: draws nothing in a release build
-	W3D_DRAWKIND_NOT_DRAWN    ///< an effect draw this engine does not draw (S-113)
+	W3D_DRAWKIND_NOT_DRAWN    ///< an effect draw without a device-layer model/mesh; reported with its registered stop
 };
 
 struct W3DDrawClassInfo
@@ -44,7 +43,7 @@ namespace W3DDrawModules
 const std::vector<W3DDrawClassInfo> &all();
 // nullptr for a class that is not a draw class (the caller reports it).
 const W3DDrawClassInfo *find(const std::string &className);
-// Binds the typed module data classes (Scripted, Horde, Default, Tree, Prop, Floor, Truck, Sail, Quadruped, Tank, Supply) into the
+// Binds the typed module data classes for model, map and client effect draws into the
 // factory. The classes must be registered (modules.init() first).
 void registerTypedDrawModuleData(ModuleFactory &modules);
 // The draw classes that stay raw / are not drawn, for reports: "Class: reason".

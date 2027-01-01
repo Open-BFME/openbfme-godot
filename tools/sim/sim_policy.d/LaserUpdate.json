@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/LaserUpdate.cpp",
+  "reason": "ClientUpdate module (DrawableModule) of a laser drawable, which has no object: its ends, width, particle systems and expiry in client frames; presentation only, never mutates simulation state or consumes simulation RNG"
+ }
+]

@@ -21,8 +21,9 @@
 //     slot's angle, the options 0x48F and the builder; a castle remembers that a plot failed (RW 0x6A39D1). Then, by the code: 0 -> no tint (or, in a
 //     castle after a failed plot, IllegalBuildColor) and the faction bib removed (TerrainVisual vslot 0x34); 9 -> the tint (0, 0, 0.5), blue 1.7 on client
 //     frames with bit 4 (RW 0x6A3A74 .. 0x6A3AB7), and the bib not highlighted (vslot 0x30(drawable, 0, 0.0)); any other -> IllegalBuildColor (1, 0, 0) and
-//     the highlighted bib (vslot 0x30(drawable, 1, 0.0)).
-// Not ported (stop S-3302): the restricted-area code 8 of the local player's slots (RW 0x707141), the two status calls on a castle's drawables (RW 0x670AF4(1),
+//     the highlighted bib (vslot 0x30(drawable, 1, 0.0)). Between the two, every slot, a castle's others too, gets 8 when the local player remembers a
+//     building there in the fog (RW 0x6A3A08 .. 0x6A3A65: BuildPlacement::ghostInTheWay); it does not count as a failed plot.
+// Not ported (stop S-3302): the two status calls on a castle's drawables (RW 0x670AF4(1),
 // RW 0x6718FB(0)); the drawables take no client modules (ClientUpdate / ClientBehavior: nothing of the placement uses them).
 
 #pragma once
@@ -86,6 +87,10 @@ public:
 	// lane BUILD-5 r3: `judge` false on the device's busy-worker frames: the drawables are posed and animated only (no rebuild, no legality: those read the
 	// live logic); their draw modules' problems are forwarded to errors() every frame (DrawableManager::collect's rule for the game's drawables)
 	void update(const InGameUI &ui, double elapsedMs, unsigned ghostOptions, bool judge = true);
+	// A confirmed site is stationary. Build once, then advance without reading live logic.
+	void placeSite(const ThingTemplate &tt, const Coord3D &site, float angle);
+	void advanceIcons(double elapsedMs);
+	static constexpr float opacity = 0.45f; // RW 0xC12408
 	void clear();
 
 	const std::vector<Icon> &icons() const { return m_icons; }
@@ -111,6 +116,9 @@ public:
 
 private:
 	void rebuild(const InGameUI &ui);
+	void buildIcons(const ThingTemplate *tt, std::uint32_t color);
+	void poseIcons(const Coord3D &site, float angle);
+	bool m_placed = false;
 	void updateWall(const InGameUI &ui);
 	std::unique_ptr<Drawable> make(const ThingTemplate &tt, size_t slot);
 	void error(const std::string &e);

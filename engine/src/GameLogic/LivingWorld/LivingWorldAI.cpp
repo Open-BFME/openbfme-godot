@@ -29,6 +29,7 @@
 #include "GameLogic/LivingWorld/LivingWorldAI.h"
 
 #include "GameLogic/LivingWorld/LivingWorldAutoResolveBattle.h"
+#include "GameLogic/LivingWorld/LivingWorldEditionRules.h"
 #include "GameLogic/LivingWorld/LivingWorldLogic.h"
 #include "GameLogic/SimMath.h"
 
@@ -40,6 +41,7 @@ namespace LivingWorld
 namespace
 {
 const char *const kAIFile = "E:\\Builds\\BFME2X\\Code\\production\\Code\\GameEngine\\Source\\GameLogic\\System\\LivingWorld\\LivingWorldAISupport\\LivingWorldAI.cpp";
+const char *const kAIFileBfme2 = "C:\\projects\\bfme2patch103\\bfme2\\Code\\GameEngine\\Source\\GameLogic\\System\\LivingWorld\\LivingWorldAISupport\\LivingWorldAI.cpp"; // BFME2 0xC63468
 } // namespace
 
 const AIBuildingTypes::Spawner *AIBuildingTypes::spawner(const std::string &building) const
@@ -104,13 +106,15 @@ bool LivingWorldAI::attachAll(bool afterLoad, std::string *error)
 		// TroopProducer::init RW 0x9A6BB5: the nine Desired*Ratio values over their sum (1.0f / sum, then each times it); slot 9 stays 0
 		const int ratios[9] = { tmpl->desiredSoldierRatio, tmpl->desiredArcherRatio, tmpl->desiredPikemenRatio, tmpl->desiredCavalryRatio,
 			tmpl->desiredMonsterRatio, tmpl->desiredHeroRatio, tmpl->desiredFortressRatio, tmpl->desiredSiegeRatio, tmpl->desiredSupportRatio };
+		// (BFME2 0x99D74B: the first seven, its data has no siege or support ratio)
+		const int kinds = EditionRules::aiPlansByTreasury(m_logic.edition()) ? 9 : 7;
 		float sum = 0.0f;
-		for (int i = 0; i < 9; ++i)
+		for (int i = 0; i < kinds; ++i)
 		{
 			sum = SimMath::addf32((float)ratios[i], sum);
 		}
 		const float scale = SimMath::divf32(1.0f, sum);
-		for (int i = 0; i < 9; ++i)
+		for (int i = 0; i < kinds; ++i)
 		{
 			ai.weight[i] = SimMath::mulf32((float)ratios[i], scale);
 		}
@@ -189,8 +193,10 @@ void LivingWorldAI::initBuildingTypes(int player, PlayerAI &ai)
 		}
 	}
 	const AutoResolveStores &ar = stores.autoResolve;
+	const bool byCommandPoints = !EditionRules::aiPlansByTreasury(m_logic.edition());
 	for (const std::string &key : bt.spawnKeys)
 	{
+		int armies = 0;
 		AIBuildingTypes::Spawner sp;
 		sp.building = key;
 		const BuildingNugget *nug = stores.findBuilding(key)->findNugget(BuildingNugget::SPAWN_ARMY);
@@ -225,6 +231,13 @@ void LivingWorldAI::initBuildingTypes(int player, PlayerAI &ai)
 				auto at = std::upper_bound(sp.byChain.begin(), sp.byChain.end(), idx, [](int k, const std::pair<int, AISpawnRef> &x) { return k < x.first; });
 				sp.byChain.insert(at, std::make_pair(idx, ref));
 			}
+			bt.averageArmyCP = byCommandPoints ? SimMath::addf32(bt.averageArmyCP, (float)m_logic.recruitCommandPoints(*pa)) : 0.0f;
+			++armies;
+		}
+		if (byCommandPoints)
+		{
+			// BFME2 0x902FE9: the sum is divided after each building and the quotient is carried into the next one's sum (retail's own arithmetic)
+			bt.averageArmyCP = armies > 0 ? SimMath::divf32(bt.averageArmyCP, (float)armies) : 0.0f;
 		}
 		bt.spawners.push_back(sp);
 	}
@@ -257,10 +270,20 @@ void LivingWorldAI::runOrdersPhase()
 		if (!idleGuard((int)p))
 		{
 			step0((int)p, ai);
-			step1((int)p, ai);
-			step2((int)p, ai);
-			step3((int)p, ai);
-			step4((int)p, ai);
+			if (EditionRules::aiPlansByTreasury(m_logic.edition()))
+			{
+				step1((int)p, ai);
+				step2((int)p, ai);
+				step3((int)p, ai);
+				step4((int)p, ai);
+			}
+			else
+			{
+				producerBfme2((int)p, ai);
+				builderBfme2((int)p, ai);
+				garrisonMoverBfme2((int)p, ai);
+				armyMoverBfme2((int)p, ai);
+			}
 			submitOrders((int)p, ai);
 		}
 		ps[p].endedTurn = true; // + 0x344
@@ -301,7 +324,11 @@ void LivingWorldAI::step0(int player, PlayerAI &ai)
 	{
 		m_info.gather(m_logic);
 	}
-	ai.budget = m_info.players[(size_t)player].treasury;
+	const AIPlayerInfo &info = m_info.players[(size_t)player];
+	ai.budget = info.treasury;
+	ai.usedCP = info.usedCP; // BFME2 0x8FB582: the command points instead
+	ai.limitCP = info.limitCP;
+	ai.maxCP = info.maxCP;
 	ai.spawnOrders.clear();
 	ai.buildOrders.clear();
 	ai.armyOrders.clear();
@@ -440,6 +467,11 @@ void LivingWorldAI::executeGarrisonOrders(int player, PlayerAI &ai)
 			L.moveArmyMember(o.armyId, o.memberKey, o.targetArmyId);
 			continue;
 		}
+		if (!EditionRules::garrisonMoveNeedsRoom(L.edition()))
+		{
+			L.moveArmyToRegion(*ar, o.region); // BFME2 0x8FB7B2
+			continue;
+		}
 		// RotWK: only into a region where a garrison of the player stands (RW 0x6B540B) and the merged command points fit it (RW 0x71AD02)
 		const Army *dest = nullptr;
 		for (const Army &a : L.m_armies)
@@ -495,7 +527,7 @@ void LivingWorldAI::processRetreats(int player)
 			L.moveArmyToRegion(*a, L.m_players[(size_t)player].capital); // home (RW 0x610278 on the player's + 0x2C), and the call ends
 			return;
 		}
-		const int pick = random(0, (int)choices.size() - 1, kAIFile, 0xFD);
+		const int pick = this->random(0, (int)choices.size() - 1, EditionRules::bfme2(L.edition()) ? kAIFileBfme2 : kAIFile, EditionRules::aiRetreatDrawLine(L.edition()));
 		L.moveArmyToRegion(*a, choices[(size_t)pick]);
 	}
 }
@@ -503,6 +535,10 @@ void LivingWorldAI::processRetreats(int player)
 int LivingWorldAI::battleChoice(int player, const Battle &battle)
 {
 	LivingWorldLogic &L = m_logic;
+	if (!EditionRules::aiVotesToRetreat(L.edition()))
+	{
+		return 4; // BFME2 0x8FB350: no opinion, no test battle and no draw
+	}
 	bool inBattle = false, hero = false;
 	for (int id : battle.armies)
 	{

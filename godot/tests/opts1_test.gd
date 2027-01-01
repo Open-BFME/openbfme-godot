@@ -33,6 +33,7 @@ func _check(ok: bool, what: String) -> void:
 func _run() -> int:
 	_settings_checks()
 	await _apply_checks()
+	_probe_checks()
 	if OS.get_environment("ROTWK_INSTALL").is_empty() or OS.get_environment("BFME2_INSTALL").is_empty():
 		print("SKIP: the game runs (set ROTWK_INSTALL and BFME2_INSTALL)")
 		return 0 if _failures == 0 else 1
@@ -123,6 +124,36 @@ func _settings_checks() -> void:
 		and DisplaySettings.window_mode_of("windowed") == Window.MODE_WINDOWED, "borderless is Godot's fullscreen, fullscreen its exclusive fullscreen")
 
 
+class Playing extends Node:
+	func is_playing() -> bool:
+		return true
+
+
+func _probe_checks() -> void:
+	var game := Playing.new()
+	root.add_child(game)
+	current_scene = game
+	for pair in [[0.0, "pending"], [-1.0, "pending"], [NAN, "pending"], [INF, "pending"], [16.0, "high"], [25.0, "high"], [30.0, "low"]]:
+		var overlay := preload("res://scripts/fps_overlay.gd").new()
+		var settings := DisplaySettings.new()
+		settings.probe = "pending"
+		overlay.settings = settings
+		root.add_child(overlay)
+		overlay._probe_tick()
+		overlay._probe_since_us = Time.get_ticks_usec() - DisplaySettings.PROBE_WARMUP_US
+		overlay._probe_tick() # request the first reading
+		# Interleave missing readings so the last allowed read can still complete the sample.
+		for i in 2 * DisplaySettings.PROBE_FRAMES:
+			overlay._probe_gpu_ms = [0.0 if i % 2 == 0 else pair[0]]
+			overlay._probe_tick()
+		overlay._probe_tick() # an unavailable probe must not restart
+		_check(settings.probe == pair[1] and overlay._probe_since_us == 0,
+			"GPU time %s leaves probe %s and measurement stopped" % pair)
+		overlay.free()
+	current_scene = null
+	game.free()
+
+
 func _apply_checks() -> void:
 	var window: Window = root
 	window.size = Vector2i(1280, 720)
@@ -164,7 +195,7 @@ func _game_run(args: Array, min_ok: int, what: String) -> void:
 	var project := ProjectSettings.globalize_path("res://")
 	var t0 := Time.get_ticks_msec()
 	var code := OS.execute(OS.get_executable_path(), PackedStringArray(["--headless", "--path", project, "--"] + args), output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	var result := ""
 	var oks := 0
 	for line in text.split("\n"):

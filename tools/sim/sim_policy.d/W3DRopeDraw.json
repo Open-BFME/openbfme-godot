@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DRopeDraw.cpp",
+  "reason": "Client-only W3DRopeDraw geometry state; its wobble axes are provided by a client RNG and it never accesses simulation state or RNG"
+ }
+]

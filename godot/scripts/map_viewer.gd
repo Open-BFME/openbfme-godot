@@ -530,6 +530,8 @@ func _build_live() -> void:
 		_fail("load_map failed")
 		return
 	_root.add_child(_game_world)
+	if _campaign:
+		_game_world.set_shroud_drawn(false)  # the viewer's own ground takes no shroud, so its trees and props take none either
 	_focus = rep.get("focus", {})
 	_apply_object_lighting(rep)
 	var o: Dictionary = rep.objects

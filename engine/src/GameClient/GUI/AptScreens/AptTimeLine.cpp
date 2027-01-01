@@ -83,9 +83,12 @@ AptTimeLine::AptTimeLine(WindowManager &windows, Shell &shell, ShellEnvironment 
 	registerCommand("AptTimeLine::OnButtonSaveReplay", [this](const std::string &argument) {
 		if (m_env.services)
 		{
-			m_env.services->request(ShellRequest{ ShellAction::ScoreScreenSaveReplay, argument });
+			m_env.services->request(ShellRequest{ ShellAction::ScoreScreenSaveReplay, argument }); // RW 0x924C83
 		}
-		this->windows().note("unported-command", "AptTimeLine::OnButtonSaveReplay: saving the replay is not ported [S-1063]");
+		else
+		{
+			this->windows().note("command-unwired", "AptTimeLine::OnButtonSaveReplay: the host gave no shell services [S-1063]");
+		}
 	});
 	registerCommand("AptTimeLine::CaHAwardNumber", unportedCommand("AptTimeLine::CaHAwardNumber"));
 	// RW 0x9CD723 (registered by the statistics object, RW 0x9CE5CA)

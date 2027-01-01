@@ -458,7 +458,10 @@ int alive(GameLogic &logic, const std::vector<ObjectID> &ids)
 	int n = 0;
 	for (ObjectID id : ids)
 	{
-		n += logic.findObjectByID(id) ? 1 : 0;
+		// pin: accuracy/attack-approach-move-ability: a fallen member still lies there and its aura is gone; the hordes strike sooner (an attack starts by aiming, RW 0x7486FD), and the
+		// first one now falls inside this scene's 14 frames, so the living are counted, not the objects
+		const Object *o = logic.findObjectByID(id);
+		n += o && !o->isEffectivelyDead() ? 1 : 0;
 	}
 	return n;
 }

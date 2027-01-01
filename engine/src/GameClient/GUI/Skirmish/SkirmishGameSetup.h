@@ -57,8 +57,9 @@ public:
 	// the map allows AI) EasyAI, MediumAI, HardAI, BrutalAI (RotWK 0x841xxx: four AI levels, item data 2..5).  The map allows AI when one of its player records has the flag at +0x11 (not in MapCache's
 	// fields: every cached multiplayer map is taken to allow AI [S-178]).
 	std::vector<SkirmishComboEntry> playerEntries(int slot) const;
-	// OpenBFME (Commander v2): the AI that plays by a human's rules is one more entry when the environment has OPENBFME_COMMANDER (it cannot play yet), never in a
-	// network game: the online lobby's server does not know the state
+	// OpenBFME (Commander v2): the AI that plays by a human's rules is one more entry when the environment has OPENBFME_COMMANDER (it builds and buys, but does not
+	// fight yet), never in a network game: the online lobby's server does not know the state.
+	// BFME1 is left out: it builds on plots only, and its data has no farm ground (S-5017)
 	bool commanderOffered() const;
 	// RotWK MpGameSetup faction population (0x844BD4, S-001 caveat): Random, then the store's templates in store order whose PlayableSide is true (+0x151)
 	// and IsObserver false (+0x150), the text the template's DisplayName label (accessor 0x62772D), item data = the store index.  The read body does not
@@ -99,14 +100,22 @@ public:
 	// lane OWNERFIX-2: RW 0x840485 (BFME2 decomp Rva0043E0C5.cpp, tier B same-shape) hands the combo's item data to the owner's MpOwnerSelectHandicap (vslot 5):
 	// the slot's + 0x20. False for a slot out of range or a value the combo never offers
 	bool setSlotHandicap(int slot, int handicap);
+	bool setSlotPreorder(int slot, bool preorder);
 	// lane CAH-1: the slot's Create-a-Hero from the lobby's Hero combo (BFME2 0x43DD34 stores the choice on the GameSlot; the record travels whole,
 	// SkirmishGameSlot::setCreateAHero); null clears it. False + *error when the record does not fit the setup
 	bool setSlotCreateAHero(int slot, const CreateAHeroHero *hero, std::string *error);
 	// handleStartPositionSelection: refused when another slot has the position.
 	bool setSlotStartPos(int slot, int position);
+	void resetStartSpots(); ///< GameInfo::resetStartSpots (vslot + 0x3C; BFME2 RVA 0x3FF39E): no slot has a start position
 	bool setStartingCash(int cash);
 	// SkirmishMapSelectMenu OK: GameInfo::setMap + setMapCRC + setMapSize + the start positions reset.  False when the cache has no such map.
 	bool setMap(const std::string &mapName);
+	// GameInfo::adjustSlotsForMap (RW 0x80171A, BFME2 0x80052C), called when a LAN / online host makes its game or chooses another map (RW 0x847BC4,
+	// 0x9AA3D3): in slot order every slot nobody has is opened while the map has more starts than slots in use, and closed after that. A player or a
+	// computer in a slot stays, also one the new map has no start for. War of the Ring (+ 0x5C == 1): opened only up to two humans. A map the cache does not
+	// have changes nothing. `maxPlayers` (OpenBFME): an online challenge room is its two players' own
+	void adjustSlotsForMap(SkirmishGameInfo &info, int maxPlayers = MAX_SLOTS) const;
+	void adjustSlotsForMap(int maxPlayers = MAX_SLOTS) { adjustSlotsForMap(m_info, maxPlayers); }
 	// MpGameSetup+0x7C: strategic (War of the Ring) mode.  Filters the colours to AvailableInWotR; slots 6 and 7 are hidden by the screen.
 	// lane RULES-1: a change of mode resets the rules to the new mode's defaults (AptSkirmish::InitTheGame RW 0x9288D0 takes the mode's defaults)
 	void setStrategicMode(bool strategic);

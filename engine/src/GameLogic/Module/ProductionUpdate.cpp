@@ -29,6 +29,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/AttributeModifiers.h"
+#include "GameLogic/EconomyEditionRules.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/HeroSystem.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -550,7 +551,7 @@ bool ProductionUpdate::queueUpgrade(const UpgradeTemplate *upgrade)
 	e->cost = cost;
 	player->withdrawMoney((std::uint32_t)cost, true);
 	// RW 0x8A10A0 .. 0x8A10C8: a castle member records the cost at + 0x33C (not ported: S-486); otherwise an OBJECT upgrade adds it to Object + 0x340
-	if (!playerType)
+	if (!playerType && EconomyEditionRules::objectRemembersUpgradeCost(obj->logic().edition()))
 	{
 		obj->addUpgradeCostPaid(SimMath::sseFromInt32(cost));
 	}
@@ -882,7 +883,6 @@ void ProductionUpdate::cancelAndReleaseAllProduction()
 	}
 }
 
-// RW 0x8A072F
 ProductionID ProductionUpdate::requestUniqueUnitID()
 {
 	if (ModEngineFeatures::has(ModEngineFeature::EdainUnchainedUniqueProductionId))
@@ -892,17 +892,21 @@ ProductionID ProductionUpdate::requestUniqueUnitID()
 	return m_uniqueID++;
 }
 
+// RW 0x8A072F / BFME2 0x89CFEB
 ProductionEntry *ProductionUpdate::currentEntry()
 {
-	for (auto &e : m_queue)
+	GameLogic &logic = getObject()->logic();
+	if (EconomyEditionRules::startedQueueEntryGoesFirst(logic.edition()))
 	{
-		if (e->quantityRemaining() != e->quantityTotal)
+		for (auto &e : m_queue)
 		{
-			return e.get(); // an entry that already produced something goes first
+			if (e->quantityRemaining() != e->quantityTotal)
+			{
+				return e.get(); // an entry that already produced something goes first
+			}
 		}
 	}
 	static const int dozer = ObjectTemplateInfoBuilder::kindOfIndex("DOZER");
-	GameLogic &logic = getObject()->logic();
 	for (auto &e : m_queue)
 	{
 		if ((e->type == PRODUCTION_UNIT || e->type == PRODUCTION_BUILD_INDEX) && e->objectToProduce && dozer >= 0 && // RW 0x729661: type 1 or 3
@@ -1106,11 +1110,19 @@ UpdateSleepTime ProductionUpdate::update()
 	}
 	// lane PRODUCTION1: RW 0x8A1EBC .. 0x8A1EE9: the progress rate starts at 1.0f (RW 0xBD1908) and is the producer's PRODUCTION attribute modifiers
 	// (type 0xD) through RW 0x68C82D(0xD, &rate, null, 1); a producer without a pool or without an active PRODUCTION list keeps 1.0f. The counter adds it
-	// (ADDSS). The BFME2 decomp's update (ProductionUpdateQueue.cpp) adds a plain 1 here: a RotWK difference, RotWK's is taken
+	// (ADDSS). BFME2 (0x89E6D8) counts one frame here and divides the total by the modifier instead (0x89CDBC .. 0x89CDE8, after the minimum of 1)
 	float rate = 1.0f;
-	us->attributeModifierProduct(ATTRIBUTE_PRODUCTION, nullptr, true, rate);
+	const bool modified = us->attributeModifierProduct(ATTRIBUTE_PRODUCTION, nullptr, true, rate);
+	int total = totalProductionFrames(*entry, player);
+	if (EconomyEditionRules::productionModifierDividesTotalTime(logic.edition()))
+	{
+		if (modified)
+		{
+			total = SimMath::cvttss2si(SimMath::divf32(SimMath::sseFromInt32(total), rate));
+		}
+		rate = 1.0f;
+	}
 	entry->framesUnderConstruction = SimMath::addf32(entry->framesUnderConstruction, rate);
-	const int total = totalProductionFrames(*entry, player);
 	entry->percentComplete = SimMath::mulf32(SimMath::divf32(entry->framesUnderConstruction, (float)total), 100.0f); // RW 0xBD88D8 = 100.0f; the divide before the multiply
 	entry->percentPerFrame = SimMath::divf32(100.0f, (float)total);
 	if (entry->type == PRODUCTION_BUILD_INDEX)

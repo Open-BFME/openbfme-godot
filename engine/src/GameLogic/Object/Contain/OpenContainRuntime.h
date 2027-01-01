@@ -35,6 +35,7 @@
 #include <vector>
 
 class AIUpdateInterface;
+class ModuleFactory;
 struct DieMuxData;
 struct OpenContainModuleData;
 
@@ -44,6 +45,7 @@ public:
 	OBFME_MODULE_XFER(OpenContain) // lane SAVE-4b
 	OpenContain(Thing *thing, const ModuleData *data, const OpenContainModuleData &open, const DieMuxData &dieMux);
 	~OpenContain() override;
+	static void registerClass(ModuleFactory &modules);
 
 	// ---- BehaviorModule ----
 	ContainModuleInterface *getContain() override { return this; }
@@ -108,6 +110,8 @@ public:
 	const OpenContainModuleData &openData() const { return *m_open; }
 	// RW module + 0xDE (interface + 0xBE): the data's Enabled, read by the control bar's transport inventory (RW 0x94251F, lane UI-1)
 	bool isEnabled() const { return m_enabled; }
+	void setContainEnabled(bool enabled) override { m_enabled = enabled; } // contain slot 0xFC, RW 0x867AB4
+	void resetContainEnabled() override;                                   // contain slot 0x100, RW 0x86583C
 	// contain slot 0x70 (OpenContain RW 0x86584C: the data's ContainMax; TransportContain RW 0x869F86: Slots)
 	virtual int getContainMax() const;
 	// lane MODCOMPAT-MOD1: contain slot 0x170 (RW 0x865A5C): the data's ManualPickUpFilter (+ 0x44, RW 0x7640C1) allows `obj` for the container's player
@@ -118,6 +122,12 @@ public:
 	ObjectID eatVictim() const { return m_eatVictim; }
 	int eatFramesLeft() const { return m_eatFrames; }
 	void containReactToTransformChange() override { redeployOccupants(); } // ZH OpenContain::containReactToTransformChange
+	// RW 0x86CC84: a horde in this container got a new man (replacement or banner carrier). Only horde-aware containers
+	// (HordeTransportContain, HordeGarrisonContain / TunnelContain) put individual horde members through onContaining on entry
+	// and clear them via onRemoving on exit without listing them in m_contained; plain OpenContain / TransportContain /
+	// GarrisonContain walk only m_contained on removal, so calling onContaining here would leave an unlisted horde member
+	// DISABLED_HELD forever (and leak TransportContain::m_extraSlotsInUse) after the horde exits.
+	virtual void takeInNewMan(Object &man) { (void)man; }
 	// the PassengerBonePrefix bone a rider stands on (RW 0x868A70's map at + 0x3C), "" without one
 	std::string riderBone(ObjectID id) const;
 	// RW 0x86603B: OpenContain's part of every contain's entry test
@@ -188,6 +198,9 @@ public:
 	// one of its player's network). Public for MSG_EXIT (RW 0x77ACF3, TUNNEL-1); declared in its old place so the virtual order stays the same
 	virtual bool isContainedHere(const Object &obj) const;
 protected:
+	// openContainAdd's own question (the port's): the rider it just listed is still listed. CaveContain lists its riders in its network while its slot 0xE8 answers
+	// from its own empty list
+	virtual bool isEntryListed(const Object &obj) const { return isContainedHere(obj); }
 	// contain slot 0xB0(obj) (OpenContain RW 0x865C15: the data's ObjectStatusOfContained; SiegeEngineContain RW 0x87ED55: a crew member's ObjectStatusOfCrew)
 	virtual const ObjectStatusMaskType &statusMaskFor(const Object *obj) const;
 	// RW 0x8674C2's body (main slot 0x74 of the horde contains calls it directly). False when the rider is not inside afterwards: it was in a container

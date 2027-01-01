@@ -86,6 +86,10 @@ const char *huntStopLine();
 // the hunt machine's idle state (RW 0x741812(machine, 1)): it does not look for targets; lane WARG-1: the attack-follow machine's state 0 too (RW 0x74E083)
 std::unique_ptr<AIState> makeHuntIdleState(AIStateMachine &m);
 
+// RW 0x74E083: idle 0 (the default) and the attack 10, each ending in idle: the machine inside the attack-move (0x21), the attack-follow (0x22 / 0x23) and the
+// formation attack march (0x3D). Its crate state 0x27 is not ported (S-1189)
+std::unique_ptr<AIStateMachine> makeAttackThenIdleMachine(AIUpdateInterface &ai, const char *name);
+
 // lane BFME2CAMP1: the attack-area state (TEAM_ATTACK_AREA / NAMED_ATTACK_AREA: AI command 0x23).
 // TARGET FACTS (RotWK game.dat, caveat S-001; DONOR ZH AIStates.cpp AIAttackAreaState):
 //   * privateAttackArea RW 0x66C24E: nothing (-1) for an object that is not mobile (RW 0x690E97) or a PROJECTILE (template + 0x10B bit 1); else AI + 0x6C = the
@@ -154,9 +158,8 @@ private:
 //     came from the AI (AI vslot 0x23C == 2), without the AI byte + 0x3C1 and not charge-ordered (Object + 0x251); else yes.
 //   * RW 0x744AAA(owner, victim, weapon): a MeleeWeapon, or an owner that is neither ATTACK_NEEDS_LINE_OF_SIGHT (59) nor CAN_SHOOT_OVER_WALLS (214) -> yes;
 //     else the line of sight filter (0xC1D620, RW 0x6616AC).
-// INFERENCE / NOT PORTED (stop S-1186, docs/STOPS.md): Object + 0x4A8 is written only by a horde member's player attack order (RW 0x66BDB5, not ported):
-// zero here, so no remembered victim; the crate (AI + 0x238) is S-1188's; the pathfinder's nearby query RW 0x6F2799 is not ported (no extra candidates);
-// the AI bytes + 0x3CC and + 0x3C1 are written by no ported code (false); state 0x3E (ctor RW 0x7410E5) is not defined in the port (never current).
+// INFERENCE / NOT PORTED (stop S-1186, docs/STOPS.md): the crate (AI + 0x238) is S-1188's; the pathfinder's nearby query RW 0x6F2799 is not ported (no extra candidates);
+// the AI byte + 0x3CC is written by no ported code (false); state 0x3E (ctor RW 0x7410E5) is not defined in the port (never current).
 class AIAttackSquadState : public AIState
 {
 public:

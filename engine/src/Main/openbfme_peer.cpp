@@ -61,6 +61,11 @@
 //     [--telemetry FILE] [--telemetry-interval N] [--telemetry-positions] [--report FILE]
 //   openbfme_peer --rotwk DIR --bfme2 DIR --solo --map KEY --seed N --slot "..." [--frames N] [--uber] [--rng zh|rotwk]
 //     [--telemetry FILE] [--telemetry-interval N] [--telemetry-positions] [--hashes FILE] [--report FILE]
+//     [--draw-log FILE] every logic RNG draw from the first object on (the setup's draws for a random faction, colour or start position come before it):
+//     "frame I|R low high result file:line"; [--object-log FILE] every object of every frame: "frame id template x y z" (Main/PeerOracleLog.h). The
+//     lines of the loaded game, before its first advance, carry the frame it starts at
+//     [--lobby-rules] (also with --host / --lan-host) the setup carries the skirmish lobby's default rule block (Common/MpGameRules.h, mode 0: 1000
+//     resources, command point factor 100, custom and ring heroes allowed) instead of none; its InitialResources rule is the starting cash, so not with --cash
 //   lane ANTICHEAT-1: ... --replay FILE --fog-check OUT.json [--game-id ID]   also runs the integrity check D1 (GameNetwork/OrdersIntoFog.h: orders on
 //     objects the player could not see) over the re-simulation and writes its JSON report; the check abstains when the replay lost a command, has no
 //     recorded hashes, starts from a save or the re-simulation does not reproduce them (crc_parity); without an end record (a relay log's replay) the
@@ -110,6 +115,7 @@
 
 #include "Common/GameEdition.h"
 #include "Common/JobSystem.h"
+#include "Common/MpGameRules.h"
 #include "Common/PathIO.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/BuildVersion.h"
@@ -169,6 +175,7 @@
 #include "Common/Upgrade.h"
 #include "GameLogic/SpellStores.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
+#include "Main/PeerOracleLog.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -230,6 +237,8 @@ struct Args
 	bool noFastResend = false;               ///< lane MP-3: --no-fast-resend (MP-2's resend timing, for A/B measurements)
 	std::string census;                      ///< lane MP-3: --census FILE (the per-frame census CSV of the measurements)
 	int startingCash = 1500;
+	bool cashGiven = false;
+	bool lobbyRules = false; ///< --lobby-rules: the setup carries the skirmish lobby's default rules (Common/MpGameRules.h)
 	std::vector<std::string> features; ///< --feature NAME: an enabled engine feature (part of the profile identity)
 	int lobbyTimeoutSeconds = 120;
 	bool logicThread = false;      ///< SMOOTH-1
@@ -278,6 +287,8 @@ struct Args
 	int telemetryInterval = 50;             ///< --telemetry-interval N: frames between telemetry checkpoints (default 50)
 	bool telemetryIntervalGiven = false;
 	bool telemetryPositions = false;        ///< --telemetry-positions: include per-object [x,y,z] coordinates in telemetry
+	std::string drawLog;                    ///< --draw-log FILE (--solo): every logic RNG draw (Main/PeerOracleLog.h)
+	std::string objectLog;                  ///< --object-log FILE (--solo): every object of every frame (Main/PeerOracleLog.h)
 	int maxFrames = 0;                      ///< --max-frames N: optional frame cap for --replay / --retail-replay (0 = full replay)
 	bool failOnRetailCrc = false;           ///< --fail-on-retail-crc: exit 2 when retail MSG_LOGIC_CRC differs from OpenBFME state hash
 	RandomAlgorithm rngAlgorithm = RandomAlgorithm::ZH_CarryChain; ///< --rng zh|rotwk (default zh)
@@ -403,7 +414,12 @@ bool parseArgs(int argc, char **argv, Args &a, std::string &error)
 		else if (k == "--no-fast-resend") a.noFastResend = true;
 		else if (k == "--census" && next(a.census)) {}
 		else if (k == "--quit-at" && next(v)) a.quitAt = std::atoll(v.c_str());
-		else if (k == "--cash" && next(v)) a.startingCash = std::atoi(v.c_str());
+		else if (k == "--cash" && next(v))
+		{
+			a.startingCash = std::atoi(v.c_str());
+			a.cashGiven = true;
+		}
+		else if (k == "--lobby-rules") a.lobbyRules = true;
 		else if (k == "--feature" && next(v)) a.features.push_back(v);
 		else if (k == "--uber") a.uber = true; // lane UBER-1
 		else if (k == "--lobby-timeout" && next(v)) a.lobbyTimeoutSeconds = std::atoi(v.c_str());
@@ -474,6 +490,8 @@ bool parseArgs(int argc, char **argv, Args &a, std::string &error)
 			a.telemetryIntervalGiven = true;
 		}
 		else if (k == "--telemetry-positions") a.telemetryPositions = true;
+		else if (k == "--draw-log" && next(a.drawLog)) {}
+		else if (k == "--object-log" && next(a.objectLog)) {}
 		else if (k == "--max-frames" && next(v))
 		{
 			char *end = nullptr;
@@ -545,7 +563,9 @@ bool parseArgs(int argc, char **argv, Args &a, std::string &error)
 		exclusiveModes += !a.retailReplay.empty() ? 1 : 0;
 		exclusiveModes += a.solo ? 1 : 0;
 		exclusiveModes += !a.relayLog.empty() ? 1 : 0;
-		exclusiveModes += (a.hostPort != -1 || !a.join.empty() || a.lanHost || a.lanJoin || !a.onlineStart.empty()) ? 1 : 0;
+		// --online-start is a network game of its own, but with --relay-log it is that log's START file (runRelayLog requires it)
+		const bool onlineGame = !a.onlineStart.empty() && a.relayLog.empty();
+		exclusiveModes += (a.hostPort != -1 || !a.join.empty() || a.lanHost || a.lanJoin || onlineGame) ? 1 : 0;
 		if (exclusiveModes > 1)
 		{
 			error = "--replay, --retail-replay, --solo, --relay-log, and network game modes are mutually exclusive";
@@ -579,6 +599,24 @@ bool parseArgs(int argc, char **argv, Args &a, std::string &error)
 		if (!a.telemetry.empty() && a.replay.empty() && a.retailReplay.empty() && !a.solo)
 		{
 			error = "--telemetry requires --replay, --retail-replay, or --solo";
+			return false;
+		}
+		if ((!a.drawLog.empty() || !a.objectLog.empty()) && !a.solo)
+		{
+			error = "--draw-log and --object-log require --solo";
+			return false;
+		}
+		// the modes that build their setup from the command line (buildGame): every other one plays a setup it was given. --host is one only as peerMain takes
+		// it: with a port, and not beside an online START
+		const bool buildsSetup = a.solo || a.lanHost || (a.hostPort > 0 && a.onlineStart.empty());
+		if (a.lobbyRules && !buildsSetup)
+		{
+			error = "--lobby-rules requires --solo, --host, or --lan-host";
+			return false;
+		}
+		if (a.lobbyRules && a.cashGiven)
+		{
+			error = "--lobby-rules and --cash are mutually exclusive (the InitialResources rule is the starting cash)";
 			return false;
 		}
 	}
@@ -709,7 +747,7 @@ bool loadWorld(const Args &a, World &w, std::string &error)
 		std::fprintf(stderr, "openbfme_peer: %s\n", warning.c_str());
 	}
 	w.profile = ProfileIdentity::compute(mountedArchives, RandomAlgorithm::ZH_CarryChain, features, a.uber ? SimulationProfile::Uber : SimulationProfile::Faithful,
-		modLines, simData);
+		modLines, simData, {}, statedEdition(*w.fs)); // EDITION-1: as LiveGame sets the logic's
 	if (!a.readTrace.empty())
 	{
 		// lane PROFILE-3: from here on (the digest's own reads above are not the game's): the object world, the map, the AI, every frame
@@ -771,6 +809,11 @@ bool buildGame(const Args &a, const World &w, NewGameMessage &m, std::string &er
 	m.game.seed = a.seed;
 	m.game.simulationProfile = a.uber ? SimulationProfile::Uber : SimulationProfile::Faithful; // lane UBER-1
 	m.game.startingCash = a.startingCash;
+	if (a.lobbyRules)
+	{
+		m.game.rules = MpGameRules::defaults(RULES_MODE_SKIRMISH);
+		m.game.startingCash = -1; // unset: the InitialResources rule decides
+	}
 	if (a.slots.empty() || a.slots.size() > (size_t)MAX_SLOTS)
 	{
 		error = "a hosted game needs 1 .. 8 --slot";
@@ -863,6 +906,7 @@ bool configureLANOptions(const Args &a, const World &w, LANAPI::Options &lo, std
 	lo.colorCount = (int)w.settings.multiplayerColors.size();
 	lo.hasUserMap = [&w](const std::string &name, std::uint32_t crc, std::uint32_t size) { return UserMapCache::hasUserMap(*w.fs, w.maps, name, crc, size); };
 	lo.validateCreateAHero = [&w](const CreateAHeroHero &h, std::string *why) { return w.world->createAHeroSystem().validateHero(h, w.world->commands(), why); };
+	lo.startPositionValid = [&w](const SkirmishGameInfo &info, int position) { return NewGame::startPositionOffered(info, w.maps, w.world->livingWorld(), position); };
 	if (a.lanPortBase != -1 && (a.lanPortBase < 1 || a.lanPortBase > 65528))
 	{
 		error = "--lan-port-base must be between 1 and 65528";
@@ -1394,8 +1438,8 @@ int runReplay(const Args &a, World &w)
 			return 2;
 		}
 		NetByteWriter ours, theirs;
-		NetPacket::writeNewGameMessage(ours, load.log().header.game, false, true);
-		NetPacket::writeNewGameMessage(theirs, replay.header.game, false, true);
+		NetPacket::writeNewGameMessage(ours, load.log().header.game, false, true, true);
+		NetPacket::writeNewGameMessage(theirs, replay.header.game, false, true, true);
 		if (ours.data() != theirs.data() || load.log().header.profile != replay.header.profile || replay.finalFrame <= save.header.frame)
 		{
 			std::fprintf(stderr, "openbfme_peer: the save and the replay are not the same game (or the replay ends at the save)\n");
@@ -1779,12 +1823,30 @@ int runSolo(const Args &a, World &w)
 	LiveGame game(*w.world, *w.fs, assets, w.options);
 	LiveGame::Options o;
 	o.start = &start;
+	PeerOracleLog::File drawLog("--draw-log", a.drawLog), objectLog("--object-log", a.objectLog);
+	if (!drawLog.open(&error) || !objectLog.open(&error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	o.logRandomCalls = drawLog.wanted();
 	if (!game.load(o, &error))
 	{
 		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
 		return 1;
 	}
 	RegisterLogicCRCHandler(game.dispatch());
+	const auto writeOracleLogs = [&]() {
+		if (drawLog.wanted())
+		{
+			PeerOracleLog::writeDraws(game.logic().random(), game.frame(), drawLog.out());
+		}
+		if (objectLog.wanted())
+		{
+			PeerOracleLog::writeObjects(game.logic(), game.frame(), objectLog.out());
+		}
+	};
+	writeOracleLogs(); // the loaded game: the map's and the starting bases' draws and objects
 
 	TelemetryWriter telemetry;
 	if (!telemetry.open(a.telemetry, a.telemetryInterval, a.telemetryPositions, &error))
@@ -1819,7 +1881,8 @@ int runSolo(const Args &a, World &w)
 	const UnsignedInt targetFrames = a.frames > 0 ? (UnsignedInt)a.frames : 0u;
 	while (game.frame() < targetFrames)
 	{
-		game.advance(0.2);
+		game.advance(0.2); // exactly one 5 Hz logic frame
+		writeOracleLogs();
 		recordHash();
 		if (telemetry.shouldEmit(game.frame(), false) && !telemetry.emit(game, &error))
 		{
@@ -1833,6 +1896,11 @@ int runSolo(const Args &a, World &w)
 		return 1;
 	}
 	if (!telemetry.close(&error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	if (!drawLog.close(&error) || !objectLog.close(&error))
 	{
 		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
 		return 1;
@@ -2532,7 +2600,13 @@ static int peerMain(int argc, char **argv)
 				if (e.kind == LANAPI::Event::GameJoin && e.ret != LANAPI::RET_OK)
 				{
 					const std::uint64_t elapsed = joinRequestedAt == 0 ? 0 : now - joinRequestedAt;
-					std::fprintf(stderr, "openbfme_peer: LAN_GAME_JOIN result=%d elapsed_ms=%llu\n", (int)e.ret, (unsigned long long)elapsed);
+					std::string why; // EDITION-1: the refusal's own text (ASCII, LANAPI) when the host plays the other edition
+					for (const char16_t c : e.text)
+					{
+						why.push_back((char)c);
+					}
+					std::fprintf(stderr, "openbfme_peer: LAN_GAME_JOIN result=%d elapsed_ms=%llu%s%s\n", (int)e.ret, (unsigned long long)elapsed, why.empty() ? "" : " ",
+						why.c_str());
 					return 3;
 				}
 				if (e.kind == LANAPI::Event::GameJoin && e.ret == LANAPI::RET_OK)

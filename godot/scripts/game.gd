@@ -638,6 +638,18 @@ const PLAYER_ARG_PREFIXES := ["--fps", "--dev-overlay", "--intro", "--no-intro",
 var _scripted_skirmish_ini := ""
 
 
+# Give the desktop back before Godot drains renderer resources. The engine
+# still closes normally, including saved preferences and replay finalization.
+func _leave_game_window() -> void:
+	if OS.get_name() == "Windows" and DisplayServer.get_name() != "headless" and not Engine.is_editor_hint():
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree() and get_tree().auto_accept_quit:
+		_leave_game_window()
+
+
 func _exit_tree() -> void:
 	if _sun != null:
 		load("res://scripts/object_shadows.gd").disable()
@@ -1554,7 +1566,7 @@ func _process(delta: float) -> void:
 		_online_resume_tick()
 	if _state == State.MENU:
 		if _menu_style == "bfme2" and _frames % 5 == 0 and _shell.shell_stack().size() > 0 and _shell.shell_stack()[-1] == "MainMenu.apt":
-			_hide_bfme2_campaign_buttons() # lane DEVPORT-8: only while BFME2_CAMPAIGNS is off (lane BFME2CAMP1 turned it on)
+			_hide_bfme2_campaign_buttons() # EDITION-1: the mounted edition's campaign legend decides whether these rows exist
 		if _pending_menu_style != _menu_style and not _switching_menu_style and _clean_main_menu():
 			_switching_menu_style = true
 			call_deferred("_apply_pending_menu_style")
@@ -1630,7 +1642,7 @@ func _process(delta: float) -> void:
 		if not _perf_log_path.is_empty():
 			_perf_log_frame()
 	elif _state == State.SCORE:
-		_score_tick()
+		_score_tick(delta)
 		if _campaign_win and _campaign_flow != null and _campaign_flow.score_pending:
 			_campaign_flow.auto_score_tick() # lane CAMPSAVE-1: --campaign-win presses the score screen's Continue
 
@@ -1702,7 +1714,10 @@ func _on_shell_request(action: String, argument: String) -> void:
 		print("GAME TEST HOOK: --menu-walk-drop drops the request ", action)
 		return
 	if action == "ExitGame":
+		_leave_game_window()
 		get_tree().quit(0)
+	elif action == "WarOfTheRing":
+		_wotr_preview.prepare_setup()
 	elif action == "ScoreScreenContinue":
 		_score_continue()
 	elif action == "LoadReplay":
@@ -1711,6 +1726,10 @@ func _on_shell_request(action: String, argument: String) -> void:
 		_save_flow.open_menu(2, 0xB, false) # lane SAVE-2: the main menu's Load Game (RW 0x91C360: mode 2, Campaign | Skirmish | War of the Ring, S-4003)
 	elif action == "SaveGameFile" or action == "LoadGameFile" or action == "DeleteGameFile":
 		_save_flow.request(action, argument) # lane SAVE-2: SaveLoad.apt's saved-game pages
+	elif action == "ScoreScreenSaveReplay":
+		load("res://scripts/game_replay.gd").new().open_replay_menu(self, 3) # RW 0x924C83 -> RW 0x816655(3, 4, 0)
+	elif action == "SaveReplayFile":
+		load("res://scripts/game_replay.gd").new().save_replay(self, argument)
 	elif action == "LoadReplayFile":
 		_begin_replay(argument)
 	elif action == "Lan":
@@ -1915,21 +1934,13 @@ func _apply_pending_menu_style() -> void:
 	if not _shell.shell_push("MainMenu.apt"):
 		_fail("shell style switch refused MainMenu.apt")
 		return
-	if not _godot_mods.plays_menu_music():
-		_audio.play_shell_music(false)
+	_audio.play_shell_music(false)
 	_switching_menu_style = false
 	print("GAME main menu style: ", _menu_style)
 
 
-## lane DEVPORT-8: THE switch of the BFME2 Good / Evil campaigns. Lane BFME2CAMP1 turned it on with their entry point (start_bfme2_campaign): BFME2's own
-## MainMenu.apt GoodCampaign / EvilCampaign buttons show in the BFME2 menu style and start GOOD_CAMPAIGN / EVIL_CAMPAIGN (BFME2's legend's
-## LinearCampaign.ini, loaded after RotWK's campaigns: Common/SubsystemLegend.h LoadBfme2CampaignsFromLegend, an OpenBFME addition). Off, the buttons
-## are hidden (below) and a request is refused by name. Lane CAMPMENU-1 moved it here from the OpenBFME campaign panel (scripts/menu_campaigns.gd,
-## removed: the campaigns start from retail's own Solo Play buttons)
-const BFME2_CAMPAIGNS := true
-
-## lane DEVPORT-8: BFME2's own MainMenu.apt has GoodCampaign / EvilCampaign buttons (its Solo Play list: Skirmish, WarOfTheRing, EvilCampaign,
-## GoodCampaign, LoadGame). While BFME2_CAMPAIGNS is off they are hidden (their clip's _visible); { found: [clip paths], visible: [the
+## BFME2's MainMenu.apt has GoodCampaign / EvilCampaign buttons (its Solo Play list: Skirmish, WarOfTheRing, EvilCampaign, GoodCampaign, LoadGame).
+## They are available only when the mounted edition's campaign legend loaded both records. { found: [clip paths], visible: [the
 ## clips still visible], hittable: [their buttons the pointer would take] }
 const BFME2_CAMPAIGN_CLIPS := ["GoodCampaign", "EvilCampaign"]
 func bfme2_campaign_buttons() -> Dictionary:
@@ -1961,38 +1972,48 @@ func bfme2_campaign_buttons() -> Dictionary:
 
 
 func _hide_bfme2_campaign_buttons() -> void:
-	if BFME2_CAMPAIGNS:
+	if _has_bfme2_campaigns():
 		return
 	var top: int = _shell.shell_top_level()
 	var buttons := bfme2_campaign_buttons()
 	for clip in buttons.visible:
 		if not _shell.set_clip_property(top, clip, "_visible", 0.0):
 			print("GAME stop: the BFME2 campaign button ", clip, " could not be hidden")
-	# the list without its two rows: Load Game moves up into the first hidden row (EvilCampaign's), so the list has no hole
-	# (Skirmish, War of the Ring, Load Game; the nav's frame keeps its five-row size)
-	if "SoloPlayNav.EvilCampaign" in buttons.found:
+	# When the mounted edition populated the linear campaign snapshot (whether replacing Good/Evil with RotWK rows or shifting upper rows down for an
+	# incomplete campaign set), AptMainMenu already handled both hiding and layout; only collapse LoadGame upward when the snapshot is empty and C++ left
+	# the native rows untouched.
+	if "SoloPlayNav.EvilCampaign" in buttons.found and not _has_any_campaigns():
 		var evil_y: Dictionary = _shell.get_member(top, "SoloPlayNav.EvilCampaign", "_y")
 		var load_y: Dictionary = _shell.get_member(top, "SoloPlayNav.LoadGame", "_y")
 		if evil_y.get("found", false) and load_y.get("found", false) and str(load_y.value) != str(evil_y.value):
 			_shell.set_clip_property(top, "SoloPlayNav.LoadGame", "_y", float(evil_y.value))
 
 
-## lane BFME2CAMP1: BFME2 MainMenu.apt's GoodCampaign / EvilCampaign (AptMainMenu.cpp: the request "bfme2:good:<difficulty>"). TARGET FACTS (RotWK
-## game.dat, which keeps BFME2's starters without registering their handlers): AptMainMenu::GoodCampaign RW 0x91AF46 / EvilCampaign RW 0x91AF69 store the
-## command's first character (+ 0x2A8) and the menu states 9 -> 0xB / 0xC; the menu update (RW 0x91C349, table RW 0x91C70B: 0xB -> RW 0x91C3A3, 0xC
-## -> RW 0x91C3B4) calls RW 0x91C1C8 / 0x91C215, which run RW 0x91C108 (the difficulty 'E' / 'H' / else normal, the transition) with the starter
-## RW 0x91BE05 ("GOOD_CAMPAIGN", RW 0xC7CEB4) / RW 0x91BDA6 ("EVIL_CAMPAIGN", RW 0xC7CEA4) -> RW 0x91B1D2, the campaign start ANGMAR_CAMPAIGN's starter
-## RW 0x91BE64 uses too. The menu skips its music stop for 0xB / 0xC as for 0xD / 0xE (RW 0x91B432 .. 0x91B444). So the start is the Angmar
-## campaign's (campaign_flow.start) with the other name. Donor: BFME2 1.06 registers the two buttons (decomp AptMainMenuCallbacks.cpp 0x00514AE0 /
-## 0x00514B03, AptMainMenu.cpp). Off (BFME2_CAMPAIGNS), or without the campaign in TheLinearCampaignManager (a mod's legend), the request is
+## BFME2 MainMenu.apt's GoodCampaign / EvilCampaign (AptMainMenu.cpp: the request "bfme2:good:<difficulty>"). BFME2 1.06's own handlers start
+## GOOD_CAMPAIGN / EVIL_CAMPAIGN from that edition's LinearCampaign.ini. Without both records in TheLinearCampaignManager (including RotWK and BFME1
+## data), the buttons are hidden and a direct request is refused by name. The campaign records and their mission data stay with the mounted edition.
+## Donor: BFME2 1.06 registers the two buttons (decomp AptMainMenuCallbacks.cpp 0x00514AE0 / 0x00514B03, AptMainMenu.cpp). Without either campaign in
+## TheLinearCampaignManager (a mod's legend), the request is
 ## refused by name with the main menu's "not available" box (AptMainMenu::screenUnavailable: GuiFX.apt's message box) and that line is returned;
 ## else "" once the campaign has started
+func _has_any_campaigns() -> bool:
+	return _world != null and not _world.get_campaigns().is_empty()
+
+
+func _has_bfme2_campaigns() -> bool:
+	return _campaign_flow != null and not _campaign_flow.missions_of("GOOD_CAMPAIGN").is_empty() and not _campaign_flow.missions_of("EVIL_CAMPAIGN").is_empty()
+
+
+func _has_rotwk_campaigns() -> bool:
+	return _campaign_flow != null and not _campaign_flow.missions_of("ANGMAR_CAMPAIGN").is_empty() and not _campaign_flow.missions_of("ANGMAR_BONUS_CAMPAIGN").is_empty()
+
+
 func start_bfme2_campaign(alignment: String, argument: String = "") -> String:
 	if alignment not in ["good", "evil"]:
 		_fail("unknown BFME2 campaign alignment: " + alignment)
 		return ""
 	var campaign_name := "%s_CAMPAIGN" % alignment.to_upper()
-	if BFME2_CAMPAIGNS and not _campaign_flow.missions_of(campaign_name).is_empty():
+	if not _campaign_flow.missions_of(campaign_name).is_empty():
 		_campaign_flow.start(campaign_name, _campaign_flow.difficulty_from_command(argument))
 		return ""
 	var line: String = _shell.shell_screen_unavailable("BFME2%sCampaign" % alignment.capitalize())
@@ -2117,7 +2138,7 @@ func _on_shell_screen(filename: String) -> void:
 	if filename == "Palantir.apt" and _control_bar_hidden:
 		_shell.set_level_visible(_palantir_level(), false)
 		print("GAME control bar hidden on the HUD movie's arrival")
-	if _state == State.MENU and filename != "MainMenu.apt" and not _godot_mods.plays_menu_music():
+	if _state == State.MENU and filename != "MainMenu.apt":
 		_audio.play_submenu_music()
 
 
@@ -2165,10 +2186,22 @@ func _begin_game(message: Dictionary) -> void:
 		if s.state >= 2:
 			print("GAME   slot %d: state %d faction %d colour %d start %d team %d (was faction %d colour %d start %d)" % [i, s.state, s.player_template, s.color, s.start_pos, s.team, -1, -1, -1])
 	_state = State.LOADING
-	_shell_leave_for_game()
+	if _game_kind != "restart":
+		_shell_leave_for_game()
 	var load_screen_game := resolved.duplicate()
 	load_screen_game["online_game"] = _last_game_online # lane RANKICON-1: an online game (_hub_begin above) reads no local profile stats for its rank icons
+	# LoadScreen's preview components call into the covered lobby. Restart tore it down.
+	if _game_kind == "restart" and _start_stack.has("Skirmish.apt"):
+		if _shell.shell_push("Skirmish.apt"):
+			_shell.tick(0.033) # load the movie before the next push hides it
+			load_screen_game["restart_preview"] = true
+		else:
+			_fail("Restart preview: could not restore Skirmish.apt")
+			return
 	var cards: Dictionary = _shell.set_load_screen_from_game(load_screen_game)
+	if cards.has("preview_error"):
+		_fail("Restart preview: " + str(cards.preview_error))
+		return
 	if cards.has("error"):
 		_fail("load screen: " + cards.error)
 		return
@@ -2187,19 +2220,22 @@ func _begin_game(message: Dictionary) -> void:
 		_fail("load screen: %s instead of the players' screen" % str(choice))
 		return
 	_shell_load_screen_push()
+	if _game_kind == "restart":
+		_shell.shell_fscommand("SetBackground", "fadein")
 	# a few frames so the loading screen is on screen before the synchronous load starts
 	for i in 4:
 		await get_tree().process_frame
 	_shell.auto_process = false
-	# LoadScreen opens by hiding the front-end background. Restore its rotating
-	# ring after the opening frames, before presenting load progress.
+	# LoadScreen opens by hiding the front-end background. Restore the ring
+	# behind the cards. The renderer holds it still while this screen is up.
 	_shell.shell_fscommand("SetBackground", "fadein")
 	var started := Time.get_ticks_msec()
 	_load_log.clear()
+	_last_load_stage = ""
 	var world_was_visible: bool = _world.visible
 	_world.hide() # keep partially constructed terrain behind the loading screen
-	_on_load_progress(0) # present the initial bar before synchronous loading
-	var opts := {"progress": Callable(self, "_on_load_progress"), "test_hooks": _end or _wotr_flow or _rules_shot > 0 or not _gamemodes.is_empty() or _uber1 > 0 or _play_script.ends_with("spell3_player.gd")}
+	_on_match_progress(0, "Preparing match") # present the initial bar before synchronous loading
+	var opts := {"progress": Callable(self, "_on_match_progress"), "weighted_progress": true, "test_hooks": _end or _wotr_flow or _rules_shot > 0 or not _gamemodes.is_empty() or _uber1 > 0 or _play_script.ends_with("spell3_player.gd")}
 	if _record and _net_state.is_empty():
 		opts["record"] = _last_replay_path() # lane MP-2: every skirmish is recorded
 	if _pingwheel.has("hash"):
@@ -2215,8 +2251,11 @@ func _begin_game(message: Dictionary) -> void:
 		_world.visible = world_was_visible
 		for e in rep.errors.slice(0, 20):
 			print("  load error: ", e)
+		_clear_load_status()
 		_fail("start_new_game failed")
 		return
+	_clear_load_status()
+	_on_load_progress(100)
 	_world.visible = world_was_visible
 	_enter_game(rep)
 	if _online_spectate:
@@ -2255,14 +2294,16 @@ func _report_shell_pictures(where: String) -> void:
 		get_tree().quit(0)
 
 
-## lane CAMP-2: the visible Labels with text that are not the game's own text (the nodes that show game text carry the meta "game_text"): developer
-## overlays, which must never show in the real game (--fps / --net-overlay / --dev-overlay put them there on purpose)
+## lane CAMP-2: the visible Labels with text that are not the game's own text (a node that shows game text, or has only such nodes below it, carries the
+## meta "game_text"): developer overlays, which must never show in the real game (--fps / --net-overlay / --dev-overlay put them there on purpose)
 func _dev_text_on_screen() -> Array:
 	var out: Array = []
 	var stack: Array = [get_tree().root]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
-		if (n is Label or n is RichTextLabel) and n.is_visible_in_tree() and not String(n.text).strip_edges().is_empty() and not n.has_meta("game_text"):
+		if n.has_meta("game_text"):
+			continue # the node and all below it (the replay viewer's display)
+		if (n is Label or n is RichTextLabel) and n.is_visible_in_tree() and not String(n.text).strip_edges().is_empty():
 			out.append("%s: %s" % [n.get_path(), String(n.text).strip_edges().left(60)])
 		stack.append_array(n.get_children())
 	return out
@@ -2272,8 +2313,7 @@ func _dev_text_on_screen() -> Array:
 ## showShellMap(1)); the front-end background comes back with the main menu's own FadeInBackground (SetBackground fadein, RW 0x815507)
 func _enter_shell_music() -> void:
 	_godot_mods.enter_menu({"host": self, "audio": _audio, "shell": _shell})
-	if not _godot_mods.plays_menu_music():
-		_audio.play_shell_music(false)
+	_audio.play_shell_music(false)
 
 
 func _shell_back_from_game() -> void:
@@ -2301,6 +2341,8 @@ func _set_control_bar_hidden(hidden: bool) -> void:
 	# lane CAMPUI-1: HideControlBar disables the notification box (it closes at once), ShowControlBar enables it (RW 0x804576 / 0x8046A1 -> RW 0x8EB2BA)
 	if _campaign_flow != null and _campaign_flow._cine != null:
 		_campaign_flow._cine.set_notification_enabled(not hidden)
+	if is_instance_valid(_hero_notices):
+		_hero_notices.set_enabled(not hidden)
 	# the tests read it back from the render list a few frames later
 	for i in 3:
 		await get_tree().process_frame
@@ -2407,7 +2449,39 @@ func _shell_load_screen_push() -> void:
 		_fail("the shell refused LoadScreen.apt: " + str(_shell.get_shell_report().errors))
 
 
-## Called by the load with the retail percentage (RotWK updateLoadProgress): the load screen's bar and a frame, synchronously, like retail's loading loop.
+const MatchLoadStatus := preload("res://scripts/match_load_status.gd")
+var _load_status: MatchLoadStatus
+
+
+func _clear_load_status() -> void:
+	if _load_status != null:
+		_load_status.free()
+		_load_status = null
+
+
+func _show_load_status(stage: String, restarting := false) -> void:
+	if _load_status == null:
+		_load_status = MatchLoadStatus.new()
+		add_child(_load_status)
+		_load_status.setup(_shell, _menu_text_errors)
+	_load_status.present(stage, restarting)
+
+
+var _last_load_stage := ""
+var _last_load_draw_ms := 0
+
+
+## Preserve stage boundaries and all shader submissions. For fast item
+## batches a synchronous swap per percentage point can cost more than the work.
+func _on_match_progress(percent: int, stage: String) -> void:
+	if stage == _last_load_stage and stage != "Preparing shaders" and Time.get_ticks_msec() - _last_load_draw_ms < 50:
+		return
+	_last_load_stage = stage
+	_show_load_status(stage)
+	_on_load_progress(percent)
+	_last_load_draw_ms = Time.get_ticks_msec()
+
+
 func _on_load_progress(percent: int) -> void:
 	_load_log.append(percent)
 	_shell.set_load_progress(percent)
@@ -2452,6 +2526,10 @@ func _enter_game(rep: Dictionary) -> void:
 		printerr("GAME in-game music: ", ar.music_error)
 	if not _install_hud(rep):
 		return
+	_hero_notices = load("res://scripts/hero_notices.gd").new()
+	add_child(_hero_notices)
+	_game_nodes.append(_hero_notices)
+	_hero_notices.setup(_shell, _hud, _audio, _campaign_flow != null and _campaign_flow.active)
 	_world.set_auto_advance(true)
 	_state = State.PLAYING
 	_games_started += 1
@@ -2471,6 +2549,7 @@ func _enter_game(rep: Dictionary) -> void:
 	_online_spectate = bool(_world.caster_transport_status().get("live", false))
 	if _game_kind == "replay" or _online_spectate:
 		_caster = load("res://scripts/caster_hud.gd").new()
+		_caster.set_meta("game_text", true) # a viewer's display, not developer text (_dev_text_on_screen)
 		add_child(_caster)
 		_caster.configure(_world, _shell, _hud, _camera)
 		_caster.seek_requested.connect(_caster_seek, CONNECT_DEFERRED)
@@ -3229,6 +3308,8 @@ func _open_objectives(mode: int) -> void:
 		_world.set_paused(true)
 	if _campaign_flow != null and _campaign_flow._cine != null:
 		_campaign_flow._cine.close_notification() # RW 0x8E8934: DoClose (RW 0x8EB2D8) before the screen opens
+	if is_instance_valid(_hero_notices):
+		_hero_notices.close()
 	if not _shell.shell_push("Objectives.apt"):
 		printerr("GAME Objectives.apt: ", str(_shell.get_shell_report().errors))
 		_close_objectives_unpause()
@@ -3345,6 +3426,7 @@ func _restore_sound_volumes() -> void:
 
 
 var _game_nodes: Array = []
+var _hero_notices: Node = null # scripts/hero_notices.gd: the heroes' arrival, return and death in the notification box
 
 # ---- lane END-2: the quit menu ---------------------------------------------------------------------------------------------------------------------
 
@@ -3498,10 +3580,21 @@ func _restart_game() -> void:
 		return
 	if _last_new_game.is_empty():
 		return
-	_close_quit_menu()
+	_state = State.LOADING
+	_world.set_auto_advance(false)
+	_close_quit_menu() # QuitMenu keeps the blue in-game background on restart.
 	_restart_stack = _start_stack
+	_draw_restart_frame()
 	_tear_down_game("restart")
-	_begin_game(_last_new_game)
+	await _begin_game(_last_new_game)
+
+
+func _draw_restart_frame() -> void:
+	# Only present the retained menu while game data is being rebuilt.
+	# Its ring uses elapsed time, so no input or simulation tick is needed.
+	_shell.render(true)
+	_show_load_status("Restarting match", true)
+	RenderingServer.force_draw(true, 0.0)
 
 
 ## lane ONLINEUX-1: an online game the online screens started cannot go on (a watched game the relay has closed, a rejoin with nothing to catch up from):
@@ -3605,7 +3698,18 @@ func _tear_down_game(why: String, clear_world: bool = true) -> void:
 		_shell.shell_pop()
 		_shell.tick(0.033)
 	if clear_world:
-		var r: Dictionary = _world.clear_game_data(false)
+		var redraw := Callable()
+		var was_visible: bool = _world.visible
+		if why == "restart":
+			# Retain QuitMenu's live SFE_MenuOverlay until the players' screen
+			# takes over. Only the retiring battlefield should disappear.
+			_world.hide()
+			_draw_restart_frame()
+			redraw = _draw_restart_frame
+		var r: Dictionary = _world.clear_game_data(false, redraw)
+		if why == "restart":
+			_world.visible = was_visible
+			_draw_restart_frame()
 		print("GAME QUIT %s clear_game_data: %s" % [why, JSON.stringify(r)])
 	_camera.current = false
 	_restore_sound_volumes()
@@ -3671,7 +3775,18 @@ func _exit_to_score_screen() -> void:
 	while _shell.shell_stack().size() > 0:
 		_shell.shell_pop()
 		_shell.tick(0.033)
-	var r: Dictionary = _world.clear_game_data(true)
+	# Present the complete Skirmish results before releasing the old game.
+	# The rules for the next match can load while the player uses the panel.
+	var early_results: bool = _game_kind in ["skirmish", "restart"] and _start_stack.has("Skirmish.apt") and not (_wotr != null and _wotr.in_battle())
+	var redraw := Callable()
+	var was_visible: bool = _world.visible
+	if early_results:
+		_world.hide()
+		redraw = _draw_score_frame
+	var r: Dictionary = _world.clear_game_data(true, redraw)
+	if early_results:
+		_world.visible = was_visible
+		_clear_load_status()
 	_score_report = r
 	print("GAME END clear_game_data: ", JSON.stringify(r))
 	_record_finished_game(r) # lane ONLINEHUB-1
@@ -3685,15 +3800,36 @@ func _exit_to_score_screen() -> void:
 	if _wotr != null and _wotr.in_battle():
 		_wotr.on_battle_left(r) # lane WOTR-1: the battle's result goes to the strategic map, not to the score screen
 		return
-	if not _shell.set_score_screen_from_world(_world):
-		_fail("the score screen has no data")
-		return
-	if not _shell.shell_push("TimeLine.apt"):
-		_fail("the shell refused TimeLine.apt: " + str(_shell.get_shell_report().errors))
+	if not _shell.shell_stack().has("TimeLine.apt") and not _open_results():
 		return
 	_audio.stop_music(false)
 	_audio.play_misc("ScoreScreenMusic") # MiscAudio ScoreScreenMusic
+	if _graph_node == null:
+		_install_graph_overlay()
+
+
+func _open_results() -> bool:
+	if not _shell.set_score_screen_from_world(_world):
+		_fail("the score screen has no data")
+		return false
+	if not _shell.shell_push("TimeLine.apt"):
+		_fail("the shell refused TimeLine.apt: " + str(_shell.get_shell_report().errors))
+		return false
+	return true
+
+
+func _draw_score_frame() -> void:
+	if _graph_node != null or not _open_results():
+		return
 	_install_graph_overlay()
+	# Open the standings immediately. The 3D border fades in on its own clock.
+	for i in 6:
+		_shell.tick(0.06)
+	# Selecting the first graph populates the axis labels before the movie draws.
+	_score_tick()
+	_shell.render(true)
+	_graph_node.present_now()
+	RenderingServer.force_draw(true, 0.0)
 
 
 ## AptTimeLine::RenderGraph is a device-drawn component (S-1063): the lines of the graph the movie's _graphMode picks, drawn over the movie's graph area.
@@ -3724,7 +3860,7 @@ func _find_graph_instance(level: int) -> void:
 			return
 
 
-func _score_tick() -> void:
+func _score_tick(delta := 0.0) -> void:
 	if _graph_node == null:
 		return
 	var level: int = _shell.shell_top_level()
@@ -3733,7 +3869,8 @@ func _score_tick() -> void:
 	var g: Dictionary = _shell.get_timeline_graph("", _graph_path)
 	if not g.get("ok", false):
 		return
-	_graph_node.graph = g
+	var skip: Dictionary = _shell.instance_info(level, "Main.MainButtons.Skip")
+	_graph_node.update_graph(g, skip.get("visible", false), delta)
 	var info: Dictionary = _shell.instance_info(level, _graph_path) if not _graph_path.is_empty() else {}
 	# the graph is the timeline page's: on the statistics page (the Axis clip hidden) nothing is drawn
 	var shown := true
@@ -3777,7 +3914,12 @@ func _score_continue() -> void:
 	var screens: PackedStringArray = _start_stack if _start_stack.size() > 0 else PackedStringArray(["MainMenu.apt"])
 	var levels: Array[int] = []
 	for screen in screens:
-		_shell.shell_push(screen) # over a screen that is shown the push waits for its closing transition (Shell::push, pending)
+		# Re-enter through the same opener as Solo Play. A bare push skips
+		# the rune background and the matching cleanup on return to Main Menu.
+		if screen == "Skirmish.apt" and _shell.shell_stack() == PackedStringArray(["MainMenu.apt"]):
+			_shell.shell_fscommand("AptMainMenu::Skirmish", "")
+		else:
+			_shell.shell_push(screen)
 		var ticks := 0
 		# lane QA2-FIX (QA-2 #5): the screen's movie must be in its level before the next push shuts the screen down: the window manager loads a pushed
 		# movie on its next update, and hideAptWindow on a window that is not loaded yet does nothing (WindowManager_hideAptWindow), so MainMenu's buttons

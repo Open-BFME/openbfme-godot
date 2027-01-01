@@ -5,12 +5,14 @@
 #include "GameNetwork/LANAPI.h"
 
 #include "Common/ArchiveFileSystem.h"
+#include "Common/GameEdition.h"
 #include "GameNetwork/NetPacket.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 namespace
@@ -168,7 +170,7 @@ std::string toNarrow(const std::u16string &s)
 }
 } // namespace
 
-void LANAPI::applySlotRequest(SkirmishGameInfo &info, int slot, int playerTemplate, int color, int team, int startPos, int handicap)
+void LANAPI::applySlotRequest(SkirmishGameInfo &info, int slot, int playerTemplate, int color, int team, int startPos, int handicap, int preorder)
 {
 	// ZH LanGameOptionsMenu handle*Selection as the host applies them: a colour or start position another slot holds is refused (random -1 never is)
 	SkirmishGameSlot &s = info.slots[slot];
@@ -192,9 +194,13 @@ void LANAPI::applySlotRequest(SkirmishGameInfo &info, int slot, int playerTempla
 	{
 		s.handicap = handicap; // lane OWNERFIX-2: the player's own GameSlot + 0x20 (RotWK's "Handicap=%d" of the slot's option string, RW 0x8476E6)
 	}
+	if (preorder != kKeep)
+	{
+		s.isPreorder = preorder != 0; // protocol 11: player's preorder entitlement for PreorderCreate
+	}
 }
 
-bool LANAPI::slotRequestValid(const SkirmishGameInfo &info, int playerTemplate, int color, int team, int startPos, int handicap, std::string *why) const
+bool LANAPI::slotRequestValid(const SkirmishGameInfo &info, int playerTemplate, int color, int team, int startPos, int handicap, int preorder, std::string *why) const
 {
 	if (info.mapStartCount < LEGACY_MAX_SLOTS || info.mapStartCount > MAX_SLOTS)
 	{
@@ -240,6 +246,14 @@ bool LANAPI::slotRequestValid(const SkirmishGameInfo &info, int playerTemplate, 
 		}
 		return false;
 	}
+	if (preorder != kKeep && preorder != 0 && preorder != 1)
+	{
+		if (why)
+		{
+			*why = "preorder " + std::to_string(preorder) + " (0 or 1)";
+		}
+		return false;
+	}
 	return true;
 }
 
@@ -260,7 +274,7 @@ bool LANAPI::gameInfoValid(const SkirmishGameInfo &info, std::string *why) const
 	{
 		const SkirmishGameSlot &s = info.slots[i];
 		std::string w;
-		if (!slotRequestValid(info, s.playerTemplate, s.color, s.teamNumber, s.startPos, s.handicap, &w) || s.playerTemplate == kKeep || s.color == kKeep
+		if (!slotRequestValid(info, s.playerTemplate, s.color, s.teamNumber, s.startPos, s.handicap, s.isPreorder ? 1 : 0, &w) || s.playerTemplate == kKeep || s.color == kKeep
 			|| s.teamNumber == kKeep
 			|| s.startPos == kKeep)
 		{
@@ -513,7 +527,7 @@ std::vector<std::uint8_t> LANAPI::gameAnnounce() const
 	w.wstr(m_current.name);
 	w.u8(m_current.inProgress ? 1 : 0);
 	w.str(m_profile.digest);
-	NetPacket::writeGameInfo(w, m_current.info, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
+	NetPacket::writeGameInfo(w, m_current.info, true, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints; protocol 11: slotPreorder
 	std::vector<std::uint8_t> b = w.take();
 	h.insert(h.end(), b.begin(), b.end());
 	return h;
@@ -530,7 +544,7 @@ void LANAPI::broadcastOptions()
 	NetByteWriter w;
 	w.u8(OPT_FULL);
 	w.wstr(m_current.name);
-	NetPacket::writeGameInfo(w, m_current.info, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
+	NetPacket::writeGameInfo(w, m_current.info, true, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints; protocol 11: slotPreorder
 	// lane P16: the trailing per-slot entries follow the record's wire layout: 8 for a legacy (<=8 start) map, 16 for an extended one
 	for (int s = 0; s < m_current.info.serializedSlotCount(); ++s)
 	{
@@ -663,21 +677,29 @@ void LANAPI::requestAccept(bool accepted)
 
 void LANAPI::requestChat(const std::u16string &text, bool system)
 {
-	if (!m_inGame)
-	{
-		return;
-	}
 	std::vector<std::uint8_t> h = header(LANMessageType::CHAT);
 	NetByteWriter w;
 	w.wstr(text);
 	w.u8(system ? 1 : 0);
 	std::vector<std::uint8_t> b = w.take();
 	h.insert(h.end(), b.begin(), b.end());
-	sendToGame(h);
-	event(Event{ Event::Chat, RET_OK, m_localSlot, system, m_name, text });
+	if (m_inGame)
+	{
+		sendToGame(h);
+	}
+	else
+	{
+		// ZH RequestChat without a game: the lobby's players. Zero Hour broadcasts it; here each player heard gets one copy, as a broadcast comes once on
+		// every interface and a line has no number to know it again by
+		for (const LobbyPlayer &p : m_lobbyPlayers)
+		{
+			sendTo(p.address, h);
+		}
+	}
+	event(Event{ Event::Chat, RET_OK, m_inGame ? m_localSlot : -1, system, m_name, text });
 }
 
-void LANAPI::requestSlotOptions(int playerTemplate, int color, int team, int startPos, int handicap)
+void LANAPI::requestSlotOptions(int playerTemplate, int color, int team, int startPos, int handicap, int preorder)
 {
 	if (!m_inGame || m_localSlot < 0)
 	{
@@ -686,7 +708,7 @@ void LANAPI::requestSlotOptions(int playerTemplate, int color, int team, int sta
 	if (m_host)
 	{
 		SkirmishGameInfo info = m_current.info;
-		applySlotRequest(info, m_localSlot, playerTemplate, color, team, startPos, handicap);
+		applySlotRequest(info, m_localSlot, playerTemplate, color, team, startPos, handicap, preorder);
 		hostSetOptions(info);
 		return;
 	}
@@ -698,6 +720,7 @@ void LANAPI::requestSlotOptions(int playerTemplate, int color, int team, int sta
 	w.i32(team);
 	w.i32(startPos);
 	w.i32(handicap); // lane OWNERFIX-2 (protocol 3)
+	w.i32(preorder); // protocol 11: preorder entitlement (kKeep, 0, or 1)
 	std::vector<std::uint8_t> b = w.take();
 	h.insert(h.end(), b.begin(), b.end());
 	sendTo(m_current.lobby[0], h);
@@ -984,6 +1007,7 @@ bool LANAPI::hostStartGame(std::string *reason)
 			s.teamNumber = seat.saved.teamNumber;
 			s.startPos = seat.saved.startPos;
 			s.handicap = seat.saved.handicap;
+			s.isPreorder = seat.saved.isPreorder;
 			s.origPlayerTemplate = seat.saved.origPlayerTemplate;
 			s.origColor = seat.saved.origColor;
 			s.origStartPos = seat.saved.origStartPos;
@@ -1033,6 +1057,7 @@ void LANAPI::leaveToLobby()
 	resetPlatforms();
 	m_pending = ACT_NONE;
 	m_starting = false;
+	m_lastResend = 0; // announced at the next update: the lobby's players forgot this one while it was in the game, and take a chat line of a player they know only
 }
 
 void LANAPI::resetPlatforms()
@@ -1510,6 +1535,7 @@ void LANAPI::handleMessage(const NetAddress &from, const std::vector<std::uint8_
 	case LANMessageType::JOIN_DENY:
 	{
 		const int reason = r.u8();
+		const std::optional<GameEdition> theirs = gameEditionNamed(r.str()); // EDITION-1: "" from a host whose identity states none
 		if (!complete("join deny"))
 		{
 			return;
@@ -1525,7 +1551,14 @@ void LANAPI::handleMessage(const NetAddress &from, const std::vector<std::uint8_
 		}
 		m_pending = ACT_NONE;
 		note("join denied (" + std::to_string(reason) + ")");
-		event(Event{ Event::GameJoin, (ReturnType)reason });
+		Event e{ Event::GameJoin, (ReturnType)reason };
+		if (const std::optional<GameEdition> ours = m_profile.edition(); reason == RET_CRC_MISMATCH && ours && theirs && *ours != *theirs)
+		{
+			const std::string why = std::string("The host plays ") + gameEditionTitle(*theirs) + "; this game runs " + gameEditionTitle(*ours) + ".";
+			note("join denied: " + why);
+			e.text.assign(why.begin(), why.end());
+		}
+		event(e);
 		return;
 	}
 	case LANMessageType::REQUEST_GAME_LEAVE:
@@ -1598,6 +1631,10 @@ void LANAPI::handleMessage(const NetAddress &from, const std::vector<std::uint8_
 			{
 				note("system: " + utf8Of(text)); // WOTR2 milestone 8 (step 4): the host's refusals of a resumed war, in every player's log
 			}
+		}
+		else if (!m_inGame && std::any_of(m_lobbyPlayers.begin(), m_lobbyPlayers.end(), [&](const LobbyPlayer &p) { return p.nonce == nonce && p.address.port == from.port; }))
+		{
+			event(Event{ Event::Chat, RET_OK, -1, false, sender, text }); // ZH handleChat: in the lobby, a line of a player it knows; never a system line
 		}
 		return;
 	}
@@ -1768,7 +1805,7 @@ bool LANAPI::handleGameAnnounce(NetByteReader &r, std::uint32_t nonce, const Net
 	g.inProgress = r.flag();
 	g.profileDigest = r.str();
 	std::string error;
-	if (!NetPacket::readGameInfo(r, g.info, &error, true, true, true, true, true) || r.failed() || !r.atEnd()) // lane UBERJOIN-1: an announcement without the profile is Faithful; protocol 8: scaleCommandPoints
+	if (!NetPacket::readGameInfo(r, g.info, &error, true, true, true, true, true, true) || r.failed() || !r.atEnd()) // lane UBERJOIN-1: an announcement without the profile is Faithful; protocol 8: scaleCommandPoints; protocol 11: slotPreorder
 	{
 		m_errors.push_back("a malformed game announcement from " + from.text() + ": " + (error.empty() ? std::string("truncated or trailing bytes") : error));
 		return false;
@@ -1811,20 +1848,25 @@ bool LANAPI::handleRequestJoin(NetByteReader &r, const std::u16string &sender, c
 	auto deny = [&](ReturnType why) {
 		std::vector<std::uint8_t> h = header(LANMessageType::JOIN_DENY);
 		h.push_back((std::uint8_t)why);
+		NetByteWriter w;
+		w.str(m_profile.edition() ? gameEditionName(*m_profile.edition()) : "");
+		const std::vector<std::uint8_t> b = w.take();
+		h.insert(h.end(), b.begin(), b.end());
 		sendTo(from, h);
 		note("denied a join from " + from.text() + " (" + std::to_string((int)why) + ")");
 	};
+	// before the repeated request below: a player who comes back to the slot's address with another build or edition is not the one in the slot
+	if (digest != m_profile.digest)
+	{
+		deny(RET_CRC_MISMATCH);
+		return true;
+	}
 	const int already = slotOf(from);
 	if (already > 0)
 	{
 		std::vector<std::uint8_t> h = header(LANMessageType::JOIN_ACCEPT); // a repeated request: the same answer
 		h.push_back((std::uint8_t)already);
 		sendTo(from, h);
-		return true;
-	}
-	if (digest != m_profile.digest)
-	{
-		deny(RET_CRC_MISMATCH);
 		return true;
 	}
 	if (m_current.inProgress)
@@ -1906,7 +1948,7 @@ bool LANAPI::handleGameOptions(NetByteReader &r, const NetAddress &from, std::ui
 	LANGame g;
 	g.name = r.wstr();
 	std::string error;
-	if (!NetPacket::readGameInfo(r, g.info, &error, false, true, true, true, true)) // protocol 5: game mode; protocol 8: scaleCommandPoints
+	if (!NetPacket::readGameInfo(r, g.info, &error, false, true, true, true, true, true)) // protocol 5: game mode; protocol 8: scaleCommandPoints; protocol 11: slotPreorder
 	{
 		m_errors.push_back("malformed game options: " + error);
 		return false;
@@ -2021,13 +2063,14 @@ bool LANAPI::handleSlotRequest(NetByteReader &r, const NetAddress &from)
 	const int team = r.i32();
 	const int startPos = r.i32();
 	const int handicap = r.i32(); // lane OWNERFIX-2 (protocol 3)
+	const int preorder = r.i32(); // protocol 11: preorder entitlement (kKeep, 0, or 1)
 	if (r.failed() || !r.atEnd())
 	{
 		m_errors.push_back("a malformed slot request from " + from.text());
 		return false;
 	}
 	std::string why;
-	if (!slotRequestValid(m_current.info, playerTemplate, color, team, startPos, handicap, &why))
+	if (!slotRequestValid(m_current.info, playerTemplate, color, team, startPos, handicap, preorder, &why))
 	{
 		m_errors.push_back("a slot request from " + from.text() + " with the " + why + ": refused");
 		return false;
@@ -2038,7 +2081,14 @@ bool LANAPI::handleSlotRequest(NetByteReader &r, const NetAddress &from)
 		return true;
 	}
 	SkirmishGameInfo info = m_current.info;
-	applySlotRequest(info, s, playerTemplate, color, team, startPos, handicap);
+	// RW 0x64A31E: asked from a screen that still showed another scenario or map, the position may be none of this game's
+	const bool startRefused = startPos >= 0 && m_options.startPositionValid && !m_options.startPositionValid(info, startPos);
+	if (startRefused)
+	{
+		// no error: the request and the host's choice only crossed (openbfme_peer leaves the lobby at the first error)
+		note("a slot request from " + from.text() + " with the start position " + std::to_string(startPos) + ", which this game does not offer: kept the slot's");
+	}
+	applySlotRequest(info, s, playerTemplate, color, team, startRefused ? kKeep : startPos, handicap, preorder);
 	hostSetOptions(info);
 	return true;
 }

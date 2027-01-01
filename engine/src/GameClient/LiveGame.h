@@ -173,6 +173,7 @@ public:
 	// (filled in by the compiler) to waitIdle, which names the site of every blocking wait (logicWaitSites)
 	GameLogic &logic(const char *file = __builtin_FILE(), int line = __builtin_LINE()) { holdLogic(file, line); return *m_logic; }
 	DrawableManager &drawables() { return *m_drawables; }
+	WW3DAssetManager &assets() { return m_assets; } ///< the drawables' models (client side only)
 	// RENDER-2: the launch bone provider the logic's projectile launches ask (CombatState::setLaunchOffsets)
 	DrawableLaunchBones &launchBones(const char *file = __builtin_FILE(), int line = __builtin_LINE()) { holdLogic(file, line); return *m_launchBones; }
 	const LoadedMap &map() const { return m_map; }
@@ -244,6 +245,7 @@ public:
 	// answer is a refusal like a refused block. Either way the client is told the objects' model conditions (ClientEventRecorder::loadedObject) and
 	// the state is published and presented (refreshClient), so the next advance continues from the loaded frame.
 	bool loadSnapshot(const std::vector<std::uint8_t> &bytes, std::string *error, const std::function<std::string(GameLogic &)> &accept = nullptr);
+	unsigned snapshotLoads() const { return m_snapshotLoads; } ///< how often the game's objects were replaced by a snapshot's (the HUD's lists start over)
 	bool closed() const { return m_closed; } ///< lane SAVE-4e: a refused snapshot could not be undone (loadSnapshot)
 	// SMOOTH-1 (protocol owner): the logic frame of the last completion the driver consumed (what local input is stamped against), and the next batch frame
 	UnsignedInt protocolFrame() const { return m_protocolFrame; }
@@ -299,6 +301,8 @@ public:
 	std::string logicFailure() const;
 	// the exception's what(), or a name for one that is no std::exception
 	static std::string describeWorkerFailure(std::exception_ptr failure);
+	// Load roads.ini Bridge blocks into logic.bridges(); fatal on RotWK / BFME2, reported under S-5017 on BFME1.
+	static bool loadBridgeTemplates(ArchiveFileSystem &fs, GameLogic &logic, std::string *error);
 	// diagnostic (tests, --crash-test-logic): the worker's next frame throws std::runtime_error(text)
 	void setWorkerFrameFailure(const std::string &text);
 	struct ClientWindowStats
@@ -537,6 +541,7 @@ private:
 	bool m_threaded = false;
 	UnsignedInt m_dueFrame = 0;           ///< main thread: the logic frame the clock has made due (the last requested)
 	std::shared_ptr<const LogicSnapshot> m_presented, m_presentedPrev; ///< main thread
+	void takePublishedEventsLocked(); ///< m_publishedEvents to the end of m_heldEvents (m_pubMutex held)
 	std::vector<ClientEvent> m_heldEvents; ///< main thread: taken events of frames not presented yet
 	double m_presentedAlpha = 0.0;
 	unsigned long long m_heldPresentations = 0;
@@ -553,6 +558,7 @@ private:
 	double m_parkMs = 50.0;
 	std::chrono::steady_clock::time_point m_windowStart;
 	ClientWindowStats m_windowStats;
+	unsigned m_snapshotLoads = 0;
 	void noteWait(const std::string &site, double ms) const; ///< m_pubMutex held
 	// a main-thread lock of m_pubMutex that logs a contended acquisition under `site` (the worker held the mutex: publishing, taking work)
 	std::unique_lock<std::mutex> lockPublication(const char *site) const;

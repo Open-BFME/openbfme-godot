@@ -792,6 +792,66 @@ TEST_CASE("camera: the screen edge scrolls with a ramp of ScreenEdgeScrollRampTi
 	r.move(500, 400);
 }
 
+// Battle lines (docs/BATTLE-LINES.md), Enhanced only
+TEST_CASE("camera: with battle lines the middle drag tilts the view from the ground to straight above; Original only rotates")
+{
+	if (!haveWorld("camera middle drag"))
+	{
+		return;
+	}
+	CamRig r(shared());
+	TacticalCamera &c = *r.cam;
+	GameLogic &logic = r.input->context().logic;
+	const SimulationProfile before = logic.simulationProfile();
+	r.input->setBattleLines(true);
+	const auto drag = [&](int dx, int dy) {
+		r.move(500, 400);
+		r.button(HudInput::Button::Middle, true, 500, 400);
+		r.move(500 + dx, 400 + dy);
+		r.button(HudInput::Button::Middle, false, 500 + dx, 400 + dy);
+	};
+	for (SimulationProfile profile : { SimulationProfile::Faithful, SimulationProfile::Uber })
+	{
+		const bool enhanced = profile == SimulationProfile::Uber;
+		CAPTURE(enhanced);
+		logic.setSimulationProfile(profile);
+		c.setAngle(0.0f);
+		const Coord3D place = c.position();
+		const float start = c.elevation(), eye = c.eye().z;
+		drag(0, -40);
+		CHECK(c.elevation() - start == doctest::Approx(enhanced ? 40 * 0.005f : 0.0f).epsilon(1e-4)); // tolerance: float rounding of the angle sum
+		CHECK((c.eye().z > eye) == enhanced); // tolerance: whether it climbed at all; the angle above is the exact check
+		CHECK(c.getAngle() == 0.0f);
+		drag(100, 0);
+		CHECK(c.getAngle() == doctest::Approx(0.5f).epsilon(1e-4)); // tolerance: the camera normalises the angle through pi
+		drag(0, -390);
+		CHECK(c.elevation() == doctest::Approx(enhanced ? TacticalCamera::kHighestView : start)); // tolerance: float rounding of the angle sum
+		drag(0, 390);
+		CHECK(c.elevation() == doctest::Approx(enhanced ? TacticalCamera::kLowestView : start)); // tolerance: float rounding of the angle sum
+		if (enhanced)
+		{
+			// at the edge of the map the low view comes closer: the ground low on the screen is on the map
+			c.lookAt(Coord3D{ 0, 0, 0 });
+			const ICoord2D size = c.size();
+			for (float angle : { 0.0f, 0.5f, 1.5f, 3.0f, -2.0f })
+			{
+				CAPTURE(angle);
+				c.setAngle(angle);
+				Coord3D o, d;
+				REQUIRE(c.screenToRay({ size.x / 2, (int)(0.95f * (float)size.y) }, o, d));
+				const float t = (c.target().z - o.z) / d.z;
+				CHECK(o.x + d.x * t > -30.0f); // tolerance: the eye is lifted clear of the ground after the distance is chosen
+				CHECK(o.y + d.y * t > -30.0f); // tolerance: as above
+				CHECK(c.eye().z >= logic.getGroundHeight(c.eye().x, c.eye().y) + c.nearPlane()); // the ground never comes before the near plane
+			}
+			c.lookAt(place);
+		}
+		CHECK(c.position().x == place.x);
+		CHECK(c.position().y == place.y);
+	}
+	logic.setSimulationProfile(before);
+}
+
 TEST_CASE("camera: the middle button rotates, a middle click resets the view")
 {
 	if (!haveWorld("camera rotate"))

@@ -24,6 +24,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Combat/CombatState.h"
+#include "GameLogic/Object/CollisionManager.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/RetailObjectWorld.h"
 
@@ -829,8 +830,8 @@ TEST_CASE("move retail: two retail hordes standing 40 units apart meet in the co
 		b->setPosition(&pb);
 		testutil::completeHorde(b); // a horde makes its members where it stands (onBuildComplete, RW 0x8718ED)
 		g.logic.runLogicFrame();
-		g.ai->processCollisions();
-		const unsigned long long pairs = g.ai->collisionPairsLastFrame();
+		g.logic.collision().update();
+		const unsigned long long pairs = g.logic.collision().touchingLastUpdate();
 		g.logic.destroyObject(a);
 		g.logic.destroyObject(b);
 		g.logic.runLogicFrame();

@@ -65,6 +65,7 @@ private:
 	bool guardPosition(GameLogic &logic, const GameMessage &m);
 	bool guardObject(GameLogic &logic, const GameMessage &m);
 	bool formationMove(GameLogic &logic, const GameMessage &m);
+	bool battleLineMove(GameLogic &logic, const GameMessage &m, const FormationAssistant &data); // Enhanced: a fifth argument, the width of the drawn front
 	bool moveAndOrientate(GameLogic &logic, const GameMessage &m);
 	bool validPlayer(GameLogic &logic, const GameMessage &m);
 

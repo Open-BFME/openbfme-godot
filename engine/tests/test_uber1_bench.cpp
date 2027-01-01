@@ -27,15 +27,19 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
+#include "GameClient/ClientEvents.h"
 #include "GameClient/FrameCensus.h"
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
 #include "GameClient/LiveGame.h"
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
+#include "GameLogic/AI/AIPathfindParallel.h"
+#include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/NewGame/NewGame.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/ParallelUpdate.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 
 #include <algorithm>
@@ -206,8 +210,13 @@ void runBattle(ArchiveFileSystem &fs, RetailObjectWorld &world, const MapObjectO
 	}
 	out.spawnMs = wallMs() - spawnStart;
 	out.troopsMade = FrameCensus::count(logic).troops;
+	// the client events are taken after every frame, outside the timing, as the running game does when it publishes the frame (LiveGame::publish): left in the
+	// queue, a 20,000-troop battle's grew by tens of thousands a frame and its reallocations (up to seconds in one frame) were measured as logic
+	ClientEventRecorder *const events = dynamic_cast<ClientEventRecorder *>(logic.clientHooks());
+	REQUIRE(events != nullptr);
 	for (int f = 0; f < warmUp; ++f)
 	{
+		(void)events->take();
 		logic.runLogicFrame();
 		if (hashEveryFrame)
 		{
@@ -221,6 +230,14 @@ void runBattle(ArchiveFileSystem &fs, RetailObjectWorld &world, const MapObjectO
 		out.battalionsStart = c.battalions;
 	}
 	double troopsSum = 0.0;
+	const auto poolCounts = [&logic](std::uint64_t &solved, std::uint64_t &taken, std::uint64_t &prepared) {
+		const PathfindParallel *searches = logic.aiWorld() ? logic.aiWorld()->pathfinder().parallelSearches() : nullptr;
+		solved = searches ? searches->stats().solved : 0;
+		taken = searches ? searches->stats().taken : 0;
+		prepared = logic.parallelUpdate().stats().prepared;
+	};
+	std::uint64_t solved0 = 0, taken0 = 0, prepared0 = 0;
+	poolCounts(solved0, taken0, prepared0);
 	const GameLogic::Report before = logic.report(); // lane PERF-WS: the counts over the measured frames alone (before the timers and the sampler's window)
 	// OPENBFME_SAMPLER_FLAG=<file>: the file exists while the measured frames run (a sampling profiler records only then, not the warm-up)
 	const char *samplerFlag = std::getenv("OPENBFME_SAMPLER_FLAG");
@@ -234,6 +251,7 @@ void runBattle(ArchiveFileSystem &fs, RetailObjectWorld &world, const MapObjectO
 	const double cpu0 = processCpuMs(), wall0 = wallMs();
 	for (int f = 0; f < frames; ++f)
 	{
+		(void)events->take();
 		const double t0 = wallMs(), c0 = perfbench::nowMs();
 		PhaseTimes ph;
 		for (int phase = 1; phase <= 6; ++phase)
@@ -271,6 +289,10 @@ void runBattle(ArchiveFileSystem &fs, RetailObjectWorld &world, const MapObjectO
 	out.framesWallMs = wallMs() - wall0;
 	out.processCpuMs = cpu0 >= 0.0 ? processCpuMs() - cpu0 : -1.0;
 	const GameLogic::Report after = logic.report(); // after the timers stopped
+	poolCounts(out.searchesSolved, out.searchesTaken, out.modulesPrepared);
+	out.searchesSolved -= solved0;
+	out.searchesTaken -= taken0;
+	out.modulesPrepared -= prepared0;
 	out.objectsEnd = countObjects(logic);
 	out.weaponStatusSerialFrames = after.weaponStatusSerialFrames - before.weaponStatusSerialFrames;
 	out.weaponStatusPooledFrames = after.weaponStatusPooledFrames - before.weaponStatusPooledFrames;
@@ -318,10 +340,11 @@ TEST_CASE("uber bench: 10k / 20k / 40k unit battles on map mp fall back 8p, fait
 			std::printf("  info: uber bench %s %d troops: %d made, %d warm-up frames, then living troops %d at the start (%d hordes), sustained mean %.0f, min %d, %d at the end; %zu objects "
 						"made (map objects %zu; spawn %.0f ms); %d logic threads, %zu frames: TICK (logic + hash) mean %.2f ms p99 %.2f max %.2f; logic wall "
 						"mean %.2f ms p99 %.2f max %.2f (frame %d); thread CPU mean %.2f ms; phases 1..6 mean %.2f / %.2f / %.2f / %.2f / %.2f / %.2f ms; state "
-						"hash mean %.2f ms max %.2f (%llu dispatches, %llu chunks on workers); cores used %.2f; ticks over 200 ms %d of %zu; hash chain %08x\n",
+						"hash mean %.2f ms max %.2f (%llu dispatches, %llu chunks on workers); pool: %llu path searches solved, %llu taken, %llu modules prepared; cores used %.2f; ticks over 200 ms %d of %zu; hash chain %08x\n",
 				simulationProfileName(profile), units, r.troopsMade, warmUp, r.troopsStart, r.battalionsStart, r.troopsMean, r.troopsMin, r.troopsEnd, r.units, r.objectsBefore,
 				r.spawnMs, JobSystem::logic().threadCount(), r.wallMs.size(), t.mean, t.p99, t.max, w.mean, w.p99, w.max, w.worstFrame, c.mean, phase[1],
 				phase[2], phase[3], phase[4], phase[5], phase[6], h.mean, h.max, (unsigned long long)r.hashDispatches, (unsigned long long)r.hashWorkerChunks,
+				(unsigned long long)r.searchesSolved, (unsigned long long)r.searchesTaken, (unsigned long long)r.modulesPrepared,
 				r.processCpuMs >= 0.0 && r.framesWallMs > 0.0 ? r.processCpuMs / r.framesWallMs : -1.0, over, r.tickMs.size(),
 				(unsigned)perfbench::chain(r.hashes));
 			// OPENBFME_UBER_FRAMES_DUMP=1: every measured frame's logic wall time, its six phases and the state hash (the spikes behind the p99)

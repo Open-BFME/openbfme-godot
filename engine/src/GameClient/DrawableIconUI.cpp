@@ -2,15 +2,18 @@
 // See GameClient/DrawableIconUI.h for the target facts and the addresses. Client only (excluded from the simulation audit): plain float arithmetic.
 
 #include "GameClient/DrawableIconUI.h"
+#include "Common/JobSystem.h"
 #include "GameClient/LocalizedText.h"
 
 #include "Common/INI/HostRealText.h"
 #include "Common/Player.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameClient/DrawGroupInfo.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/DrawableManager.h"
 #include "GameClient/GUI/GameTextSource.h"
+#include "GameClient/GUI/GameWindowManager.h"
 #include "GameClient/GUI/Image.h"
 #include "GameClient/GUI/LoadScreenInfo.h"
 #include "GameClient/LogicSnapshot.h"
@@ -327,38 +330,88 @@ void DrawableIconUI::build(GameLogic &logic, const DrawableManager &drawables, c
 		bool vet;
 	};
 	std::vector<Queued> queued;
-	for (size_t id = 1; id < drawables.slotCount(); ++id)
-	{
+	// the health bar's rectangle (Drawable + 0x460 .. + 0x46C); false: off the screen
+	const auto place = [&](const Drawable &d, Object &obj, Queued &q) -> bool {
+		const TemplateBox &box = boxOf(*obj.getTemplate());
+		float half = box.radius * box.scale;
+		half = std::min(std::max(half, 20.0f), 150.0f);
+		const float width = std::max(half * 2.0f, 20.0f);
+		Coord3D anchor = iconAnchor(logic, drawables, d, obj, box.heightOffset, box.maxHeight);
+		ICoord2D sp;
+		if (!onScreen(view, anchor, sp))
+		{
+			if (!obj.isUnderConstruction())
+			{
+				return false;
+			}
+			anchor.z -= (anchor.z - d.getPosition()->z) * 0.333f; // RW 0x6791C2 (0.333 RW 0xC11140)
+			if (!onScreen(view, anchor, sp))
+			{
+				return false;
+			}
+		}
+		const float w = zoomScale * width;
+		q.d = &d;
+		q.obj = &obj;
+		q.x0 = (float)(int)((float)sp.x - w * 0.45f);
+		q.y0 = (float)(int)((float)sp.y - 2.0f);
+		q.x1 = (float)(int)(q.x0 + w);
+		q.y1 = (float)(int)(q.y0 + 4.0f);
+		return true;
+	};
+	// whose drawable stands for a HORDE: its banner carrier's (horde interface slot 0x118 -> H+0x26C, RW 0x8705A6), else its first member's (slot 0x110,
+	// RW 0x87055D: the first contained object, else the first of H+0x170); null: none
+	const auto standIn = [&](Object &horde) -> Object * {
+		const HordeContain *h = dynamic_cast<const HordeContain *>(horde.getContain());
+		if (!h)
+		{
+			return nullptr;
+		}
+		Object *carrier = h->bannerCarrier() ? logic.findObjectByID(h->bannerCarrier()) : nullptr;
+		if (!carrier && !h->getContainedItemsList()->empty())
+		{
+			carrier = h->getContainedItemsList()->front();
+		}
+		if (!carrier && !h->core().registeredMembers().empty())
+		{
+			carrier = logic.findObjectByID((ObjectID)*h->core().registeredMembers().begin());
+		}
+		return carrier;
+	};
+	// which drawables can have an icon: only reads, so a big battle's thousands are asked on the client job pool. The pool's threads have no world context
+	// (JobSystem.h), so what this world's stores answer is taken here or left to the lists below
+	const ExperienceLevelSystem *const levels = TheExperienceLevelSystem;
+	const auto candidate = [&](size_t id) -> bool {
 		const Drawable *d = drawables.find((DrawableID)id);
-		Object *obj = d ? logic.findObjectByID(d->getObjectID()) : nullptr;
+		const Object *obj = d ? logic.findObjectByID(d->getObjectID()) : nullptr;
 		if (!obj || !obj->getTemplate())
 		{
-			continue;
+			return false;
 		}
 		// RW 0x4853EB: only a drawn drawable queues its icons (not hidden, RW 0x67055A; the shroud of the object for the local player at most 2, RW 0x68D8F7):
 		// an enemy's invisible object is not drawn (InvisibilityManager::clientLook 5, the drawable's hidden state RW 0x6760F9) and shows no bar, text or mark.
 		if (d->stealthHidden()) // lane STEALTHLOOK-1: the drawable's +0x43E (look 5 on a drawable that can hide, RW 0x6760F9)
 		{
-			continue;
+			return false;
 		}
 		// lane ZOOM-1: the drawable's hidden state (RW 0x67055A: a rider of an ENCLOSED container, a horde member gone into a garrison: Object's
 		// drawable-hidden flag, RW 0x6718FB) and the shroud test (the presented snapshot's status, as the device draws it: FOGGED or SHROUDED, no icons)
 		if (obj->isDrawableHidden())
 		{
-			continue;
+			return false;
 		}
 		if (s.snapshot && s.shroudDrawn)
 		{
 			const ObjectSnapshot *rec = s.snapshot->find(obj->getID());
 			if (!rec || rec->shroudedForLocal || rec->objectShroud > (int)OBJECTSHROUD_PARTIAL_CLEAR)
 			{
-				continue; // not presented yet, or out of the local player's sight
+				return false; // not presented yet, or out of the local player's sight
 			}
 		}
 		// RW 0x68DF5B: the health box width
 		if (kindOf(*obj, IGNORED_IN_GUI))
 		{
-			continue;
+			return false;
 		}
 		// A decoration exists only for a health bar, a construction caption or a veterancy mark. The health bar's own gate
 		// (wantsHealthBar) admits an object only when it is selected (or its container is), under the mouse, or the mode shows
@@ -383,46 +436,39 @@ void DrawableIconUI::build(GameLogic &logic, const DrawableManager &drawables, c
 		bool vetCandidate = false;
 		if (s.veterancyFilter && obj->getExperienceTracker() && !hordeMember)
 		{
-			// the same rank gate as the marks list below: none at rank <= 1, nor for a level of
-			// RequiredExperience <= 1 without a next level. Most hordes are rank 1, and their anchor sums every member.
-			const ExperienceTracker *xp = obj->getExperienceTracker();
-			const ExperienceLevelTemplate *level = TheExperienceLevelSystem ? TheExperienceLevelSystem->findLevel(xp->getLevelName()) : nullptr;
-			vetCandidate = level && level->m_rank > 1 && !(level->m_requiredExperience <= 1 && !xp->upcomingLevel());
+			// the marks list's rank gate: none at rank <= 1 (most hordes are rank 1, and their anchor sums every member). Its other gate, a level of
+			// RequiredExperience <= 1 without a next level, asks the world's level store (ExperienceTracker::upcomingLevel) and is left to that list
+			const ExperienceLevelTemplate *level = levels ? levels->findLevel(obj->getExperienceTracker()->getLevelName()) : nullptr;
+			vetCandidate = level && level->m_rank > 1;
 		}
 		// The marks list inserts "[S-1951] no VeterancyPipDrawObjectFilter" when a living non-member with a tracker reaches it
 		// and the filter is missing. Those objects emit no decoration, so skipping them would drop the note. Keep them in the
 		// walk; the marks list still inserts the note only after the same on-screen queue the old walk used.
 		const bool noteCandidate = !s.veterancyFilter && obj->getExperienceTracker() && !obj->isEffectivelyDead() && !hordeMember;
-		if (!barCandidate && !obj->isUnderConstruction() && !vetCandidate && !noteCandidate)
+		return barCandidate || selected.count(obj->getID()) != 0 || obj->isUnderConstruction() || vetCandidate || noteCandidate;
+	};
+	const size_t slots = drawables.slotCount();
+	m_candidates.assign(slots, 0);
+	constexpr size_t kParallelMinimum = 1024;
+	JobSystem::client().parallelFor(slots, slots < kParallelMinimum ? std::max<size_t>(slots, 1) : 128, [&](size_t, size_t begin, size_t end) {
+		for (size_t id = std::max<size_t>(begin, 1); id < end; ++id)
+		{
+			m_candidates[id] = candidate(id) ? 1 : 0;
+		}
+	});
+	for (size_t id = 1; id < slots; ++id)
+	{
+		if (!m_candidates[id])
 		{
 			continue;
 		}
-		const TemplateBox &box = boxOf(*obj->getTemplate());
-		float half = box.radius * box.scale;
-		half = std::min(std::max(half, 20.0f), 150.0f);
-		const float width = std::max(half * 2.0f, 20.0f);
-		Coord3D anchor = iconAnchor(logic, drawables, *d, *obj, box.heightOffset, box.maxHeight);
-		ICoord2D sp;
-		if (!onScreen(view, anchor, sp))
-		{
-			if (!obj->isUnderConstruction())
-			{
-				continue;
-			}
-			anchor.z -= (anchor.z - d->getPosition()->z) * 0.333f; // RW 0x6791C2 (0.333 RW 0xC11140)
-			if (!onScreen(view, anchor, sp))
-			{
-				continue;
-			}
-		}
-		const float w = zoomScale * width;
+		const Drawable *d = drawables.find((DrawableID)id);
+		Object *obj = logic.findObjectByID(d->getObjectID());
 		Queued q;
-		q.d = d;
-		q.obj = obj;
-		q.x0 = (float)(int)((float)sp.x - w * 0.45f);
-		q.y0 = (float)(int)((float)sp.y - 2.0f);
-		q.x1 = (float)(int)(q.x0 + w);
-		q.y1 = (float)(int)(q.y0 + 4.0f);
+		if (!place(*d, *obj, q))
+		{
+			continue;
+		}
 		q.vet = !obj->isEffectivelyDead();
 		queued.push_back(q);
 	}
@@ -523,26 +569,12 @@ void DrawableIconUI::build(GameLogic &logic, const DrawableManager &drawables, c
 		{
 			continue;
 		}
-		// whose drawable carries the marks: a HORDE's banner carrier (horde interface slot 0x118 -> H+0x26C, RW 0x8705A6), else its first member (slot 0x110,
-		// RW 0x87055D: the first contained object, else the first of H+0x170); none: no marks. Another object: its own
+		// whose drawable carries the marks; none: no marks. Another object: its own
 		const Drawable *markDrawable = q.d;
 		const Object *markObject = &obj;
 		if (kindOf(obj, HORDE) && obj.getContain())
 		{
-			const HordeContain *h = dynamic_cast<const HordeContain *>(obj.getContain());
-			const Object *carrier = nullptr;
-			if (h)
-			{
-				carrier = h->bannerCarrier() ? logic.findObjectByID(h->bannerCarrier()) : nullptr;
-				if (!carrier && !h->getContainedItemsList()->empty())
-				{
-					carrier = h->getContainedItemsList()->front();
-				}
-				if (!carrier && !h->core().registeredMembers().empty())
-				{
-					carrier = logic.findObjectByID((ObjectID)*h->core().registeredMembers().begin());
-				}
-			}
+			const Object *carrier = standIn(obj);
 			markDrawable = carrier ? drawables.findByObject(carrier->getID()) : nullptr;
 			markObject = carrier;
 			if (!markDrawable)
@@ -605,14 +637,67 @@ void DrawableIconUI::build(GameLogic &logic, const DrawableManager &drawables, c
 			}
 		}
 	}
+	// list 3: the group numbers (RW 0x673F6D)
+	const Player *const local = logic.players().getLocalPlayer();
+	if (!s.groupInfo || !s.metrics || !s.text || !local)
+	{
+		return;
+	}
+	const DrawGroupInfo &info = *s.groupInfo;
+	for (const Queued &q : queued)
+	{
+		Object &obj = *q.obj;
+		if (!q.vet || !selected.count(obj.getID()) || obj.getControllingPlayer() != local)
+		{
+			continue;
+		}
+		const int number = DrawGroupInfo::squadNumberOf(*local, obj);
+		if (number < 0)
+		{
+			continue;
+		}
+		Queued at = q;
+		if (kindOf(obj, HORDE_KIND) && obj.getContain())
+		{
+			Object *carrier = standIn(obj);
+			const Drawable *d = carrier && carrier->getTemplate() ? drawables.findByObject(carrier->getID()) : nullptr;
+			if (!d || !place(*d, *carrier, at))
+			{
+				continue;
+			}
+		}
+		else if (obj.getContainedBy() && kindOf(*obj.getContainedBy(), HORDE_KIND))
+		{
+			continue;
+		}
+		const std::string label = "NUMBER:" + std::to_string(number); // RW 0xBDDDA0
+		std::u16string text;
+		if (!s.text->fetch(label, text))
+		{
+			m_notes.insert("the string table has no " + label + ": no group number");
+			continue;
+		}
+		IconUIOp t;
+		t.kind = IconUIOp::TEXT;
+		t.object = obj.getID();
+		t.font.name = info.fontName, t.font.pointSize = info.fontSize, t.font.bold = info.fontIsBold;
+		t.text = loadScreenU16ToUtf8(text);
+		// the percent offsets are of the object's own bar (RW 0x674058, 0x674083)
+		t.x = (float)(DrawGroupInfo::place(info.x, (int)at.x0, (int)q.x1 - (int)q.x0) - s.metrics->textWidth(t.font, text));
+		t.y = (float)(DrawGroupInfo::place(info.y, (int)at.y0, (int)q.y1 - (int)q.y0) - s.metrics->fontHeight(t.font));
+		t.color = info.usePlayerColor ? (std::uint32_t)local->getPlayerColor() : info.colorForText;
+		t.dropColor = info.colorForDropShadow;
+		t.dropX = info.dropShadowOffsetX, t.dropY = info.dropShadowOffsetY;
+		out.push_back(t);
+	}
 }
 
 std::vector<std::string> DrawableIconUI::acceptanceStops()
 {
 	return {
 		"[S-1950] the drawable decorations (HUD-5): the health bar (unit, structure and construction looks RW 0x6723C3 / 0x6721CC / 0x671FD5), the construction text and "
-		"the veterancy marks (a horde's on its banner carrier or first member, RW 0x67939F) run as RW 0x679129 / 0x676346 / 0x677CF9 / 0x6780DF, with the stealth tests "
-		"(RW 0x4853EB, 0x6763DA); not ported: the wall upgrade's \"upgrade active\" test, the other decoration lists (the group number, the caption, lists 1, 3, 5)",
+		"the veterancy marks and the control group's number (a horde's on its banner carrier or first member, RW 0x67939F / 0x673F6D) run as RW 0x679129 / 0x676346 / 0x677CF9 / 0x6780DF, with the stealth tests "
+		"(RW 0x4853EB, 0x6763DA); not ported: the wall upgrade's \"upgrade active\" test, the other decoration lists (the caption, lists 1, 5)",
 		"[S-1951] the drawable decorations' inference: the in-game UI's drawable caption font of the construction text (InGameUI + 0x7A0 / + 0x7A4), the icon toggle "
 		"(TheGameLogic + 0x9A) and the script letterbox (TheScriptEngine + 0x1A238) of the queue, the queue's fog / shroud test (RW 0x68D8F7 <= 2) read from the presented snapshot (one client frame behind the live logic the icons read), the "
 		"horde anchor's H+0x170 set taken as HordeContainCore's registered members (the members on their way into a garrison are kept apart)",

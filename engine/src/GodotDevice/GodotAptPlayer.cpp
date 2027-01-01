@@ -611,6 +611,7 @@ const char *shellActionName(ShellAction a)
 		case ShellAction::OnlineLoadWar: return "OnlineLoadWar";
 		case ShellAction::LanLoadWar: return "LanLoadWar";
 		case ShellAction::SaveGameFile: return "SaveGameFile"; // lane SAVE-2
+		case ShellAction::SaveReplayFile: return "SaveReplayFile";
 		case ShellAction::LoadGameFile: return "LoadGameFile";
 		case ShellAction::DeleteGameFile: return "DeleteGameFile";
 		case ShellAction::QuitMenuSave: return "QuitMenuSave";
@@ -834,6 +835,9 @@ struct AptMenuPlayer::Impl
 	// the visible commands of each level in the last list built (level_drawn; the front-end background's level is Background.apt)
 	std::string drawnBackdrop;
 	std::map<int, int64_t> levelCommands;
+	// Background.apt replaces the front-end View3D's parent clip on the way back.
+	std::string frontEndPath;
+	std::uint64_t lastFrontEndStep = 0;
 	std::vector<std::string> backgroundPaths; // the front-end background's visible commands (paths, alpha), for the reports
 	// lane CAMP-2: the BinkMovie components on screen (the clip's path -> its movie stream), started when first drawn, advanced on the render clock
 	struct MovieSlot
@@ -1807,6 +1811,8 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 	m->drawnTexts.clear();
 	m->levelCommands.clear();
 	m->backgroundPaths.clear();
+	m->frontEndPath.clear();
+	m->lastFrontEndStep = 0;
 	m->drawnBackdrop.clear();
 	m->fs = fs;
 	m->presentationFs = presentationFs;
@@ -1922,6 +1928,7 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(now)), " (", toGodot(sm->options.get(now)), ")");
 	}
 	sm->environment.options = &sm->options;
+	sm->environment.availableLinearCampaigns = world->object_world()->linearCampaigns().availableNames(); // EDITION-1: value snapshot; survives RetailObjectWorld::reloadState()
 	// lane CAMPSAVE-1: GlobalData::applyOptionPreferences (RW 0x641DED -> RW 0x6E5E16): TheGlobalData + 0xAF5 = Options.ini's BCU compared with "true" by
 	// _strcmpi (a missing key: false)
 	sm->environment.bonusCampaignUnlocked = sm->options.has("BCU") && AsciiStringUtil::compareNoCase(sm->options.get("BCU"), "true") == 0;
@@ -3049,6 +3056,20 @@ Dictionary AptMenuPlayer::notification_box(const Dictionary &request)
 		n.opaque = (bool)request.get("opaque", false);
 		box.open(n);
 	}
+	else if (kind == "show_text") // a hero's notice (RW 0x6A03A9, InGameHudNode.take_hero_notices): always the main place, not opaque (RW 0x6A04BB)
+	{
+		InGameNotificationBoxMovieClip::Notice n;
+		const Char16String message = String(request.get("message", "")).utf16();
+		if (!InGameNotificationBoxMovieClip::makeTextNotice(sm.notificationSettings, sm.environment.gameText, toNative(String(request.get("type", ""))),
+				UnicodeString(message.get_data(), (size_t)message.length()), (unsigned)(int64_t)request.get("timeout_ms", (int64_t)0),
+				toNative(String(request.get("image", ""))), n))
+		{
+			out["error"] = "unknown notification type '" + String(request.get("type", "")) + "' (RW 0x621E3A: nothing is shown)";
+			out["state"] = box.state();
+			return out;
+		}
+		box.open(n);
+	}
 	else if (kind == "update")
 	{
 		out["audio"] = toGodot(box.update((unsigned)(int64_t)request.get("now_ms", (int64_t)0), (bool)request.get("letterboxed", false)));
@@ -3302,6 +3323,14 @@ Dictionary AptMenuPlayer::set_load_screen_from_game(const Dictionary &resolved)
 		out["error"] = toGodot(next.error);
 		return out;
 	}
+	if ((bool)resolved.get("restart_preview", false))
+	{
+		auto *lobby = dynamic_cast<AptSkirmish *>(sm->shell->findScreenByFilename("Skirmish.apt"));
+		if (!lobby || !lobby->restoreRestartPreview(message.game, error))
+		{
+			out["preview_error"] = lobby ? toGodot(error) : String("missing Skirmish screen");
+		}
+	}
 	m->shell->loadScreen = std::move(next);
 	const LoadScreenInfo &info = m->shell->loadScreen;
 	Array cards;
@@ -3392,8 +3421,8 @@ Dictionary AptMenuPlayer::lobby_gadget_rect(const String &name)
 Dictionary AptMenuPlayer::strategic_setup(const Dictionary &request)
 {
 	// lane WOTR-2: the War of the Ring setup's map preview (AptSkirmish's LivingWorld gadget). request.kind: "state" (default), "hover" {region} (-1: none),
-	// "click" {region, right}. Answers {found, visible, rect {x, y, w, h} (viewport pixels), region_campaign, holders: [{region, slot, color}],
-	// next_slot, next_color, hover, selectable [bool per region], taken (a click), territory (the description's text)}
+	// "click" {region, right}. Answers {found, visible, rect {x, y, w, h} (viewport pixels), region_campaign, holders: [{region, slot, color, home}], free_starts [region],
+	// next_slot, next_color, hover, hover_regions [region], selectable [bool per region], taken (a click), territory (the description's text)}
 	Dictionary out;
 	out["found"] = false;
 	if (!m->shell || !m->shell->shell)
@@ -3463,16 +3492,29 @@ Dictionary AptMenuPlayer::strategic_setup(const Dictionary &request)
 	for (const auto &h : screen->regionHolders())
 	{
 		Dictionary d;
-		d["region"] = h.first;
-		d["slot"] = h.second;
-		d["color"] = colorOf(h.second);
+		d["region"] = h.region;
+		d["slot"] = h.slot;
+		d["color"] = colorOf(h.slot);
+		d["home"] = h.home;
 		holders.push_back(d);
 	}
 	out["holders"] = holders;
+	Array freeStarts;
+	for (const int region : screen->freeStartRegions())
+	{
+		freeStarts.push_back(region);
+	}
+	out["free_starts"] = freeStarts;
 	const int next = screen->nextStartSlot();
 	out["next_slot"] = next;
 	out["next_color"] = colorOf(next);
 	out["hover"] = screen->hoveredRegion();
+	Array hoverRegions;
+	for (const int region : screen->hoveredRegions())
+	{
+		hoverRegions.push_back(region);
+	}
+	out["hover_regions"] = hoverRegions;
 	Array selectable;
 	for (int r = 0; c && r < (int)c->regions.size(); ++r)
 	{
@@ -3532,6 +3574,7 @@ Dictionary AptMenuPlayer::lobby_state()
 		d["team"] = (int64_t)s.teamNumber;
 		d["start"] = (int64_t)s.startPos;
 		d["handicap"] = (int64_t)s.handicap; // lane OWNERFIX-2
+		d["preorder"] = s.isPreorder;
 		d["name"] = s.isOccupied() ? toGodot(u16ToUtf8(s.name)) : String();
 		slots.push_back(d);
 	}
@@ -3805,6 +3848,17 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 				errors.push_back(toGodot("slot " + std::to_string(slot) + ": the start region " + std::to_string((int)(int64_t)sd["start_region"]) + " cannot be picked"));
 			}
 		}
+		if (sd.has("preorder"))
+		{
+			if (sd["preorder"].get_type() != Variant::BOOL)
+			{
+				errors.push_back(toGodot("slot " + std::to_string(slot) + ": preorder must be a bool"));
+			}
+			else if (!screen->setSlotPreorder(slot, (bool)sd["preorder"]))
+			{
+				errors.push_back(toGodot("slot " + std::to_string(slot) + ": preorder could not be set"));
+			}
+		}
 		if (sd.has("hero"))
 		{
 			// lane CAH-1: the Hero combo (RW 0x842C93): a hero's unique id, "-" (none) or "random"
@@ -4050,6 +4104,12 @@ int AptMenuPlayer::tick(double delta)
 		// WindowManager::update (retail 0x0046E850): pending pop / loads, focus, the movies, the gadget layer, the screens' updates, the tooltip.
 		// Rebuild the APT render list / canvas only when the movie actually stepped, window/APT state mutated, or gadgets / tooltips are active.
 		m->shell->wm->update(ms);
+		// Track the last *movie update* with the front end still shown.
+		// Several updates can run without a canvas render before the pop.
+		if (m->shell->wm->backgroundMode() == 1)
+		{
+			m->lastFrontEndStep = m->A()->frameCount();
+		}
 		if (m->shell->strategicHud)
 		{
 			const Vector2 window = windowSize();
@@ -4171,6 +4231,7 @@ RID AptMenuPlayer::takeItem(RID parent, int drawIndex)
 		rs->canvas_item_clear(r);
 		rs->canvas_item_set_canvas_group_mode(r, RenderingServer::CANVAS_GROUP_MODE_DISABLED, 5.0f, false, 0.0f, false);
 		rs->canvas_item_set_clip(r, false);
+		rs->canvas_item_set_modulate(r, Color(1, 1, 1, 1));
 		rs->canvas_item_set_custom_rect(r, false, Rect2());
 		rs->canvas_item_set_material(r, RID());
 		rs->canvas_item_set_copy_to_backbuffer(r, false, Rect2());
@@ -4200,6 +4261,7 @@ void AptMenuPlayer::freeItemPool()
 
 void AptMenuPlayer::render(bool force)
 {
+	m->view3d.setLoading(m->shell && m->shell->shell && dynamic_cast<AptLoadScreen *>(m->shell->shell->top()));
 	m->view3d.syncVisibility(); // visibility can change without dirtying the retained canvas
 	if (!m_booted)
 	{
@@ -4328,6 +4390,55 @@ void AptMenuPlayer::render(bool force)
 		in.textBadges = &wm->textBadges(); // lane PLATFORMICON-1: a field with an icon at its left leaves it room
 	}
 	BuildAptCanvas(rl, in, m->list);
+	// Keep the same live viewer across Background.apt's show and hide clips.
+	// A new path would start PLAY_TO_FRAME at zero, already invisible.
+	if (backgroundLevel >= 0 && (m->shell->wm->backgroundMode() == 1 || !m->frontEndPath.empty()))
+	{
+		const auto backdrop = [backgroundLevel](const AptCanvasOp &op) {
+			return op.level == backgroundLevel && op.renderObject == "SFE_MenuBkgrnd";
+		};
+		auto &ops = m->list.ops;
+		auto current = std::find_if(ops.begin(), ops.end(), backdrop);
+		if (m->shell->wm->backgroundMode() == 1 && current != ops.end())
+		{
+			m->frontEndPath = current->path;
+			m->lastFrontEndStep = m->A()->frameCount();
+		}
+		else if (!m->frontEndPath.empty() && m->shell->shell && dynamic_cast<AptMainMenu *>(m->shell->shell->top()) && !m->presentationFs->is_bfme1())
+		{
+			if (current != ops.end())
+			{
+				current->path = m->frontEndPath;
+				m->lastFrontEndStep = 0;
+			}
+			else if (m->lastFrontEndStep != 0 && m->A()->frameCount() <= m->lastFrontEndStep + 1)
+			{
+				// runInit can remove the old parent one step before the new one.
+				// Expire the cover even if the entire hide clip goes undrawn.
+				const auto &old = m->drawnList.ops;
+				auto previous = std::find_if(old.begin(), old.end(), backdrop);
+				if (m->drawnValid && previous != old.end())
+				{
+					auto next = std::find_if(ops.begin(), ops.end(), [backgroundLevel](const AptCanvasOp &op) { return op.level > backgroundLevel; });
+					ops.insert(next, *previous);
+				}
+			}
+			else
+			{
+				m->frontEndPath.clear();
+			}
+		}
+		else
+		{
+			m->frontEndPath.clear();
+			m->lastFrontEndStep = 0;
+		}
+	}
+	else if (backgroundLevel < 0)
+	{
+		m->frontEndPath.clear();
+		m->lastFrontEndStep = 0;
+	}
 	std::uint64_t t2 = time->get_ticks_usec();
 	const bool haveGadgets = buildGadgets(m->gadgets);
 	if (haveGadgets && m->shell && m->shell->wm)
@@ -4396,6 +4507,9 @@ void AptMenuPlayer::render(bool force)
 	{
 		m->nativeHook->endCanvas();
 	}
+	// Synchronous restart and loading frames bypass _process. A retained canvas
+	// still needs its live View3D poses advanced before the buffer swap.
+	if (force && m->shell && !m->nativeHook) m->view3d.advance();
 	std::uint64_t t3 = time->get_ticks_usec();
 	m->listUs += t1 - t0;
 	m->canvasUs += t2 - t1;
@@ -4886,7 +5000,10 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 					auto g = gadgetOfPath.find(op.path);
 					if (g != gadgetOfPath.end())
 					{
-						m->gadgetAnchors[g->second] = newItem(parents.back());
+						const RID anchor = newItem(parents.back());
+						m->gadgetAnchors[g->second] = anchor;
+						// Native window children (including start markers and scrollbars) bypass the movie's mesh colours.
+						rs->canvas_item_set_modulate(anchor, Color(1, 1, 1, op.placeholderColor[3]));
 						current = RID();
 					}
 				}
@@ -4919,7 +5036,8 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 						}
 					}
-					m->view3d.draw(item, Rect2(minx, miny, maxx - minx, maxy - miny), op, AptView3DOnMenuLevel(op.path, menuLevels));
+					const bool scoreScreen = m->shell && m->shell->shell && dynamic_cast<AptTimeLine *>(m->shell->shell->top());
+					m->view3d.draw(item, Rect2(minx, miny, maxx - minx, maxy - miny), op, AptView3DOnMenuLevel(op.path, menuLevels), scoreScreen);
 					break;
 				}
 				if (m->shell && op.nativeTag && m->shell->wm->renderCallback(op.symbolName))
@@ -5132,7 +5250,7 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 							RID item = newItem(parents.back());
 							current = RID();
-							addTextureUV(rs, item, Rect2(minx, miny, maxx - minx, maxy - miny), it->second, picture->uvLo, picture->uvHi, Color(1, 1, 1, 1));
+							addTextureUV(rs, item, Rect2(minx, miny, maxx - minx, maxy - miny), it->second, picture->uvLo, picture->uvHi, Color(1, 1, 1, op.placeholderColor[3]));
 						}
 						break;
 					}
@@ -5194,7 +5312,7 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 							rs->canvas_item_set_material(item, material->get_rid());
 						}
-						rs->canvas_item_add_texture_rect_region(item, Rect2(minx, miny, maxx - minx, maxy - miny), tex->get_rid(), src, Color(1, 1, 1, 1));
+						rs->canvas_item_add_texture_rect_region(item, Rect2(minx, miny, maxx - minx, maxy - miny), tex->get_rid(), src, Color(1, 1, 1, picture ? op.placeholderColor[3] : 1.0f));
 						break;
 					}
 				}
@@ -5580,6 +5698,19 @@ void AptMenuPlayer::drawGadgets(const GadgetDrawList &commands)
 					break; // reported through gadgetErrors
 				}
 				const Vector2 a = toWindow((float)c.x0, (float)c.y0), b = toWindow((float)c.x1, (float)c.y1);
+				// Checkbox sprites share an atlas with opaque controls immediately above and below.
+				// Keep bilinear samples inside the first and last texel centres at fractional scales.
+				// Only the image coordinates change. The gadget's layout and hit rectangle stay intact.
+				if (c.drawer && c.x1 - c.x0 == c.y1 - c.y0 && sm.layer->gadgets().winIsAlive(c.drawer) &&
+					BitTest(const_cast<GameWindow *>(c.drawer)->winGetStyle(), GWS_CHECK_BOX))
+				{
+					const float dx = std::clamp(img->uvHi[0] - img->uvLo[0], -1.0f / texture->get_width(), 1.0f / texture->get_width()) * 0.5f;
+					const float dy = std::clamp(img->uvHi[1] - img->uvLo[1], -1.0f / texture->get_height(), 1.0f / texture->get_height()) * 0.5f;
+					const float lo[] = { img->uvLo[0] + dx, img->uvLo[1] + dy };
+					const float hi[] = { img->uvHi[0] - dx, img->uvHi[1] - dy };
+					addTextureUV(rs, item(), Rect2(a, b - a), texture, lo, hi, colour(c.color));
+					break;
+				}
 				addTextureUV(rs, item(), Rect2(a, b - a), texture, img->uvLo, img->uvHi, colour(c.color));
 				break;
 			}

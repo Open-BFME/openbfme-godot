@@ -758,6 +758,18 @@ const W3DGpuHierarchyEntry &W3DGpuPoseBank::ensureHierarchy(const HTreeClass &tr
 	return m_hierarchyMap.emplace(&tree, std::move(entry)).first->second;
 }
 
+const W3DGpuHierarchyEntry *W3DGpuPoseBank::findHierarchy(const HTreeClass &tree) const
+{
+	const auto it = m_hierarchyMap.find(&tree);
+	return it != m_hierarchyMap.end() ? &it->second : nullptr;
+}
+
+const W3DGpuClipEntry *W3DGpuPoseBank::findClip(const HTreeClass &tree, const HAnimClass &anim) const
+{
+	const auto it = m_clipMap.find(std::make_pair(&tree, &anim));
+	return it != m_clipMap.end() ? &it->second : nullptr;
+}
+
 const W3DGpuClipEntry &W3DGpuPoseBank::ensureClip(const HTreeClass &tree, const HAnimClass &anim)
 {
 	const auto key = std::make_pair(&tree, &anim);

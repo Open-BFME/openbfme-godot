@@ -28,6 +28,7 @@
 #include "GameLogic/CommandAvailability.h"
 #include "GameLogic/ObjectTypes.h"
 
+#include <functional>
 #include <map>
 
 class Player;
@@ -42,11 +43,15 @@ struct ControlBarButton
 	const CommandButton *button = nullptr;
 	ButtonState state = ButtonState::Hidden;
 	bool inPalantir = false;
-	std::string image;                      ///< the first ButtonImage name
+	std::string image;                      ///< the ButtonImage name of `imageIndex`
+	int imageIndex = 0;                     ///< RW CommandButton + 0xFC: which image, labels and voice a toggle button uses now (0 for any other button)
 	std::string textLabel, descriptLabel;   ///< game text labels (tooltip)
 	int cost = -1;                          ///< the build cost for the local player, -1 when the button has none
 	int queued = 0;                         ///< units of the button's template in the producer's queue
 	float timer = -1.0f;                    ///< 0..1 progress of the first queue entry of the template (-1: none)
+	// the clock in whole percents for the keys that tell a change, -1 without one. A recharge whose ready frame has passed while the power is still not ready
+	// gives a value far below zero (RW 0x991434 takes the frame difference as unsigned), which no int holds
+	int timerPercent() const { return timer >= 0.0f ? (int)(timer * 100.0f) : -1; }
 	int hotkey = 0;                         ///< the KEY_ code of the `&` accelerator of the label, 0 none
 	int reviveIndex = -1;                   ///< lane HERO-1: a REVIVE button's hero record index
 	ObjectID rider = INVALID_ID;            ///< lane UI-1: an EXIT_CONTAINER button's rider (MSG_EXIT's argument 0); a rider's extra slots carry it too, disabled
@@ -129,6 +134,16 @@ public:
 	bool pressButton(int slot, bool inPalantir, bool shift = false);
 	// lane CAMPUI-1: the stance toggle's SetStance (RW 0x96F53C): MSG_CHANGE_STANCE with `stance` (a stance item of the Palantir's radial, a SET_STANCE button)
 	bool sendChangeStance(int stance, const char *site = "ControlBar:SET_STANCE");
+	// the whole of RW 0x96F53C for an item of the Palantir's stance radial: the message, then the toggle's voice for the new stance
+	bool pressStanceItem(int stance);
+	// processCommandUI's unit voice (RW 0x9407AE .. 0x940862): `voiceEvent` is UnitVoiceResponse's VOICE_EVENT_BUTTON_PRESS / AUTO_ABILITY_ON / _OFF, spoken by
+	// the selection; `index` picks the sound of the button's list
+	typedef std::function<void(int voiceEvent, const CommandButton &button, int index)> ButtonVoiceHandler;
+	void setButtonVoiceHandler(ButtonVoiceHandler handler) { m_buttonVoice = std::move(handler); }
+	// RW 0x75D22E (with its second argument 0: the state as it is now): the index of a TOGGLE_IMAGE_ON_* button, 0 for any other. A formation toggle of several
+	// selected objects goes by the majority (RW 0x94460D .. 0x944698)
+	static int imageIndexOf(const CommandButton &b, const Object &obj);
+	int formationImageIndex(const CommandButton &b, const Object &obj) const;
 	// right press on a build button: cancels one queued unit, or all with Shift and no MaxSimultaneousOfType (RW 0x940CD0); on a REVIVE button the hero record by
 	// its index (RW 0x940C57); on a PLAYER / OBJECT / CASTLE_UPGRADE button MSG_CANCEL_UPGRADE { mask bit } (RW 0x940E77 / 0x940FB3, lane FBSIM-1)
 	bool cancelQueued(int slot, bool inPalantir, bool shift = false);
@@ -189,6 +204,7 @@ public:
 	static std::vector<std::string> acceptanceStops();
 
 private:
+	void playButtonVoice(int voiceEvent, const CommandButton &b, int index) const;
 	void setAttackWindowEnabled(bool enabled);
 	// lane FACT-C: the castle object of a castle member (its CastleMemberBehavior's castle id, module + 0x18; RW 0x943140 .. 0x94318E), or null
 	static Object *castleOfMember(Object &obj);
@@ -222,6 +238,7 @@ private:
 	unsigned m_version = 0;
 	std::map<std::string, unsigned> m_unported;
 	unsigned m_autoToggles = 0;
+	ButtonVoiceHandler m_buttonVoice;
 	bool m_underConstruction = false;
 	AttackFlash m_flash;
 	bool m_foreignView = false;

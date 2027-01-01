@@ -133,12 +133,11 @@ struct ScriptClientRequest
 	std::uint32_t objectId = 0; ///< lane SCRIPT-2: the object of the first named-unit parameter (resolved when the logic ran the action; 0 none)
 	/// lane PORT-439: FOCAL_LENGTH_CAMERA's parameter 0, the focal length in millimetres (the action's first real); the client's view takes it
 	float focalMm = 0.0f;
-	/// NAMED_FLASH_WHITE (RW 0x7BC013): retail writes the named object's Drawable flash count (+ 0x168) and colour (+ 0x16C) from the logic frame;
-	/// hasFlash says it would (a unit of that name and seconds > 0). The count may be 0 or negative: retail stores it as is (a 0 ends a running
-	/// flash). The client's drawable flash is not drawn (S-7690)
+	/// NAMED_FLASH / TEAM_FLASH and their _WHITE forms (RW 0x7BC013, 0x7C09E3): retail writes the objects' Drawable flash count (+ 0x168) and colour
+	/// (+ 0x16C) from the logic frame; hasFlash says it would. The count may be 0 or negative: retail stores it as is (a 0 ends a running flash). The
+	/// drawables take it as client events (ObjectClientHooks::flashDrawable, lane TINT-1)
 	bool hasFlash = false;
 	int flashCount = 0;
-	std::uint32_t flashColor = 0; ///< RGBColor::getAsInt (RW 0x4049C3): 0x00RRGGBB, no alpha
 };
 
 class ScriptEngine
@@ -455,6 +454,10 @@ public:
 	// RW 0x758DE5: the first entry of the player's list with the name's CRC and, when `source` is not 0, that source; removed when `remove`
 	bool isUpgradeCompleted(int playerIndex, const std::string &name, bool remove, ObjectID source);
 	const std::vector<TriggeredSpecialPower> &completedUpgrades(int playerIndex) const { return m_completedUpgrades[(size_t)playerIndex]; }
+	// BFME2 1.06 0x00486B01: the death callback's completed special power entries, kept for the next script evaluation and snapshot.
+	void notifyOfCompletedSpecialPower(int playerIndex, const std::string &name, ObjectID source);
+	bool isSpecialPowerCompleted(int playerIndex, const std::string &name, bool remove, ObjectID source);
+	const std::vector<TriggeredSpecialPower> &completedSpecialPowers(int playerIndex) const { return m_completedSpecialPowers[(size_t)playerIndex]; }
 	// LOCAL-94: PLAYER_LOST_OBJECT_TYPE per-player object counts (RW + 0x1A264) & skirmish enemy
 	int getObjectCount(int playerIndex, const std::string &typeName) const;          // RW 0x605DB0 (DONOR BFME2 0x00206255)
 	void setObjectCount(int playerIndex, const std::string &typeName, int newCount); // RW 0x607822 (DONOR BFME2 0x00207DF4)
@@ -530,6 +533,7 @@ private:
 	bool evaluateConditionsNoContext(const Script &s);    // the OR of ANDs itself
 	bool teamReady(const Team &t) const;                  // lane CAMP-1H: RW 0x7A09E4
 	void handTeamToDefault(Team &t);                      // lane CAMP-1H: RW 0x7A12F4
+	void noteOtherEdition(const struct ScriptTemplate *t);
 	void executeActions(const std::vector<ScriptActionRec> &actions, RScript &s);
 	void updateSequentialScripts(); // RW 0x60C441
 	bool startSequentialScript(RScript &s); // RW 0x609C3A's record
@@ -604,6 +608,7 @@ private:
 	std::vector<AudioTimer> m_audioTimers;                  ///< lane SCRIPT-3: RW + 0x1A35C
 	std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers> m_triggeredSpecialPowers; ///< lane BACKLOG4: RW + 0x1A368
 	std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers> m_completedUpgrades;      ///< lane MODCOMPAT-AI: RW + 0x1A458
+	std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers> m_completedSpecialPowers; ///< SpecialPowerCompletionDie records (BFME2 1.06 0x00486B01)
 	std::vector<ToppleDirection> m_toppleDirections;                                                   ///< RW + 0x1A598 (not reset; saved v10 and hashed)
 	std::array<std::map<std::uint32_t, std::int32_t>, kSpecialPowerListPlayers> m_objectCounts;        ///< LOCAL-94: RW + 0x1A264
 	std::map<std::uint32_t, Coord3D> m_lastEvaEventPositions;                                          ///< LOCAL-94: logic-side EVA event positions (hashed & saved)

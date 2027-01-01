@@ -27,12 +27,12 @@ const Wait := preload("res://scripts/opts6_wait.gd")
 const REQUIRED_TABS := ["Display", "Graphics", "Audio", "Camera", "Interface", "Online", "Mode", "Controls"]
 const REQUIRED_ROWS := {
 	"Display": ["OpenBFMEWidescreen", "Retail.Brightness", "max_fps", "preset", "render_scale", "resolution", "scaler", "show_fps", "vsync", "window_mode"],
-	"Graphics": ["OpenBFMEAnisotropic", "OpenBFMEAntiAliasing", "OpenBFMESoftParticles", "Retail.AdvancedOption0", "Retail.AdvancedOption1",
+	"Graphics": ["OpenBFMEAnisotropic", "OpenBFMEAntiAliasing", "OpenBFMEChristmasMod", "OpenBFMESoftParticles", "Retail.AdvancedOption0", "Retail.AdvancedOption1",
 		"Retail.AdvancedOption2", "Retail.AdvancedOption3", "Retail.AdvancedOption4", "Retail.AdvancedOption5", "Retail.AdvancedOption6", "Retail.AdvancedOption7",
 		"Retail.AdvancedOption8", "Retail.Detail"],
 	"Audio": ["OpenBFMEAudioDevice", "OpenBFMEMasterVolume", "OpenBFMEMuteUnfocused", "Retail.AmbientVolume", "Retail.EAX3", "Retail.HighAudioQuality",
 		"Retail.MovieVolume", "Retail.MusicVolume", "Retail.SoundFxVolume", "Retail.VoiceVolume"],
-	"Camera": ["OpenBFMEConfineMouse", "OpenBFMEEdgeScroll", "OpenBFMEFreeCamera", "OpenBFMEInvertDragScroll", "OpenBFMEMaxZoomOut", "OpenBFMERotateSpeed",
+	"Camera": ["OpenBFMEBattleLines", "OpenBFMEConfineMouse", "OpenBFMEEdgeScroll", "OpenBFMEFreeCamera", "OpenBFMEInvertDragScroll", "OpenBFMEMaxZoomOut", "OpenBFMERotateSpeed",
 		"Retail.ScrollSpeed"],
 	"Interface": ["AlternateMouseSetup", "OpenBFMECrashReports", "OpenBFMEGameClock", "OpenBFMEHealthBars", "OpenBFMEMainMenuStyle", "OpenBFMEPingKey", "OpenBFMEPingWheel", "OpenBFMEUIScale", "Retail.HealthBars"],
 	"Online": ["OpenBFMEShareResults", "OpenBFMEShowPing", "Retail.OnlineIp", "Retail.OnlinePortNum", "Retail.RefreshNat", "Retail.SendDelay",
@@ -43,8 +43,8 @@ const REQUIRED_ROWS := {
 const REQUIRED_BAR := ["accept", "cancel", "reset"]
 const REQUIRED_MAIN := ["MultiPlayNav", "MyHeroes", "OptionsNav", "QuitMainMenu", "SoloPlayNav", "corner"] # the corner button (a 194 x 105 box) has no name
 const REQUIRED_SUB := {
-	# lane BFME2CAMP1 (owner): RotWK's list also has BFME2's Evil / Good Campaign rows (an OpenBFME addition, AptMainMenu.h ExtraRows)
-	"SoloPlayNav": ["BonusCampaign", "EvilCampaign", "Expansion1Campaign", "GoodCampaign", "LoadGame", "Skirmish", "WarOfTheRing"],
+	# EDITION-1: RotWK's native Solo Play list only exposes campaigns loaded by RotWK's own legend
+	"SoloPlayNav": ["BonusCampaign", "Expansion1Campaign", "LoadGame", "Skirmish", "WarOfTheRing"],
 	"MultiPlayNav": ["LocalNetwork", "Online", "Replay"],
 	"OptionsNav": ["AdvancedSettings", "Credits", "Settings"],
 }
@@ -1241,9 +1241,12 @@ func screen_inventory(name: String) -> Array:
 				"LanOpenPlay.LobbyMain.instance224.OnSortPlayers.OnSortPlayers", "LanOpenPlay.LobbyMain.TopRightFrame.LanLobby::NameEntry",
 				"LanOpenPlay.LobbyMain.instance224.LanLobby::CustomGamesList", "LanOpenPlay.LobbyMain.TopRightFrame.CreateGame.instance11",
 				# the game browser is no host (MpGameSetup::HostMode is the owner's host flag, RW 0x845AE2 = BFME2 AptMpGameSetup::ExternFunc query 0):
-				# the map list and its sort tabs belong to Create Game's setup; the selected game's map info stays
-				"LanOpenPlay.LobbyMain.instance1.TabMap.instance7", "LanOpenPlay.LobbyMain.instance1.TabButtons.RulesTab.bttn",
-				"LanOpenPlay.LobbyMain.instance1.MapsTabSelected.instance1.MapInfo.MapInfo", "MainButtons.MainMenu.bttn", "MainButtons.Options.bttn", "instance82.MessengerButton.bttn"]
+				# the map list and its sort tabs belong to Create Game's setup; before a game the lobby shows its Chat tab (#762), the Map tab and the
+				# selected game's map info are behind MapTab
+				"LanOpenPlay.LobbyMain.instance1.TabChat.instance7", "LanOpenPlay.LobbyMain.instance1.TabButtons.MapTab.bttn",
+				"LanOpenPlay.LobbyMain.instance1.TabButtons.RulesTab.bttn", "LanOpenPlay.LobbyMain.instance1.Chat",
+				"LanOpenPlay.LobbyMain.instance1.ChatPlayers", "LanOpenPlay.LobbyMain.instance1.ChatEntry",
+				"LanOpenPlay.LobbyMain.instance1.EnterButton.instance15", "MainButtons.MainMenu.bttn", "MainButtons.Options.bttn", "instance82.MessengerButton.bttn"]
 	return []
 
 

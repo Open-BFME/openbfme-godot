@@ -46,6 +46,7 @@ struct WallTest
 		mordor = game.ofFaction("FactionMordor");
 		REQUIRE(men != nullptr);
 		REQUIRE(mordor != nullptr);
+		mordor->setPlayerType(PLAYER_COMPUTER, false); // the tactics order it: a human player's unit chases no target the AI gave it (RW 0x7459B7)
 		const Waypoint *w = logic.terrain()->findWaypointByName("Player_2_Start");
 		REQUIRE(w != nullptr);
 		const Coord3D gatePos = *gate->getPosition();

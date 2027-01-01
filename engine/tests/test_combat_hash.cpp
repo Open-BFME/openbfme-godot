@@ -151,11 +151,11 @@ TEST_CASE("combat hash: the combat state - the idle scan switch, the counters, p
 TEST_CASE("combat hash: the AI - the victim, the attack-move, the attack states")
 {
 	MUTATE("an attack order (victim and states)", w.sword->getAIUpdateInterface()->aiAttackObject(w.dummy, CMD_FROM_PLAYER));
-	MUTATE("an attack-move", w.sword->getAIUpdateInterface()->armAttackMove(Coord3D{ 500.0f, 300.0f, 0.0f }));
+	MUTATE("an attack-move", w.sword->getAIUpdateInterface()->aiAttackMoveToPosition(Coord3D{ 500.0f, 300.0f, 0.0f }, CMD_FROM_PLAYER));
 	{
 		HashWorld a, b;
-		a.sword->getAIUpdateInterface()->armAttackMove(Coord3D{ 500.0f, 300.0f, 0.0f });
-		b.sword->getAIUpdateInterface()->armAttackMove(Coord3D{ 500.0f, 301.0f, 0.0f });
+		a.sword->getAIUpdateInterface()->aiAttackMoveToPosition(Coord3D{ 500.0f, 300.0f, 0.0f }, CMD_FROM_PLAYER);
+		b.sword->getAIUpdateInterface()->aiAttackMoveToPosition(Coord3D{ 500.0f, 301.0f, 0.0f }, CMD_FROM_PLAYER);
 		CHECK(a.hash() != b.hash()); // the goal of the march
 	}
 	{

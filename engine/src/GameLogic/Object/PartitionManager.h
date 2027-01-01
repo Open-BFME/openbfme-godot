@@ -36,8 +36,7 @@
 //     RW 1 RW 0xA3AE50 (sqrt(dx^2 + dy^2) - bounding circle radius), squared and negated when negative; RW 2 RW 0xA3A7D0 dx^2 + dy^2 + dz^2; RW 3 RW 0xA3AEB0 the
 //     same in 3D with the bounding sphere radius (GeometryInfo + 0x14) and dz + the geometry's centre height (GeometryInfo + 0x20, RW 0xB4E370); RW 4 RW 0xA3C7D0 a
 //     geometry overlap test (RW 0xAD2CE0 against a sphere of the query radius: 0 or a huge value). A type outside 0 .. 4 is 0 (RW 0xA3C50F .. 0xA3C52F). The enum
-//     below keeps ZH's numbering, which swaps RW's 1 and 2: a caller that starts from an RW mode must map by meaning (lane PORT-37, RW 0x90DF44 moves mode 1,
-//     the 2D bounding circle, which is FROM_BOUNDINGSPHERE_2D here).
+//     below has RW's numbers, which swap ZH's 1 and 2: read the type a call pushes, not the ZH donor's name.
 //   * Sorting (RW 0xA3A750): 1 near to far (RW 0xA3A6B0), 2 far to near (RW 0xA3A700), anything else none. Both are the STLport introsort of (object, distance)
 //     pairs on the float distance: median of three, Hoare partition, heap sort past 2 * floor(log2(n)) levels, a final insertion sort of runs of 16. It is not stable:
 //     equal distances come out in the order the algorithm leaves them, which this port reproduces step by step.
@@ -52,6 +51,7 @@
 
 #pragma once
 
+#include "Common/StateHashRuns.h"
 #include "Common/INIDataTypes.h"
 #include "GameLogic/ObjectTypes.h"
 
@@ -73,8 +73,8 @@ class ThingTemplate;
 enum DistanceCalculationType
 {
 	FROM_CENTER_2D = 0,
-	FROM_CENTER_3D = 1,
-	FROM_BOUNDINGSPHERE_2D = 2,
+	FROM_BOUNDINGSPHERE_2D = 1, // RW's numbers (the index into table RW 0xDBDAF8), not ZH's: 1 is the 2D bounding circle, 2 the 3D centre distance
+	FROM_CENTER_3D = 2,
 	FROM_BOUNDINGSPHERE_3D = 3,
 	FROM_GEOMETRY_OVERLAP = 4
 };
@@ -219,7 +219,7 @@ struct PartitionRegion
 	float loX = 0.0f, loY = 0.0f, hiX = 0.0f, hiY = 0.0f;
 };
 
-class PartitionManager
+class PartitionManager : public StateHashRuns
 {
 public:
 	static constexpr int kLayerCount = 21;     // RW 0xA3BD20: 21 trees
@@ -253,6 +253,9 @@ public:
 	bool isRegistered(const Object &obj) const;
 	// RW 0xA39570: the entry goes to the head of the dirty list (once until the next update)
 	void markDirty(Object &obj);
+	// lane UBER-MT: the object's position or geometry changed and markDirty may follow later (the reactions to a move run first): a query between the two
+	// reads the object, not the entry's copy
+	void markMoved(const Object &obj);
 	// RW 0xA3B4E0: re-link the dirty entries whose layer or cells changed
 	void update();
 
@@ -276,9 +279,12 @@ public:
 	size_t entryCount() const { return m_entryCount; }
 
 	void crc(StateHasher &h) const;
+	size_t beginHashRuns() const override; ///< lane UBER-MT (Enhanced only; none in a Faithful game): crc's parts for the state hash's jobs
+	void hashRun(size_t run) const override;
 	// lane SAVE-4c: the obfme:Partition block (PartitionManager.cpp). A load reads the state into a pending record; the post-process (after every
-	// block, so the objects exist) rebuilds the entries, the dirty list and every node list in their saved order, each entry linked to its object by id
-	void xfer(class Xfer &x);
+	// block, so the objects exist) rebuilds the entries, the dirty list and every node list in their saved order, each entry linked to its object by id.
+	// True when the collision manager's state follows in the block (version 2)
+	bool xfer(class Xfer &x);
 	void loadPostProcess();
 	static std::vector<std::string> stopLines();
 	// tests: the double-precision pre-reject (surelyBeyond) of the range walk and of getClosestObject on or off; the results are the same either way (not state)
@@ -321,13 +327,16 @@ public:
 		PartitionHits::Pool m_hitPool;
 		std::vector<SearchNode> m_searchHeap;
 	};
-	// serial, before the queries of a parallel phase: every entry's geometry is made current (what a query would fill on first use)
+	// on the logic thread, before the queries of a parallel phase: every entry's geometry is made current (what a query would fill on first use)
 	void prepareParallelQueries() const;
 
 	// lane PORT-37 (issue fork issue 122): RW 0xA3C4E0's per-entry test for one object the caller already holds — radius damage walks the object list itself (S-321) and
 	// needs the distance of table RW 0xDBDAF8 without a query. `radius` is squared under x87 PC24 like the query does (RW 0xA3C4E0), and only "greater" rejects
 	// (RW 0xA3A8AB: a NaN passes), so an object the query would not return is never accepted here and the other way round
 	bool withinRange(DistanceCalculationType type, const Coord3D &center, const Object &obj, float radius) const;
+	// lane UBER-MT: the registered objects withinRange may accept, on the job pool, in no order (every one it accepts, and those too near the boundary, on the move
+	// or of a distance type without a bound). `objects` is overwritten
+	void selectNear(DistanceCalculationType type, const Coord3D &center, float radius, std::vector<Object *> &objects) const;
 
 private:
 	double distanceTo(DistanceCalculationType type, const Coord3D &c, const Object &object, const Geometry &geometry, float radiusSqr) const;
@@ -349,6 +358,7 @@ private:
 	{
 		bool preReject = true;               ///< off when the query rectangle is the whole grid (every candidate is near: the bound would only cost)
 		PartitionFilter *preFilter = nullptr; ///< lane UBER-3W: this range walk's beforeDistance filter (iterateObjectsInRange), else null
+		std::uint64_t generation = ~std::uint64_t(0); ///< lane UBER-MT: nearGenerationNow
 	};
 	void walk(const Node *node, std::uint32_t childNodes, int x0, int y0, int x1, int y1, int nodeX, int nodeY, int size, const Coord3D *center,
 	          const PartitionRegion *region, double radiusSqr, DistanceCalculationType type, const PartitionFilterList &filters, const WalkOptions &options,
@@ -362,6 +372,10 @@ private:
 	// true when the exact distance of the entry is certainly above radiusSqr (a double-precision bound with a margin far above the PC24 rounding): the walk
 	// skips the exact x87 arithmetic of a candidate it would reject anyway; never true for a NaN or a candidate near the boundary
 	bool surelyBeyond(DistanceCalculationType type, const Coord3D &center, const Entry &e, double radiusSqr) const;
+	static bool surelyBeyond(DistanceCalculationType type, const Coord3D &center, const Coord3D &position, const Geometry &g, double radiusSqr);
+	static bool surelyBeyondNear(DistanceCalculationType type, const Coord3D &center, const Entry &e, double radiusSqr);
+	std::uint64_t nearGenerationNow() const; ///< lane UBER-MT: Entry::nearGeneration of an entry whose own copy is current
+	void copyNear(Entry &e, std::uint64_t generation) const; ///< the entry's own copy of its object's position and geometry (Entry::nearGeneration)
 	const Geometry &entryGeometry(const Entry &e) const;
 	bool entryGeometryCurrent(const Entry &e) const; ///< entryGeometry would fill nothing (its own copy, or its template's, is current)
 	const Geometry &templateGeometryOf(const ThingTemplate *key) const;
@@ -412,6 +426,11 @@ private:
 	};
 	std::unique_ptr<PendingLoad> m_pendingLoad;
 	int m_mineBit = -1;
+	void crcTree(StateHasher &h, size_t tree) const;
+	mutable StateHashRunValues m_hashRuns; ///< beginHashRuns
+	mutable size_t m_hashIds = 0;
+	mutable std::vector<std::vector<Entry *>> m_staleEntries; ///< prepareParallelQueries' scratch
+	mutable std::vector<std::vector<Object *>> m_chunkNear; ///< selectNear's scratch
 	std::vector<Entry *> m_dirtyScan;        ///< update()'s scratch: the dirty list in order
 	std::vector<std::uint8_t> m_dirtyMoved;  ///< and whether each entry moved (tested on the job pool)
 };

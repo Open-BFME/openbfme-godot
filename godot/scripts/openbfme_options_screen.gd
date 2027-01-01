@@ -67,6 +67,7 @@ const HELP := {
 	"OpenBFMERotateSpeed": "How fast the camera turns.",
 	"OpenBFMEMaxZoomOut": "How many times higher than the original game the camera can rise (a game starts at the original height).",
 	"OpenBFMEFreeCamera": "Lets the camera rise up to the size of the map; Ctrl+Z turns it on and off in a game.",
+	"OpenBFMEBattleLines": "Experimental, Enhanced mode only: with units selected, dragging with the right button draws the line they form instead of moving the view. The mouse wheel changes the formation, the left button cancels. Dragging up or down with the middle button tilts the view, left or right still rotates it.",
 	"OpenBFMEInvertDragScroll": "Dragging with the right button moves the view the other way.",
 	"OpenBFMEConfineMouse": "In a game, in a window or a borderless window (exclusive full screen keeps it there anyway).",
 	"OpenBFMEHealthBars": "Original: on the units you select or point at. Always: every unit's and building's bar, yours and the other players'.",
@@ -629,6 +630,7 @@ func _camera_rows() -> Array:
 		_extra_choice("OpenBFMEMaxZoomOut", "Max zoom-out", MAX_ZOOM_ITEMS, HELP.OpenBFMEMaxZoomOut),
 		_extra_choice("OpenBFMEFreeCamera", "Free camera", ZOOM_ITEMS, HELP.OpenBFMEFreeCamera),
 		_extra_check("OpenBFMEInvertDragScroll", "Invert drag scrolling", HELP.OpenBFMEInvertDragScroll),
+		_extra_check("OpenBFMEBattleLines", "Battle lines (Enhanced, experimental)", HELP.OpenBFMEBattleLines),
 		_extra_check("OpenBFMEConfineMouse", "Keep the mouse in the window", HELP.OpenBFMEConfineMouse),
 	])
 

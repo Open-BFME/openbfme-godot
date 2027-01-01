@@ -216,7 +216,7 @@ void AptView3DViewers::beginBuild(const std::set<std::string> *paths)
 	}
 }
 
-void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, bool stretchWithStage)
+void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, bool stretchWithStage, bool scoreScreen)
 {
 	if (op.renderObject.empty() || rect.size.x < 1.0f || rect.size.y < 1.0f)
 	{
@@ -235,6 +235,7 @@ void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, 
 		return;
 	}
 	slot.used = true;
+	slot.scoreFrame = scoreScreen && op.renderObject == "SFE_MenuFrame";
 	// RW 0x8145DD: `_KeepAspectRatio` (true unless its text has an 'f') and `_AnimMode`
 	bool hasKeep = false;
 	const std::string keep = varOf(op, "_KeepAspectRatio", &hasKeep);
@@ -256,7 +257,24 @@ void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, 
 	if (hasFrame && frame != slot.frameCommand && slot.numFrames > 0)
 	{
 		slot.frameCommand = frame;
-		slot.anim.setAnimation(slot.numFrames, AptView3DFrameOf(frame), mode, now);
+		const int target = AptView3DFrameOf(frame);
+		// TimeLine opens on a populated panel. Start the ornament in the first
+		// visible part of its own fade, keeping the authored hold and exit.
+		if (slot.scoreFrame && mode == APT_VIEW3D_PLAY_TO_FRAME && slot.anim.frame() < target / 4)
+		{
+			slot.anim.setAnimation(slot.numFrames, target / 4, APT_VIEW3D_MANUAL, now);
+		}
+		// Both RotWK 2.01 and BFME2 1.06 SFE_MenuBkgrnd.W3D animations
+		// reach full plane opacity at 15. On pivots 1, 2 and 4 the alpha
+		// channels end at 14 (RotWK, then opaque) or hold 1 from 15 (BFME2).
+		// Skip the opaque hold only on the front-end reverse command.
+		constexpr int opaqueFrame = 15;
+		if (op.renderObject == "SFE_MenuBkgrnd" && m_fs.is_valid() && !m_fs->is_bfme1()
+			&& mode == APT_VIEW3D_PLAY_TO_FRAME && target == 1 && slot.anim.frame() > opaqueFrame)
+		{
+			slot.anim.setAnimation(slot.numFrames, opaqueFrame, APT_VIEW3D_MANUAL, now);
+		}
+		slot.anim.setAnimation(slot.numFrames, target, mode, now);
 	}
 	// RW 0xB5470F: the viewport is the clip's rectangle. Lane ONLINE-5 [S-4555]: under an uneven stage stretch (a window that is not 4:3) a menu
 	// screen's model (stretchWithStage) is rendered with its clip's stage aspect and stretched with the movie (AptView3DImageSize), so the 3D menu frame
@@ -289,7 +307,12 @@ void AptView3DViewers::fillComposite(Slot &slot, bool drawn)
 	drawn = drawn && black;
 	RenderingServer *rs = RenderingServer::get_singleton();
 	rs->canvas_item_clear(slot.item);
-	rs->canvas_item_set_copy_to_backbuffer(slot.item, drawn, drawn ? slot.rect : Rect2());
+	// The screen sampler reads every pixel covered by the fractional clip. Truncating
+	// its origin and size separately can omit the final column/row (Powers globe).
+	// Expand only the copy, preserving the authored geometry and aspect ratio.
+	const Vector2 first = slot.rect.position.floor();
+	const Vector2 end = (slot.rect.position + slot.rect.size).ceil();
+	rs->canvas_item_set_copy_to_backbuffer(slot.item, drawn, drawn ? Rect2(first, end - first) : Rect2());
 	if (drawn)
 	{
 		rs->canvas_item_add_texture_rect(slot.item, slot.rect, black->get_texture()->get_rid());
@@ -339,8 +362,27 @@ void AptView3DViewers::syncVisibility(bool forceHidden)
 	}
 }
 
+void AptView3DViewers::setLoading(bool loading)
+{
+	if (loading == (m_ringFrozenAt >= 0.0)) return;
+	const double now = nowMs();
+	if (loading)
+	{
+		m_ringFrozenAt = now;
+	}
+	else
+	{
+		m_ringPausedMs += now - m_ringFrozenAt;
+		m_ringFrozenAt = -1.0;
+	}
+}
+
 void AptView3DViewers::pose(Slot &slot, double now)
 {
+	// World teardown and the first viewport render can consume the whole fade
+	// between two draws. Limit only the score ornament's opening step.
+	const bool opening = slot.scoreFrame && slot.anim.mode() == APT_VIEW3D_PLAY_TO_FRAME && slot.anim.frame() < slot.anim.target();
+	if (opening) slot.anim.limitStep(now, 1000.0 / 30.0);
 	// Keep the existing incremental clock (including LOOP/PINGPONG boundaries) running while hidden.
 	// Only evaluating/uploading the model pose and updating its cameras depends on visibility.
 	slot.anim.progress(now, slot.frameRate);
@@ -353,6 +395,17 @@ void AptView3DViewers::pose(Slot &slot, double now)
 	{
 		slot.inst->set_instance_pose_native(slot.instance, slot.clip, (double)slot.anim.frame(), std::string(), 0.0, 0.0);
 	}
+	// These rings rotate via W3D texture mappers, independently of the clip's
+	// fade frame. Forced swaps during synchronous loads skip Node::_process.
+	if (slot.renderObject == "SFE_MenuOverlay" || slot.renderObject == "SFE_MenuBkgrnd")
+	{
+		// Use one clock for both normal and forced frames. Otherwise _process
+		// adds delta again and the next pose can step backwards, wrapping the
+		// texture mapper's unsigned millisecond delta.
+		slot.inst->set_playing(false);
+		const double ringMs = (m_ringFrozenAt >= 0.0 ? m_ringFrozenAt : now) - m_ringPausedMs;
+		slot.inst->set_global_time(ringMs * 0.001);
+	}
 	slot.inst->update_now();
 	slot.faded = AptView3DFadedOut(slot.inst->get_instance_max_fade_native(slot.instance)); // lane VIEW3DFADE-1, applied by syncVisibility
 	::Matrix3D m;
@@ -364,6 +417,13 @@ void AptView3DViewers::pose(Slot &slot, double now)
 		const Transform3D xf(basis, toGodot3(m.Row[0][3], m.Row[1][3], m.Row[2][3]));
 		slot.camBlack->set_transform(xf);
 		slot.camWhite->set_transform(xf);
+		if (opening)
+		{
+			// The first score swap can run before the
+			// scene tree normally flushes the newly created cameras.
+			slot.camBlack->force_update_transform();
+			slot.camWhite->force_update_transform();
+		}
 	}
 	GammaComposite::ensure(slot.camBlack);
 	GammaComposite::ensure(slot.camWhite);

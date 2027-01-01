@@ -40,6 +40,11 @@ def test_game_argument_parser():
     assert result.returncode == 0 and "0 failures" in result.stdout, result.stdout
 
 
+def test_save_replay_copies_the_last_replay(tmp_path: Path):
+    result = game("--script", "res://tests/save_replay_test.gd", "--", str(tmp_path))
+    assert result.returncode == 0 and "SAVE REPLAY: 9 checks, 0 failures" in result.stdout, result.stdout
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux XDG association integration")
 def test_linux_replay_association(tmp_path: Path):
     if not GODOT:

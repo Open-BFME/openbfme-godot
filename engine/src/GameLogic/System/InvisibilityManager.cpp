@@ -772,7 +772,7 @@ bool InvisibilityManager::camouflageDetected(const Object &obj, const Invisibili
 	PartitionFilterFn relationship([&](Object &c) { return (relMask & (1u << c.getRelationship(obj))) != 0; });
 	const Coord3D &p = *obj.getPosition();
 	const float radius = SimMath::mulf32(m_maxMultiplier, n.detectionRange); // RW 0x81B73B: + 0x10 * nugget + 0x14
-	const PartitionHits hits = m_logic.partition().iterateObjectsInRange(p, radius, FROM_BOUNDINGSPHERE_2D, { &notSelf, &alive, &hasAI, &detectorFilter, &relationship },
+	const PartitionHits hits = m_logic.partition().iterateObjectsInRange(p, radius, FROM_CENTER_3D, { &notSelf, &alive, &hasAI, &detectorFilter, &relationship },
 		ITER_FASTEST);
 	for (const PartitionHit &hit : hits)
 	{

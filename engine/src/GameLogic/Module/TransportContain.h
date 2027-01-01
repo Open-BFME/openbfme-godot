@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // TransportContainModuleData: the INI data of TransportContain (base of HordeContain). Port of ZH
 // GameEngine/Include/GameLogic/Module/TransportContain.h as changed by RotWK. Lane HORDE-1.

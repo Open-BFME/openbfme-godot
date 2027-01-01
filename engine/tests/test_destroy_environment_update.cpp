@@ -1,7 +1,7 @@
 // OpenBFME unit tests. GPL-3.0.
 // DestroyEnvironmentUpdate (RW 0x8AFEB5 / BFME2 0x8AC84B; Part the Heavens): it takes the first ENVIRONMENT object with a RainOfFireUpdate, takes its
-// scale down from StartTime on over DestructionTime and removes the object; without one it sleeps forever. The rain here is a stand-in with the two-slot
-// interface (RainOfFireUpdate is not ported). A logic frame is 200 ms.
+// deterministic scale down from StartTime on over DestructionTime and removes the object; without one it sleeps forever. Rain strike placement remains
+// under S-7782. A logic frame is 200 ms.
 
 #include "doctest.h"
 
@@ -12,6 +12,7 @@
 #include "Common/XferSave.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/DestroyEnvironmentUpdate.h"
+#include "GameLogic/Module/RingBodyEldestModules.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Object.h"
 
@@ -22,25 +23,6 @@
 
 namespace
 {
-class TestRain : public UpdateModule, public RainOfFireUpdateInterface
-{
-public:
-	OBFME_MODULE_XFER(TestRain)
-	TestRain(Thing *thing, const ModuleData *data)
-		: UpdateModule(thing, data)
-	{
-	}
-	UpdateSleepTime update() override { return UPDATE_SLEEP_FOREVER; }
-	void setScale(float s) override { log().push_back(s); }
-	void addScale(float d) override { log().push_back(d); }
-	static std::vector<float> &log()
-	{
-		static std::vector<float> calls;
-		return calls;
-	}
-};
-void TestRain::xfer(Xfer &x) { xferUpdateModule(x); }
-
 // StartTime 3 frames, DestructionTime 4 frames
 const char kIni[] =
 	"Object TestHeavens\n"
@@ -66,16 +48,8 @@ const char kIni[] =
 
 struct RainWorld : combattest::CombatWorld
 {
-	explicit RainWorld(bool portedRain = true)
+	RainWorld()
 	{
-		TestRain::log().clear();
-		if (portedRain)
-		{
-			w.modules.bindModuleProc("RainOfFireUpdate", MODULETYPE_BEHAVIOR,
-				[](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &) -> std::unique_ptr<Module> {
-					return std::make_unique<TestRain>(thing, data);
-				});
-		}
 		const std::string err = w.load(kIni);
 		REQUIRE_MESSAGE(err.empty(), err);
 	}
@@ -108,19 +82,7 @@ TEST_CASE("DestroyEnvironmentUpdate: without a rain of fire it sleeps forever fr
 	world.frames(12);
 	CHECK(mod->rain() == INVALID_ID);
 	CHECK(mod->friend_getNextCallFrame() == kForever);
-	CHECK(TestRain::log().empty());
 	CHECK(!moduleOnly->isDestroyed());
-}
-
-TEST_CASE("DestroyEnvironmentUpdate: an unported RainOfFireUpdate has no interface and is left alone")
-{
-	RainWorld world(false);
-	Object *rain = world.spawn("TestRainOfFire", 10.0f, 10.0f);
-	Object *obj = nullptr;
-	DestroyEnvironmentUpdate *mod = world.heavens(obj);
-	world.frames(12);
-	CHECK(mod->friend_getNextCallFrame() == kForever);
-	CHECK(!rain->isDestroyed());
 }
 
 TEST_CASE("DestroyEnvironmentUpdate: the rain keeps its scale until StartTime, loses 1 / DestructionTime a frame, is set to 0 and removed (RW 0x8AFEB5)")
@@ -131,30 +93,28 @@ TEST_CASE("DestroyEnvironmentUpdate: the rain keeps its scale until StartTime, l
 	const ObjectID newer = world.spawn("TestRainOfFire", 30.0f, 10.0f)->getID();
 	Object *obj = nullptr;
 	DestroyEnvironmentUpdate *mod = world.heavens(obj);
+	auto *rainUpdate = dynamic_cast<RainOfFireUpdate *>(world.logic->findObjectByID(newer)->findModule("RainOfFireUpdate"));
+	REQUIRE(rainUpdate != nullptr);
 	const UnsignedInt start = world.logic->getFrame();
 	CHECK(start == 5u);
 	CHECK(mod->startFrame() == start);
 	world.frames(1);
 	CHECK(mod->friend_getNextCallFrame() == start + 3u); // sleeps the rest of StartTime
 	world.frames(1);
-	CHECK(TestRain::log().empty());
+	CHECK(rainUpdate->intensity() == 1.0f);
 	world.frames(1);
 	CHECK(mod->rain() == newer); // the partition manager's list starts with the newest object
-	CHECK(TestRain::log() == std::vector<float>{ -0.25f }); // elapsed 3 has run
+	CHECK(rainUpdate->intensity() == 0.75f); // elapsed 3 has run
 	world.frames(3); // elapsed 4 .. 6
-	CHECK(TestRain::log() == std::vector<float>{ -0.25f, -0.25f, -0.25f, -0.25f });
+	CHECK(rainUpdate->intensity() == 0.0f);
 	REQUIRE(world.logic->findObjectByID(newer) != nullptr);
 	world.frames(1); // elapsed 7: the end
-	CHECK(TestRain::log().size() == 5u);
-	CHECK(TestRain::log().back() == 0.0f);
 	CHECK(mod->rain() == INVALID_ID);
 	CHECK(world.logic->findObjectByID(newer) == nullptr);
 	CHECK(world.logic->findObjectByID(older) != nullptr);
 	world.frames(1); // it looks again: the other rain is past its time at once
-	CHECK(TestRain::log().size() == 6u);
 	CHECK(world.logic->findObjectByID(older) == nullptr);
 	world.frames(1);
-	CHECK(TestRain::log().size() == 6u);
 	CHECK(mod->friend_getNextCallFrame() == kForever);
 }
 
@@ -164,11 +124,13 @@ TEST_CASE("DestroyEnvironmentUpdate: deleting its object ends the rain it has fo
 	const ObjectID rain = world.spawn("TestRainOfFire", 10.0f, 10.0f)->getID();
 	Object *obj = nullptr;
 	DestroyEnvironmentUpdate *mod = world.heavens(obj);
+	auto *rainUpdate = dynamic_cast<RainOfFireUpdate *>(world.logic->findObjectByID(rain)->findModule("RainOfFireUpdate"));
+	REQUIRE(rainUpdate != nullptr);
 	world.frames(2);
 	REQUIRE(mod->rain() == rain);
 	world.logic->destroyObject(obj);
+	CHECK(rainUpdate->intensity() == 0.0f);
 	world.frames(2);
-	CHECK(TestRain::log() == std::vector<float>{ 0.0f });
 	CHECK(world.logic->findObjectByID(rain) == nullptr);
 }
 

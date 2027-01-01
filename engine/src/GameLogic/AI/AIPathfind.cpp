@@ -22,11 +22,13 @@
 //       modelled). The zones are NOT computed here: newMap adds every object's footprint first, then computes them.
 
 #include "GameLogic/AI/AIPathfind.h"
+#include "GameLogic/AI/AIPathfindParallel.h"
 #include "Common/StateHash.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/AI/AIPathfindStops.h"
 
 #include <cmath>
+#include <iterator>
 
 // ---------------------------------------------------------------------------------------------------------
 // The shape list of a RotWK GeometryInfo (lane PATH-2, S-341). TARGET FACTS (RW game.dat, S-001 caveat): every routine below is x87 under the game's
@@ -215,7 +217,7 @@ inline int realToIntFloor(float f)
 } // namespace
 
 // lane PATH-REBUILD: the default facing of a PathfindObject, its orientation's cosine and sine (RW 0x70B9E0 for an Object: the cached unit direction
-// vector; ObjectPathfindAdapter answers from the transform's basis)
+// vector)
 Coord2D PathfindObject::getUnitDirection2D() const
 {
 	const float o = getOrientation();
@@ -248,6 +250,7 @@ void Pathfinder::freeGrid()
 
 void Pathfinder::reset()
 {
+	++m_structVersion; // lane UBER-MT
 	freeGrid();
 	m_extent.lo = ICoord2D();
 	m_extent.hi = ICoord2D();
@@ -288,7 +291,7 @@ const PathfindCell *Pathfinder::cellAt(int x, int y) const
 {
 	if (x >= m_extent.lo.x && x <= m_extent.hi.x && y >= m_extent.lo.y && y <= m_extent.hi.y)
 	{
-		return &m_blockOfMapCells[(size_t)x * (size_t)m_stride + (size_t)y];
+		return m_master ? m_master->cellAt(x, y) : &m_blockOfMapCells[(size_t)x * (size_t)m_stride + (size_t)y]; // lane UBER-MT: a search worker's: the game's
 	}
 	return nullptr;
 }
@@ -329,6 +332,7 @@ bool Pathfinder::worldToCell(const Coord3D *pos, ICoord2D *cell)
 void Pathfinder::newMap(const PathfindTerrain &terrain, const std::vector<PathfindObject *> *objects)
 {
 	m_terrain = &terrain;
+	++m_structVersion; // lane UBER-MT
 	float lx, ly, hx, hy;
 	terrain.getMaximumPathfindExtent(lx, ly, hx, hy);
 	PathfindRegion bounds;
@@ -485,9 +489,9 @@ PathfindGridStats Pathfinder::gridStats() const
 std::vector<std::string> Pathfinder::allStops()
 {
 	return { pathstops::kShore, pathstops::kSlopeAndConfig, pathstops::kRivers, pathstops::kLayers, pathstops::kZoneProfiles, pathstops::kHierarchical,
-		pathstops::kLargeRectGoal, pathstops::kClosestCellThirdTest, pathstops::kGroupDestination, pathstops::kBaseSiteWindow, pathstops::kGroundTypeFilter, pathstops::kWallFlagDrawable, pathstops::kWallLayer,
+		pathstops::kSearchFreePath, pathstops::kGroupDestination, pathstops::kBaseSiteWindow, pathstops::kGroundTypeFilter, pathstops::kWallFlagDrawable, pathstops::kWallLayer,
 		pathstops::kWallLayerCount, pathstops::kRampNoHeight,
-		pathstops::kLargeRectReservation, pathstops::kQueueFull, pathstops::kQueueTime, pathstops::kPath, pathstops::kNumerics, pathstops::kPortals,
+		pathstops::kQueueFull, pathstops::kQueueTime, pathstops::kPath, pathstops::kNumerics, pathstops::kPortals,
 		pathstops::kPortalTable, pathstops::kRaisedLayers, pathstops::kRaisedLayerCount, pathstops::kPortalLayerQuirk, pathstops::kPortalLostHorde,
 		pathstops::kAttackRaisedFallback };
 }
@@ -531,6 +535,78 @@ void PathfindZoneManager::crc(StateHasher &h) const
 	}
 }
 
+size_t Pathfinder::unitHashRuns() const
+{
+	// the highest id below kUnitIndexMax (a unit's id is one the game counted up, but nothing here depends on it)
+	const auto end = m_units.lower_bound((PathfindObjectID)kUnitIndexMax);
+	return end == m_units.begin() ? 0 : (size_t)std::prev(end)->first / kUnitIdsPerHashRun + 1;
+}
+
+size_t Pathfinder::beginHashRuns() const
+{
+	return m_hashRuns.begin(m_uberLimits ? cellHashRuns() + unitHashRuns() + 1 : 0);
+}
+
+void Pathfinder::hashRun(size_t run) const
+{
+	StateHasher h;
+	const size_t cellRuns = cellHashRuns();
+	if (run < cellRuns)
+	{
+		crcCells(h, run * kCellsPerHashRun, std::min(m_blockOfMapCells.size(), (run + 1) * kCellsPerHashRun));
+	}
+	else if (run + 1 < m_hashRuns.count())
+	{
+		const size_t first = (run - cellRuns) * kUnitIdsPerHashRun;
+		const size_t end = std::min(first + kUnitIdsPerHashRun, (size_t)kUnitIndexMax);
+		for (auto it = m_units.lower_bound((PathfindObjectID)first); it != m_units.end() && it->first < end; ++it)
+		{
+			crcUnit(h, it->first, it->second);
+		}
+	}
+	else
+	{
+		crcAfterCells(h);
+		h.addU32((std::uint32_t)m_units.size());
+		for (auto it = m_units.lower_bound((PathfindObjectID)kUnitIndexMax); it != m_units.end(); ++it)
+		{
+			crcUnit(h, it->first, it->second);
+		}
+	}
+	m_hashRuns.set(run, h);
+}
+
+void Pathfinder::crcCells(StateHasher &h, size_t begin, size_t end) const
+{
+	for (size_t i = begin; i < end; ++i)
+	{
+		const PathfindCell &c = m_blockOfMapCells[i];
+		h.addU32(c.getType());
+		h.addU32(c.getLayer());
+		h.addU32(c.getConnectLayer());
+		h.addU32((c.getBit17() ? 1u : 0u) | (c.getImpassableToPlayers() ? 2u : 0u) | (c.getExtraPass() ? 4u : 0u) | (c.getBit22() ? 8u : 0u) | (c.getBit23() ? 16u : 0u) | (c.getPinched() ? 32u : 0u));
+		h.addU32(c.getZone());
+		const bool info = c.hasInfo();
+		h.addBool(info);
+		if (!info)
+		{
+			continue;
+		}
+		h.addU32((std::uint32_t)c.getObstacleID());
+		h.addU32((c.isObstacleFence() ? 1u : 0u) | (c.isObstacleTransparent() ? 2u : 0u) | (c.isBlockedByAlly() ? 4u : 0u));
+		for (int k = 0; k < OCC_KIND_COUNT; ++k)
+		{
+			std::uint32_t n = 0;
+			for (const PathfindOccupant *o = c.occupants((PathfindOccupantKind)k); o; o = o->next)
+			{
+				h.addU32((std::uint32_t)o->owner); // the chain in list order: the order is history
+				++n;
+			}
+			h.addU32(n);
+		}
+	}
+}
+
 void Pathfinder::crc(StateHasher &h) const
 {
 	h.addBool(m_isMapReady);
@@ -558,32 +634,24 @@ void Pathfinder::crc(StateHasher &h) const
 	h.addU32((std::uint32_t)m_ignoreObstacleID);
 	h.addI32(m_cumulativeCellsAllocated);
 	h.addU32((std::uint32_t)m_blockOfMapCells.size());
-	for (const PathfindCell &c : m_blockOfMapCells)
+	if (m_uberLimits)
 	{
-		h.addU32(c.getType());
-		h.addU32(c.getLayer());
-		h.addU32(c.getConnectLayer());
-		h.addU32((c.getBit17() ? 1u : 0u) | (c.getImpassableToPlayers() ? 2u : 0u) | (c.getExtraPass() ? 4u : 0u) | (c.getBit22() ? 8u : 0u) | (c.getBit23() ? 16u : 0u) | (c.getPinched() ? 32u : 0u));
-		h.addU32(c.getZone());
-		const bool info = c.hasInfo();
-		h.addBool(info);
-		if (!info)
-		{
-			continue;
-		}
-		h.addU32((std::uint32_t)c.getObstacleID());
-		h.addU32((c.isObstacleFence() ? 1u : 0u) | (c.isObstacleTransparent() ? 2u : 0u) | (c.isBlockedByAlly() ? 4u : 0u));
-		for (int k = 0; k < OCC_KIND_COUNT; ++k)
-		{
-			std::uint32_t n = 0;
-			for (const PathfindOccupant *o = c.occupants((PathfindOccupantKind)k); o; o = o->next)
-			{
-				h.addU32((std::uint32_t)o->owner); // the chain in list order: the order is history
-				++n;
-			}
-			h.addU32(n);
-		}
+		// enhanced-only (lane UBER-MT): each run of cells, each run of units and the rest is hashed on its own (a job of the state hash's dispatch), and the
+		// runs' values are chained here; a Faithful game's hash walks the same words in one chain, as before
+		m_hashRuns.chain(h, *this);
+		return;
 	}
+	crcCells(h, 0, m_blockOfMapCells.size());
+	crcAfterCells(h);
+	h.addU32((std::uint32_t)m_units.size());
+	for (const auto &kv : m_units) // ordered by id
+	{
+		crcUnit(h, kv.first, kv.second);
+	}
+}
+
+void Pathfinder::crcAfterCells(StateHasher &h) const
+{
 	m_zoneManager.crc(h);
 	crcPortals(h); // lane WALL-2: nothing unless portals exist
 	crcRaised(h);  // lane WALL-2: nothing unless a raised layer is in use
@@ -610,24 +678,24 @@ void Pathfinder::crc(StateHasher &h) const
 	{
 		h.addU32((std::uint32_t)m_queue2.at(i));
 	}
-	h.addU32((std::uint32_t)m_units.size());
-	for (const auto &kv : m_units) // ordered by id
+}
+
+void Pathfinder::crcUnit(StateHasher &h, PathfindObjectID id, const UnitRecord &unit) const
+{
+	h.addU32((std::uint32_t)id);
+	for (const Slot *s : { &unit.goal, &unit.pos })
 	{
-		h.addU32((std::uint32_t)kv.first);
-		for (const Slot *s : { &kv.second.goal, &kv.second.pos })
+		h.addBool(s->occupied);
+		h.addI32(s->cell.x);
+		h.addI32(s->cell.y);
+		h.addI32(s->angleCode);
+		h.addU32((std::uint32_t)s->layer);
+		h.addU32((std::uint32_t)s->kind);
+		h.addU32((std::uint32_t)s->cells.size());
+		for (const ICoord2D &c : s->cells)
 		{
-			h.addBool(s->occupied);
-			h.addI32(s->cell.x);
-			h.addI32(s->cell.y);
-			h.addI32(s->angleCode);
-			h.addU32((std::uint32_t)s->layer);
-			h.addU32((std::uint32_t)s->kind);
-			h.addU32((std::uint32_t)s->cells.size());
-			for (const ICoord2D &c : s->cells)
-			{
-				h.addI32(c.x);
-				h.addI32(c.y);
-			}
+			h.addI32(c.x);
+			h.addI32(c.y);
 		}
 	}
 }

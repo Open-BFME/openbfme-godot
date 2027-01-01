@@ -6,6 +6,7 @@
 
 #include "doctest.h"
 
+#include "CollisionTestUtil.h"
 #include "StartTestUtil.h"
 #include "ScriptTestUtil.h"
 
@@ -262,7 +263,7 @@ TEST_CASE("hud5 gates retail: Helm's Deep's main gate closes and opens by MSG_CL
 	CHECK_FALSE(g.shapeActive(*gate, "OpenLeft"));
 	CHECK(g.blocksCentre(*gate));
 	CHECK(gate->testModelCondition(doorClosing));
-	// the sounds the retail data names (stop S-1942: recorded, not played)
+	// the sounds the retail data names in the order they start
 	CHECK(b->soundRequests() == std::vector<std::string>{ "closing", "closed" });
 	// open again
 	g.send(MSG_OPEN_GATE, owner->getPlayerIndex(), gate->getID());
@@ -695,11 +696,12 @@ TEST_CASE("gatecollide1 gates retail: a unit whose path was made through the ope
 	walker->getAIUpdateInterface()->aiMoveToPosition(goal, CMD_FROM_PLAYER);
 	int closedFrame = -1, repelFrame = -1;
 	bool nearAtSwitch = false, reachedFarSide = false, sawPath = false, pathThroughDoorway = false;
-	const unsigned long long contactsBefore = g.game->ai().gateContacts();
+	int contacts = 0;
 	GateOpenAndCloseBehavior::State stateAtRepel = GateOpenAndCloseBehavior::OPEN;
 	for (int i = 0; i < 150; ++i)
 	{
 		g.frames(1);
+		contacts += testutil::touchingContactsOf(g.game->logic().collision(), gate->getID());
 		if (!sawPath && walker->getAIUpdateInterface()->mover().path())
 		{
 			// the path the order made: one of its legs crosses the gate's plane inside the doorway (|lateral| within the gate's bounding radius)
@@ -731,7 +733,6 @@ TEST_CASE("gatecollide1 gates retail: a unit whose path was made through the ope
 		}
 		reachedFarSide = reachedFarSide || (closedFrame >= 0 && side(*walker) >= 0.0f); // tolerance: the gate's plane
 	}
-	const unsigned long long contacts = g.game->ai().gateContacts() - contactsBefore;
 	MESSAGE("the closed geometry came in at frame " << closedFrame << ", the gate repelled the porter at frame " << repelFrame << "; it ends at side " << side(*walker)
 	                                                << "; gate contacts " << contacts);
 	REQUIRE(sawPath);
@@ -748,8 +749,7 @@ TEST_CASE("gatecollide1 gates retail: a unit whose path was made through the ope
 TEST_CASE("hud5 gates: the acceptance stops are reported")
 {
 	const std::vector<std::string> stops = GateModules::acceptanceStops();
-	REQUIRE(stops.size() == 3);
+	REQUIRE(stops.size() == 2);
 	CHECK(stops[0].rfind("[S-1940]", 0) == 0);
 	CHECK(stops[1].rfind("[S-1941]", 0) == 0);
-	CHECK(stops[2].rfind("[S-1942]", 0) == 0);
 }

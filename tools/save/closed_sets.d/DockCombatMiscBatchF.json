@@ -1,0 +1,7 @@
+{
+  "GameLogic/Module/BattlePlanUpdate.cpp::BattlePlanUpdate::xfer::bombardment#1": "open: count of active Bombardment plans affecting the player",
+  "GameLogic/Module/BattlePlanUpdate.cpp::BattlePlanUpdate::xfer::searchAndDestroy#1": "open: count of active SearchAndDestroy plans affecting the player",
+  "GameLogic/Module/BattlePlanUpdate.cpp::BattlePlanUpdate::xfer::holdTheLine#1": "open: count of active HoldTheLine plans affecting the player",
+  "GameLogic/Module/MissileUpdate.cpp::MissileUpdate::xfer::m_stateTimestamp#1": "open: logic frame when the current missile state began",
+  "GameLogic/Module/MissileUpdate.cpp::MissileUpdate::xfer::m_exhaustID#1": "open: client particle-system handle (not a GameLogic ObjectID; 0xffffffffu when none)"
+}

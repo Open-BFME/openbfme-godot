@@ -410,7 +410,7 @@ bool LiveScripting::playObjectSound(int id, const std::string &eventName, std::u
 // RW 0xA39340 as the bindings call it. Each binding builds its own filter chain (read from the disassembly):
 //   * ObjectBroadcastEventToEnemies RW 0x737D2D / ...ToCivilians RW 0x7380A2: the relationship filter RW 0xC11DC0 (the object's relationship to the candidate
 //     in the mask, flag 0) then the visibility filter RW 0xC0F19C (RW 0x660D2C(object, 0): the controlling player's; allow RW 0x660D71: visible (RW 0x694CCC),
-//     or a computer player and the candidate is firing (RW 0x68C89B)); distance type 1 (FROM_CENTER_3D), near to far;
+//     or a computer player and the candidate is firing (RW 0x68C89B)); distance type 1 (FROM_BOUNDINGSPHERE_2D), near to far;
 //   * ...ToAllies RW 0x737F35: the relationship filter alone, distance type 1, near to far;
 //   * ...ToUnits RW 0x738246: the visibility filter alone (RW 0x660D2C(object, 0); LUA-1 read it as a player filter), distance type 1, near to far;
 //   * ObjectCountNearbyEnemies RW 0x737BF7: the relationship filter (ENEMIES), RW 0xC10E20 (alive), RW 0xC0F374 (the same Object + 0x458 bit 3: never set),
@@ -446,7 +446,7 @@ std::vector<int> LiveScripting::objectsInRange(int id, float radius, LuaRangeOrd
 	};
 	if (notOfPlayer)
 	{
-		collect(pm.iterateObjectsInRange(center, radius, FROM_CENTER_3D, { &visible }, ITER_SORTED_NEAR_TO_FAR));
+		collect(pm.iterateObjectsInRange(center, radius, FROM_BOUNDINGSPHERE_2D, { &visible }, ITER_SORTED_NEAR_TO_FAR));
 	}
 	else if (order == LUA_RANGE_FASTEST)
 	{
@@ -454,11 +454,11 @@ std::vector<int> LiveScripting::objectsInRange(int id, float radius, LuaRangeOrd
 	}
 	else if (relationship == LUA_REL_ALLIES)
 	{
-		collect(pm.iterateObjectsInRange(center, radius, FROM_CENTER_3D, { &rel }, ITER_SORTED_NEAR_TO_FAR));
+		collect(pm.iterateObjectsInRange(center, radius, FROM_BOUNDINGSPHERE_2D, { &rel }, ITER_SORTED_NEAR_TO_FAR));
 	}
 	else
 	{
-		collect(pm.iterateObjectsInRange(center, radius, FROM_CENTER_3D, { &rel, &visible }, ITER_SORTED_NEAR_TO_FAR));
+		collect(pm.iterateObjectsInRange(center, radius, FROM_BOUNDINGSPHERE_2D, { &rel, &visible }, ITER_SORTED_NEAR_TO_FAR));
 	}
 	return out;
 }

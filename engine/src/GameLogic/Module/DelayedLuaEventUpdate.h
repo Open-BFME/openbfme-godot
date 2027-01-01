@@ -13,7 +13,8 @@
 //   * setEvents BFME2 0x004A8F0B: sets event, args, radius, affectAllies, affectEnemies, and wakes in
 //     (sleepFrames > 0 ? sleepFrames : 1) frames.
 //   * update BFME2 0x004A8F52: builds relationship mask (ALLOW_NEUTRAL, plus ALLOW_ALLIES if +0x74,
-//     plus ALLOW_ENEMIES if +0x75), iterates objects in range (+0x70, FROM_CENTER_3D, ITER_SORTED_NEAR_TO_FAR)
+//     plus ALLOW_ENEMIES if +0x75), iterates objects in range (+0x70, FROM_CENTER_2D, ITER_SORTED_NEAR_TO_FAR; the
+//     distance type pushed is 0 in both games: RW 0x8AC69D, BFME2 0x8A8FC7 `push ebx` with ebx zeroed)
 //     filtered by relationship, alive, and same map status; dispatches the Lua event to every hit != self;
 //     destroys self and returns UPDATE_SLEEP_NONE.
 //   * xfer BFME2 0x004A8E0A: UpdateModule::xfer + version 1 + radius, affectAllies, affectEnemies,

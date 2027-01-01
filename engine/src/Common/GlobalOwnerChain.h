@@ -5,9 +5,11 @@
 // (each owner copies the predecessor into a member and writes it back on destruction) restores a dead owner's value when the owners die
 // in any order other than the reverse of their creation.
 //
-// Here the registered owners are a list. The slot holds the value of the TOP live owner (the last one installed or selected), or the
+// Here the registered owners are a list. The slot holds the value of the TOP live owner (the one selected last of those left), or the
 // baseline (the slot's value before the first owner registered) when there is none. Removing an owner unlinks it wherever it sits: a
 // buried owner leaves the slot alone, the top owner hands the slot to the next live one. Nothing ever refers to a removed owner again.
+// Every owner has a place, a number, and the list is kept by rising place. An owner that is selected for a while, or removed and registered again, goes
+// back to the place it had by that number, so no other owner has to be remembered.
 // A slot somebody else assigned directly while the chain was non-empty is left alone by remove() (pointer slots only: callbacks cannot
 // be compared).
 //
@@ -17,6 +19,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -30,14 +33,18 @@ public:
 	GlobalOwnerChain &operator=(const GlobalOwnerChain &) = delete;
 
 	// Registers `owner` (or re-registers it with a new value) and makes it the current one.
-	void install(const void *owner, T value)
+	void install(const void *owner, T value) { install(owner, value, m_entries.empty() ? 0 : m_entries.back().place); }
+
+	// Registers `owner` (or re-registers it with a new value) at `place`, above the owners of the same place. The last one of the list is the current one.
+	void install(const void *owner, T value, std::uint64_t place)
 	{
 		if (m_entries.empty())
 		{
 			m_baseline = m_slot;
 		}
 		unlink(owner);
-		m_entries.push_back({ owner, value });
+		const auto above = std::find_if(m_entries.begin(), m_entries.end(), [&](const Entry &e) { return e.place > place; });
+		m_entries.insert(above, { owner, value, place });
 		m_slot = m_entries.back().value;
 	}
 
@@ -50,6 +57,7 @@ public:
 			return false;
 		}
 		Entry e = *it;
+		e.place = m_entries.back().place;
 		m_entries.erase(it);
 		m_entries.push_back(e);
 		m_slot = m_entries.back().value;
@@ -87,6 +95,12 @@ public:
 	}
 
 	bool contains(const void *owner) const { return find(owner) != m_entries.end(); }
+	// The owner's place; 0 when it is not registered (or was installed without one on an empty chain)
+	std::uint64_t placeOf(const void *owner) const
+	{
+		const auto it = find(owner);
+		return it == m_entries.end() ? 0 : it->place;
+	}
 	const void *current() const { return m_entries.empty() ? nullptr : m_entries.back().owner; }
 	size_t size() const { return m_entries.size(); }
 
@@ -95,6 +109,7 @@ private:
 	{
 		const void *owner;
 		T value;
+		std::uint64_t place;
 	};
 	typename std::vector<Entry>::iterator find(const void *owner)
 	{

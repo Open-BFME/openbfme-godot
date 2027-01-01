@@ -17,6 +17,7 @@
 #include "Common/PlayerHeroList.h"
 #include "Common/PlayerScience.h"
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
+#include "GameClient/GUI/Skirmish/LivingWorldShellInfo.h"
 #include "GameClient/EndGame.h"
 #include "GameClient/LiveGame.h"
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
@@ -393,6 +394,80 @@ void checkThrowsStartingWith(LivingWorldStores &s, const std::string &text, cons
 	}
 }
 
+TEST_CASE("wotr1 data: a start region exists, is enabled and is not in DisallowStartInRegions (RW 0x975D3F)")
+{
+	LivingWorldStores s;
+	parseText(s, R"(
+LivingWorldRegionCampaign StartWorld
+	Region Shire
+	End
+	Region Bree
+	End
+	Region Moria
+	End
+End
+LivingWorldCampaign Open
+	Scenario
+		RegionCampaign = StartWorld
+	End
+End
+LivingWorldCampaign Narrow
+	Scenario
+		RegionCampaign = StartWorld
+		DisableRegions = MORIA
+		DisallowStartInRegions = Bree
+	End
+End
+LivingWorldCampaign Exact
+	Scenario
+		RegionCampaign = StartWorld
+		DisallowStartInRegions = BREE Moria
+	End
+End
+LivingWorldCampaign Historical
+	Scenario
+		RegionCampaign = StartWorld
+		HistoricalScenario = Yes
+	End
+End
+LivingWorldCampaign NoScenario
+End
+)");
+	for (int region = 0; region < 3; ++region)
+	{
+		CAPTURE(region);
+		CHECK(s.startRegionValid("Open", region));
+		CHECK(s.startRegionValid("Narrow", region) == (region == 0));
+		CHECK(s.startRegionValid("Exact", region) == (region != 2)); // DisallowStartInRegions compares the exact name (RW 0x4065AA)
+		CHECK_FALSE(s.startRegionValid("Historical", region)); // StartingRestriction gives the starts (S-1333)
+	}
+	CHECK_FALSE(s.startRegionValid("Open", -1));
+	CHECK_FALSE(s.startRegionValid("Open", 3));
+	CHECK_FALSE(s.startRegionValid("NoScenario", 0));
+	CHECK_FALSE(s.startRegionValid("Unknown", 0));
+
+	// a LAN host's question (the game's and openbfme_peer's): the scenario's regions, else the map's positions
+	std::vector<MapCacheEntry> maps(2);
+	maps[0].name = "maps/small/small.map";
+	maps[0].numPlayers = 2;
+	maps[1].name = "maps/large/large.map";
+	maps[1].numPlayers = 4;
+	SkirmishGameInfo info;
+	info.mapName = "maps/small/small.map";
+	CHECK(NewGame::startPositionOffered(info, maps, s, 0));
+	CHECK(NewGame::startPositionOffered(info, maps, s, 1));
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, 2)); // asked for on the larger map before
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, -1));
+	info.mapName = "maps/large/large.map";
+	CHECK(NewGame::startPositionOffered(info, maps, s, 3));
+	info.mapName = "maps/none/none.map";
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, 0)); // not in the cache: prepareNewGame refuses the game
+	info.gameMode = 1;
+	info.scenario = "Narrow";
+	CHECK(NewGame::startPositionOffered(info, maps, s, 0));
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, 1));
+}
+
 TEST_CASE("wotr1 data: retail's refusals (unknown nugget, unknown player type, redefinition) and the unported-field stop")
 {
 	LivingWorldStores s;
@@ -404,14 +479,76 @@ TEST_CASE("wotr1 data: retail's refusals (unknown nugget, unknown player type, r
 	CHECK_THROWS_AS(parseText(s, "LivingWorldRegionCampaign Q\n Region R\n  RegionBonus = 3\n End\nEnd\n"), INIException);
 	try
 	{
-		parseText(s, "LivingWorldCampaign Q2\n Tutorial\n End\nEnd\n");
-		FAIL("Tutorial must stop");
+		parseText(s, "LivingWorldCampaign Q2\n Act One\n  WorldText\n  End\n End\nEnd\n");
+		FAIL("WorldText must stop");
 	}
 	catch (const INIException &e)
 	{
 		CHECK(std::string(e.what()).find("[S-1321]") != std::string::npos);
 	}
 	checkThrowsStartingWith(s, "LivingWorldBuilding W\n BuildingNugget StrengthenArmy T\n  Bonus = 1 Armor:90%\n  Bonus = 1 Weapon:90%\n End\nEnd\n", "Duplicate MinCount entries of 1");
+}
+
+TEST_CASE("wotr1 setup: a start region stands for its OwnershipSet, not for a StartingRestriction (RW 0x901FA7, RW 0x9011CF)")
+{
+	LivingWorldStores s;
+	parseText(s, R"(
+LivingWorldRegionCampaign Realms
+	Region A
+		MapName = "MAP A"
+	End
+	Region B
+		MapName = "MAP B"
+	End
+	Region C
+		MapName = "MAP C"
+	End
+	Region D
+		MapName = "MAP D"
+	End
+End
+LivingWorldCampaign NoScenario
+End
+LivingWorldCampaign RealmScenario
+	Scenario
+		RegionCampaign = Realms
+		OwnershipSet
+			Regions = C A
+			StartRegion = A
+		End
+		OwnershipSet
+			Regions = D
+		End
+		StartingRestriction
+			Regions = B C
+		End
+	End
+End
+)");
+	const LivingWorldShellInfo info = LivingWorldShellInfo::fromStores(s);
+	REQUIRE(info.scenarios.size() == 1);
+	REQUIRE(info.regionCampaigns.size() == 1);
+	CHECK(info.scenarios[0].campaignIndex == 1); // RW 0x7B9605 counts the campaigns without a Scenario too
+	auto realm = [&](int region) { return LivingWorldStartRealm::of(info.scenarios[0], info.regionCampaigns[0], region); };
+	CHECK(realm(2).regions == std::vector<int>{ 2, 0 }); // C: its set in the set's order, whose StartRegion is A
+	CHECK(realm(2).home == 0);
+	CHECK(realm(0).regions == std::vector<int>{ 2, 0 });
+	CHECK(realm(0).home == 0);
+	CHECK(realm(1).regions == std::vector<int>{ 1 }); // B: only a StartingRestriction names it
+	CHECK(realm(1).home == 1);
+	CHECK(realm(3).regions == std::vector<int>{ 3 }); // D: a set without a StartRegion
+	CHECK(realm(3).home == 3);
+	CHECK(realm(4).regions.empty());
+	CHECK(realm(-1).home == -1);
+	// names the region campaign does not have: passed over (RW 0x9A7793), the start region stands for an unknown StartRegion (RW 0x9A770A), and both are told
+	CHECK(LivingWorldStartRealm::unknownNames(info.scenarios[0], info.regionCampaigns[0]).empty());
+	LivingWorldScenarioEntry odd = info.scenarios[0];
+	odd.ownershipSets[0].regions = { "C", "Nowhere", "A" };
+	odd.ownershipSets[0].startRegion = "Gone";
+	const LivingWorldStartRealm partial = LivingWorldStartRealm::of(odd, info.regionCampaigns[0], 2);
+	CHECK(partial.regions == std::vector<int>{ 2, 0 });
+	CHECK(partial.home == 2);
+	CHECK(LivingWorldStartRealm::unknownNames(odd, info.regionCampaigns[0]) == std::vector<std::string>{ "Nowhere", "StartRegion Gone" });
 }
 
 TEST_CASE("wotr1 logic: start places capitals, armies and the treasury")
@@ -1177,14 +1314,15 @@ TEST_CASE("wotr1 logic: every logic field enters the hash")
 	CHECK(lw.stateHash() != h2);
 }
 
-TEST_CASE("wotr1 stops: the strategic game reports S-1320..S-1342")
+TEST_CASE("wotr1 stops: the strategic game reports S-1320..S-1342 and S-7880")
 {
 	const std::vector<std::string> &lines = stopLines();
-	REQUIRE(lines.size() == 23); // WOTR2 milestone 8: S-1336 .. S-1342
-	for (size_t i = 0; i < lines.size(); ++i)
+	REQUIRE(lines.size() == 24); // WOTR2 milestone 8: S-1336 .. S-1342; BFME2's tutorial campaign: S-7880
+	for (size_t i = 0; i < 23; ++i)
 	{
 		CHECK(lines[i].rfind("[S-13" + std::to_string(20 + i) + "]", 0) == 0);
 	}
+	CHECK(lines[23].rfind("[S-7880]", 0) == 0);
 }
 
 TEST_CASE("wotr1 logic: retail's move costs (a step into a same / allied owner's region 1, any other 2; a hero army spends 2, a garrison 1)")

@@ -4,6 +4,7 @@
 
 #include "GodotDevice/GodotGameWorld.h"
 
+#include "Common/JobSystem.h"
 #include "GameClient/BlobShadow.h"
 #include "GameClient/Drawable.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
@@ -244,6 +245,48 @@ void GameWorld::update_blob_shadows()
 	m_blobs.end();
 }
 
+const GameWorld::DecalSpecCache &GameWorld::decal_spec(const Drawable &d, const DrawEntry &e, EntryView *view)
+{
+	static const DecalSpecCache none{ true, false, {} };
+	const ModelConditionInfo *state = e.draw->currentModelState();
+	if (view && view->decalSpec && view->decalTemplate == d.getTemplate() && view->decalData == e.data && view->decalState == state)
+	{
+		return *view->decalSpec;
+	}
+	const DecalSpecCache *found = &none;
+	const auto *module = dynamic_cast<const W3DModelDrawModuleData *>(e.data);
+	bool rendered = false; // as the blobs: a draw without a render object makes no shadow (BFME2 allocateShadows 0xB9B4A)
+	if (module && state)
+	{
+		for (const std::string &name : state->modelNames)
+		{
+			if (!name.empty() && !isNoneModel(name))
+			{
+				rendered = true;
+				break;
+			}
+		}
+	}
+	if (rendered)
+	{
+		DecalSpecCache &cached = m_decalSpecs[std::make_tuple((const void *)d.getTemplate(), (const void *)module, (const void *)state)];
+		if (!cached.resolved)
+		{
+			cached.has = BlobShadow::resolveDecal(d.getTemplate(), module, state, cached.spec);
+			cached.resolved = true;
+		}
+		found = &cached;
+	}
+	if (view)
+	{
+		view->decalSpec = found;
+		view->decalTemplate = d.getTemplate();
+		view->decalData = e.data;
+		view->decalState = state;
+	}
+	return *found;
+}
+
 void GameWorld::update_decal_shadows(double deltaMs)
 {
 	// lane DRAWDECAL-1: every presented drawable's alpha / additive decal shadow (GameClient/BlobShadow.h resolveDecal), whatever the camera sees (the
@@ -262,9 +305,42 @@ void GameWorld::update_decal_shadows(double deltaMs)
 	const unsigned now = (unsigned)(m_decalClockMs * 30.0 / 1000.0);
 	DrawableManager &dm = m_game->drawables();
 	m_decalFades.begin(now, s_shadowDecals);
-	for (size_t id = 1; id < m_views.size(); ++id)
+	// Most of a big battle's drawables have no decal shadow: the ones that have one, had one last frame or changed their state are found on the client job
+	// pool (nothing below changes what it reads), and only those are walked, in slot order
+	const size_t viewSlots = m_views.size();
+	m_decalVisit.assign(viewSlots, 0);
+	JobSystem::client().parallelFor(viewSlots, viewSlots < 1024 ? std::max<size_t>(viewSlots, 1) : 256, [&](size_t, size_t begin, size_t end) {
+		for (size_t id = std::max<size_t>(begin, 1); id < end; ++id)
+		{
+			const DrawableView &v = m_views[id];
+			const Drawable *d = v.valid ? dm.find((DrawableID)id) : nullptr;
+			if (!d)
+			{
+				continue;
+			}
+			bool visit = false;
+			const std::vector<DrawEntry> &entries = d->entries();
+			for (size_t k = 0; k < entries.size() && !visit; ++k)
+			{
+				const DrawEntry &e = entries[k];
+				if (e.kind != W3D_DRAWKIND_MODEL || e.missingModel || !e.draw)
+				{
+					continue;
+				}
+				const EntryView *ev = k < v.entries.size() ? &v.entries[k] : nullptr;
+				const bool known = ev && ev->decalSpec && ev->decalTemplate == d->getTemplate() && ev->decalData == e.data && ev->decalState == e.draw->currentModelState();
+				visit = !known || ev->decalSpec->has;
+			}
+			m_decalVisit[id] = visit || m_decalFades.has((uint32_t)id) ? 1 : 0;
+		}
+	});
+	for (size_t id = 1; id < viewSlots; ++id)
 	{
-		const DrawableView &v = m_views[id];
+		if (!m_decalVisit[id])
+		{
+			continue;
+		}
+		DrawableView &v = m_views[id];
 		const Drawable *d = v.valid ? dm.find((DrawableID)id) : nullptr;
 		if (!d)
 		{
@@ -279,8 +355,10 @@ void GameWorld::update_decal_shadows(double deltaMs)
 		const DrawEntry *chosen = nullptr;
 		const BlobShadow::DecalSpec *spec = nullptr;
 		bool chosenHidden = false;
-		for (const DrawEntry &e : d->entries())
+		const std::vector<DrawEntry> &entries = d->entries();
+		for (size_t k = 0; k < entries.size(); ++k)
 		{
+			const DrawEntry &e = entries[k];
 			if (e.kind != W3D_DRAWKIND_MODEL || e.missingModel || !e.draw)
 			{
 				continue;
@@ -290,33 +368,10 @@ void GameWorld::update_decal_shadows(double deltaMs)
 			{
 				m_decalFades.hide((uint32_t)id, e.draw.get());
 			}
-			const auto *module = dynamic_cast<const W3DModelDrawModuleData *>(e.data);
-			if (!module || (chosen && (hidden || !chosenHidden)))
+			const DecalSpecCache &cached = decal_spec(*d, e, k < v.entries.size() ? &v.entries[k] : nullptr);
+			if (chosen && (hidden || !chosenHidden))
 			{
 				continue;
-			}
-			const ModelConditionInfo *state = e.draw->currentModelState();
-			bool rendered = false; // as the blobs: a draw without a render object makes no shadow (BFME2 allocateShadows 0xB9B4A)
-			if (state)
-			{
-				for (const std::string &name : state->modelNames)
-				{
-					if (!name.empty() && !isNoneModel(name))
-					{
-						rendered = true;
-						break;
-					}
-				}
-			}
-			if (!rendered)
-			{
-				continue;
-			}
-			DecalSpecCache &cached = m_decalSpecs[std::make_tuple((const void *)d->getTemplate(), (const void *)module, (const void *)state)];
-			if (!cached.resolved)
-			{
-				cached.has = BlobShadow::resolveDecal(d->getTemplate(), module, state, cached.spec);
-				cached.resolved = true;
 			}
 			// the projected manager keeps no shadow below its ShadowLOD (RW 0x50BF7A): none is made, nothing fades
 			if (!cached.has || !BlobShadow::drawnAtLOD(cached.spec, s_shadowDecals))

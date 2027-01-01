@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <set>
 
 namespace
@@ -127,8 +128,58 @@ void AptLanLobby::systemChat(const std::u16string &line)
 
 bool AptLanLobby::showChat() const
 {
-	// RW 0x846D9A: TheLAN's slot 0xD8 (INFERENCE: "in a game": the setup page of a LAN game shows its chat to every player)
-	return m_lan && m_lan->currentGame();
+	// RW 0x845AE2 query 3 (the id "AptMpGameRules::ShowChat" is registered with, RW 0x845F15): the setup panel's flag 0x80, which the LAN lobby has from its
+	// constructor on (RW 0x848C6B): the Chat tab is there before a game is made or joined
+	return (setupFlags() & 0x80) != 0;
+}
+
+bool AptLanLobby::lobbyChatPlayers(std::vector<UnicodeString> &names) const
+{
+	// ZH LANAPI::OnPlayerList: the players in the lobby, this one too (retail hears its own announcement)
+	if (!m_lan || m_lan->currentGame())
+	{
+		return false;
+	}
+	names.push_back(m_lan->name());
+	for (const LANAPI::LobbyPlayer &p : m_lan->lobbyPlayers())
+	{
+		names.push_back(p.name);
+	}
+	return true;
+}
+
+const SkirmishGameInfo *AptLanLobby::previewGame() const
+{
+	// RW 0x8474D9 .. 0x8474E8 (BFME2 0x844826, message 0x4014): the game list's selection goes to the setup panel, none too
+	if (!m_lan || m_lan->currentGame())
+	{
+		return AptSkirmish::previewGame();
+	}
+	int row = -1;
+	if (m_gamesList)
+	{
+		GadgetListBoxGetSelected(m_gamesList, &row);
+	}
+	const std::vector<LANGame> &games = m_lan->games();
+	return row >= 0 && row < (int)m_listedGames.size() && m_listedGames[(size_t)row] < games.size() ? &games[m_listedGames[(size_t)row]].info : nullptr;
+}
+
+void AptLanLobby::refreshSelectedGame()
+{
+	std::string shown = "none";
+	if (const SkirmishGameInfo *game = previewGame())
+	{
+		shown = game->mapName;
+		for (const SkirmishGameSlot &s : game->slots)
+		{
+			shown += "|" + std::to_string(s.startPos) + (s.playerTemplate <= PLAYERTEMPLATE_OBSERVER ? "o" : "");
+		}
+	}
+	if (shown != m_previewShown)
+	{
+		m_previewShown = shown;
+		updateMapPreview();
+	}
 }
 
 bool AptLanLobby::armCountdown()
@@ -415,6 +466,7 @@ void AptLanLobby::backToLobby()
 	m_state = 1;
 	m_ready = false;
 	m_listDirty = true;
+	m_previewShown.clear();
 	m_gameRows.clear(); // until the lobby's list is filled again
 	m_listedHosts.clear();
 	m_listedGames.clear();
@@ -459,6 +511,11 @@ void AptLanLobby::pumpLan()
 		case LANAPI::Event::GameList:
 			m_listDirty = true;
 			break;
+		case LANAPI::Event::PlayerList:
+		case LANAPI::Event::NameChange:
+			pruneDeadGadgets(); // the list goes with its tab, before this update
+			refreshChatPlayers();
+			break;
 		case LANAPI::Event::GameCreate:
 			if (e.ret == LANAPI::RET_OK)
 			{
@@ -479,7 +536,17 @@ void AptLanLobby::pumpLan()
 			{
 				// RW 0x649CE0: the Ok box LAN:JoinFailed with the return code's text (RW 0x648BA7), the lobby back to its list (RW 0x846F7F)
 				windows().note("lan-join-failed", "the join was refused or timed out (" + std::to_string((int)e.ret) + ")");
-				showError("LAN:JoinFailed", errorLabel(e.ret));
+				if (e.text.empty())
+				{
+					showError("LAN:JoinFailed", errorLabel(e.ret));
+				}
+				else
+				{
+					// EDITION-1: the host plays the other game edition; no game text says so, so LANAPI's words are shown
+					m_boxes.push_back("edition|" + narrow(e.text));
+					windows().note("lan-box", m_boxes.back());
+					box().show(AptMessageBox::TYPE_OK, text("LAN:JoinFailed"), e.text);
+				}
 				restoreMode(); // lane UBERJOIN-1: a join that failed after a mode switch
 				m_state = 1;
 			}
@@ -546,14 +613,19 @@ void AptLanLobby::pumpLan()
 			break;
 		}
 		case LANAPI::Event::GameStart:
+			// The shell keeps GuiFX.apt alive for tooltips. Releasing the lobby's wrapper alone
+			// leaves the countdown clip and its dimmer over the load screen and the match.
+			if (m_startShown && m_box)
+			{
+				m_box->hide(true);
+			}
+			m_startShown = false;
+			m_box.reset();
 			// every player has the start: the host's shell starts the network game (GameWorld takes TheLAN's start and game socket)
 			if (environment().services)
 			{
 				environment().services->request(ShellRequest{ ShellAction::LanGameStart, std::string() });
 			}
-			// lane UI-1: the starting box goes with the lobby; its GuiFX.apt (level 11) is released for the game's own (EndGame's GuiFX, S-1060)
-			m_startShown = false;
-			m_box.reset();
 			break;
 		default:
 			break;
@@ -628,8 +700,9 @@ void AptLanLobby::fillGamesList()
 		{
 			map.resize(map.size() - 4);
 		}
-		// lane P16: the count is the game's own slots (the map's start count, capped at the record capacity)
-		const std::string players = std::to_string(occupied) + "/" + std::to_string(std::min(g.info.mapStartCount, MAX_SLOTS));
+		// GameInfo::getNumOpenOrOccupiedSlots (RW 0x801360, BFME2 0x7FF987): the slots that are not closed
+		const auto usable = std::count_if(std::begin(g.info.slots), std::end(g.info.slots), [](const SkirmishGameSlot &s) { return s.state == SLOT_OPEN || s.isOccupied(); });
+		const std::string players = std::to_string(occupied) + "/" + std::to_string(usable);
 		const std::string status = g.inProgress ? "in progress" : "";
 		const Color c = 0xFFFFFFFFu;
 		// lane UBERJOIN-1: the game's performance mode (carried by the announced GameInfo's simulation profile), tagged as the online list does
@@ -828,17 +901,30 @@ void AptLanLobby::update()
 			fillGamesList();
 		}
 		refreshJoinButton();
+		refreshSelectedGame();
 		break;
 	case 2:
 		if (m_lan && !m_lan->currentGame())
 		{
-			// RW 0x849160 .. 0x84919B: TheLAN->RequestGameCreate; the host's slot 0, every other slot open (ZH LanGameOptionsMenu's host start).
-			// lane P16: the map's slots only (a slot past the map's starts does not exist)
-			SkirmishGameInfo info = setupModel() ? setupModel()->info() : SkirmishGameInfo();
-			for (int s = 1; s < info.mapStartCount; ++s)
+			// RW 0x849160 .. 0x84919B: TheLAN->RequestGameCreate; the host's slot 0, the other slots as the map has starts (BFME2 decomp AptLanLobby.cpp:
+			// the new game's setMap, then adjustSlotsForMap)
+			SkirmishGameSetup *model = setupModel();
+			if (model && !model->findMap(model->info().mapName))
 			{
-				info.slots[s] = SkirmishGameSlot();
-				info.slots[s].state = s < info.mapStartCount ? SLOT_OPEN : SLOT_CLOSED;
+				model->setMap(model->defaultMapName()); // the map of a game joined before, which this player does not have
+			}
+			SkirmishGameInfo info = model ? model->info() : SkirmishGameInfo();
+			info.slots[0].state = SLOT_PLAYER;
+			info.slots[0].startPos = -1; // a new game (BFME2 decomp AptLanLobby.cpp, 0x8467AC): no start of the game before
+			info.resumeSave.clear(); // nor its saved war
+			info.resumeHash = 0;
+			for (int s = 1; s < MAX_SLOTS; ++s)
+			{
+				info.slots[s] = SkirmishGameSlot(); // closed
+			}
+			if (model)
+			{
+				model->adjustSlotsForMap(info);
 			}
 			m_lan->requestGameCreate(info);
 		}
@@ -973,6 +1059,8 @@ WindowMsgHandledType AptLanLobby::gadgetMessage(GameWindow *from, std::uint32_t 
 		if (m_lan)
 		{
 			m_lan->requestSetName(GadgetTextEntryGetText(m_nameEntry));
+			pruneDeadGadgets();
+			refreshChatPlayers(); // the lobby's list has this player's own name too
 		}
 		return MSG_HANDLED;
 	}
@@ -992,7 +1080,7 @@ void AptLanLobby::lobbyChanged()
 		return;
 	}
 	const SkirmishGameSlot &s = model->info().slots[m_lan->localSlot()];
-	m_lan->requestSlotOptions(s.playerTemplate, s.color, s.teamNumber, s.startPos, s.handicap); // lane OWNERFIX-2: the handicap through the host too
+	m_lan->requestSlotOptions(s.playerTemplate, s.color, s.teamNumber, s.startPos, s.handicap, s.isPreorder ? 1 : 0); // lane OWNERFIX-2 + protocol 11 preorder
 }
 
 bool AptLanLobby::lobbyEditable(int slot) const
@@ -1068,9 +1156,9 @@ void AptLanLobby::onKickPlayer(const std::string &argument)
 void AptLanLobby::onChatSend(const std::u16string &text)
 {
 	// the chat helper's slot 0x10 (the LAN's: TheLAN->RequestChat, normal type)
-	if (!m_lan || !m_lan->currentGame())
+	if (!m_lan)
 	{
-		windows().note("command-ignored", "AptMpChat::Send outside a LAN game");
+		windows().note("command-ignored", "AptMpChat::Send without a LAN");
 		return;
 	}
 	m_lan->requestChat(text);

@@ -377,10 +377,10 @@ TEST_CASE("PORT-13-state61-combat-resume-and-arrival: state 61 engages mid-march
 		w.unit("Swordsman", 'A', 140.0f, 470.0f),
 		w.unit("Swordsman", 'A', 140.0f, 530.0f),
 	};
-	// Pre-arm a stale individual attack-move far away to prove command 0x25 clears m_attackMoveActive so arrival at AI_IDLE stays idle.
+	// An individual attack-move far away first: command 0x25 replaces it, so arrival at AI_IDLE stays idle.
 	for (Object *o : squad)
 	{
-		REQUIRE(o->getAIUpdateInterface()->armAttackMove(Coord3D{ 950.0f, 950.0f, 0.0f }, CMD_FROM_PLAYER));
+		REQUIRE(o->getAIUpdateInterface()->aiAttackMoveToPosition(Coord3D{ 950.0f, 950.0f, 0.0f }, CMD_FROM_PLAYER));
 	}
 
 	// Place enemy Dummy at (500, 500): 320 units east of front rank (> FormationEnemyDistance = 200), directly in the march corridor to (820, 500).
@@ -462,7 +462,7 @@ TEST_CASE("PORT-13-state61-combat-resume-and-arrival: state 61 engages mid-march
 		600);
 	CHECK(framesToArrive < 600); // tolerance: loop timeout guard for post-combat repath and march to x = 800
 
-	// Run 10 additional frames to confirm no unit resumes the cleared stale {950, 950} attack-move.
+	// Run 10 additional frames to confirm no unit resumes the replaced {950, 950} attack-move.
 	w.frames(10);
 	for (size_t i = 0; i < squad.size(); ++i)
 	{

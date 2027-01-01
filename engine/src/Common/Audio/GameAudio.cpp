@@ -3,6 +3,7 @@
 #include "Common/Audio/GameAudio.h"
 
 #include "Common/AsciiString.h"
+#include "Common/Audio/AudioEditionRules.h"
 #include "Common/Audio/MilesMix.h"
 
 #include <algorithm>
@@ -55,8 +56,9 @@ bool isStreamType(int soundType)
 }
 } // namespace
 
-AudioManager::AudioManager(AudioIniState &ini, AudioAssetCache &cache, IAudioDevice &device, RandomAlgorithm algorithm, std::uint32_t seed)
-	: m_ini(ini), m_cache(cache), m_device(device), m_random(algorithm)
+AudioManager::AudioManager(AudioIniState &ini, AudioAssetCache &cache, IAudioDevice &device, RandomAlgorithm algorithm, std::uint32_t seed,
+	std::optional<GameEdition> edition)
+	: m_ini(ini), m_edition(edition), m_cache(cache), m_device(device), m_random(algorithm)
 {
 	m_random.seedRandom(seed);
 	m_env.ini = &m_ini;
@@ -95,7 +97,7 @@ std::vector<std::string> AudioManager::unverified()
 {
 	return {
 		"S-240: AudioManager request / limit / priority / interrupt / loop logic is ported from ZH MilesAudioManager.cpp with the RotWK differences read so far (PlayPercent at play time, looping events re-queued, "
-		"linear distance falloff, submix sliders); the RW routines for killLowestPriority / limits / stream pools and the first special handle value are not individually verified",
+		"linear distance falloff, submix sliders); the RW routines for killLowestPriority / limits / stream pools are not individually verified",
 		"S-241: AudioSettings constructor defaults of fields an INI omits are not read from the binary",
 		"S-242: the processing step is 33.33 ms off a caller clock; the exact rate retail calls the manager update at is not decoded",
 		"S-243: volume model: view state defaults, VolumeSliderMultiplier ducking ramp, owner dependent mute (RW 0x6DB221) are inferred from the INI documentation",
@@ -1397,11 +1399,11 @@ void AudioManager::processRequest(Request &req)
 			const AudioEventInfo *info = req.pending->getAudioEventInfo();
 			if (info && info->soundType == AT_SoundEffect && !canPlayNow(*req.pending))
 			{
-				// AUDIO-3, RW 0x461A83: a loop that still cannot play rolls its delay again (RW 0x6DAC64) and stays queued; anything else is dropped. The port
+				// AUDIO-EDITION-1: RW 0x461A83 rolls the delay and keeps a refused loop queued; BFME2 1.06 0x46236D drops it. The port
 				// also drops a loop whose owner is gone (RW's canPlayNow refuses an event without a position, RW 0x45CB92, so such a loop would wait forever)
 				Coord3D ownerPos;
 				const bool ownerGone = (req.pending->getOwnerType() == OT_Drawable || req.pending->getOwnerType() == OT_Object) && !req.pending->getCurrentPosition(m_env, &ownerPos);
-				if (req.pending->hasMoreLoops() && !ownerGone)
+				if (AudioEditionRules::retryUnplayableLoop(m_edition) && req.pending->hasMoreLoops() && !ownerGone)
 				{
 					req.pending->rollDelayAndPerFile(m_env);
 					if (req.pending->hasMoreLoops())
@@ -2003,13 +2005,10 @@ void AudioManager::stopAudioEvent(AudioHandle handle)
 	}
 }
 
+// RW 0x456F44 (BFME2 0x457787, the same code): nothing for a handle below 5, else the event and the members of its multisound. ZH's two special handles that
+// stop the music are not in it: the second has the value 5, which is the first sound's handle here
 void AudioManager::removeAudioEvent(AudioHandle handle)
 {
-	if (handle == AHSV_StopTheMusic || handle == AHSV_StopTheMusicFade)
-	{
-		stopMusic(handle == AHSV_StopTheMusicFade);
-		return;
-	}
 	if (handle < AHSV_FirstHandle)
 	{
 		return;

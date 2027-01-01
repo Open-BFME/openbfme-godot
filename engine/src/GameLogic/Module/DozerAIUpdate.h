@@ -25,7 +25,8 @@
 //     "the AI is idle and the most recently ordered pending task (slot 0x14, RW 0x88BE47) is BUILD / REPAIR / FORTIFY" -> 1 / 2 / 3; the task states 1 .. 3 (RW
 //     0x88BB4B, vtable RW 0xC61DB0: enter sets the current task and resets the action machine, update runs it, exit clears the current task and the building sound)
 //     go back to IDLE on success and failure; state 4 (RW 0x88BC33) is not entered by anything ported. IDLE's update (RW 0x88E582) marks the dozer an idle worker
-//     (TheInGameUI vslot 0x1A4 / 0x1A8) while its AI is idle and it is alive, and restarts its boredom clock while the AI is busy;
+//     (TheInGameUI vslot 0x1A4 / 0x1A8) while its AI is idle and it is alive, and restarts its boredom clock while the AI is busy; a bored builder of an AI player walks back towards
+//     its base when it sees an enemy (RW 0x88E17F, RotWK 2.01 only: BFME2 1.06 just restarts the clock, BFME2 0x888871);
 //   * the action machine of a task state (RW 0x88B9BE): PICK_ACTION_POS 0 (RW 0x88D7D2: the task target, else the unplaced structure, else cancel the task and fail;
 //     the START dock point, else FindPositionAround(target, { min = max = the target's bounding sphere radius, the angle target -> dozer }) or the target's position;
 //     the goal object / position set, the target ignored as an obstacle (RW 0x66831A), aiMoveToPosition(CMD_FROM_AI); success) -> MOVE_TO_ACTION_POS 1 (RW 0x88C5C7:
@@ -38,7 +39,7 @@
 //     0x6C RW 0x88CFFE: the paid price back, truncated, the money spent score taken back, the object destroyed); a legal site: the body's health is changed by
 //     1.0 - health (body vslots 0x10 / 0x84: the structure rises from 1 hit point).
 //   * DozerAIUpdate::update (RW 0x88CAF5): the base AI update, then a current REPAIR task whose target the ActionManager no longer lets it repair is cancelled
-//     (RW 0x82D7F2, S-1282), then the primary machine. The dozer never sleeps (returns 1).
+//     (ActionManager::canRepairObject, RW 0x82D7F2 / BFME2 0x81CE99), then the primary machine. The dozer never sleeps (returns 1).
 // TARGET (lane BUILD-2, DozerActionDoActionState::update RW 0x88D993, sub task 3): a build task adds 100 / calcTimeToBuild(template, the dozer's owner, the dozer)
 // to the construction percent each frame (SSE, RW 0x88DE72..0x88DE99) and changes the body's health by MaxHealth / that (x87, RW 0x88DEA8..0x88DEB5), sets itself as
 // producer / builder when none is set, and completes the structure when the percent reaches 100 (RW 0x88DEE0 ff); a repair task heals the body by RepairHealthPercentPerSecond
@@ -51,7 +52,7 @@
 // the drawable's fade out at the work and in at the exit is ported, lane PORTERFOG-1. The turn to the structure before the work (dock sub task 2) is the AI's
 // face command 0x26 (RW 0x88DD3E in the build branch, RW 0x88DA7A in the repair one; lane PORT-217, the work waits for the turn: RW 0x88DD5F / 0x88DAA1).
 // INFERENCE / NOT PORTED (stops S-304, S-1282): the placement's TerrainLogic calls (RW 0x684BCA / 0x684CBA, lane FBSIM-1 ported the phantom and its placement);
-// the bridge tower branch of the dock position; the bored wander (RW 0x88E17F, an AI player's dozer); the TheInGameUI idle worker
+// the bridge tower branch of the dock position; the TheInGameUI idle worker
 // list is the marked flag (isIdleWorker); the primary machine reset after a PLAYER command runs before the command (RW: after it); the dozer's "a task ended"
 // notification to the AI player is also sent when a task is cancelled or fails (S-890).
 //
@@ -203,6 +204,7 @@ protected:
 	int primaryEnter(int id);
 	void primaryExit(int id);
 	int primaryUpdateIdle();
+	void retreatToBase(); ///< RW 0x88E17F (RotWK 2.01 only): a bored AI builder that sees an enemy walks back towards its base
 	// the action machine of the current task state
 	int actionSetState(int t, int id);
 	int actionCheckTransitions(int t, int status);

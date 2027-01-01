@@ -186,44 +186,11 @@ def test_environment_is_refused_in_every_other_workflow(path):
     assert not any("deployment environment" in p for p in public_workflows.workflow_problems(PATH, TEXT))
 
 
-@pytest.mark.parametrize("job_marker", [
-    "  plan:\n",
-    "  package:\n",
-    "  sign:\n",
-    "  sign-stable:\n",
-])
-@pytest.mark.parametrize("bad_line", [
-    "runs-on: blacksmith-6vcpu-macos-15",
-    "runs-on: blacksmith-8vcpu-ubuntu-2404",
-    '"runs-on": blacksmith-6vcpu-macos-15',
-    "runs-on: [blacksmith-6vcpu-macos-15]",
-])
-def test_blacksmith_runner_is_refused_in_release_workflow(job_marker, bad_line):
-    assert job_marker in TEXT
-    idx = TEXT.index(job_marker)
-    end = TEXT.index("runs-on: ubuntu-24.04", idx)
-    mut = TEXT[:end] + bad_line + TEXT[end + len("runs-on: ubuntu-24.04"):]
-    probs = public_workflows.workflow_problems(PATH, mut)
-    assert any("outside approved jobs" in p for p in probs), probs
-
-
-@pytest.mark.parametrize("job_marker", ["  linux:\n", "  windows:\n"])
-def test_blacksmith_runner_is_refused_in_non_macos_release_package_jobs(job_marker):
-    assert job_marker in PKG_TEXT
-    idx = PKG_TEXT.index(job_marker)
-    end = PKG_TEXT.index("runs-on: ubuntu-24.04", idx)
-    mut = PKG_TEXT[:end] + "runs-on: blacksmith-8vcpu-ubuntu-2404" + PKG_TEXT[end + len("runs-on: ubuntu-24.04"):]
-    probs = public_workflows.workflow_problems(PKG_PATH, mut)
-    assert any("outside approved jobs" in p for p in probs), probs
-
-
 def test_the_workflow_has_no_kind_and_no_cloud_credential():
     import yaml
     doc = yaml.safe_load(TEXT)
     on = doc.get("on", doc.get(True))
-    assert set(on) == {"workflow_dispatch"} and set(on["workflow_dispatch"]["inputs"]) == {"tag", "commit", "request", "macos_runner"}
-    assert on["workflow_dispatch"]["inputs"]["macos_runner"]["default"] == "github"
-    assert on["workflow_dispatch"]["inputs"]["macos_runner"]["options"] == ["github", "blacksmith"]
+    assert set(on) == {"workflow_dispatch"} and set(on["workflow_dispatch"]["inputs"]) == {"tag", "commit", "request"}
     low = json.dumps(doc, default=str).lower()    # the parsed workflow (comments are not code)
     for word in ("id-token", "kms", "aws", "oidc", "inputs.kind", "cosign", "role", "deck-2026", "release-ed25519"):
         assert word not in low, word
@@ -325,11 +292,8 @@ def test_the_release_builds_call_the_package_workflow():
     for job, platform in (("macos", "macos"), ("linux-lib", "linux"), ("windows-lib", "windows")):
         j = doc["jobs"][job]
         assert j["uses"] == "./.github/workflows/release-package.yml" and j["needs"] == "plan"
-        expected_with = {"platform": platform, "commit": "${{ inputs.commit }}", "version": "${{ inputs.tag }}",
-                         "request": "${{ inputs.request }}"}
-        if job == "macos":
-            expected_with["macos_runner"] = "${{ inputs.macos_runner }}"
-        assert j["with"] == expected_with
+        assert j["with"] == {"platform": platform, "commit": "${{ inputs.commit }}", "version": "${{ inputs.tag }}",
+                             "request": "${{ inputs.request }}"}
         # no permissions (contents: read from the top level); CRASHACT-1: the macOS call alone passes the crash service's client key
         assert set(j) == {"name", "needs", "uses", "with"} | ({"secrets"} if job == "macos" else set())
         assert j.get("secrets", {}) == ({"CRASH_CLIENT_KEY": "${{ secrets.CRASH_CLIENT_KEY }}"} if job == "macos" else {})
@@ -340,7 +304,7 @@ def test_the_release_builds_call_the_package_workflow():
     on = pkg.get("on", pkg.get(True))
     assert set(on) == {"workflow_dispatch", "workflow_call"} and set(on["workflow_call"]) == {"inputs", "secrets"}
     assert on["workflow_call"]["secrets"] == {"CRASH_CLIENT_KEY": {"required": False}}   # CRASHACT-1: the crash key alone
-    assert set(on["workflow_call"]["inputs"]) == set(on["workflow_dispatch"]["inputs"]) == {"platform", "commit", "version", "request", "macos_runner"}
+    assert set(on["workflow_call"]["inputs"]) == set(on["workflow_dispatch"]["inputs"]) == {"platform", "commit", "version", "request"}
     # CRASHACT-1: the crash service's client key is its one secret: declared once (workflow_call) and read once (the macOS package step)
     assert pkg["permissions"] == {"contents": "read"} and PKG_TEXT.count("secrets.") == 1 and PKG_TEXT.count("secrets:") == 1
     assert PKG_TEXT.count("${{ secrets.CRASH_CLIENT_KEY }}") == 1
@@ -751,9 +715,26 @@ def test_plan_refuses_a_stable_release_that_is_only_a_git_tag(repo, capsys):
 
 
 def test_plan_refuses_a_transition_release_younger_than_the_window(repo, capsys):
+    state = json.loads(repo["pub"].state.read_text())
+    state["releases"] = []
+    repo["pub"].state.write_text(json.dumps(state))
     repo["pub"].release("v0.4.14", repo["c1"], published_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 86400)))
     rc, out = plan(capsys)
     assert rc == 1 and "v0.4.14 was published 3.0 days ago, under 14" in out, out
+
+
+def test_plan_keeps_continuous_trust_across_a_newer_stable_release(repo, capsys):
+    """A newer stable release that keeps trusting the same key does not reset the 14-day window started by v0.4.13."""
+    repo["pub"].release("v0.4.14", repo["c1"], published_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 86400)))
+    rc, out = plan(capsys)
+    assert rc == 0 and "PLAN ok:" in out and "trusted since v0.4.13" in out, out
+
+
+def test_plan_keeps_continuous_stable_key_trust_across_a_newer_stable_release(srepo, capsys):
+    """RELGH-3: shipping a fresh stable release that keeps listing stable-2026 preserves v0.4.14's 14-day window."""
+    srepo["pub"].release("v0.4.15", srepo["t"], published_at=old_days(1))
+    rc, out = plan(capsys)
+    assert rc == 0 and f"PLAN ok: {STAG}" in out and "the stable Actions key stable-2026 is trusted since v0.4.14" in out, out
 
 
 def test_checkout_is_tag(repo, capsys, monkeypatch):
@@ -903,6 +884,56 @@ def test_trust_check_window_and_the_test_override(tdir, pub, capsys, monkeypatch
     assert rc == 0 and "trusted by v0.4.14" in out, out
 
 
+def test_trust_check_continuous_trust_rules(tdir, pub, capsys):
+    """Continuous trust across multiple stable releases: preserves window when unchanged, enforces 14d for new keys,
+    enforces immediate revocation, rejects revocation gaps, and refuses unverified older releases as anchors."""
+    none = stable_commit(tdir, nlist(), "v0.4.10")
+    one = stable_commit(tdir, nlist(NIGHTLY), "v0.4.11")
+    both = stable_commit(tdir, nlist(NIGHTLY, OTHER), "v0.4.14")
+    head_one = commit_lists(tdir, "head one", nlist(NIGHTLY))
+    head_both = commit_lists(tdir, "head both", nlist(NIGHTLY, OTHER))
+
+    # 1. Multi-hop continuous trust: v0.4.12 (15d) -> v0.4.13 (5d) -> v0.4.14 (0.5d) all trust NIGHTLY -> passes anchored at v0.4.12.
+    pub.release("v0.4.11", none, published_at=old_days(30))
+    pub.release("v0.4.12", one, published_at=old_days(15))
+    pub.release("v0.4.13", one, published_at=old_days(5))
+    pub.release("v0.4.14", both, published_at=old_days(0.5))
+    rc, out = trust(capsys, "--commit", head_one, "--git-dir", str(tdir))
+    assert rc == 0 and "trusted by v0.4.12" in out, out
+
+    # 2. Brand-new key OTHER added only in v0.4.14 (0.5d old): v0.4.13 does not trust OTHER -> still waits 14 days.
+    rc, out = trust(capsys, "--commit", head_both, "--git-dir", str(tdir))
+    assert rc == 1 and "v0.4.14 was published 0.5 days ago, under 14" in out and "v0.4.13 does not trust" in out, out
+
+    # 3. Revocation gap: v0.4.12 (20d) trusted NIGHTLY, v0.4.13 (10d) dropped it, v0.4.14 (1d) re-added it -> refused.
+    pub.state.write_text(json.dumps({"prs": {}, "releases": [], "next": 100}))
+    pub.release("v0.4.12", one, published_at=old_days(20))
+    pub.release("v0.4.13", none, published_at=old_days(10))
+    pub.release("v0.4.14", one, published_at=old_days(1))
+    rc, out = trust(capsys, "--commit", head_one, "--git-dir", str(tdir))
+    assert rc == 1 and "v0.4.14 was published 1.0 days ago, under 14" in out and "v0.4.13 does not trust" in out, out
+
+    # 4. Immediate revocation: newest stable drops NIGHTLY even when an older stable trusted it for 20 days -> refused.
+    pub.release("v0.4.15", none, published_at=old_days(0.1))
+    rc, out = trust(capsys, "--commit", head_one, "--git-dir", str(tdir))
+    assert rc == 1 and "the newest published stable release v0.4.15 does not trust the nightly key(s)" in out, out
+
+    # 5. Unverified older anchor (foreign signature): cannot extend the window past v0.4.13 (1d old) -> refused.
+    pub.state.write_text(json.dumps({"prs": {}, "releases": [], "next": 100}))
+    pub.release("v0.4.12", one, published_at=old_days(20), secret=OTHER_SECRET)
+    pub.release("v0.4.13", one, published_at=old_days(1))
+    rc, out = trust(capsys, "--commit", head_one, "--git-dir", str(tdir))
+    assert rc == 1 and "v0.4.13 was published 1.0 days ago, under 14" in out and "v0.4.12 is not signed by a stable key" in out, out
+
+    # 6. Continuous trust still under 14 days total (v0.4.12 at 10.5d, v0.4.13 at 0.5d): reports oldest continuous anchor v0.4.12.
+    pub.state.write_text(json.dumps({"prs": {}, "releases": [], "next": 100}))
+    pub.release("v0.4.11", none, published_at=old_days(30))
+    pub.release("v0.4.12", one, published_at=old_days(10.5))
+    pub.release("v0.4.13", one, published_at=old_days(0.5))
+    rc, out = trust(capsys, "--commit", head_one, "--git-dir", str(tdir))
+    assert rc == 1 and "v0.4.12 was published 10.5 days ago, under 14" in out and "v0.4.11 does not trust" in out, out
+
+
 def test_trust_check_reads_the_release_commit_from_the_remote(tdir, pub, tmp_path, capsys):
     """the Deck: the transition release's commit is on the public history, not in the archive repository: fetched by its id first"""
     pubdir = tmp_path / "pubrepo"
@@ -943,27 +974,16 @@ a = sys.argv[1:]
 s.setdefault("calls", []).append(a)
 json.dump(s, open({str(sf)!r}, "w"))
 if a[:2] == ["workflow", "run"]:
-    if s.get("on_dispatch_add_run"):
-        req_f = next(x.split("=", 1)[1] for x in a if x.startswith("request="))
-        runner_f = next((x.split("=", 1)[1] for x in a if x.startswith("macos_runner=")), "github")
-        new_id = max([r.get("id", 0) for r in s.get("runs", [])] + [10]) + 1
-        s.setdefault("runs", []).append({{
-            "id": new_id, "status": "completed", "conclusion": s.get("fallback_conclusion", "success"),
-            "head_branch": "main", "event": "workflow_dispatch", "path": ".github/workflows/release.yml",
-            "display_title": f"Release {{s['tag']}} (request {{req_f}})", "_macos_runner": runner_f,
-        }})
-        if s.get("fallback_conclusion", "success") == "success":
-            s.setdefault("releases", []).append({{
-                "id": 99, "tag_name": s["tag"], "draft": True,
-                "body": f"x\\n\\nopenbfme-release-request: {{req_f}}\\n",
-            }})
+    if s.get("next_runs"):
+        request = next(x[len("request="):] for x in a if x.startswith("request="))
+        s.setdefault("runs", []).append({{**s["next_runs"].pop(0), "display_title": f"Release (request {{request}})"}})
+        s["releases"] = [{{**r, "body": f"openbfme-release-request: {{request}}\\n"}} for r in s.get("releases", [])]
         json.dump(s, open({str(sf)!r}, "w"))
     sys.exit(s.get("dispatch_rc", 0))
+if a[0] == "api" and "/actions/runs/" in a[1]:
+    print(json.dumps({{"jobs": s.get("jobs", {{}}).get(a[1].split("/actions/runs/")[1].split("/")[0], [])}})); sys.exit(0)
 if a[0] == "api" and "/actions/workflows/" in a[1]:
     print(json.dumps({{"workflow_runs": s.get("runs", [])}})); sys.exit(0)
-if a[0] == "api" and "/actions/runs/" in a[1] and "/jobs" in a[1]:
-    rid = a[1].split("/actions/runs/", 1)[1].split("/", 1)[0]
-    print(json.dumps({{"jobs": s.get("jobs_by_run", {{}}).get(rid, [])}})); sys.exit(0)
 if a[0] == "api" and a[1].split("?")[0].endswith("/releases"):
     print(json.dumps(s.get("releases", []))); sys.exit(0)
 sys.exit(2)
@@ -1035,51 +1055,53 @@ def test_wait(tmp_path, monkeypatch, capsys, runs, releases, ok, why):
         assert rc == 1 and why in cap.err, cap.err
 
 
-def test_wait_falls_back_to_blacksmith_once_when_github_macos_runner_unavailable(tmp_path, monkeypatch, capsys):
-    req = "ab" * 16
-    tag = "v0.4.14-nightly.261023200"
-    jobs = [
-        {"name": "Check the request", "conclusion": "success", "runner_name": "GitHub Actions 1", "steps": [{"name": "Check"}]},
-        {"name": "macOS / macOS arm64 package", "conclusion": "cancelled", "runner_name": "", "steps": []},
-        {"name": "Linux / Linux GDExtension (Godot's Linux SDK)", "conclusion": "success", "runner_name": "GitHub Actions 2", "steps": [{"name": "Build"}]},
-        {"name": "Sign nightly", "conclusion": "skipped", "runner_name": "", "steps": []},
-    ]
-    sf = stand_in_gh(tmp_path, {"tag": tag, "on_dispatch_add_run": True,
-                                "runs": [run_record(req, id=7, conclusion="cancelled")],
-                                "jobs_by_run": {"7": jobs}, "releases": []})
+@pytest.mark.parametrize("dropped,ok", [(2, True), (6, False)])
+def test_wait_starts_a_release_again_that_github_had_no_mac_for(tmp_path, monkeypatch, capsys, dropped, ok):
+    req, tag = "ab" * 16, "v0.4.14-nightly.261023200"
+    runs = [run_record(req, id=7 + n, conclusion="failure" if n < dropped else "success") for n in range(6)]
+    from test_actions_build import CALLED, CALLED_MAC
+    sign = {"name": "Seal, sign (the nightly key) and draft the release", "conclusion": "skipped", "runner_name": "", "steps": []}
+    sf = stand_in_gh(tmp_path, {"runs": runs[:1], "next_runs": runs[1:], "releases": [{"id": 55, "tag_name": tag, "draft": True, "body": ""}],
+                                "jobs": {str(7 + n): [{"name": "Check the request", "conclusion": "success"}, *CALLED, CALLED_MAC, sign]
+                                         for n in range(dropped)}})
     monkeypatch.setenv("GH", str(tmp_path / "gh"))
     rf = tmp_path / "req.json"
-    rf.write_text(json.dumps({"request": req, "tag": tag, "kind": "nightly", "commit": "c" * 40, "run_id": None, "macos_runner": "github"}))
-    rc = actions_release.main(["wait", "--request-file", str(rf), "--timeout", "10", "--poll", "0"])
+    rf.write_text(json.dumps({"request": req, "tag": tag, "kind": "nightly", "commit": "c" * 40, "run_id": None}))
+    rc = actions_release.main(["wait", "--request-file", str(rf), "--timeout", "60", "--poll", "0"])
     cap = capsys.readouterr()
-    assert rc == 0 and cap.out.strip() == "99", cap.out + cap.err
-    assert "retrying once on blacksmith-6vcpu-macos-15" in cap.err
+    started = [c for c in json.loads(sf.read_text())["calls"] if c[:2] == ["workflow", "run"]]
     saved = json.loads(rf.read_text())
-    assert saved["macos_runner"] == "blacksmith" and saved["request"] != req and saved["run_id"] == 11
-    dispatches = [c for c in json.loads(sf.read_text())["calls"] if c[:2] == ["workflow", "run"]]
-    assert len(dispatches) == 1 and "macos_runner=blacksmith" in dispatches[0]
+    assert saved["request"] != req and f"request={saved['request']}" in started[-1] and f"tag={tag}" in started[-1], "the last run is recorded"
+    if ok:
+        assert rc == 0 and cap.out.strip() == "55", cap.out + cap.err
+        assert saved["run_id"] == 9 and len(started) == 2
+    else:
+        assert rc == 1 and "GitHub had no machine for the macOS build in 6 run(s)" in cap.err, cap.err
+        assert len(started) == 5
 
 
-@pytest.mark.parametrize("macos_runner,jobs", [
-    ("blacksmith", [{"name": "macOS / macOS arm64 package", "conclusion": "cancelled", "runner_name": "", "steps": []}]),
-    ("github", [{"name": "macOS / macOS arm64 package", "conclusion": "cancelled", "runner_name": "GitHub Actions 9", "steps": [{"name": "Build"}]}]),
-    ("github", [{"name": "macOS / macOS arm64 package", "conclusion": "cancelled", "runner_name": "", "steps": []},
-                {"name": "Linux / Linux GDExtension (Godot's Linux SDK)", "conclusion": "failure", "runner_name": "GitHub Actions 2", "steps": [{"name": "Build"}]}]),
-])
-def test_wait_does_not_retry_on_blacksmith_or_mid_run_cancel_or_other_failure(tmp_path, monkeypatch, capsys, macos_runner, jobs):
-    req = "cd" * 16
-    tag = "v0.4.14-nightly.261023200"
-    sf = stand_in_gh(tmp_path, {"tag": tag, "on_dispatch_add_run": True,
-                                "runs": [run_record(req, id=7, conclusion="cancelled")],
-                                "jobs_by_run": {"7": jobs}, "releases": []})
+def test_wait_starts_no_release_after_the_deadline(tmp_path, monkeypatch, capsys):
+    from test_actions_build import CALLED, CALLED_MAC
+    req = "ab" * 16
+    sf = stand_in_gh(tmp_path, {"runs": [run_record(req, conclusion="failure")], "jobs": {"7": [*CALLED, CALLED_MAC]}})
     monkeypatch.setenv("GH", str(tmp_path / "gh"))
     rf = tmp_path / "req.json"
-    rf.write_text(json.dumps({"request": req, "tag": tag, "kind": "nightly", "commit": "c" * 40, "run_id": None, "macos_runner": macos_runner}))
-    rc = actions_release.main(["wait", "--request-file", str(rf), "--timeout", "10", "--poll", "0"])
-    cap = capsys.readouterr()
-    assert rc == 1 and "ended cancelled" in cap.err, cap.err
-    dispatches = [c for c in json.loads(sf.read_text())["calls"] if c[:2] == ["workflow", "run"]]
-    assert dispatches == []
+    rf.write_text(json.dumps({"request": req, "tag": "v0.4.14-nightly.261023200", "kind": "nightly", "commit": "c" * 40, "run_id": None}))
+    assert actions_release.main(["wait", "--request-file", str(rf), "--timeout", "0", "--poll", "0"]) == 1
+    assert "no machine for the macOS build in 1 run(s)" in capsys.readouterr().err
+    assert not any(c[:2] == ["workflow", "run"] for c in json.loads(sf.read_text())["calls"]) and json.loads(rf.read_text())["request"] == req
+
+
+def test_wait_names_the_file_when_the_release_cannot_be_started_again(tmp_path, monkeypatch, capsys):
+    from test_actions_build import CALLED, CALLED_MAC
+    req = "ab" * 16
+    stand_in_gh(tmp_path, {"dispatch_rc": 1, "runs": [run_record(req, conclusion="failure")], "jobs": {"7": [*CALLED, CALLED_MAC]}})
+    monkeypatch.setenv("GH", str(tmp_path / "gh"))
+    rf = tmp_path / "req.json"
+    rf.write_text(json.dumps({"request": req, "tag": "v0.4.14-nightly.261023200", "kind": "nightly", "commit": "c" * 40, "run_id": None}))
+    assert actions_release.main(["wait", "--request-file", str(rf), "--timeout", "60", "--poll", "0"]) == 1
+    assert f"delete {rf} to dispatch it again" in capsys.readouterr().err
+    assert json.loads(rf.read_text())["request"] != req, "the new request is recorded: GitHub may have made its run"
 
 
 # ---- sign: the nightly key on tmpfs, sealing and signing ----------------------------------------------------------------------------------

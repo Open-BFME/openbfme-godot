@@ -1131,7 +1131,9 @@ TEST_CASE("wall1 walls retail: Helm's Deep's wall sections are walkable: their W
 	MESSAGE("rim cells " << stats.types[PathfindCell::CELL_WALL_EDGE] << ", pinched " << stats.pinched);
 	CHECK(stats.types[PathfindCell::CELL_WALL_EDGE] == 765);
 	// pin: #211 (footprint passes skip off-ground cells, RW 0x9375F4): Helm's Deep's pinched cells 2989 -> 2979, measured once on the merged tree and at each merge point (QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it)
-	CHECK(stats.pinched == 2979);
+	// pin: #670 (a walk-on object with none of its wall meshes has no footprint, RW 0x936CB7 .. 0x936CDA): 2979 -> 2980; HelmsDeepRampart04 is the only such
+	// object on this map, and the ground its box took is clear now
+	CHECK(stats.pinched == 2980);
 	// every wall height lies above the terrain under the fortress (the meshes are at the sections' world z)
 	for (float h : pf.wallHeights())
 	{
@@ -1860,7 +1862,10 @@ TEST_CASE("wallmelee1 retail: on Helm's Deep a hero ordered to attack an enemy p
 	}
 	INFO("hit at " << hit << ": the hero at " << at.x << ", " << at.y << ", " << at.z << " on layer " << (int)heroLayer << ", the porter on layer " << (int)orcLayer
 				   << "; the wall top at " << top.x << ", " << top.y << " (layer " << (int)wallLayer << ")");
-	CHECK(hit == 68); // the walk up the ramp and along the top, then the first blow (measured once on the lane's tree, on main with #220 and #225)
+	// pin: the wall tops' rim zones join as CLEAR (the zone descriptor's three type bits, RW 0x937B14): reachableWallTop finds another, nearer wall top, now
+	// reachable, at 2575, 3285, with a longer walk up to it; measured in two runs: 68 -> 86
+	// pin: accuracy/attack-approach-move-ability: the attack starts by aiming, whose first condition sends it on to the approach (RW 0x7486FD, RW 0x7457DF): 86 -> 87
+	CHECK(hit == 87); // the walk up the ramp and along the top, then the first blow (measured once on the lane's tree, on main with #220 and #225)
 	CHECK(isWallLayer(heroLayer)); // main: sent to the ground under the orc (the melee goal on the ground layer) and hit it from below
 	CHECK(at.z == pf.getLayerHeight(at.x, at.y, heroLayer));
 }

@@ -50,7 +50,7 @@ struct MiniAudio
 	std::unique_ptr<AudioAssetCache> cache;
 	std::unique_ptr<SimulatedAudioDevice> device;
 	std::unique_ptr<AudioManager> mgr;
-	MiniAudio()
+	MiniAudio(std::optional<GameEdition> edition = std::nullopt)
 	{
 		fx.mount({ { "data\\audio\\sounds\\click.wav", "x" } });
 		ini.registerBlocks(fx.env.blocks);
@@ -60,6 +60,7 @@ struct MiniAudio
 			"AudioEvent Thud\n  Sounds = click\n  Limit = 1\n  Type = world everyone\nEnd\n"
 			"AudioEvent LoopA\n  Sounds = click\n  Control = loop\n  Type = world everyone\n  MaxRange = 100\nEnd\n"
 			"AudioEvent LoopB\n  Sounds = click\n  Control = loop\n  Type = world everyone\n  MaxRange = 100\n  Delay = 2000 5000\nEnd\n"
+			"AudioEvent DueLoop\n  Sounds = click\n  Control = loop\n  Type = world everyone\n  MaxRange = 100\n  Delay = 40 40\nEnd\n"
 			"AudioEvent Late\n  Sounds = click\n  Type = world everyone\n  MaxRange = 100\n  Delay = 40 40\nEnd\n"
 			"Multisound Pair\n  Subsounds = LoopA LoopB\nEnd\n"
 			"AudioEvent LoopC\n  Sounds = click\n  Control = loop\n  Type = world everyone\n  MaxRange = 100\n  Delay = 2000 5000\nEnd\n"
@@ -71,7 +72,7 @@ struct MiniAudio
 		REQUIRE_MESSAGE(err.empty(), err);
 		cache = std::make_unique<AudioAssetCache>(&fx.fsys, 1024u * 1024u);
 		device = std::make_unique<SimulatedAudioDevice>(cache.get());
-		mgr = std::make_unique<AudioManager>(ini, *cache, *device, RandomAlgorithm::ZH_CarryChain, 1u);
+		mgr = std::make_unique<AudioManager>(ini, *cache, *device, RandomAlgorithm::ZH_CarryChain, 1u, edition);
 	}
 };
 } // namespace
@@ -496,6 +497,42 @@ TEST_CASE("audio3: culled loops and delayed sounds wait for a later check; a mul
 	}
 	CHECK(a.mgr->pendingRequests() == 0);
 	CHECK_FALSE(a.mgr->isCurrentlyPlaying(pair));
+}
+
+TEST_CASE("audio3: only RotWK and BFME1 retry a loop refused at its due-time play check")
+{
+	const Coord3D listener{ 0.0f, 0.0f, 0.0f };
+	const Coord3D face{ 0.0f, 1.0f, 0.0f };
+	const Coord3D far{ 5000.0f, 0.0f, 0.0f };
+	const auto runPastFirstDueCheck = [](AudioManager &manager) {
+		manager.update(0.0);
+		manager.update(34.0);
+		manager.update(68.0);
+	};
+
+	MiniAudio rotwk(GameEdition::RotWK201);
+	rotwk.mgr->setListenerPosition(listener, face);
+	const AudioHandle rotwkLoop = rotwk.mgr->playSoundAt("DueLoop", far);
+	REQUIRE(rotwkLoop == AHSV_FirstHandle);
+	runPastFirstDueCheck(*rotwk.mgr);
+	CHECK(rotwk.mgr->isCurrentlyPlaying(rotwkLoop));
+	CHECK(rotwk.mgr->pendingRequests() == 1);
+
+	MiniAudio bfme2(GameEdition::BFME2_106);
+	bfme2.mgr->setListenerPosition(listener, face);
+	const AudioHandle bfme2Loop = bfme2.mgr->playSoundAt("DueLoop", far);
+	REQUIRE(bfme2Loop == AHSV_FirstHandle);
+	runPastFirstDueCheck(*bfme2.mgr);
+	CHECK_FALSE(bfme2.mgr->isCurrentlyPlaying(bfme2Loop));
+	CHECK(bfme2.mgr->pendingRequests() == 0);
+
+	MiniAudio bfme1;
+	bfme1.mgr->setListenerPosition(listener, face);
+	const AudioHandle bfme1Loop = bfme1.mgr->playSoundAt("DueLoop", far);
+	REQUIRE(bfme1Loop == AHSV_FirstHandle);
+	runPastFirstDueCheck(*bfme1.mgr);
+	CHECK(bfme1.mgr->isCurrentlyPlaying(bfme1Loop));
+	CHECK(bfme1.mgr->pendingRequests() == 1);
 }
 
 // review r1 (Sol): a group's handle is a live leaf and nested all-multisounds are flattened, so one handle stops every leaf in either nesting order and when the

@@ -2,6 +2,7 @@
 // AIUpdateInterface, lane COMBAT-1 part: the attack commands, the victim, the mood scan, death. See GameLogic/Module/AIUpdate.h and GameLogic/AI/AIAttack.h.
 
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/ActionManager.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 
 #include "Common/GameCommon.h"
@@ -10,6 +11,7 @@
 #include "Common/NumericState.h"
 #include "Common/Thing/RawModuleData.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/AI/AIAttackMove.h"
 #include "GameLogic/AI/AIClosestEnemy.h"
 #include "GameLogic/AI/AIHunt.h"
 #include "GameLogic/AI/AIWorld.h"
@@ -25,6 +27,7 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/Module/StancesBehavior.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/SimMath.h"
@@ -246,12 +249,7 @@ void AIUpdateInterface::setCurrentVictim(Object *victim)
 
 bool AIUpdateInterface::isAttacking() const
 {
-	const unsigned id = currentStateId();
-	if (id == (unsigned)AI_FOLLOW_PATH_AS_TEAM_ATTACK)
-	{
-		return isStateActive(); // RW 0x662B3C -> State vslot 0x24 (RW 0x7427EA: + 0x5C != null and not idle)
-	}
-	return id == (unsigned)AI_ATTACK_OBJECT || id == (unsigned)AI_FORCE_ATTACK_OBJECT || id == (unsigned)AI_ATTACK_POSITION;
+	return isStateActive(); // AI vslot 0x1BC, RW 0x662B3C -> State vslot 0x24: an attack machine inside the state is not idle
 }
 
 Object *AIUpdateInterface::currentVictim() const
@@ -259,45 +257,74 @@ Object *AIUpdateInterface::currentVictim() const
 	return m_currentVictim == INVALID_ID ? nullptr : getObject()->logic().findObjectByID(m_currentVictim);
 }
 
-// a lone unit ordered against a horde fights the horde's nearest member (the horde object itself has an ImmortalBody: nothing to kill); a horde fights the horde object (its
-// members decide whom they hit, HordeAttack.cpp)
-static Object *nearestMemberOf(Object &hordeObj, const Object &from)
+namespace
 {
-	ContainModuleInterface *c = hordeObj.getContain();
-	if (!c || !c->getHordeContainInterface() || !c->getContainedItemsList())
+// RW 0x668167: whom an attack order on `victim` goes to. A unit that is no HORDE_MEMBER takes a battalion's member for the battalion (its container, or its
+// producer while it is on the way) and fights a HORDE's members as a squad unless it is a MELEE_HORDE itself (`squad`); a HORDE_MEMBER sent against a HORDE
+// takes one of its members (horde interface slot 0x48), none of an empty one
+Object *resolveAttackVictim(Object &victim, const Object &attacker, bool &squad)
+{
+	static const int kHorde = CombatNames::kindOf("HORDE"), kMeleeHorde = CombatNames::kindOf("MELEE_HORDE");
+	const unsigned hordeMember = (unsigned)CombatNames::statuses().hordeMember;
+	Object *v = &victim;
+	if (!attacker.testStatus(hordeMember))
 	{
-		return nullptr;
-	}
-	Object *best = nullptr;
-	float bestD = 0.0f;
-	for (Object *m : *c->getContainedItemsList())
-	{
-		if (!CombatQueries::isAlive(*m))
+		Object *container = v->getContainedBy();
+		if (!container || !container->isKindOf((unsigned)kHorde))
 		{
-			continue;
+			container = v->logic().findObjectByID(v->getProducerID()); // + 0x78
 		}
-		const float d = CombatQueries::centerDistanceSquared2D(*m->getPosition(), *from.getPosition());
-		if (!best || d < bestD || (d == bestD && m->getID() < best->getID()))
+		if (container && container->isKindOf((unsigned)kHorde))
 		{
-			best = m;
-			bestD = d;
+			v = container;
 		}
 	}
-	return best;
-}
-
-Object *AIUpdateInterface::replacementVictim()
-{
-	Object *obj = getObject();
-	Object *horde = m_targetHorde == INVALID_ID ? nullptr : obj->logic().findObjectByID(m_targetHorde);
-	if (!horde || !CombatQueries::isAlive(*horde))
+	else if (v->isKindOf((unsigned)kHorde))
 	{
-		return nullptr;
+		if (HordeContain *horde = dynamic_cast<HordeContain *>(v->getContain()))
+		{
+			v = horde->countWithEntering() > 0 ? horde->pickMemberNoPosition(false) : nullptr;
+			if (!v)
+			{
+				return nullptr;
+			}
+		}
 	}
-	return nearestMemberOf(*horde, *obj);
+	squad = v->isKindOf((unsigned)kHorde) && !attacker.isKindOf((unsigned)kMeleeHorde) && !attacker.testStatus(hordeMember);
+	return v;
 }
 
-// B1 AIUpdate.cpp privateAttackObject: the unit must be able to attack, then the machine restarts in the attack state
+bool isRampaging(const Object &obj)
+{
+	static const int kRampage = CombatNames::weaponSetBit("RAMPAGE"); // Object + 0x38C bit 8 (RW 0x68BE7D)
+	return BitFlagsTest(obj.getWeaponSetFlags(), (size_t)kRampage);
+}
+} // namespace
+
+// the part privateAttackObject and privateForceAttackObject share (RW 0x66BDF5 .. 0x66BE7B / 0x66BF99 .. 0x66C01E): the squad attack 0x17 on a battalion's
+// members (RW 0x8DB1A7), else the goal object and `state`; then the weapon's FiringDuration lock (+ 0x20) ends and it takes the order's shot limit (+ 0x34)
+void AIUpdateInterface::startAttackOrder(Object &victim, bool squad, unsigned state, CommandSourceType source, Weapon *weapon, int maxShots)
+{
+	if (squad)
+	{
+		m_machine->setGoalSquadFromHorde(victim);
+		setLastCommandSource(source);
+		m_machine->setState(AI_ATTACK_SQUAD);
+	}
+	else
+	{
+		m_machine->setGoalObject(victim.getID());
+		setLastCommandSource(source);
+		m_machine->setState(state);
+	}
+	if (weapon)
+	{
+		weapon->clearWhenFiringEnds(); // lane ATKRESET-1: the next shot waits only for its delay (+ 0x18)
+		weapon->setMaxShotCount(maxShots);
+	}
+}
+
+// RW 0x66C536 (AI command 0xB) -> privateAttackObject RW 0x66BD33
 bool AIUpdateInterface::aiAttackObject(Object *victim, CommandSourceType source, int maxShotsToFire)
 {
 	if (!acceptCommand(source, 0xB, victim))
@@ -315,46 +342,68 @@ bool AIUpdateInterface::aiAttackObject(Object *victim, CommandSourceType source,
 			return true;
 		}
 	}
-	m_targetHorde = INVALID_ID;
-	if (victim && !getObject()->isKindOf((unsigned)CombatNames::kinds().horde) && victim->getContain() && victim->getContain()->getHordeContainInterface())
-	{
-		m_targetHorde = victim->getID();
-		victim = nearestMemberOf(*victim, *getObject());
-	}
 	m_world->noteStop("S-325 attack commands: aiAttackObject / aiForceAttackObject; guard, hunt, attack position / area / squad and the weapon fire commands are not executed");
 	Object *obj = getObject();
-	if (!victim || m_mover->isAiDead() || !CombatQueries::isAlive(*obj) || !CombatQueries::isAlive(*victim))
+	if (isRampaging(*obj) || !victim) // and an owner off the map (Object + 0x458 bit 3), a bit the port never sets (S-920)
 	{
 		return false;
 	}
 	ObjectWeapons *w = obj->getWeapons();
-	if (!w || !w->canAttackObject(*victim, source, false))
+	if (w)
+	{
+		(void)w->chooseBestWeaponForTarget(victim, PREFER_TEMPLATE_DEFAULT, source); // RW 0x66BD71: whatever it answers, the order goes on
+	}
+	Weapon *weapon = w ? w->currentWeapon() : nullptr;
+	const bool melee = weapon && weapon->getTemplate() && weapon->getTemplate()->m_meleeWeapon;
+	// RW 0x66BD7F .. 0x66BDB5: a player's order at one man of a battalion is remembered by a unit that shoots (Object + 0x4A8, AIAttackSquadState::chooseVictim)
+	m_orderedVictim = source == CMD_FROM_PLAYER && victim->testStatus((unsigned)CombatNames::statuses().hordeMember) && weapon && !melee ? victim->getID() : (ObjectID)INVALID_ID;
+	if (m_mover->isAiDead())
+	{
+		return false; // + 0x34
+	}
+	bool squad = false;
+	victim = resolveAttackVictim(*victim, *obj, squad);
+	if (!victim)
 	{
 		return false;
 	}
 	m_machine->clear();
-	m_machine->setGoalObject(victim->getID());
-	m_machine->setGoalPosition(*victim->getPosition());
-	setLastCommandSource(source);
-	m_currentVictim = victim->getID();
-	m_machine->setState(AI_ATTACK_OBJECT);
-	// lane PLAY-2 (Sol r1): the command's shot limit goes on the current weapon after the state's entry lifted it (RW 0x74D0FC; ZH privateAttackObject's
-	// setMaxShotCount); privateAttackPosition's ContinueAttackRange redirect passes its limit here (RW 0x66DF02 .. 0x66DF0C)
-	if (Weapon *cur = w->currentWeapon())
+	startAttackOrder(*victim, squad, AI_CHOOSE_WEAPON_ATTACK_OBJECT, source, weapon, maxShotsToFire);
+	// lane TARGET-1, RW 0x66BE7D .. 0x66BE99: a player's or a script's order (source 0 / 1) with a MeleeWeapon remembers its target (AI + 0x1A4): the mood scan
+	// answers it while it lives (RW 0x66854F)
+	if (melee && (source == CMD_FROM_PLAYER || source == CMD_FROM_SCRIPT))
 	{
-		cur->clearWhenFiringEnds(); // lane ATKRESET-1, RW 0x66BE77: the old shot's FiringDuration lock ends; the next shot waits only for its delay (+ 0x18)
-		cur->setMaxShotCount(maxShotsToFire);
-		// lane TARGET-1, RW 0x66BE7D .. 0x66BE99: a player's or a script's order (source 0 / 1) with a MeleeWeapon current weapon (RW 0x441B59) remembers its
-		// target (AI + 0x1A4): the mood scan answers it while it lives (RW 0x66854F)
-		if ((source == CMD_FROM_PLAYER || source == CMD_FROM_SCRIPT) && cur->getTemplate() && cur->getTemplate()->m_meleeWeapon)
+		m_orderedMeleeTarget = victim->getID();
+	}
+	// RW 0x66BE9F .. 0x66BEB0 (RW 0x66B1D0): the client's attack notification for source 0 / 1
+	static const int kSpawnsAreTheWeapons = CombatNames::kindOf("SPAWNS_ARE_THE_WEAPONS");
+	if (obj->isKindOf((unsigned)kSpawnsAreTheWeapons)) // RW 0x66BEB8 .. 0x66BED9
+	{
+		if (SpawnBehaviorInterface *spawns = SpawnBehaviorInterface::of(*obj))
 		{
-			m_orderedMeleeTarget = victim->getID();
+			spawns->orderSlavesToAttackTarget(victim, maxShotsToFire, source);
 		}
 	}
 	wakeUpNow();
 	return true;
 }
 
+// RW 0x0077158B -> 0x0066E078 / BFME2 0x0076F265 -> 0x0066DD89: aiGetHealed dispatches command 0x15 through aiDoCommand
+// (running acceptCommand before privateGetHealed), then validates the heal pad (RW 0x0082C798 / BFME2 0x0081BE93) and
+// enters it via aiEnter (RW 0x0066C5A4 / BFME2 0x0066C347).
+void AIUpdateInterface::aiGetHealed(Object *healDepot, CommandSourceType source)
+{
+	if (!acceptCommand(source, 0x15, healDepot))
+	{
+		return;
+	}
+	if (ActionManager::canGetHealedAt(getObject(), healDepot, source))
+	{
+		aiEnter(healDepot, source);
+	}
+}
+
+// RW 0x771380 (AI command 0xC) -> privateForceAttackObject RW 0x66BF4C
 bool AIUpdateInterface::aiForceAttackObject(Object *victim, CommandSourceType source, int maxShotsToFire)
 {
 	if (!acceptCommand(source, 0xC, victim))
@@ -372,36 +421,86 @@ bool AIUpdateInterface::aiForceAttackObject(Object *victim, CommandSourceType so
 			return true;
 		}
 	}
-	m_targetHorde = INVALID_ID;
-	if (victim && !getObject()->isKindOf((unsigned)CombatNames::kinds().horde) && victim->getContain() && victim->getContain()->getHordeContainInterface())
-	{
-		m_targetHorde = victim->getID();
-		victim = nearestMemberOf(*victim, *getObject());
-	}
 	Object *obj = getObject();
-	if (!victim || m_mover->isAiDead() || !CombatQueries::isAlive(*obj) || !CombatQueries::isAlive(*victim))
+	if (!victim || isRampaging(*obj))
 	{
 		return false;
 	}
+	if (m_mover->isAiDead())
+	{
+		return false; // INFERENCE: RW has no such test here; a dead unit's machine must stay in the dead state
+	}
+	m_machine->clear(); // RW 0x66BF71: before the victim is resolved, so an order at an empty battalion still stops the unit
+	bool squad = false;
+	victim = resolveAttackVictim(*victim, *obj, squad);
+	if (!victim)
+	{
+		return false;
+	}
+	// RW reads the current weapon after the state was entered (RW 0x66C00E); entering state 0xB or 0x17 chooses none of another slot before that but 0xB's choice
+	startAttackOrder(*victim, squad, AI_CHOOSE_WEAPON_FORCE_ATTACK_OBJECT, source, nullptr, 0);
 	ObjectWeapons *w = obj->getWeapons();
-	if (!w || !w->canAttackObject(*victim, source, true))
-	{
-		return false;
-	}
-	m_machine->clear();
-	m_machine->setGoalObject(victim->getID());
-	m_machine->setGoalPosition(*victim->getPosition());
-	setLastCommandSource(source);
-	m_currentVictim = victim->getID();
-	m_machine->setState(AI_FORCE_ATTACK_OBJECT);
-	// lane ATKRESET-1, RW 0x66C00E .. 0x66C01E (privateForceAttackObject RW 0x66BF4C, BFME2 decomp AIUpdateInterfaceAttackObjectCommands.cpp:152): after the
-	// state's entry, the current weapon's FiringDuration lock (+ 0x20) ends and the command's shot limit goes on it (+ 0x34)
-	if (Weapon *cur = w->currentWeapon())
+	if (Weapon *cur = w ? w->currentWeapon() : nullptr)
 	{
 		cur->clearWhenFiringEnds();
 		cur->setMaxShotCount(maxShotsToFire);
 	}
 	wakeUpNow();
+	return true;
+}
+
+bool AIUpdateInterface::retargetOrAttack(Object &victim, bool fleeing)
+{
+	const unsigned id = currentStateId();
+	if (!isStateActive() && id != (unsigned)AI_ATTACK_MOVE_TO && id != (unsigned)AI_FOLLOW_PATH_AS_TEAM_ATTACK)
+	{
+		return aiAttackObject(&victim, CMD_FROM_AI);
+	}
+	m_machine->setGoalObject(victim.getID()); // RW 0x6627F0
+	if (!fleeing)
+	{
+		m_mover->destroyPath(); // RW 0x66276B
+	}
+	return true;
+}
+
+bool AIUpdateInterface::leaveStructureForNearTarget()
+{
+	Object &obj = *getObject();
+	static const int kStructure = CombatNames::kindOf("STRUCTURE");
+	if (obj.testStatus((unsigned)CombatNames::statuses().hordeMember) || obj.isKindOf((unsigned)CombatNames::kinds().immobile))
+	{
+		return false;
+	}
+	const unsigned every = 2u * (unsigned)LOGICFRAMES_PER_SECOND;
+	if (frame() % every != obj.getID() % every)
+	{
+		return false;
+	}
+	const unsigned state = currentStateId();
+	if (state == (unsigned)AI_HUNT || (lastCommandSource() != CMD_FROM_AI && state != (unsigned)AI_ATTACK_MOVE_TO))
+	{
+		return false;
+	}
+	const Object *victim = currentVictim();
+	if (!victim || !victim->isKindOf((unsigned)kStructure))
+	{
+		return false;
+	}
+	Object *near = getNextMoodTarget(true, false); // RW 0x66844A(1, 0)
+	if (!near || near == victim || near->isKindOf((unsigned)kStructure))
+	{
+		return false;
+	}
+	const ObjectWeapons *w = obj.getWeapons();
+	const Weapon *weapon = w ? w->currentWeapon() : nullptr;
+	const bool melee = weapon && weapon->getTemplate() && weapon->getTemplate()->m_meleeWeapon;
+	if (!world().pathfinder().canApproachToTarget(adapter(), locomotorInfo(), *near->getPosition(), weapon ? w->currentAttackRange() : 0.0f, melee, false)) // RW 0x6FB754
+	{
+		return false;
+	}
+	m_machine->setGoalObject(near->getID()); // RW 0x6627F0
+	m_mover->destroyPath();                  // RW 0x66276B
 	return true;
 }
 
@@ -446,8 +545,8 @@ bool AIUpdateInterface::aiAttackPosition(const Coord3D &pos, int maxShotsToFire,
 	{
 		static const int kIgnoringStealth = CombatNames::status("IGNORING_STEALTH");
 		obj->setStatus((unsigned)kIgnoringStealth, true);
-		// INFERENCE (S-2480): PartitionFilterPossibleToAttack(ATTACK_NEW_TARGET) is the non-forced canAttackObject; the off-map filter keeps everything (the bit is never set)
-		PartitionFilterFn possible([&](Object &o) { return w->canAttackObject(o, source, false); });
+		// the off-map filter keeps everything (S-2480: the bit is never set)
+		PartitionFilterFn possible([&](Object &o) { return ObjectWeapons::possibleToAttack(*obj, ATTACK_NEW_TARGET, &o, source); });
 		Object *victim = obj->logic().partition().getClosestObject(localPos, continueRange, FROM_CENTER_2D, { &possible });
 		obj->setStatus((unsigned)kIgnoringStealth, false);
 		if (victim)
@@ -475,7 +574,6 @@ bool AIUpdateInterface::aiAttackPosition(const Coord3D &pos, int maxShotsToFire,
 	goalPositionClipped(localPos, source, goal);
 	m_machine->setGoalPosition(goal);
 	setLastCommandSource(source);
-	m_targetHorde = INVALID_ID;
 	m_currentVictim = INVALID_ID;
 	m_machine->setState(AI_ATTACK_POSITION);
 	m_machine->setGoalObject(INVALID_ID);
@@ -688,8 +786,9 @@ public:
 		{
 			return true;
 		}
-		// the AI's + 0x3C1 byte (written by no ported code) and the charge order (Locomotor + 0x251 for the object) are not modelled here: false (S-326)
-		return !m_me.getAIUpdateInterface();
+		// the charge order (Locomotor + 0x251 for the object) is not modelled here: false (S-326)
+		const AIUpdateInterface *ai = m_me.getAIUpdateInterface();
+		return !ai || ai->isAllowedToChase(); // AI + 0x3C1
 	}
 
 private:
@@ -895,10 +994,30 @@ Object *AIUpdateInterface::getNextMoodTarget(bool calledByAI, bool calledDuringI
 		q |= AI::COMPUTER_CREEPS;
 	}
 	// RW 0x668843 .. 0x6688EA (AI + 0x3CC, the player's stop order RW 0x771F49, and the body's last attacker): the port never sets + 0x3CC (S-326).
-	// RW 0x6688EC .. 0x668919: the firing tracker's take-once object (Object + 0x248 -> + 0x38, RW 0x68B666 / 0x8E2E0A), its writer not identified and never
-	// set in the port (S-326).
+	// RW 0x6688EC .. 0x668936: the horde whose member the unit shot at last (the firing tracker's take-once id) comes first, while its nearest member (RW
+	// 0x68D30E(me, 1, 0)) is within the range (centre to centre, planar)
+	Object *target = nullptr;
+	if (ObjectWeapons *w = obj.getWeapons())
+	{
+		if (Object *last = logic.findObjectByID(w->firingTracker().takeAuxiliaryID()))
+		{
+			target = AI::adjustVictim(*last, &obj, true, 0);
+			if (target)
+			{
+				const Coord3D &a = *target->getPosition(), &b = *obj.getPosition();
+				const double dx = NumericState::pc24SubW(a.x, b.x), dy = NumericState::pc24SubW(a.y, b.y); // RW 0x66137C
+				if (NumericState::pc24AddW(NumericState::pc24MulW(dy, dy), NumericState::pc24MulW(dx, dx)) > NumericState::pc24MulW(range, range))
+				{
+					target = nullptr;
+				}
+			}
+		}
+	}
 	MoodTargetFilter moodFilter(obj);
-	Object *target = AI::findClosestEnemy(obj, range, q, attackInfo(), player && player->getPlayerType() == PLAYER_HUMAN ? &moodFilter : nullptr, 0); // RW 0x701443
+	if (!target)
+	{
+		target = AI::findClosestEnemy(obj, range, q, attackInfo(), player && player->getPlayerType() == PLAYER_HUMAN ? &moodFilter : nullptr, 0); // RW 0x701443
+	}
 	// RW 0x6689F0: a lone unit's HORDE target becomes one of its members (RW 0x68D30E(me, 0, 0))
 	if (target && !obj.isKindOf((unsigned)kHorde) && target->isKindOf((unsigned)kHorde))
 	{
@@ -936,74 +1055,4 @@ Object *AIUpdateInterface::getNextMoodTarget(bool calledByAI, bool calledDuringI
 		}
 	}
 	return target;
-}
-
-// ZH groupAttackMoveToPosition (stop S-328)
-bool AIUpdateInterface::armAttackMove(const Coord3D &goal, CommandSourceType source)
-{
-	if (!acceptCommand(source, 0xF))
-	{
-		return false; // lane MODULES-3 r2: RW 0x667174 refuses the order before it changes anything
-	}
-	{
-		RoutedCommand c; // lane FLY-1
-		c.type = 0xF;
-		c.position = goal;
-		c.source = source;
-		if (routeCommand(c))
-		{
-			return true;
-		}
-	}
-	m_attackMoveActive = true;
-	m_attackMoveGoal = goal;
-	m_attackMoveRetries = kAttackMoveRetries; // lane ATTACKMOVE-2: RW 0x75060F
-	m_attackMoveSleepUntil = 0;
-	// lane TARGET-1: the attack-move machine starts in its idle state (ZH AIAttackMoveToState::onEnter setState(AI_IDLE); RotWK's state 0x21 runs its sub
-	// machine at + 0x54, RW 0x755798), whose entry pushes the mood check back (RW 0x7489B6 -> 0x662DD9); the earlier stand-in zeroed its own clock here
-	resetNextMoodCheckTime();
-	return true;
-}
-
-// the attack-move's scan: RotWK's AIAttackMoveToState (RW 0x755798) asks getNextMoodTarget(calledByAI unless its attack just ended, not during idle) while its
-// sub machine is idle; the port's march (S-328) asks it with calledByAI (its cadence is the mood scan's)
-Object *AIUpdateInterface::attackMoveTarget()
-{
-	return getNextMoodTarget(true, false);
-}
-
-bool AIUpdateInterface::resumeAttackMove()
-{
-	if (!m_attackMoveActive)
-	{
-		return false;
-	}
-	// lane ATTACKMOVE-2: RotWK repaths once its attack sub machine is idle again (RW 0x755798: + 0x54 idle -> repath), unless the retry sleep (+ 0x58) still
-	// runs (the idle state wakes when it ends); the march's own move decides the arrival (attackMoveRetry), so there is no distance test here
-	if (m_attackMoveSleepUntil > frame())
-	{
-		return false;
-	}
-	return aiMoveToPositionFromAttackMove(m_attackMoveGoal); // refused (gate): the march stays armed and the unit stays where it is
-}
-
-bool AIUpdateInterface::attackMoveRetry(const Coord3D &pathGoal)
-{
-	if (m_attackMoveRetries < 1)
-	{
-		m_attackMoveActive = false;
-		return false; // RW 0x7559C5 .. 0x7559C8
-	}
-	const Coord3D &p = *getObject()->getPosition();
-	const float dy = SimMath::subf32(p.y, pathGoal.y);
-	const float dx = SimMath::subf32(p.x, pathGoal.x);
-	const float d2 = SimMath::addf32(SimMath::mulf32(dy, dy), SimMath::mulf32(dx, dx)); // RW 0x7559CD .. 0x7559F7
-	if (6400.0f > d2)                                                                    // RW 0x7559FB COMISS / JA (a NaN retries)
-	{
-		m_attackMoveActive = false;
-		return false;
-	}
-	--m_attackMoveRetries;
-	m_attackMoveSleepUntil = frame() + 3u * (UnsignedInt)LOGICFRAMES_PER_SECOND; // RW 0x755A06 .. 0x755A18
-	return true;
 }

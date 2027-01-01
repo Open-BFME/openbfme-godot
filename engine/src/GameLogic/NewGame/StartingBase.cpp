@@ -117,7 +117,7 @@ Coord3D StartingBase::unitPositionFromOffset(const Coord3D &base, const Coord3D 
 	const float negc = BFME2_Mul24(-1.0f, c);
 	// the argument of acos is ((nz + nx) * 0 + ny) in the x87 chain: a finite (nz + nx) times zero is a zero, and adding it leaves ny
 	const double arg = (double)ny;
-	float A = (float)SimMath::acosDet(arg); // MSVCR71 acos (RW 0xA3D6C2): the deterministic replacement (S-167: the CRT's own bits are not proven equal)
+	float A = (float)SimMath::acosDet(arg); // MSVCR71 acos (RW 0xA3D6C2)
 	const float t1 = SimMath::mulf32(ny, 0.0f);
 	const float t2 = SimMath::subf32(nx, t1);
 	if (0.0f > t2)
@@ -530,6 +530,6 @@ std::vector<std::string> StartingBase::stopLines()
 	return {
 		"[S-272] starting base: ported from the RotWK 2.01 disassembly (RW 0x62AC17; S-001 caveat). Not ported: Player::onStructureCreated / onStructureConstructionComplete / "
 		"onUnitCreated, the team activation, the pathfinder registration and the adjusted destination of mobile units, the partition search of a "
-		"zero-offset starting unit (an error), and the CRT acos / sin / cos parity (S-081 / S-167)",
+		"zero-offset starting unit (an error), and the CRT sin / cos parity (S-081 / S-167)",
 	};
 }

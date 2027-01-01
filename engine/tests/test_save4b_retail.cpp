@@ -400,23 +400,37 @@ TEST_CASE("save4b retail T4: a real 4-player skirmish's snapshot is written (SAV
 	// pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) moves the 4-AI play from frame 654: no RepairSpecialPower object at frame 3000 (111)
 	// pin: the rotated rectangle (a turned LARGE_RECTANGLE_PATHFIND unit reserves and checks its turned rectangle, RW 0x8E216E / 0x6F0195)
 	// moves the 4-AI play: a DeletionUpdate and a SalvageCrateCollide object, no GiveUpgradeUpdate object at frame 3000 (112)
+	// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b)
+	// moves the 4-AI play: a FlingPassengerSpecialAbilityUpdate, GiveUpgradeUpdate, NotifyTargetsOfImminentProbableCrushingUpdate, PillageModule and RepairSpecialPower
+	// object; no HordeDispatchSpecialPower, PorcupineFormationBodyModule or SalvageCrateCollide object at frame 3000 (114)
+	// pin: #723 (GiveUpgradeUpdate searches only once its order is given, RW 0x8A006C / 0x8A00C2, not at creation; measured on the merge of #740 and #723, with and
+	// without #723's engine change) moves the 4-AI play: a PorcupineFormationBodyModule object again at frame 3000 (115)
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity moves the 4-AI play: a HordeDispatchSpecialPower and RebuildHoleBehavior object, no FlingPassengerSpecialAbilityUpdate or NotifyTargetsOfImminentProbableCrushingUpdate object at frame 3000 (115)
+	// pin: accuracy/collision-manager (RW 0xDE4360 / 0xAD2CE0 / 0x8CD297, merged with main c118a8217): moves the 4-AI play so a FlingPassengerSpecialAbilityUpdate and a NotifyTargetsOfImminentProbableCrushingUpdate object are present again at frame 3000 (117)
+	// pin: accuracy/construction-dozer-action: the castles' parts and their workers, the awake plots, castles and BuildingBehaviors, the exit cells and the AIs' builders (the
+	// rules and addresses in test_construction_dozer_action_parity.cpp) move the 4-AI play: an AutoHealBehavior and a SalvageCrateCollide object, no RebuildHoleBehavior object at
+	// frame 3000 (118)
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f; attacks start by aiming, RW 0x7486FD; attack-moves are the state 0x21, RW 0x755798; the AI machines' starts draw the
+	// generator, RW 0x753755) moves the 4-AI play: no CommandButtonHuntUpdate, FlingPassengerSpecialAbilityUpdate, HordeDispatchSpecialPower, NotifyTargetsOfImminentProbableCrushingUpdate or
+	// RebuildHoleBehavior object at frame 3000; AutoHealBehavior and SalvageCrateCollide present (114)
 	CHECK(classes == std::set<std::string>{
 		"ActiveBody", "AISpecialPowerUpdate", "ArmorUpgrade", "ArrowStormUpdate", "AttributeModifierAuraUpdate", "AttributeModifierPoolUpdate",
-		"AttributeModifierUpgrade", "AudioLoopUpgrade", "AutoAbilityBehavior", "AutoDepositUpdate", "AutoPickUpUpdate", "BannerCarrierUpdate",
+		"AttributeModifierUpgrade", "AudioLoopUpgrade", "AutoAbilityBehavior", "AutoDepositUpdate", "AutoHealBehavior", "AutoPickUpUpdate", "BannerCarrierUpdate",
 		"BezierProjectileBehavior", "BloodthirstyUpdate", "BoredUpdate", "BuildableHeroListUpgrade", "BuildingBehavior", "CastleBehavior",
 		"CastleMemberBehavior", "CastleUpgrade", "CitadelSlaughterHordeContain", "ClickReactionBehavior", "CloudBreakSpecialPower",
-		"CommandButtonHuntUpdate", "CommandPointsUpgrade", "CommandSetUpgrade", "CostModifierUpgrade", "CreateObjectDie", "CritterEmitterUpdate",
+		"CommandPointsUpgrade", "CommandSetUpgrade", "CostModifierUpgrade", "CreateObjectDie", "CritterEmitterUpdate",
 		"DamageFilteredCreateObjectDie", "DarknessSpecialPower", "DefectionHelper", "DelayedDeathBody", "DeletionUpdate", "DestroyDie", "DevastateSpecialPower",
-		"DoCommandUpgrade", "DualWeaponBehavior", "ElvenWoodSpecialPower", "EmotionTrackerUpdate", "FiringTrackerHelper", "FoundationAIUpdate",
-		"FreezingRainSpecialPower", "FXListDie", "GeometryUpgrade", "GettingBuiltBehavior", "GrabPassengerSpecialPower",
-		"GrantUpgradeCreate", "GuardingHelper", "HighlanderBody", "HitReactionBehavior", "HordeContain", "HordeDispatchSpecialPower", "HordeMemberCollide",
+		"DoCommandUpgrade", "DualWeaponBehavior", "ElvenWoodSpecialPower", "EmotionTrackerUpdate", "FiringTrackerHelper",
+		"FoundationAIUpdate", "FreezingRainSpecialPower", "FXListDie", "GeometryUpgrade", "GettingBuiltBehavior", "GiveUpgradeUpdate", "GrabPassengerSpecialPower",
+		"GrantUpgradeCreate", "GuardingHelper", "HighlanderBody", "HitReactionBehavior", "HordeContain", "HordeMemberCollide",
 		"HordeNotifyTargetsOfImminentProbableCrushingUpdate", "HorseHordeContain", "ImmortalBody", "InactiveBody", "InvisibilityUpdate", "KeepObjectDie",
 		"LargeGroupAudioUpdate", "LargeGroupBonusUpdate", "LevelUpUpgrade", "LifetimeUpdate", "ModelConditionUpgrade", "MonitorConditionUpdate",
-		"ObjectCreationUpgrade", "OCLSpecialPower", "PassiveAreaEffectBehavior", "PhysicsBehavior", "PickupStuffUpdate", "PlayerHealSpecialPower",
-		"PlayerUpgradeSpecialPower", "PorcupineFormationBodyModule", "ProductionSpeedBonus", "ProductionUpdate", "QueueProductionExitUpdate",
-		"RebuildHoleExposeDie", "RecoveryHelper", "RefundDie", "SalvageCrateCollide", "ScavengerSpecialPower", "ShareExperienceBehavior",
-		"SiegeDeployHordeSpecialPower", "SlaughterHordeContain", "SlavedUpdate", "SlaveWatcherBehavior", "SlowDeathBehavior", "SMCHelper", "SpawnBehavior",
-		"SpawnPointProductionExitUpdate", "SpawnUnitBehavior", "SpecialAbilityUpdate", "SpecialPowerModule", "SpellRechargeModifierUpgrade",
+		"ObjectCreationUpgrade", "OCLSpecialPower", "PassiveAreaEffectBehavior", "PhysicsBehavior",
+		"PickupStuffUpdate", "PillageModule", "PlayerHealSpecialPower", "PlayerUpgradeSpecialPower", "PorcupineFormationBodyModule", "ProductionSpeedBonus",
+		"ProductionUpdate", "QueueProductionExitUpdate", "RebuildHoleExposeDie", "RecoveryHelper", "RefundDie", "RepairSpecialPower",
+		"SalvageCrateCollide", "ScavengerSpecialPower", "ShareExperienceBehavior", "SiegeDeployHordeSpecialPower", "SlaughterHordeContain", "SlavedUpdate", "SlaveWatcherBehavior",
+		"SlowDeathBehavior", "SMCHelper", "SpawnBehavior", "SpawnPointProductionExitUpdate", "SpawnUnitBehavior", "SpecialAbilityUpdate", "SpecialPowerModule",
+		"SpellRechargeModifierUpgrade",
 		"SquishCollide", "StancesBehavior", "StatusBitsUpgrade", "StealthDetectorUpdate", "StructureBody", "StructureCollapseUpdate", "SubObjectsUpgrade",
 		"TaintSpecialPower", "TemporarilyDefectUpdate", "TerrainResourceBehavior", "TransitionDamageFX", "TransportContain", "UnpauseSpecialPowerUpgrade",
 		"UntamedAllegianceSpecialPower", "WeaponFireSpecialAbilityUpdate", "WeaponSetUpgrade", "WeaponStatusHelper" });

@@ -500,7 +500,7 @@ JoinBuild::Build joinBuildOf(const JsonValue *v)
 	return b;
 }
 
-std::string slotChoices(int faction, int color, int startPos, int team, int handicap = OnlineLobbyClient::kKeep)
+std::string slotChoices(int faction, int color, int startPos, int team, int handicap = OnlineLobbyClient::kKeep, int preorder = OnlineLobbyClient::kKeep)
 {
 	std::string out;
 	auto add = [&](const char *key, int v) {
@@ -514,6 +514,10 @@ std::string slotChoices(int faction, int color, int startPos, int team, int hand
 	add("startPos", startPos);
 	add("team", team);
 	add("handicap", handicap); // lane ONLINEMENU-1: lobby.mjs checkSlotChoice (0, -5 .. -95)
+	if (preorder != OnlineLobbyClient::kKeep)
+	{
+		out += std::string(",\"preorder\":") + (preorder ? "true" : "false");
+	}
 	return out;
 }
 
@@ -591,7 +595,7 @@ void OnlineLobbyClient::createGame(const std::u16string &name, const std::string
 			{
 				slots += ",\"name\":" + jsonQuote(utf16ToUtf8(s.name.empty() ? u"Computer" : s.name));
 			}
-			slots += slotChoices(s.playerTemplate, s.color, s.startPos, s.teamNumber, s.handicap);
+			slots += slotChoices(s.playerTemplate, s.color, s.startPos, s.teamNumber, s.handicap, s.isPreorder ? 1 : kKeep);
 		}
 		slots += "}";
 	}
@@ -762,13 +766,13 @@ void OnlineLobbyClient::leaveGame()
 	leftGame("left");
 }
 
-void OnlineLobbyClient::setOwnSlot(int faction, int color, int startPos, int team, int handicap)
+void OnlineLobbyClient::setOwnSlot(int faction, int color, int startPos, int team, int handicap, int preorder)
 {
 	if (!inGame())
 	{
 		return;
 	}
-	const std::string fields = slotChoices(faction, color, startPos, team, handicap);
+	const std::string fields = slotChoices(faction, color, startPos, team, handicap, preorder);
 	queue("slot", "POST", "/v1/games/" + m_gameId + "/slot", "{" + (fields.empty() ? std::string() : fields.substr(1)) + "}");
 }
 
@@ -811,7 +815,7 @@ void OnlineLobbyClient::reportLink(int rttMs, int lossPct)
 }
 
 void OnlineLobbyClient::setOtherSlot(int slot, SlotState state, int faction, int color, int startPos, int team, int handicap,
-	const std::u16string &savedName)
+	const std::u16string &savedName, int preorder)
 {
 	if (!inGame() || slot < 0 || slot >= MAX_SLOTS)
 	{
@@ -821,13 +825,13 @@ void OnlineLobbyClient::setOtherSlot(int slot, SlotState state, int faction, int
 	if (state != SLOT_OPEN && state != SLOT_CLOSED)
 	{
 		const std::u16string &name = savedName.empty() ? m_info.slots[slot].name : savedName;
-		body += ",\"name\":" + jsonQuote(utf16ToUtf8(name.empty() ? u"Computer" : name)) + slotChoices(faction, color, startPos, team, handicap);
+		body += ",\"name\":" + jsonQuote(utf16ToUtf8(name.empty() ? u"Computer" : name)) + slotChoices(faction, color, startPos, team, handicap, preorder);
 	}
 	body += "}";
 	queue("slot", "POST", "/v1/games/" + m_gameId + "/slot", body);
 }
 
-void OnlineLobbyClient::setSetup(const SkirmishGameInfo &setup)
+void OnlineLobbyClient::setSetup(const SkirmishGameInfo &setup, bool resetStarts)
 {
 	if (!inGame())
 	{
@@ -838,7 +842,8 @@ void OnlineLobbyClient::setSetup(const SkirmishGameInfo &setup)
 		refuse("setup", "bad_field", "invalid map capacity");
 		return;
 	}
-	queue("setup", "POST", "/v1/games/" + m_gameId + "/setup", "{" + setupFields(setup, m_info.mapStartCount > LEGACY_MAX_SLOTS, m_info.scaleCommandPoints) + "}");
+	queue("setup", "POST", "/v1/games/" + m_gameId + "/setup", "{" + setupFields(setup, m_info.mapStartCount > LEGACY_MAX_SLOTS, m_info.scaleCommandPoints) +
+		(resetStarts ? ",\"resetStarts\":true}" : "}"));
 }
 
 void OnlineLobbyClient::setReady(bool ready)
@@ -1336,6 +1341,15 @@ bool OnlineLobbyClient::readGameView(const JsonValue &g, std::string *error, boo
 				return fail(at + "\"handicap\" must be 0 or -5 .. -95 in steps of 5");
 			}
 			gs.handicap = (int)handicap;
+		}
+		gs.isPreorder = false;
+		if (const JsonValue *preorder = js.get("preorder"))
+		{
+			if (preorder->type != JsonValue::BOOL)
+			{
+				return fail(at + "\"preorder\" must be true or false");
+			}
+			gs.isPreorder = preorder->boolean;
 		}
 		const JsonValue *ready = js.get("ready");
 		const JsonValue *you = js.get("you");

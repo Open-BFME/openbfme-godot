@@ -220,7 +220,17 @@ TEST_CASE("save4b T4: every ported behaviour module class of the registry, on an
 			{
 				ini += "  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n";
 			}
-			ini += std::string(body ? "  Body = " : "  Behavior = ") + cls.name + " ModuleTag_T4\n  End\nEnd\n";
+			ini += std::string(body ? "  Body = " : "  Behavior = ") + cls.name + " ModuleTag_T4\n  End\n";
+			// BoneFXDamage and BoneFXUpdate are a retail-required pair; keep the generic one-class snapshot probe valid for each half.
+			if (cls.name == "BoneFXDamage")
+			{
+				ini += "  Behavior = BoneFXUpdate ModuleTag_T4_Pair\n  End\n";
+			}
+			else if (cls.name == "BoneFXUpdate")
+			{
+				ini += "  Behavior = BoneFXDamage ModuleTag_T4_Pair\n  End\n";
+			}
+			ini += "End\n";
 		}
 	}
 	S4World saved(ini);
@@ -622,6 +632,7 @@ TEST_CASE("save4b subsystem blocks round-trip with non-default values: combat, t
 		r.nextFrame = 7;
 		saved.logic->dot().add(soldier->getID(), r);
 		roundTrip({ "obfme:DamageOverTime" }, "damage over time");
+		CHECK(std::string(DOTManager::stopLine()).find("save / load") == std::string::npos); // S-1959 must not list the records as unsaved
 		REQUIRE(fresh.logic->dot().entries().size() == 1);
 		const DOTManager::Record &got = fresh.logic->dot().entries().at(soldier->getID());
 		CHECK(got.info.m_input.m_amount == 4.5f);
