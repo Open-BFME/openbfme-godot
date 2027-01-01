@@ -118,9 +118,9 @@ func run(owner: Node) -> void:
 
 ## EDITION-1: BFME2's MainMenu.apt GoodCampaign / EvilCampaign show and take the pointer in the BFME2 style only when its mounted campaign legend
 ## loaded GOOD_CAMPAIGN / EVIL_CAMPAIGN (tests/bfme2camp1_test.gd plays that start); RotWK's MainMenu.apt has no such buttons. Lane CAMPMENU-1: the campaigns are retail's own Solo Play entries (no OpenBFME panel). A selected other skin adds rows only for records in the mounted edition.
-const ROTWK_SOLO_ENTRIES := ["BonusCampaign", "Expansion1Campaign", "LoadGame", "Skirmish", "WarOfTheRing"]
 func _check_campaign_buttons(style: String) -> void:
 	var bfme2_campaigns: bool = game._has_bfme2_campaigns()
+	var rotwk_campaigns: bool = game._has_rotwk_campaigns()
 	var overlay := _visible_godot_buttons(game)
 	check(overlay.is_empty(), "%s: no Godot button over the main menu (every button is the movie's): %s" % [style, overlay])
 	var top: int = game._shell.shell_top_level()
@@ -146,11 +146,19 @@ func _check_campaign_buttons(style: String) -> void:
 			if not names.has(name):
 				names.append(name)
 		names.sort()
-		var expected := ROTWK_SOLO_ENTRIES.duplicate()
-		if not offered:
-			expected.erase("WarOfTheRing")
-		check(names == expected, "rotwk: retail's Solo Play entries take the pointer: %s" % [game.solo_play_entries()])
-		check(not game.campaign_entry("Expansion1Campaign").is_empty(), "rotwk: SoloPlayNav.Expansion1Campaign can be clicked")
+		var expected := ["LoadGame", "Skirmish"]
+		if offered:
+			expected.append("WarOfTheRing")
+		if rotwk_campaigns:
+			expected.append("BonusCampaign")
+			expected.append("Expansion1Campaign")
+		if bfme2_campaigns:
+			expected.append("EvilCampaign")
+			expected.append("GoodCampaign")
+		expected.sort()
+		check(names == expected, "rotwk: mounted edition's Solo Play entries take the pointer: %s" % [game.solo_play_entries()])
+		check(game.campaign_entry("Expansion1Campaign").is_empty() == (not rotwk_campaigns),
+			"rotwk: SoloPlayNav.Expansion1Campaign follows mounted data: %s" % [game.solo_play_entries()])
 	if style == "bfme2":
 		check(opened, "bfme2: the Solo Play list opened")
 		check(native.get("found", []) == ["SoloPlayNav.GoodCampaign", "SoloPlayNav.EvilCampaign"], "bfme2: BFME2's MainMenu.apt GoodCampaign / EvilCampaign found: %s" % JSON.stringify(native))
@@ -162,7 +170,6 @@ func _check_campaign_buttons(style: String) -> void:
 		check(shown.has("GoodCampaign") == bfme2_campaigns and shown.has("EvilCampaign") == bfme2_campaigns, "bfme2: Good/Evil rows follow mounted data: %s" % [shown])
 		var expected_visible := ["SoloPlayNav.GoodCampaign", "SoloPlayNav.EvilCampaign"] if bfme2_campaigns else []
 		check(native.get("visible", []) == expected_visible, "bfme2: campaign clips follow mounted data: %s" % JSON.stringify(native))
-	var rotwk_campaigns: bool = game._has_rotwk_campaigns()
 	if style == "rotwk":
 		check(game.campaign_entry("GoodCampaign").is_empty() == (not bfme2_campaigns) and game.campaign_entry("EvilCampaign").is_empty() == (not bfme2_campaigns),
 			"rotwk: BFME2 campaign rows follow mounted data: %s" % [game.solo_play_entries()])
