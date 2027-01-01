@@ -620,7 +620,7 @@ TEST_CASE("ring/body/eldest review regressions: BroadcastStealth TriggeredBy, Oa
 		REQUIRE_MESSAGE(w.w.load(std::string(kRingBodyObjects) + extraIni, INI_LOAD_OVERWRITE, "ring-body-reg.objects.ini").empty(), "objects");
 		CAPTURE(std::string(gameEditionName(edition)));
 
-		// 1. BroadcastStealthUpdate honors getUpgrade() and TriggeredBy gating (RW 0x8A6AF8 / BFME2 0x8A347F)
+		// 1. BroadcastStealthUpdate honors getUpgrade() and TriggeredBy gating (RW 0x008A6AF8 / BFME2 RVA 0x004A347F)
 		Object *broadcaster = w.make("RingBodyBroadcastUpgraded", w.teamA());
 		Object *target = w.make("RingBodyStealthTarget", w.teamA());
 		REQUIRE(broadcaster != nullptr);
@@ -664,7 +664,7 @@ TEST_CASE("ring/body/eldest review regressions: BroadcastStealth TriggeredBy, Oa
 		REQUIRE(oathLoaded != nullptr);
 		CHECK(oathLoaded->getBodyModule()->getHealth() == 100.0f);
 
-		// 3. FreeLifeBody FreeLifeInvincible ignores damage while the free-life anim condition is active (RW 0x8C5AE6 / BFME2 0x8C193C)
+		// 3. FreeLifeBody FreeLifeInvincible ignores damage while the free-life anim condition is active (RW 0x008C5AE6 / BFME2 RVA 0x004C193C)
 		Object *freeOwner = w.make("RingBodyFreeLife", w.teamA());
 		REQUIRE(freeOwner != nullptr);
 		freeOwner->giveUpgrade("Upgrade_X");
@@ -687,7 +687,7 @@ TEST_CASE("ring/body/eldest review regressions: BroadcastStealth TriggeredBy, Oa
 		freeOwner->getBodyModule()->attemptDamage(chip);
 		CHECK(freeOwner->getBodyModule()->getHealth() == 15.0f); // applies once anim condition expires
 
-		// 4. SpawnedModelConditionCreate matches retail early return on first UNIT match whose SPAWNERMODELCONDITION is unmet (RW 0x7A79FB / BFME2 0x7A466D)
+		// 4. SpawnedModelConditionCreate matches retail early return on first UNIT match whose SPAWNERMODELCONDITION is unmet (RW 0x007A79FB / BFME2 RVA 0x003A466D)
 		Object *spawner = w.make("RingBodySpawner", w.teamA());
 		Object *twoTrig = w.make("RingBodyCreatedTwoTriggers", w.teamA());
 		REQUIRE(spawner != nullptr);

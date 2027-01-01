@@ -2,7 +2,8 @@
 //
 // Ring, body, weather, stealth-broadcast, spawned-model-condition and eldest-module behavior ports.
 // Retail behavior was checked in BFME2 1.06 and RotWK 2.01. The cited function pairs below are
-// the entry points used by the implementations; edition behavior is shared for these eight modules.
+// the entry points used by the implementations (BFME2 1.06 addresses are RVAs from ImageBase 0x00400000;
+// RotWK 2.01 addresses are VAs); edition behavior is shared for these eight modules.
 
 #pragma once
 
@@ -33,7 +34,7 @@ public:
 	std::uint32_t m_timeSpentRoamingAround = 0;
 	std::uint32_t m_timeRingPowerSuppressed = 0;
 	float m_startingDistanceFromMe = 0.0f;
-	std::uint32_t m_timeFrozenFromPenalty = 0; // parsed into +0x1C (RW 0x89D41B / BFME2 0x899C6C startPenalty and update never read it in either retail binary)
+	std::uint32_t m_timeFrozenFromPenalty = 0; // parsed into +0x1C (RW 0x0089D41B / BFME2 RVA 0x00499C6C startPenalty and update never read it in either retail binary)
 	std::string m_discoveredSound;
 	static void buildFieldParse(MultiIniFieldParse &p);
 };

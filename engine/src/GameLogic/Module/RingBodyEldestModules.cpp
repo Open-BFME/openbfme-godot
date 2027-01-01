@@ -365,6 +365,8 @@ void OneRingPenaltyUpdate::spawnSpecialObject()
 
 void OneRingPenaltyUpdate::killSpecialObject()
 {
+	// RW 0x0089D3F5..0x0089D41A / BFME2 RVA 0x00499C46..0x00499C6B: retail clears m_specialObject (+0x24)
+	// only when findObjectByID finds a live object (je skips `and [esi+0x24], 0`).
 	Object *object = getObject()->logic().findObjectByID(m_specialObject);
 	if (object)
 	{
@@ -375,7 +377,7 @@ void OneRingPenaltyUpdate::killSpecialObject()
 
 void OneRingPenaltyUpdate::startPenalty()
 {
-	// RW 0x89D41B .. 0x89D4C6 / BFME2 0x899C6C: m_timeFrozenFromPenalty (+0x1C) is parsed from INI
+	// RW 0x0089D41B..0x0089D4C6 / BFME2 RVA 0x00499C6C: m_timeFrozenFromPenalty (+0x1C) is parsed from INI
 	// but never read here or in update/updateSpecialObject in either retail binary.
 	Object *owner = getObject();
 	GameLogic &logic = owner->logic();
@@ -564,7 +566,7 @@ FreeLifeBody::FreeLifeBody(Thing *thing, const FreeLifeBodyModuleData *data)
 {
 }
 
-// RW 0x8C5AE6 / BFME2 0x8C193C: ignore incoming damage while FreeLifeInvincible is set and the free-life anim condition is active.
+// RW 0x008C5AE6 / BFME2 RVA 0x004C193C: ignore incoming damage while FreeLifeInvincible is set and the free-life anim condition is active.
 void FreeLifeBody::attemptDamage(DamageInfo &info)
 {
 	if (m_ignoreDamageWithModelCondition && m_data->m_freeLifeAnimCondition >= 0 &&
@@ -765,7 +767,7 @@ BroadcastStealthUpdate::BroadcastStealthUpdate(Thing *thing, const BroadcastStea
 	, UpgradeMux(thing ? thing->asObject() : nullptr, data)
 	, m_data(data)
 {
-	// RW 0x8A6AF8 / BFME2 0x8A347F: wait for upgrade activation when TriggeredBy is configured, otherwise run immediately.
+	// RW 0x008A6AF8 / BFME2 RVA 0x004A347F: wait for upgrade activation when TriggeredBy is configured, otherwise run immediately.
 	setWakeFrame(getObject(), m_data->m_activationMask.any() ? UPDATE_SLEEP_FOREVER : UPDATE_SLEEP_NONE);
 }
 
@@ -936,7 +938,7 @@ void SpawnedModelConditionCreate::applySpawnerTrigger(const Object *spawner)
 			}
 			if (!found)
 			{
-				// Retail early return on the first UNIT match whose SPAWNERMODELCONDITION is unsatisfied (RW 0x7A79FB -> 0x7A7A63 / BFME2 0x7A466D -> 0x7A46D4).
+				// Retail early return on the first UNIT match whose SPAWNERMODELCONDITION is unsatisfied (RW 0x007A79FB -> 0x007A7A63 / BFME2 RVA 0x003A466D -> 0x003A46D4).
 				return;
 			}
 		}
@@ -957,10 +959,10 @@ void SpawnedModelConditionCreate::applySpawnerTrigger(const Object *spawner)
 
 void SpawnedModelConditionCreate::registerClass(ModuleFactory &modules) { bindRuntime<SpawnedModelConditionCreate, SpawnedModelConditionCreateModuleData>(modules, "SpawnedModelConditionCreate"); }
 
-// Matches retail verbatim in both editions:
-//   * RW 0x888E97..0x888EE5 / BFME2 0x885C19..0x885C67: iterates only self's controlling player's team prototypes (player + 0x34C / + 0x32C) in team order.
-//   * RW 0x888C2D..0x888C30 / BFME2 0x8859AF..0x8859B2: callback passes NULL as the second argument to ObjectFilter::test(candidate, NULL).
-//   * RW 0x888C39..0x888C52 / BFME2 0x8859BB..0x8859D4: looks up only the caller's concrete module class via Object::findModule(key) -> getEldestKindofCheck().
+// Matches retail verbatim in both editions (BFME2 addresses are RVAs from ImageBase 0x00400000):
+//   * RW 0x00888E97..0x00888EE5 / BFME2 RVA 0x00485C19..0x00485C67: iterates only self's controlling player's team prototypes (player + 0x34C / + 0x32C) in team order.
+//   * RW 0x00888C2D..0x00888C30 / BFME2 RVA 0x004859AF..0x004859B2: callback passes NULL as the second argument to ObjectFilter::test(candidate, NULL).
+//   * RW 0x00888C39..0x00888C52 / BFME2 RVA 0x004859BB..0x004859D4: looks up only the caller's concrete module class via Object::findModule(key) -> getEldestKindofCheck().
 bool EldestKindofCheck::isEldest(const Object &selfObject, const EldestKindofCheckData &data, const char *moduleClassName) const
 {
 	const Object *self = &selfObject;
@@ -1003,7 +1005,7 @@ EldestKindofCheckData::EldestKindofCheckData()
 {
 }
 
-// Saves the shared eldest-comparison creation frame (RW 0x888E36 / BFME2 0x885BB8: version 1 + creation frame).
+// Saves the shared eldest-comparison creation frame (RW 0x00888E36 / BFME2 RVA 0x00485BB8: version 1 + creation frame).
 void EldestKindofCheck::xferCreationFrame(Xfer &x)
 {
 	SnapshotXfer::version(x, 1, 1);
