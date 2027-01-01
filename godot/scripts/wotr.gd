@@ -2109,6 +2109,10 @@ func _take_notices() -> void:
 			continue
 		elif kind == 0: # PrepareRetreats RW 0x6BABA8: the hero's display name, empty without one
 			notice_queue.append({"title": "LW:HeroKilledTitle", "text": "LW:HeroKilledText", "args": [{"label": _hero_label(str(n.hero))}]})
+		elif kind == 8: # BFME2 1.06's PrepareRetreats (BFME2 0x6BA1F1 .. 0x6BA29E): a cut-off army went home or to the nearest friendly region
+			var to := str(regions[int(n.region)].display_name) if int(n.region) >= 0 and int(n.region) < regions.size() else ""
+			notice_queue.append({"title": "LW:HeroCutOffTitle", "text": "LW:HeroCutOffTextHomeBase" if bool(n.home) else "LW:HeroCutOffTextNearest",
+				"args": [{"label": _hero_label(str(n.hero))}, {"label": to}]})
 		elif kind == 5: # WOTR2 milestone 8 (step 4): another player asks to save the LAN war (RW 0x629750 kind 1: "APT:ConfirmMultiplayerSave", Yes / No)
 			notice_queue.append({"title": "APT:SaveGameMultiplayerConfirmationTitle", "text": "APT:ConfirmMultiplayerSave", "args": [{"text": net_save_name}],
 				"question": true, "question_kind": "save"})
@@ -2246,6 +2250,14 @@ func _member_marked(key: int) -> bool:
 	return false
 
 
+## BFME2 1.06: a member that leaves the army when the turn ends (never true in RotWK, which disbands at once)
+func _member_disbanding(key: int) -> bool:
+	for m in apt_army_panel.get("members", []):
+		if int(m.get("key", 0)) == key:
+			return bool(m.get("disbanding", false))
+	return false
+
+
 ## WOTR2 milestone 4: the palantir command UI's slots 1..5 for the selection (StrategicInGameUI's selection objects, spec H section 2) with their
 ## enabled tests (section 3), recomputed every sync as retail does every HUD update
 func _command_buttons() -> Array:
@@ -2265,8 +2277,10 @@ func _command_buttons() -> Array:
 			var home := _member_home(int(k))
 			cancel = cancel and home != 0 and lw.can_move_army_member(selected_army, int(k), home)
 		var disband := not keys.is_empty() # ShouldEnableButton RW 0xA09964
+		# (BFME2 0x9F5D41: or every selected member is marked already, and the button takes the marks back)
+		var undo := disband and _member_disbanding(int(keys[0]))
 		for k in keys:
-			disband = disband and lw.can_disband_army_member(selected_army, int(k))
+			disband = disband and (_member_disbanding(int(k)) if undo else lw.can_disband_army_member(selected_army, int(k)))
 		# UpgradeUnitButton (RW 0xA0979A, milestone 5): a selected member marked (CanCancelAnyUpgrades RW 0xA09619) or one the region's armories can take
 		# (CanUpgradeAny RW 0xA0958B)
 		var upgrade := false
@@ -2320,6 +2334,10 @@ func _command(id: String) -> void:
 				_say("cancel the upgrade of member %d of army %d" % [int(k), selected_army])
 	elif id == "DisbandArmyMemberButton":
 		for k in _selected_member_keys():
+			if _member_disbanding(int(k)): # BFME2 0x9F5DEE
+				lw.cancel_disband_army_member(local_player, selected_army, int(k)) # MSG_LW_CANCEL_ARMY_MEMBER_DISBAND 0x6B3
+				_say("cancel the disbanding of member %d of army %d" % [int(k), selected_army])
+				continue
 			var res: Dictionary = lw.disband_army_member(local_player, selected_army, int(k)) # MSG_LW_DISBAND_ARMY_MEMBER 0x6B1
 			_say("disband member %d of army %d: %s" % [int(k), selected_army, "ok" if res.ok else res.error])
 	elif id == "DestroyBuildingButton" or id == "CancelBuildingConstructionButton":

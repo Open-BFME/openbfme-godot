@@ -38,14 +38,14 @@ float bitsToFloat(std::uint32_t u)
 	std::memcpy(&f, &u, sizeof f);
 	return f;
 }
+} // namespace
 
 // (float)log(6 - d) for d = 0..5 (the CRT log RW 0xA3D87E of an exact small integer; the float bit patterns of log(1) .. log(6))
-float castleLog(int d)
+float LivingWorldAI::castleLog(int d)
 {
 	static const std::uint32_t kBits[6] = { 0x3FE55860u, 0x3FCE0210u, 0x3FB17218u, 0x3F8C9F54u, 0x3F317218u, 0x00000000u };
 	return bitsToFloat(kBits[d]);
 }
-} // namespace
 
 bool LivingWorldAI::canBuild(int region, const std::string &building, int player) const
 {
