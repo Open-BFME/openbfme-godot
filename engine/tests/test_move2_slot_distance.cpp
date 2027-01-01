@@ -432,7 +432,9 @@ TEST_CASE("move2 retail: horde members stay near their slots on the march, settl
 			else if (std::string(mapName) == "map mp fall back 4p" && run.tracks[i].name == "IsengardFighterHorde")
 			{
 				// pin: RW 0x6F74D0 exact path choices and the horde's 3 x 3 corner test (RW 0x6EE12D) leave one fall back uruk 3 frames behind (177 march frames, 0 lost).
-				CHECK(r.straggleFrames == 3);
+				// pin: accuracy/collision-manager: a BirdEmitter of fall back 4p touches the ruin it stands in (RW 0xB6D730: only one of the two is IMMOBILE) and draws its
+				// FX (RW 0x8CD297), shifting the soldiers' random offsets on merged main c118a8217 so fall back 4p uruks straggle 0 frames (3 -> 0, 177 march frames, 0 lost).
+				CHECK(r.straggleFrames == 0);
 			}
 			else if (std::string(mapName) == "map mp harlindon" && run.tracks[i].name == "MordorFighterHorde")
 			{

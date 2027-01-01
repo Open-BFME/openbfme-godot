@@ -31,6 +31,7 @@
 #include "GameLogic/AI/AIMove.h"
 #include "GameLogic/AI/AIStateMachine.h"
 #include "GameLogic/Locomotor.h"
+#include "GameLogic/Module/CollideModule.h"
 #include "GameLogic/Module/UpdateModule.h"
 
 #include <map>
@@ -53,7 +54,7 @@ struct ObjectMovementInfo;
 // lane PHYS-1 (AIUpdateAllies.cpp): AI_MOVE_OUT_OF_THE_WAY (26), the move-away path of RW 0x66DA5F followed to its end
 std::unique_ptr<class AIState> makeMoveOutOfTheWayState(class AIStateMachine &machine);
 
-class AIUpdateInterface : public UpdateModule, public AIMoveHost
+class AIUpdateInterface : public UpdateModule, public AIMoveHost, public CollideModuleInterface
 {
 public:
 	// lane SMOOTH-1 (client snapshot only): the movers' pending position (RW obj+0x198) when it was set during logic frame `frame`
@@ -97,6 +98,7 @@ public:
 	// AIUpdateInterface::xfer RW 0x667416 holds the AI state here)
 	OBFME_MODULE_XFER(AIUpdateInterface)
 	UpdateSleepTime update() override;
+	void prefetchUpdate() const override; // lane UBER-MT
 	// lane IDLE-1 r2: every AI update class's vslot 0x30 is RW 0x851E97 (`xor eax, eax; ret`): the scheduler files it in updates[0] (phases 3 / 4), so the
 	// AI (and the horde member update RW 0x66C748) runs before the horde contains of updates[1] (tools/rw_object_model/update_phases.py)
 	SleepyUpdatePhase getUpdatePhase() const override { return PHASE_INITIAL; }
@@ -455,7 +457,10 @@ public:
 	LocomotorHost &locomotorHost() override;
 	Locomotor *locomotor() override { return m_curLocomotor; }
 	void refreshLocomotor() override { chooseGoodLocomotorFromCurrentSet(); } // RW 0x66997D: before every locomotor pass
-	PathfindLocomotorInfo locomotorInfo() const override;
+	PathfindLocomotorInfo locomotorInfo() const override { return locomotorInfo(true); }
+	// lane UBER-MT (performance): withSpeed false leaves fasterThanQuarterSpeed out, which only a path's rebuild reads (Pathfinder::makeMovement does not) and
+	// which costs the unit's speed under its modifiers
+	PathfindLocomotorInfo locomotorInfo(bool withSpeed) const;
 	unsigned frame() const override;
 	void setPosition(const Coord3D &p) override;
 	float orientation() const override;
@@ -611,8 +616,13 @@ public:
 	// ZH Object::reactToTransformChange -> Pathfinder::updatePos: the unit's position cell follows it (RW 0x8E26B7); true when it took a new cell (lane
 	// VISIONDEF-1: Object::updateTriggerAreaFlags samples the vision ground ring again then, RW 0x6926F6)
 	bool reactToTransformChange();
-	// RW 0x66E233 through the collision pass of AIWorld
+	// RW 0x66E233 through the collision pass of AIWorld (Enhanced mode)
 	void onCollide(PathfindObject &other) { m_mover->onCollide(other); }
+	// the AI's collide interface (AI + 0x24, onCollide RW 0x66E233), asked by the collision manager only. An object without an AI ends at the first test of RW
+	// 0x66D16E and is never kept as a collider: nothing happens for it
+	CollideModuleInterface *getContact() override { return this; }
+	void onCollide(Object *other, const Coord3D *loc, const Coord3D *normal) override;
+	bool wouldLikeToCollideWith(const Object &) const override { return false; } // not asked: getCollide does not answer this interface
 
 	// the stops the movers of this unit raised (AIMover, Locomotor), each once
 	std::vector<std::string> stopsRaised() const;

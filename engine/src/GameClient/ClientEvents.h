@@ -212,5 +212,6 @@ private:
 	ObserverTimeline m_timeline;
 	ObserverMetrics m_metrics;
 	std::vector<ClientEvent> m_events;
+	static constexpr std::size_t kReservedEvents = 65536; ///< lane UBER-MT: the most take() makes room for ahead
 	std::uint32_t m_seq = 0;
 };

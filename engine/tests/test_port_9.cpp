@@ -4,8 +4,8 @@
 // RotWK 2.01 installs the OpenContain collide interface (subobject at module + 0x24, vtable RW 0xC5D650, answered by BehaviorModuleInterface slot +0x04,
 // getCollide RW 0x64F3EA) in OpenContain (RW 0x867FC1), TransportContain (RW 0x86B6CF), HordeTransportContain (RW 0x87A2CF), SiegeEngineContain (RW 0x87F525)
 // and HordeSiegeEngineContain (RW 0x88051C) - every class that derives from OpenContain here. When two objects overlap, RW's contact pass calls
-// Object::onCollide (RW 0x68EEC3, Collidable vtable RW 0xC12368 slot +0x24), which calls each collide module's slot +0x00 (RW 0x68EF1E); the port's
-// AIWorld::processCollisions calls ObjectCollide::onCollide, which does the same through CollideModuleInterface::onCollide.
+// Object::onCollide (RW 0x68EEC3, Collidable vtable RW 0xC12368 slot +0x24), which calls each collide module's slot +0x00 (RW 0x68EF1E); here the
+// CollisionManager does that in Original mode, and in Enhanced mode AIWorld::processCollisions through ObjectCollide::onCollide.
 //
 // OpenContain::onCollide (RW 0x8659D8 .. 0x865A51):
 //   * RW 0x8659E0: !other -> return;
@@ -188,7 +188,7 @@ BoardTrace runBoardingTrace(const char *transportTemplate)
 	REQUIRE(transport != nullptr);
 	REQUIRE(rider != nullptr);
 	REQUIRE(transport->getContain() != nullptr);
-	const float contactRadius = 25.0f + 5.0f; // the transport's and the rider's radii, which AIWorld::processCollisions adds
+	const float contactRadius = 25.0f + 5.0f; // the transport's and the rider's radii: two circles touch inside their sum
 	REQUIRE(dist2D(*rider, *transport) == 60.0f); // spawned outside the 30 contact radius
 
 	rider->getAIUpdateInterface()->aiEnterObject(transport, CMD_FROM_PLAYER);

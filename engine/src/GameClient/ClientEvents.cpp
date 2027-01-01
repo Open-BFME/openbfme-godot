@@ -616,6 +616,12 @@ std::vector<ClientEvent> ClientEventRecorder::take(bool endOfFrame)
 	}
 	std::vector<ClientEvent> out;
 	out.swap(m_events);
+	if (m_logic.uber())
+	{
+		// lane UBER-MT (Enhanced only: memory, not state): the next batch is about as long; a big battle's tens of thousands of events moved a dozen times
+		// while their vector grew
+		m_events.reserve(std::min(out.size() + out.size() / 8, kReservedEvents));
+	}
 	return out;
 }
 

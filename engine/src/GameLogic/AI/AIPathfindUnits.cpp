@@ -98,6 +98,10 @@ Pathfinder::UnitRecord &Pathfinder::unit(PathfindObjectID id)
 
 const Pathfinder::UnitRecord *Pathfinder::findUnit(PathfindObjectID id) const
 {
+	if (m_master)
+	{
+		return m_master->findUnit(id); // lane UBER-MT: a search worker keeps no units
+	}
 	if (m_searchShortcuts && id < (PathfindObjectID)kUnitIndexMax)
 	{
 		return id < m_unitIndex.size() ? m_unitIndex[id] : nullptr;
@@ -1576,6 +1580,11 @@ bool Pathfinder::adjustHordeMemberDestination(const PathfindObject &member, cons
 {
 	// RW 0x6F0889 (lane MOVE-2, read with Ghidra). INFERENCE: RW clears pathfinder + 0x48 first (taken as the ignored obstacle id)
 	m_ignoreObstacleID = PATHFIND_INVALID_ID;
+	return hordeMemberDestination(member, loco, horde, dest);
+}
+
+bool Pathfinder::hordeMemberDestination(const PathfindObject &member, const PathfindLocomotorInfo &loco, const PathfindObject &horde, Coord3D *dest)
+{
 	// RW 0x6EF346: the horde's cell (RW 0x6ECFDE, the horde's own centre rule); no cell -> false, `dest` unchanged
 	const ICoord2D hordeCell = cellOfPosition(horde, horde.getPosition());
 	const PathfindLayerEnum hordeLayer = horde.getLayer();
@@ -2091,6 +2100,10 @@ void Pathfinder::processPathfindQueue(PathfindRequestHandler &handler)
 	{
 		return;
 	}
+	if (m_zoneManager.isDirty())
+	{
+		++m_structVersion; // lane UBER-MT
+	}
 	m_zoneManager.updateDirty(gridView(), PathfindRegion{ m_extent.lo, m_extent.hi });
 	setLogicalExtentFromTerrain();
 	m_cumulativeCellsAllocated = 0;
@@ -2123,6 +2136,12 @@ void Pathfinder::processPathfindQueue(PathfindRequestHandler &handler)
 			capSearch();
 			handler.doBlockedRepath(id);
 		}
+	}
+	if (m_uberLimits)
+	{
+		processRequestsInBatches(handler, budget); // lane UBER-MT (AIPathfindParallel.cpp)
+		m_uberSearchCap = 0x7fffffff;
+		return;
 	}
 	while (m_cumulativeCellsAllocated < budget && !m_queue1.empty())
 	{

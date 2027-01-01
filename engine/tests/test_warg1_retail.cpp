@@ -274,6 +274,9 @@ TEST_CASE("warg1 retail: Rohirrim trained at a level 2 stable and sent with a pl
 	// x 1015 (955): crushes 17 -> 16, shots 34 -> 32, knockbacks 17 -> 16. The warg riders' numbers hold
 	// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b):
 	// crushes 16 -> 17, shots 32 -> 34, knockbacks 16 -> 17. The warg riders' numbers hold
+	// pin: accuracy/collision-manager: units meet when their real shapes touch (RW 0xAD2CE0), and a critter emitter without an AI touches what it stands in and draws its
+	// FX (RW 0x8CD297): crushes 17 -> 16, shots 34 -> 32, knockbacks 17 -> 16 on pre-merge base; on merged main c118a8217 (#928 PATHFIND-RECT-SEARCH-UNITS), the
+	// Rohirrim charge is 17 / 34 / 17 again. The warg riders' numbers hold.
 	CHECK(t.victimsStart == 20);
 	CHECK(t.crushes == 17);
 	CHECK(t.shots == 34);

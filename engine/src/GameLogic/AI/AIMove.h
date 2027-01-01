@@ -218,6 +218,8 @@ public:
 	void requestPath(const Coord3D &dest, bool isFinalGoal);
 	// the queue handler of Pathfinder::processPathfindQueue
 	void doPathfind();
+	// lane UBER-MT (Enhanced only, AIMovePlan.cpp): the search doPathfind would ask the pathfinder for now, nothing changed; false: none, or one that is not planned
+	bool planSearch(PathfindSearchPlan &plan) const;
 	// lane MODULES-3: RW requestSafePath 0x663C6B (AIMoveSafe.cpp): `repulsor` becomes the first repulsor (+ 0x18C; the previous one, when different, the second,
 	// + 0x190), the other requests are dropped, the safe flag (+ 0x3B5) is set; within two frames of the last path the queue waits 2 * LOGICFRAMES_PER_SECOND frames
 	// and the path is destroyed, else the unit queues with its own position as the requested destination; doPathfind then calls findSafePath
@@ -440,6 +442,7 @@ public:
 	}
 	void doPathfind(PathfindObjectID id) override;
 	void doBlockedRepath(PathfindObjectID id) override;
+	bool planPathfind(PathfindObjectID id, PathfindSearchPlan &plan) override; // lane UBER-MT (AIMovePlan.cpp)
 	// RW 0x6F2364: Pathfinder::processPathfindQueue with this world as the handler (blocked repaths to half the cell budget, then requests)
 	void processQueues();
 

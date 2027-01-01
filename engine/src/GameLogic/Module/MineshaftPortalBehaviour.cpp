@@ -127,6 +127,13 @@ UpdateSleepTime MineshaftPortalBehaviour::update()
 	const Items *list = contain->getContainedItemsList();
 	const Items inside = list ? *list : Items();
 	auto toldToLeave = [&](ObjectID id) {
+		// Port note: retail RW 0x775F26 / BFME2 0x773BC6 leaves destroyed IDs in m_objectsToExit forever; drop missing
+		// or destroyed objects here (like CaveSystem::forget) so dead units are not scanned and saved indefinitely.
+		const Object *queued = us->logic().findObjectByID(id);
+		if (!queued || queued->isDestroyed() || queued->isEffectivelyDead())
+		{
+			return true;
+		}
 		const auto item = std::find_if(inside.begin(), inside.end(), [&](const Object *o) { return o->getID() == id; });
 		if (item == inside.end())
 		{

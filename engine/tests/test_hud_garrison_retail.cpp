@@ -3,6 +3,7 @@
 // from the tower, the evacuate message brings them out, a destroyed tower ejects them; the run is deterministic. They share the HUD tests' retail world (the file
 // name sorts with the test_hud_* files) and SKIP when ROTWK_INSTALL / BFME2_INSTALL are unset.
 
+#include "CollisionTestUtil.h"
 #include "HordeCompleteTestUtil.h"
 #include "doctest.h"
 #include "HudTestUtil.h"
@@ -482,14 +483,19 @@ TEST_CASE("garrison retail: a rider out of the world is no target, takes no spla
 	Object *enemy = a.place("MordorArcher", 1, 640.0f, 600.0f);
 	const Object *found = a.logic.combat().targets().findClosestEnemy(*enemy, 400.0f, TargetFinder::MEMBERS_ONLY | TargetFinder::ALLOW_STRUCTURES, CMD_FROM_AI);
 	CHECK(found != rider);
-	// collisions: the enemy put on the rider's position collides with nothing (the rider is not in the partition, ZH PartitionManager::processCollisions)
+	// collisions: the enemy put on the rider's position does not touch the rider (which left the collision manager with the world, RW 0x68C18F)
 	Coord3D at = *rider->getPosition();
 	enemy->setPosition(&at);
-	a.ai->processCollisions();
-	CHECK(a.ai->collisionPairsLastFrame() == 0u);
+	a.logic.collision().update();
+	CHECK_FALSE(a.logic.collision().isRegistered(*rider));
+	// it touches the tower it stands in (a structure is in the manager too: RW 0x68E31F), nothing else
+	CHECK(a.logic.collision().touchingLastUpdate() == 1u);
+	CHECK(testutil::touchingContactsOf(a.logic.collision(), tower->getID()) == 1);
+	CHECK(testutil::touchingContactsOf(a.logic.collision(), enemy->getID()) == 1);
 	enemy->setPosition(outside->getPosition());
-	a.ai->processCollisions();
-	CHECK(a.ai->collisionPairsLastFrame() > 0u); // the control collides
+	a.logic.collision().update();
+	CHECK(a.logic.collision().touchingLastUpdate() == 1u); // the control collides
+	CHECK(testutil::touchingContactsOf(a.logic.collision(), outside->getID()) == 1);
 	a.logic.destroyObject(enemy);
 	a.run(1);
 	// a splash (a DamageNugget with a Radius, RW 0x90DEF0) on the tower: the unit outside is hurt, the rider is not

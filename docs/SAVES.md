@@ -862,7 +862,10 @@ and review counts describe those runs, not fixed counts for every build.
   S-4220), registered in `GameLogic/GameLogicSnapshot.cpp` in place of their declarations:
   - `obfme:Partition` (lists 0 and 1; `PartitionManager::xfer`): the region and scale, the entry list (newest first), the dirty list and every node's count
     and list **in their order** (re-inserting would reverse equal-cell orders, which decide every range query's hits). A load reads into a pending record;
-    the post-process (every block loaded, the objects there) makes the entries again and links each to its object by id.
+    the post-process (every block loaded, the objects there) makes the entries again and links each to its object by id. In Original mode the partition's
+    version is 2 and the collision manager's state follows in the same block (`CollisionManager::xfer`: records, both end lists, the dirty list, pairs and
+    contacts in their order, which decides who is told of a contact first). Version 1 (Enhanced mode, and every save from before) has none: the load
+    registers the objects of the world again in the object list's order.
   - `obfme:Emotions` (list 0; `EmotionWorld::xfer`): the SCARY / HERO list in its order (RW 0x835B0A moves the last id into a removed one's place) and the
     report's counters; the post-process checks every id. The per-object nuggets are the EmotionTrackerUpdate module's (SAVE-4b).
   - `obfme:AIWorld` (list 0; `AIWorld::xfer`): the AI modules' object ids first (another set is refused before anything changes), the pathfinder

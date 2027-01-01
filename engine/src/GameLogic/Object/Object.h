@@ -53,6 +53,7 @@
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Damage.h"
 #include "Common/Player.h"
+#include "Common/Prefetch.h"
 #include "Common/Upgrade.h"
 
 #include <array>
@@ -130,6 +131,11 @@ public:
 	// ObjectCapturingObjectPlayerSide reads it, RW 0x73684D)
 	void setCapturerID(ObjectID id) { m_capturerID = id; }
 	ObjectID getCapturerID() const { return m_capturerID; }
+	// + 0x4A4: the object this one does not touch (0: none; the constructor RW 0x699CFC). SPECIAL_GRAB_PASSENGER sets it on the grabber when it walks up to its
+	// target, or to the target's horde (RW 0x853A71 / BFME2 0x850C1F), and the end of the grab clears it (RW 0x85325A). Object::onCollide's first test reads it (RW
+	// 0x68EECA: CollisionManager::onCollide); while it is set nothing that touches this object is told so either (RW 0x68EED5)
+	void setIgnoredCollider(ObjectID id) { m_ignoredCollider = id; }
+	ObjectID ignoredCollider() const { return m_ignoredCollider; }
 	// lane HERO-2, RW 0x889141: a BECOME_UNDEAD_ONCE (sub type 3) kill by this object primes a DamageFilteredCreateObjectDie at most once per 5 frames (+ 0x450)
 	bool friend_allowUndeadKill(int damageSubType, unsigned now);
 	// lane HERO-2: RW 0x6996DC (a capture's team change): an object that is not contained, not UNDER_CONSTRUCTION nor SOLD and of another team takes `team`
@@ -188,6 +194,10 @@ public:
 	// RW 0x691059 / 0x691106 Object::setWeaponSetFlag / clearWeaponSetFlag (GameLogic/WeaponSetToggle.cpp): the flag, the weapon set update, the mapped model
 	// condition and the SWAPPING_TO_WEAPONSET_n special model condition
 	void setWeaponSetFlag(int bit, bool on);
+	// RW 0x68DECA / 0x6911B7 (BFME2 0x0028D86F / 0x00290AC1), a whole mask at once: the flags, then the weapon set update. Unlike the one bit setter the set
+	// touches no model condition; the clear then drops every model condition whose own bit NUMBER is in the mask (retail tests the condition words with the
+	// weapon set bit, without the table RW 0xC16958), kept as it is
+	void setWeaponSetFlags(const WeaponConditionFlags &mask, bool on);
 	bool hasAnyWeapon() const;
 	// ZH Object::getRelationship: this object's team toward the other's (NEUTRAL when either has no team), after RotWK's test for a placed mine
 	// (RW 0x68D7AB): a lit torch or fire arrows make it an ENEMY, its own player's too
@@ -305,8 +315,9 @@ public:
 	// RW 0x6907F1 setDisabledUntil (lane DECOMP-1; BFME2 decomp ObjectScriptStatus.cpp, tier B edited, read in RotWK): nothing when untilFrame <= now; a new
 	// expiry: a type other than HELD that was not set pauses every special power countdown (RW 0x68B961(1): module slot 0x20 -> slot 0x24), the expiry and the bit
 	// are stored, USER_PARALYZED / USER_FROZEN set model condition PARALYZED (529, + 0x14C bit 17) when clear (and notify, RW 0x68B53C); the contain's rider
-	// (slot 0x120) gets the same. The audio of EMP / UNMANNED / UNDERPOWERED and the drawable's tint are the client's; the radar / energy edge RW 0x68BF75 has no
-	// ported consumer. RW 0x692432 (forever) is untilFrame UPDATE_SLEEP_FOREVER (0x3FFFFFFF).
+	// (slot 0x120) gets the same. The audio of EMP / UNMANNED / UNDERPOWERED and the drawable's tint are the client's. The first type to disable
+	// the object, and the last to leave it, run the edge RW 0x68BF75: its radar half is RadarUpgrade::onDisabledEdge, its energy half (EnergyProduction, 0 in all
+	// 2.01 data) has no ported consumer (S-7783). RW 0x692432 (forever) is untilFrame UPDATE_SLEEP_FOREVER (0x3FFFFFFF).
 	void setDisabled(unsigned type, UnsignedInt untilFrame);
 	// RW 0x692443: a set type: other than HELD resumes the countdowns (RW 0x68B961(0)), a rider held forever by it is cleared too, the expiry and the bit go,
 	// USER_PARALYZED / USER_FROZEN clear PARALYZED (and notify), then checkDisabledStatus runs
@@ -384,8 +395,8 @@ public:
 	const PathfindGeometry &ownPathfindGeometry(const PathfindGeometry &templateGeometry) const;
 	// whether ownPathfindGeometry answers with the object's own copy (its own shape flags, or another template's GeometryInfo) rather than the template's
 	bool keepsOwnGeometry() const { return !m_geometryActive.empty() || m_geometrySource != nullptr; }
-	// RW 0x68B244 (the object's geometry changed): its shroud record marked dirty, forced (Object + 0x4E4 -> RW 0xB4E2A0); its collision manager entry
-	// (+ 0x4EC -> RW 0xB6C700: no collision manager here, S-363 / S-780); its partition entry marked dirty (+ 0x4E8 -> RW 0xA39570); its drawable's draw
+	// RW 0x68B244 (the object's geometry changed): its shroud record marked dirty, forced (Object + 0x4E4 -> RW 0xB4E2A0); its partition entry and its
+	// collision manager record marked dirty (GameLogic::markMoved: + 0x4E8 -> RW 0xA39570, + 0x4EC -> RW 0xB6C700); its drawable's draw
 	// modules (+ 0x84 -> RW 0x6713E6, vslot 0x9C: client); with `pathfind`, out of and into the pathfinder's map (RW 0x6E85FB, 0x6E85E9); then, with
 	// cells recorded (+ 0x4BC >= 0), RW 0x68836C / 0x688354 cover the cells again (not ported, S-142)
 	void geometryChanged(bool pathfind);
@@ -465,8 +476,19 @@ public:
 	BodyModuleInterface *getBodyModule() const { return m_body; }
 	ContainModuleInterface *getContain() const { return m_contain; }
 	AIUpdateInterface *getAIUpdateInterface() const { return m_ai; }
+	// lane UBER-MT: asks the cache for the lines the horde and AI passes read of an object they will come to soon (a hint: no value is read)
+	void prefetch() const
+	{
+		OPENBFME_PREFETCH(getPosition());
+		OPENBFME_PREFETCH(&m_status);
+		OPENBFME_PREFETCH(&m_ai);
+		OPENBFME_PREFETCH(&m_containedBy);
+		OPENBFME_PREFETCH(&m_modelCondition);
+	}
 	// lane UBER-2B: the modules whose getCollide answers, in module order (ObjectCollide::onCollide walked every module per contact pair: 4% of a 10k battle)
 	const std::vector<CollideModuleInterface *> &collideModules() const { return m_collideModules; }
+	// what the collision manager tells of a contact, in module order (BehaviorModule::getContact: the same modules, the AI and a projectile)
+	const std::vector<CollideModuleInterface *> &contactModules() const { return m_contactModules; }
 	bool collideModulesKnown() const { return m_collideModulesKnown; } ///< every collide module answers pairFactsKnown (ObjectCollide::PairFacts)
 	BehaviorModule *findModule(std::string_view className) const; // the first module of this class (helpers included), or null (a view: callers pass literals)
 	// lane UBER-3W: findModule("AttributeModifierPoolUpdate") (RW 0x68C4A6), kept with the collide list once the modules are built (the attribute queries of
@@ -498,8 +520,8 @@ public:
 	// lane GARRISON-1: RW + 0x474, the object is in the world (RW 0x68E31F sets it, RW 0x68C18F clears it; a contain takes a rider out of the world and puts it back)
 	bool isInWorld() const { return m_inWorld; }
 	void friend_setInWorld(bool on) { m_inWorld = on; }
-	// lane MODCOMPAT-MOD1: the object's record left TheCollisionManager (RW 0xB6C480; CritterEmitterUpdate RW 0x8CD1F6 removes and re-adds it): the contact
-	// passes (AIWorld::processCollisions, CombatState::processProjectileContacts) leave it out. Saved and hashed by the module that sets it
+	// lane MODCOMPAT-MOD1: the object's record left TheCollisionManager (RW 0xB6C480; CritterEmitterUpdate RW 0x8CD1F6 removes and re-adds it): the Uber
+	// profile's contact passes (AIWorld::processCollisions, CombatState::processProjectileContacts) leave it out too. Saved and hashed by the module that sets it
 	bool isOutOfCollisionManager() const { return m_outOfCollisionManager; }
 	void friend_setOutOfCollisionManager(bool out) { m_outOfCollisionManager = out; }
 	// lane GARRISON-1: RW + 0x284, the frame the object was put in its container (RW 0x6901AE; 0 when not contained, RW 0x69024C)
@@ -677,6 +699,7 @@ private:
 
 	std::vector<std::unique_ptr<BehaviorModule>> m_modules; ///< helpers first, then the template's behaviors
 	std::vector<CollideModuleInterface *> m_collideModules; ///< lane UBER-2B: m_modules' collide interfaces, in order (rebuilt by buildModules / friend_replaceModule)
+	std::vector<CollideModuleInterface *> m_contactModules; ///< m_modules' contact interfaces, in order (rebuilt with m_collideModules)
 	bool m_collideModulesKnown = true;
 	BehaviorModule *m_attributePool = nullptr; ///< lane UBER-3W: findModule("AttributeModifierPoolUpdate"), valid once m_moduleCachesBuilt
 	class PhysicsBehavior *m_physics = nullptr;      ///< lane PERF-HD: the first PhysicsBehavior module, valid while m_moduleLookupsCached
@@ -708,6 +731,7 @@ private:
 	bool m_receivingDifficultyBonus = false; ///< lane CAMP-1H: + 0x45C (hashed)
 	std::int8_t m_legendaryFactor = 1;       ///< lane RULES-1 (OpenBFME; hashed when not 1). One byte in the padding after + 0x45C: sizeof(Object) stays as it was (a larger Object changed the move3 crossing games: some code depends on the allocation layout, reported)
 	ObjectID m_capturerID = INVALID_ID;   ///< lane HERO-2: + 0x80
+	ObjectID m_ignoredCollider = INVALID_ID; ///< + 0x4A4
 	unsigned m_undeadKillFrame = 0;       ///< lane HERO-2: + 0x450
 	bool m_constructed = false;           ///< the constructor has finished: setTeam may run the owner change
 	bool m_commandPointsCounted = false;  ///< RW + 0x4A0

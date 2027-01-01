@@ -8,6 +8,7 @@
 #include "Common/ModEngineFeatures.h"
 #include "GameLogic/Module/AmbientAIUpdate.h"
 #include "GameLogic/Module/StancesBehavior.h"
+#include "GameLogic/Object/CollisionManager.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -415,11 +416,14 @@ TEST_CASE("move: the collision pass finds overlapping units whatever their size 
 	mw.spawn("Giant", 205.0f, 505.0f);
 	mw.spawn("Giant", 505.0f, 505.0f); // 300 away from the nearest: no overlap
 	mw.frames(2);
-	mw.ai->processCollisions();
+	CHECK(mw.ai->collisionPairsLastFrame() == 1);
+	mw.ai->processCollisions(); // Enhanced mode's own pass finds the same pairs
 	CHECK(mw.ai->collisionPairsLastFrame() == 1);
 	// a small unit between two big ones that do not touch the small one's bucket neighbours
 	mw.spawn("Walker", 355.0f, 505.0f); // 150 from the giant at 205 (radii 60 + 8): clear
 	mw.spawn("Walker", 255.0f, 505.0f); // 50 from the giant at 205 (radii 60 + 8): overlaps it
+	mw.logic->collision().update();
+	CHECK(mw.logic->collision().touchingLastUpdate() == 2);
 	mw.ai->processCollisions();
 	CHECK(mw.ai->collisionPairsLastFrame() == 2);
 }

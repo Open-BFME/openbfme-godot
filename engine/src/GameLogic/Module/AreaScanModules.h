@@ -74,6 +74,8 @@ public:
 	OBFME_MODULE_XFER(LargeGroupBonusUpdate) // lane SAVE-4b
 	LargeGroupBonusUpdate(Thing *thing, const LargeGroupBonusUpdateModuleData *data); ///< RW 0x893765
 	UpdateSleepTime update() override;                                                 ///< RW 0x8938D9
+	bool preparesUpdate() const override { return true; } // lane UBER-MT: the scan
+	void prepareUpdate() override;
 	void crc(StateHasher &h) const override;
 	bool active() const { return m_active; }
 	bool reached() const { return m_reached; }
@@ -86,6 +88,15 @@ private:
 	bool m_reached = false;     ///< + 0x29
 	unsigned m_lastCount = 0;   ///< the last scan's count (a test value, hashed)
 	std::vector<std::pair<const Object *, unsigned>> m_scanCounts; ///< scratch of one scan (performance; not state)
+	struct GroupHit
+	{
+		Object *object;
+		unsigned members; ///< hordeMembersAllowed, or 1 for a loose object
+	};
+	void scanGroup(std::vector<GroupHit> &out); ///< RW 0x89396E: the owner's hordes in reach; changes nothing but m_scanCounts
+	bool scanDue(bool unit, UnsignedInt now) const { return unit || m_data->m_updateRate + m_lastScan < now; }
+	std::vector<GroupHit> m_groupHits; ///< the scan's result (scratch, not state)
+	UnsignedInt m_preparedFrame = 0;   ///< lane UBER-MT (Enhanced only): m_groupHits was made on the job pool before this frame's pass (not state)
 };
 
 class PassiveAreaEffectBehaviorModuleData : public ModuleData

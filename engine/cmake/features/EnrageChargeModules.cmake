@@ -1,0 +1,8 @@
+list(APPEND OPENBFME_SIM_SOURCES src/GameLogic/Module/EnrageChargeModules.cpp)
+
+openbfme_logic_module(EntEnragedUpdate GameLogic/Module/EnrageChargeModules.h)
+openbfme_logic_module(EnragedBehavior GameLogic/Module/EnrageChargeModules.h)
+openbfme_logic_module(RampageBehavior GameLogic/Module/EnrageChargeModules.h)
+openbfme_logic_module(WargBehavior GameLogic/Module/EnrageChargeModules.h)
+openbfme_logic_module(GloriousChargeUpdate GameLogic/Module/EnrageChargeModules.h)
+openbfme_logic_module(WoundArrowUpdate GameLogic/Module/EnrageChargeModules.h)

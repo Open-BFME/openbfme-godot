@@ -134,6 +134,8 @@ public:
 	ControlBar &controlBar() { return *m_bar; }
 	std::uint32_t rallyPointDrawableId() const { return m_rallyPointDrawable; }
 	Radar &radar() { return *m_radar; }
+	// the gate of the radar's picture, view box and clicks (RW 0x44FE0B, 0x803CF2): the local player has a radar (RadarUpgrade), or Radar::drawn's forced state
+	bool radarDrawn() const;
 	// AUDIO-2: the unit voices of the local player's selection and commands (through the installed audio manager and Eva)
 	UnitVoiceResponse &voice() { return *m_voice; }
 	// ---- lane CHAT-1: the InGameUI message lines (GameClient/InGameUIMessages.h) and the chat window's model (GameClient/InGameChat.h) ----

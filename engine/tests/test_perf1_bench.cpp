@@ -629,6 +629,12 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/units/rebuild parity (updatePos on footprint insert RW 0x936B7D,
 // turned rectangle RW 0x6F0195 / 0x8E216E, behind-goal offset RW 0x6FD1FE, findSimplePath RW 0x6F74D0, cellFreeOfUnits RW 0x6EF3C3, fast inverse sqrt rebuild RW 0x441C56)
 // moves both vectors from frame 0. Re-measured on main 4f046256e + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the collision manager (RW 0xDE4360, BFME2 1.06 has the same class: CollisionManager.h) decides who touches and hashes its lists: both vectors move from frame 0. With the old
+// passes back and its state left out of the hash both old vectors hold in all 400 and 6000 frames, so nothing else moves. The first changed contact is a BirdEmitter that
+// stands against a ruin (GondorAmonHenR3): only one of the two is IMMOBILE, so they are a pair (RW 0xB6D730) and the emitter draws its FX at frame 1 (CritterEmitter.cpp:127),
+// which shifts every later random draw. With that contact and the hash left out, the next differences are the old flat circles against the shapes (RW 0xAD2CE0), again at a
+// BirdEmitter: vector frame 16 of the battle (a MordorFighterHorde's circle reaches it, its box does not) and 31 of the skirmish (a Crow 60 above it). Re-measured on
+// merged main c118a8217 with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
@@ -704,6 +710,9 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // count), and with all of them switched back the old vector holds. Re-measured on main 51f7c283c + the change with OPENBFME_PERF1_REGEN=1.
 // pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/units/rebuild parity (RW 0x936B7D / 0x6F0195 / 0x8E216E / 0x6FD1FE / 0x441C56)
 // moves allied_blob_300 from frame 0. Re-measured on main 4f046256e + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the collision manager (CollisionManager.h, as above) moves the vector from frame 0: its hashed lists and the BirdEmitter against the ruin. With that one contact and the
+// hash left out the next difference is vector frame 29: a Crow flies 60 above a BirdEmitter whose shape is 0.8 high; the old flat circles met, the shapes (RW 0xAD2CE0) do not.
+// With the old passes back the old vector holds. Re-measured on merged main c118a8217 with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");

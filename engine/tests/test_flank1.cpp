@@ -16,6 +16,7 @@
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/Module/ProjectileModules.h"
 #include "GameLogic/Module/SquishCollide.h"
+#include "GameLogic/Object/CollisionManager.h"
 #include "GameLogic/Weapon.h"
 
 #include <algorithm>
@@ -393,10 +394,9 @@ TEST_CASE("flank1 projectile: a stone meets its own side's wall in flight only w
 		ObjectWeapons::createAndFireTempWeaponAt(w.weapon(controlled ? "FlankLobControlled" : "FlankLobStructures"), shooter, *victim);
 		Object *stone = w.flyingProjectile("FlankStone");
 		REQUIRE(stone != nullptr);
-		CHECK(w.combat().flyingProjectileCount() == 1); // KindOf PROJECTILE without NO_COLLIDE: in the collision manager (RW 0x68E31F)
+		CHECK(w.logic->collision().isRegistered(*stone)); // KindOf PROJECTILE without NO_COLLIDE: in the collision manager (RW 0x68E31F)
 		w.frames(20);
 		CHECK(w.flyingProjectile("FlankStone") == nullptr);
-		CHECK(w.combat().flyingProjectileCount() == 0);
 		if (controlled)
 		{
 			CHECK(w.combat().counters().projectileContactHits == 1); // the wall; the stone is gone before it reaches the victim
@@ -472,8 +472,9 @@ TEST_CASE("flank1 projectile: a NO_COLLIDE arrow never enters the contact pass")
 	Object *victim = w.unit("Dummy", 'B', 500, 300);
 	w.frames(2);
 	ObjectWeapons::createAndFireTempWeaponAt(w.weapon("FlankBow"), shooter, *victim);
-	REQUIRE(w.flyingProjectile("Arrow") != nullptr);
-	CHECK(w.combat().flyingProjectileCount() == 0);
+	Object *arrow = w.flyingProjectile("Arrow");
+	REQUIRE(arrow != nullptr);
+	CHECK_FALSE(w.logic->collision().isRegistered(*arrow));
 	w.frames(20);
 	CHECK(w.combat().counters().projectileContacts == 0);
 	CHECK(w.health(victim) == 100.0f - 12.0f); // BowWarhead 15 PIERCE at 80%: through the wall

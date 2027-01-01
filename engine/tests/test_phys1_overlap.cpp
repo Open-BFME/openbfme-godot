@@ -109,15 +109,15 @@ TEST_CASE("phys1 retail: the overlap statistic of a big melee between two barrac
 	// point when AdjustHordeMeleeDestination refuses, so allied hordes close in on one point: the allied mean while fighting is 6.05 (3.92 with + 0x5D forced clear)
 	CHECK(r.fight.meanEnemyOverlap / r.fight.frames < 5.0);
 	CHECK(r.fight.meanAllyOverlap / r.fight.frames < 6.5); // tolerance: the measured 6.05 plus headroom; a scenario measurement, not a retail value
-	// the collision pass reports what it is not (S-780) and that it left allied overlaps alone (S-781)
+	// Original mode: the collision manager hands out the contacts, so the lines of Enhanced mode's own pass (S-780, S-781) are not there
 	size_t s780 = 0, s781 = 0;
 	for (const std::string &line : r.stops)
 	{
 		s780 += line.rfind("[S-780] ", 0) == 0 ? 1u : 0u;
 		s781 += line.rfind("[S-781] ", 0) == 0 ? 1u : 0u;
 	}
-	CHECK(s780 == 1);
-	CHECK(s781 == 1);
+	CHECK(s780 == 0);
+	CHECK(s781 == 0);
 }
 
 // a horde of `templ` (side A) attacks a Mordor barracks, or (attack false) is ordered to the point straight across it

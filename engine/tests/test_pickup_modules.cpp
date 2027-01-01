@@ -436,11 +436,13 @@ TEST_CASE("pickup1 veterancy: the AI horde scans, walks to and consumes an exper
   p.g.live->stepFrame();
  const Object *remaining = logic.findObjectByID(id);
  CHECK((!remaining || remaining->isDestroyed()));
- // Native contacts promote the touching member; the invisible HORDE is not a collision record.
+ // AIData HordesWaitForHordes is Yes in both games' data, so the HORDE object is in the collision manager (RW 0x68E3E2 .. 0x68E3FB) and its box, as large as the
+ // formation, reaches the shield before a soldier does; the shield asks nothing about hordes (RW 0x8C080B / 0x8C1039) and gives its level to who touched it (RW 0x8C1120 .. 0x8C113E): the horde
+ CHECK(p.horde->getExperienceTracker()->getRank() == rankBefore + 1);
  int promoted = 0;
  for (Object *member = logic.getFirstObject(); member; member = member->getNextObject())
   if (member->getContainedBy() == p.horde && member->getExperienceTracker() && member->getExperienceTracker()->getRank() == rankBefore + 1) ++promoted;
- CHECK(promoted == 1);
+ CHECK(promoted == 0); // the level goes to the one toucher, not to its soldiers too
  CHECK(p.module->pickups() == 1);
  CHECK(p.module->blocked() == 0);
 }

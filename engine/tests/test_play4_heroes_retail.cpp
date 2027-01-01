@@ -670,8 +670,9 @@ TEST_CASE("attack1 heroes retail: the mounted Witch-king and Mouth of Sauron, or
 	// crush run, 225 before), 5 swings (75 / 375), nearest 4.88839 (4.54298), with CRUSHER_LEVEL -1 5 swings taking 375 from 65.333 (22.8834). The duels, the hit
 	// sizes and the blocking are unchanged. Engine pins, not retail values.
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity (RW 0x6F0195 / 0x6F74D0 / 0x6FD1FE / 0x6EF3C3 / 0x441C56) moves the scene: the Witch-king 5 shots, all 5 swings of his mace (the first took 450, all 1500 outside the run, nothing in a crush run as in q29..q41), 20 killed (18), nearest 3.64441 (0.404912), with CRUSHER_LEVEL -1 5 swings taking 1500 from 21.1477 (4 from 13.8644); the Mouth of Sauron 6 shots, 6 killed (7, 7; 150 in the crush run), 4 swings (75 / 300; 5, 75 / 375 before), nearest 4.43659 (4.88839), with CRUSHER_LEVEL -1 4 swings taking 300 from 48.9708 (5 taking 375 from 65.333). The duels, the hit sizes and the blocking are unchanged. Engine pins, not retail values.
+	// pin: accuracy/collision-manager: two units meet when their real shapes touch (RW 0xAD2CE0), not their flat circles; on merged main c118a8217 the Mouth of Sauron with CRUSHER_LEVEL -1 reaches nearest 27.1533 (48.9708 before); all other values, the Witch-king, the duels, the hit sizes and the blocking are unchanged.
 	for (const Case &c : { Case{ "FactionAngmar", "AngmarWitchking", 5u, 20u, 0.0f, { 800.0f, 112.0f }, 5u, 450.0f, 1500.0f, { { 1500.0f, 800.0f }, { 700.0f, 700.0f } }, 0, -1, 5u, 1500.0f, 21.1477f, 3.64441f },
-			 Case{ "FactionMordor", "MordorMouthOfSauron", 6u, 6u, 150.0f, { 640.0f, 320.0f }, 4u, 75.0f, 300.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 4u, 300.0f, 48.9708f, 4.43659f } })
+			 Case{ "FactionMordor", "MordorMouthOfSauron", 6u, 6u, 150.0f, { 640.0f, 320.0f }, 4u, 75.0f, 300.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 4u, 300.0f, 27.1533f, 4.43659f } })
 	{
 		INFO(std::string(c.hero));
 		const ThingTemplate *tt = s->world->things().findTemplate(c.hero);

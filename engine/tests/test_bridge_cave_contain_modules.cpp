@@ -1184,6 +1184,15 @@ TEST_CASE("mineshaft portal: a mineshaft without a container is reported; one th
 	const MineshaftPortalNetworkManager::Network &network = f.logic->mineshafts().networks().at(f.playerOf('A')->getPlayerIndex());
 	CHECK(network.portals == std::vector<int>{ MineshaftPortalBehaviour::of(a)->waypoint() });
 	CHECK(portalOf(f, a)->numLinks == 0);
+
+	// A queued exit unit that is destroyed before entering is dropped from m_objectsToExit on update()
+	Object *victim = f.unit("TestWalker", 'A', 260.0f, 500.0f);
+	MineshaftPortalBehaviour *portalA = MineshaftPortalBehaviour::of(a);
+	portalA->addObjectToExit(*victim);
+	REQUIRE(portalA->objectsToExit() == std::vector<ObjectID>{ victim->getID() });
+	f.logic->destroyObject(victim);
+	f.frames(2);
+	CHECK(portalA->objectsToExit().empty());
 }
 
 // the mover RW 0x669F1B .. 0x66A03C and the module's update RW 0x775ED0. The pathfinder makes no such path yet (S-162), so the test lays it

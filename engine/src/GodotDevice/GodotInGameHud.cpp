@@ -759,7 +759,7 @@ void HudDevice::drawPlaceholder(const AptCanvasOp &op, RID item)
 	if (op.symbolName == "AptPalantir::RenderRadar")
 	{
 		Radar &radar = hud->radar();
-		if (!radar.ready() || !radar.drawn(false)) // lane RADAR-1: RW 0x44FE0B (Player::hasRadar not ported, S-2453)
+		if (!radar.ready() || !hud->radarDrawn()) // lane RADAR-1: RW 0x44FE0B
 		{
 			return;
 		}
@@ -892,7 +892,7 @@ void HudDevice::drawPlaceholder(const AptCanvasOp &op, RID item)
 		// RenderRadar drew this frame, the band (RW 0x503C33) as two triangles per edge textured with the mapped image RadarViewBoxEdge, white (RW 0x50431F)
 		Radar &radar = hud->radar();
 		float corners[8];
-		if (!radar.ready() || !radar.drawn(false) || radarPicture.size.x <= 0.0f ||
+		if (!radar.ready() || !hud->radarDrawn() || radarPicture.size.x <= 0.0f ||
 		    !radar.viewBoxCorners(radarPicture.position.x, radarPicture.position.y, (int)radarPicture.size.x, (int)radarPicture.size.y, corners))
 		{
 			return;

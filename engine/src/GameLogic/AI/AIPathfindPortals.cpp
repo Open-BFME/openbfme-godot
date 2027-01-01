@@ -210,6 +210,7 @@ void Pathfinder::setWaypointNext(int a, int b)
 
 void Pathfinder::addPortal(int id)
 {
+	++m_structVersion; // lane UBER-MT: the zone blocks' portal lists
 	// RW 0x6EA42D
 	const int s = slotOfWaypoint(id);
 	if (s < 0)
@@ -233,6 +234,7 @@ void Pathfinder::addPortal(int id)
 
 void Pathfinder::removePortal(int id)
 {
+	++m_structVersion; // lane UBER-MT
 	// RW 0x6EA48A
 	const int s = slotOfWaypoint(id);
 	if (s < 0)

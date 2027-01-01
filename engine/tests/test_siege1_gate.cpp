@@ -8,6 +8,7 @@
 // down to its base and caught every stone falling on the gate. The frames below are this port's deterministic results (seed 9): regression pins, not retail
 // measurements. SKIPs loudly without the installs.
 
+#include "CollisionTestUtil.h"
 #include "Siege1TestUtil.h"
 
 #include "GameLogic/Combat/CombatState.h"
@@ -31,7 +32,7 @@ struct GateRun
 	float healthAfter = 0.0f;
 	float distAtHit = -1.0f;             // the unit's 2D distance from the gate at its first damage
 	std::string otherDamaged;            // the other objects that lost health, in object list order
-	int gateContacts = 0;                // lane GATECOLLIDE-1: the gate pairs whose shapes overlapped (AIWorld::gateContacts) over the attack
+	int gateContacts = 0;                // lane GATECOLLIDE-1: the contacts of the gate whose shapes touched (the collision manager) over the attack
 	int gatePushOuts = 0;                // and the gate's move-away requests (push-out scan and repel; GateOpenAndCloseBehavior::pushOutRequests)
 };
 
@@ -100,11 +101,11 @@ GateRun attackFromFront(starttest::Shared &s, const char *map, const char *gateN
 	const ObjectID gid = gate->getID();
 	const float before = healthOf(gate);
 	GateOpenAndCloseBehavior *gb = GateOpenAndCloseBehavior::findGate(*gate);
-	const unsigned long long contactsBefore = g.game->ai().gateContacts();
 	const unsigned pushOutsBefore = gb ? gb->pushOutRequests() : 0u;
 	for (int f = 1; f <= frames; ++f)
 	{
 		g.frames(1);
+		r.gateContacts += testutil::touchingContactsOf(g.game->logic().collision(), gid);
 		Object *t = g.game->logic().findObjectByID(gid);
 		if (r.firstHit < 0 && (!t || healthOf(t) < before))
 		{
@@ -122,7 +123,6 @@ GateRun attackFromFront(starttest::Shared &s, const char *map, const char *gateN
 	}
 	Object *t = g.game->logic().findObjectByID(gid);
 	r.healthAfter = t ? healthOf(t) : 0.0f;
-	r.gateContacts = (int)(g.game->ai().gateContacts() - contactsBefore);
 	r.gatePushOuts = t && gb ? (int)(gb->pushOutRequests() - pushOutsBefore) : -1;
 	r.shots = (int)(c.projectilesLaunched - launched);
 	r.contacts = (int)(c.projectileContactHits - hits);
@@ -345,9 +345,9 @@ TEST_CASE("siege1 gate: the rams, Grond and the mumak in front of the gates (no 
 	CHECK(pinnedRun(*s, kMinasTirith, "Gate", "MordorGrond", 250.0f, 600).deathFrame == 83);
 }
 
-// lane GATECOLLIDE-1: the gates' contact pass (AIWorld::processGateContacts) lets a CLOSED gate repel the objects touching its closed box unless the gate is
+// lane GATECOLLIDE-1: the gates' contacts (the collision manager) let a CLOSED gate repel the objects touching its closed box unless the gate is
 // their goal or victim (RW 0x89C6F5; that exemption: `gatepush1 gates retail: ...`, test_hud5_gates.cpp). An orc horde and a ram ordered to attack the CLOSED
-// main gate stop short of the closed box (the orcs' first blow from 71, the ram's from 29): no gate pair overlaps, so the pass changes nothing in their
+// main gate stop short of the closed box (the orcs' first blow from 71, the ram's from 29): no gate pair touches, so the contacts change nothing in their
 // attack. The ram's three move-away requests are the gate's push-out scans as it dies and opens (RW 0x89C759), not contacts
 TEST_CASE("siege1 gate: an orc horde and a ram attacking Helm's Deep's CLOSED main gate never touch its closed box (no gate contact)")
 {

@@ -22,6 +22,7 @@
 #include "GameLogic/Module/EmotionModules.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/ProductionUpdate.h"
+#include "GameLogic/Module/RadarUpgrade.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameClient/MapChunks.h"
@@ -32,6 +33,7 @@
 #include "Common/PlayerList.h"
 #include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/ParallelUpdate.h"
 #include "GameLogic/System/EmotionSystem.h"
 #include "GameLogic/System/ShroudManager.h"
 #include "GameLogic/Module/UpgradeModule.h"
@@ -329,6 +331,7 @@ void Object::friend_setContainedBy(Object *container)
 void Object::rebuildCollideModules()
 {
 	m_collideModules.clear();
+	m_contactModules.clear();
 	m_collideModulesKnown = true;
 	for (const std::unique_ptr<BehaviorModule> &m : m_modules)
 	{
@@ -336,6 +339,10 @@ void Object::rebuildCollideModules()
 		{
 			m_collideModules.push_back(c);
 			m_collideModulesKnown = m_collideModulesKnown && c->pairFactsKnown();
+		}
+		if (CollideModuleInterface *c = m ? m->getContact() : nullptr)
+		{
+			m_contactModules.push_back(c);
 		}
 	}
 	m_attributePool = findModule("AttributeModifierPoolUpdate"); // lane UBER-3W: attributeModifierPoolModule's answer from here on
@@ -431,6 +438,7 @@ void Object::buildModules()
 
 void Object::reactToTransformChange(const Coord3D *oldPos, float)
 {
+	m_logic.partition().markMoved(*this);
 	bool pathCellChanged = false;
 	if (m_ai)
 	{
@@ -444,7 +452,7 @@ void Object::reactToTransformChange(const Coord3D *oldPos, float)
 	{
 		shroud->markDirty(*this, false); // RW 0x68B862 -> 0xB4E290 (VIS-1): the shroud record re-covers and re-looks in the next shroud update
 	}
-	m_logic.partition().markDirty(*this); // RW 0x68B862 / 0x68B244 -> 0xA39570 (lane MODULES-2): re-linked in the next partition update
+	m_logic.markMoved(*this); // RW 0x68B862 / 0x68B244 -> 0xA39570 (lane MODULES-2): re-linked in the next partition update; + 0x4EC -> 0xB6C700, the collision manager's
 	if (oldPos && (oldPos->x != getPosition()->x || oldPos->y != getPosition()->y || oldPos->z != getPosition()->z))
 	{
 		// lane VISIONDEF-1: RW 0x6935DC .. 0x6935F2 (BFME2 ObjectScriptStatus.cpp:274): the vision ground reference still 0 takes the object's z
@@ -669,6 +677,7 @@ void Object::setGeometryActive(const std::string &name, bool on)
 	if (changed)
 	{
 		++m_geometryVersion;
+		m_logic.partition().markMoved(*this);
 	}
 }
 
@@ -684,6 +693,7 @@ void Object::setGeometryInfoFrom(const Object &from)
 	m_geometrySource = source == getTemplate() ? nullptr : source;
 	m_geometryActive = from.m_geometryActive;
 	++m_geometryVersion;
+	m_logic.partition().markMoved(*this);
 	m_ownGeometry.reset();
 	geometryChanged(false); // RW 0x68B244(0)
 }
@@ -761,8 +771,7 @@ void Object::geometryChanged(bool pathfind)
 	{
 		shroud->markDirty(*this, true); // + 0x4E4 -> RW 0xB4E2A0
 	}
-	// + 0x4EC -> RW 0xB6C700: the collision manager's dirty list (no collision manager here, S-363 / S-780)
-	m_logic.partition().markDirty(*this); // + 0x4E8 -> RW 0xA39570
+	m_logic.markMoved(*this); // + 0x4EC -> RW 0xB6C700, + 0x4E8 -> RW 0xA39570
 	// + 0x84 -> RW 0x6713E6: the drawable's draw modules (vslot 0x9C), client
 	if (pathfind)
 	{
@@ -882,7 +891,7 @@ void Object::setTeam(Team *team)
 	{
 		shroud->markDirty(*this, true); // RW 0x69954A -> 0xB4E2A0 (VIS-1): a new owner looks for its own allies
 	}
-	m_logic.partition().markDirty(*this); // RW 0x69954A -> 0xA39570 (lane MODULES-2): the partition layer follows the owner in the next partition update
+	m_logic.markMoved(*this); // RW 0x69954A -> 0xA39570 (lane MODULES-2): the partition layer follows the owner in the next partition update
 	if (m_constructed)
 	{
 		Player *newOwner = getControllingPlayer();
@@ -978,7 +987,7 @@ void Object::setTemporaryTeam(Team *team)
 	{
 		shroud->markDirty(*this, true);
 	}
-	m_logic.partition().markDirty(*this);
+	m_logic.markMoved(*this);
 	Player *newOwner = getControllingPlayer();
 	if (m_constructed && oldOwner != newOwner)
 	{
@@ -1115,7 +1124,7 @@ void Object::defect(Object *newOwner, bool permanent)
 		{
 			shroud->markDirty(*this, true);
 		}
-		m_logic.partition().markDirty(*this);
+		m_logic.markMoved(*this);
 		Player *owner = getControllingPlayer();
 		if (oldOwner != owner)
 		{
@@ -1463,6 +1472,7 @@ void Object::setDisabled(unsigned type, UnsignedInt untilFrame)
 	{
 		return;
 	}
+	const bool wasDisabled = m_disabled != DISABLEDMASK_NONE; // RW 0x69081F
 	if (type != DISABLED_HELD && !isDisabledByType(type))
 	{
 		pauseAllSpecialPowers(true);
@@ -1478,6 +1488,10 @@ void Object::setDisabled(unsigned type, UnsignedInt untilFrame)
 	if (Object *rider = m_contain ? m_contain->friend_getRider() : nullptr)
 	{
 		rider->setDisabled(type, untilFrame);
+	}
+	if (!wasDisabled)
+	{
+		RadarUpgrade::onDisabledEdge(*this, true); // RW 0x690A2C
 	}
 }
 
@@ -1506,6 +1520,11 @@ void Object::clearDisabled(unsigned type)
 		setModelConditionState(kParalyzedCondition, false);
 	}
 	checkDisabledStatus(m_logic.getFrame()); // RW 0x69261D
+	if (m_disabled == DISABLEDMASK_NONE)
+	{
+		// RW 0x692622 .. 0x692631. Two types that expire on one frame come here twice (the check above clears the second from inside the first), as in retail
+		RadarUpgrade::onDisabledEdge(*this, false);
+	}
 }
 
 BehaviorModule *Object::findModule(std::string_view className) const
@@ -2193,6 +2212,7 @@ void Object::attemptDamage(DamageInfo &info)
 	if (info.m_input.m_delay > 0.0f)
 	{
 		m_pendingDamage.push_back(PendingDamage{ info }); // RW 0x695031: appended
+		m_logic.parallelUpdate().pendingDamageAdded(*this); // lane UBER-MT
 		return;
 	}
 	doAttemptDamage(info);
@@ -2234,7 +2254,7 @@ void Object::doAttemptDamage(DamageInfo &info)
 				// the scan (EvaDamageNotice.h; reads only), the rest is the client's (ClientEvent::EVA_DAMAGED)
 				if (notifyDrawable && m_client && owner == m_logic.players().getLocalPlayer())
 				{
-					m_client->evaDamaged(*this, EvaDamage::makeNotice(m_logic, *this, info, *owner));
+					m_client->evaDamaged(*this, EvaDamage::makeNotice(m_logic, *this, info, *owner, m_logic.uber() ? &m_logic.evaScans() : nullptr));
 				}
 			}
 			// RW 0x67B78C: the HERO effect is outside ShouldPlayUnderAttackEva and the radar-list gate.
@@ -2723,6 +2743,11 @@ void Object::crcOmittingModules(StateHasher &h, const std::function<bool(const B
 		h.addU32(m_scriptThreatDeadline);
 		h.addFloat(m_scriptThreat);
 	}
+	if (m_ignoredCollider != INVALID_ID)
+	{
+		h.addU32(0x4A400000u); // + 0x4A4, hashed only while a grab set it (a game without grabs keeps its hash)
+		h.addU32(m_ignoredCollider);
+	}
 	if (m_geometrySource) // lane MODCOMPAT-MOD1: another template's GeometryInfo (setGeometryInfoFrom), hashed when set
 	{
 		h.addU32(0x6E100000u | m_geometrySource->getTemplateID());
@@ -2957,11 +2982,13 @@ void Object::xfer(Xfer &x)
 	// version 5 the formation a horde switched to (the template whose HordeContain it carries), written only while it is not its own template's
 	// version 6 the lasting parts requests of its drawable (S-5011), written only once there was one (an empty list too: every request was undone); the
 	// client's, so a crc leaves them out
+	// version 7 the object a grab keeps it from touching (+ 0x4A4), written only while there is one; it says whether version 6's requests follow. RotWK's
+	// Object::xfer (RW 0x697F28) does not write + 0x4A4: a retail load forgets it. The OpenBFME snapshot keeps it, as the state hash covers it
 	const bool threatArmed = m_scriptThreatDeadline != 0 || m_scriptThreat != 0.0f;
 	const HordeContain *horde = x.isLoading() ? nullptr : dynamic_cast<const HordeContain *>(getContain());
 	const ThingTemplate *formation = horde ? horde->swappedFormation() : nullptr;
 	const bool parts = m_drawableParts && x.getXferMode() != XFER_CRC;
-	XferVersion version{ 1, (std::uint8_t)(x.isLoading() || parts ? 6 : formation ? 5 : m_visionGroundRef != 0.0f ? 4 : threatArmed ? 3 : 2) };
+	XferVersion version{ 1, (std::uint8_t)(x.isLoading() || m_ignoredCollider != INVALID_ID ? 7 : parts ? 6 : formation ? 5 : m_visionGroundRef != 0.0f ? 4 : threatArmed ? 3 : 2) };
 	x.xferVersion(version);
 	// a load never reads its destination: the save-side values are built from the members only when saving (SAVES.md, rules for xfer authors)
 	const bool saving = !x.isLoading();
@@ -3096,7 +3123,17 @@ void Object::xfer(Xfer &x)
 	{
 		friend_clearDrawableParts(); // an older block saved none
 	}
-	if (version.current >= 6)
+	bool hasParts = x.isLoading() ? version.current == 6 : parts;
+	if (version.current >= 7)
+	{
+		x.xferObjectID(&m_ignoredCollider);
+		x.xferBool(&hasParts);
+	}
+	else if (x.isLoading())
+	{
+		m_ignoredCollider = INVALID_ID;
+	}
+	if (hasParts)
 	{
 		friend_drawableParts().xfer(x);
 	}
