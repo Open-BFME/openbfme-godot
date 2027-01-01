@@ -61,7 +61,8 @@ public:
 
 	bool loaded() const { return m_client.loaded(); }
 	// Presentation only. A blizzard can coat buildings without adding SNOW to their gameplay flags.
-	bool blizzardTextures() const { return m_blizzardSeconds >= 6.0; }
+	float blizzardCover() const { return m_blizzardCover; }
+	void setBlizzardCover(float amount) { m_blizzardCover = amount; }
 	const WeatherClient &client() const { return m_client; }
 	// { loaded, map_weather (the store's files), snow {...}, cloud {...}, sound {...}, terrain_materials, stops }
 	Dictionary report() const;
@@ -112,7 +113,7 @@ private:
 	std::string m_blizzardSide;
 	std::string m_blizzardSound;
 	bool m_blizzard = false;
-	double m_blizzardSeconds = 0.0;
+	float m_blizzardCover = 0.0f;
 	float m_front = 0.0f;
 	int m_lastWeather = 0;
 	const WorldHeightMap *m_heightMap = nullptr; ///< the game's LoadedMap height map (the weather is destroyed before the game)

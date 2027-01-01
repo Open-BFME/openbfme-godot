@@ -12,6 +12,8 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, world_vertex_coords, fog_disabled;
 
+#include "res://shaders/blizzard_eddy.gdshaderinc"
+
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform bool snow = false;
 uniform vec3 box_min = vec3(0.0);   // Godot frame
@@ -89,13 +91,9 @@ void vertex() {
 				p.y = INSTANCE_CUSTOM.y - age * speed;
 				// Local, short-lived eddies. Rotate nearby flakes together and
 				// leave the cell boundaries still to avoid seams or density jumps.
-				vec2 field = p.xz - vec2(12.0, 6.0) * time;
-				vec2 cell = floor(field / 180.0);
-				vec2 radial = mod(field, 180.0) - vec2(90.0);
-				float phase = dot(cell, vec2(2.41, 4.37));
-				float pulse = smoothstep(-0.50, 0.80, sin(time * 0.86 + phase));
-				float angle = 3.75 * flutter * pulse * (1.0 - smoothstep(36.0, 88.0, length(radial)));
-				angle *= sign(sin(phase * 1.27 + 1.0));
+				vec3 eddy = blizzard_eddy(p.xz, time);
+				vec2 radial = eddy.xy;
+				float angle = eddy.z * flutter;
 				vec2 tangent = vec2(-radial.y, radial.x);
 				vec2 offset = radial * (cos(angle) - 1.0) + tangent * sin(angle);
 				p.x += offset.x;
@@ -132,14 +130,12 @@ void vertex() {
 				p -= view * shift;
 				min_w = (dist + shift) * px_world * 0.9;
 			}
-			float size = mix(0.9, 1.8, r2.y) * (storm_age >= 0.0 ? snow_frame.w : 1.0);
-			float drawn = max(size, min_w * 1.4);
+			// Authored map snow keeps its own scale. Blizzard diameters are
+			// normalized to the reference camera, including the subpixel floor.
+			bool spell_flake = storm_age >= 0.0;
+			float size = spell_flake ? mix(0.63, 1.0, r2.y) * snow_frame.w : mix(0.9, 1.8, r2.y);
+			float drawn = max(size, spell_flake ? min(min_w * 0.98, snow_frame.w) : min_w * 1.4);
 			v_alpha = opacity * (size / drawn) * smoothstep(160.0, 320.0, dist) * under;
-			// Scale the blizzard after the pixel floor and opacity calculation
-			// so even distant flakes shrink without changing their brightness.
-			if (storm_age >= 0.0) {
-				drawn *= 0.70;
-			}
 			vec3 side = normalize(cross(view, vec3(0.0, 1.0, 0.0)));
 			vec3 upv = cross(side, view);
 			VERTEX = p + side * (UV.x - 0.5) * drawn + upv * (UV.y - 0.5) * drawn;

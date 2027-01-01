@@ -24,11 +24,12 @@
 extends Node3D
 
 const EFFECTS := ["rain", "wet", "ripples", "snow", "snowcover", "storm", "clouds", "mist", "wind"]
-const GLOBALS := ["wfx_enabled", "wfx_time", "wfx_wet", "wfx_ripples", "wfx_snow", "wfx_blizzard", "wfx_clouds", "wfx_cloud_offset", "wfx_flash", "wfx_gloom"]
+const GLOBALS := ["wfx_enabled", "wfx_time", "wfx_wet", "wfx_ripples", "wfx_snow", "wfx_blizzard", "wfx_tree_snow", "wfx_clouds", "wfx_cloud_offset", "wfx_flash", "wfx_gloom"]
 const RAIN_DROPS := 8000
 const SNOW_FLAKES := 4500
 const BLIZZARD_COVER_START := 6.0
-const BLIZZARD_COVER_PEAK := BLIZZARD_COVER_START + 19.0 / 1.5
+const BLIZZARD_COVER_PEAK := BLIZZARD_COVER_START + 19.0 / 2.25
+const TREE_COVER_PEAK := BLIZZARD_COVER_START + 18.0
 const STORM_CLEAR_TIME := 15.0
 const SNOW_OPACITY := 0.6
 const SNOW_GUST := 1.0
@@ -69,6 +70,7 @@ var _rain := 0.0       # 0 .. 1 rain falling now (eased)
 var _snow := 0.0       # 0 .. 1 snow falling now (eased)
 var _wet := 0.0
 var _storm_cover := 0.0
+var _tree_cover := 0.0
 var _cover := 0.0
 var _gloom := 0.0
 var _storm := 0.0      # 0 .. 1 how stormy (rain with lightning)
@@ -187,9 +189,12 @@ func _particles(count: int, snow: bool) -> MultiMeshInstance3D:
 func _set_global(name: String, value: Variant) -> void:
 	globals[name] = value
 	RenderingServer.global_shader_parameter_set(name, value)
+	if name == "wfx_blizzard" and is_instance_valid(_world) and _world.has_method("set_weather_fx_cover"):
+		_world.set_weather_fx_cover(value)
 
 
 func _set_globals_off() -> void:
+	_set_global("wfx_tree_gust", Vector4.ZERO)
 	for g in GLOBALS:
 		_set_global(g, Vector2.ZERO if g == "wfx_cloud_offset" else 0.0)
 
@@ -275,6 +280,12 @@ static func _precipitation(amount: float, enabled: bool, age: float, seconds: fl
 	return minf(1.0, 0.01 + (age - 1.0) * 0.99 / 6.0)
 
 
+# Tree and ground snow build up independently and clear at the same rate.
+func _accumulate(current: float, active: bool, age: float, start: float, peak: float, delta: float) -> float:
+	if active:
+		return maxf(current, clampf(inverse_lerp(start, peak, age), 0.0, 1.0))
+	return move_toward(current, 0.0, delta / STORM_CLEAR_TIME)
+
 func _process(delta: float) -> void:
 	if not is_instance_valid(_world) or not is_instance_valid(_camera):
 		return
@@ -312,10 +323,10 @@ func _process(delta: float) -> void:
 	# Preserve map and seasonal snow independently of the temporary spell.
 	if bool(st.get("winter_terrain", false)) or bool(st.map_snowing):
 		_storm_cover = 0.0
-	elif blizzard:
-		_storm_cover = maxf(_storm_cover, clampf(inverse_lerp(BLIZZARD_COVER_START, BLIZZARD_COVER_PEAK, _blizzard_age), 0.0, 1.0))
+		_tree_cover = 0.0
 	else:
-		_storm_cover = move_toward(_storm_cover, 0.0, delta / STORM_CLEAR_TIME)
+		_tree_cover = _accumulate(_tree_cover, blizzard, _blizzard_age, BLIZZARD_COVER_START, TREE_COVER_PEAK, delta)
+		_storm_cover = _accumulate(_storm_cover, blizzard, _blizzard_age, BLIZZARD_COVER_START, BLIZZARD_COVER_PEAK, delta)
 	_gloom = move_toward(_gloom, darkness, dt / 2.0)
 	_storm = maxf(_rain, _blizzard)
 	var wind2: Vector2 = st.wind
@@ -346,6 +357,12 @@ func _process(delta: float) -> void:
 	var light := Vector3(1.0 - dark.r, 1.0 - dark.g, 1.0 - dark.b)
 	_update_rain(dt, wind, light)
 	_update_snow(dt, wind, light)
+	# Invert the flake shader's snow_frame transform for world-space tree roots.
+	var tree_gust := Vector4.ZERO
+	if _blizzard > 0.0 and _snow_node.visible and _on("wind"):
+		var offset := _snow_pan - _snow_center / _snow_scale
+		tree_gust = Vector4(offset.x, offset.y, 1.0 / _snow_scale, _blizzard)
+	_set_global("wfx_tree_gust", tree_gust)
 	_update_mist(dt, light)
 	_apply_grade(_snow if _on("snow") or _on("snowcover") else 0.0)
 	_set_global("wfx_noise_tex", _noise_tex)
@@ -354,6 +371,7 @@ func _process(delta: float) -> void:
 	_set_global("wfx_wet", _wet if _on("wet") else 0.0)
 	_set_global("wfx_ripples", _rain if _on("ripples") and _on("wet") else 0.0)
 	_set_global("wfx_snow", maxf(_cover if _on("snowcover") else 0.0, external_snow_cover))
+	_set_global("wfx_tree_snow", _tree_cover if _on("snowcover") else 0.0)
 	_set_global("wfx_blizzard", _storm_cover if _on("snowcover") else 0.0)
 	_set_global("wfx_clouds", clampf(_storm * 0.45 + _gloom * 0.35, 0.0, 1.0) if _on("clouds") else 0.0)
 	_set_global("wfx_cloud_offset", _cloud_offset)

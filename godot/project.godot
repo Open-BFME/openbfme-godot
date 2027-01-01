@@ -71,6 +71,14 @@ wfx_ripples={
 "type": "float",
 "value": 0.0
 }
+wfx_tree_gust={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+wfx_tree_snow={
+"type": "float",
+"value": 0.0
+}
 wfx_blizzard={
 "type": "float",
 "value": 0.0

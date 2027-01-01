@@ -15,13 +15,18 @@ extends SceneTree
 const WeatherFX := preload("res://scripts/weather_fx.gd")
 const WeatherBox := preload("res://scripts/weather_box.gd")
 const Readability := preload("res://scripts/weather_readability.gd")
-const ALLOWED := ["get_weather_fx_state", "get_weather_fx_ground", "set_weather_fx_sway"]
+const ALLOWED := ["get_weather_fx_state", "get_weather_fx_ground", "set_weather_fx_sway", "set_weather_fx_cover"]
 
 
 class StubWorld extends Node3D:
 	var state := {}
 	var calls := {}
 	var sway := 1.0
+	var building_cover := 0.0
+
+	func set_weather_fx_cover(amount: float) -> void:
+		_note("set_weather_fx_cover")
+		building_cover = amount
 
 	func _note(m: String) -> void:
 		calls[m] = int(calls.get(m, 0)) + 1
@@ -122,6 +127,8 @@ func all_off(fx, world, label: String) -> void:
 	for name in WeatherFX.GLOBALS:
 		if name != "wfx_cloud_offset":
 			check(g(fx, name) == 0.0, "%s: %s is 0 (%s)" % [label, name, fx.globals.get(name)])
+	check(fx.globals.get("wfx_tree_gust", Vector4.ZERO) == Vector4.ZERO, label + ": no tree eddies")
+	check(world.building_cover == 0.0, label + ": no building cover")
 	check(world.sway == 1.0, label + ": the vegetation sway stays 1")
 	check(sun.light_energy == 1.0, label + ": the sun at its own energy")
 	check(is_equal_approx(env.tonemap_agx_contrast, WeatherFX.AGX_CONTRAST) and is_equal_approx(env.tonemap_agx_white, WeatherFX.AGX_WHITE),
@@ -296,15 +303,33 @@ func _run_all() -> void:
 	check(fx._snow_node.multimesh.use_custom_data, "blizzard stores the same viewport-relative entry points")
 	for i in 50:
 		fx._process(0.1)
+	check(is_zero_approx(g(fx, "wfx_tree_snow")), "bare branches at six seconds")
 	check(is_zero_approx(g(fx, "wfx_blizzard")), "bare ground at six seconds")
 	for i in 20:
 		fx._process(0.1)
+	var gust: Vector4 = fx.globals.wfx_tree_gust
+	var center: Vector2 = fx._snow_center
+	var offset: Vector2 = fx._snow_pan - center / fx._snow_scale
+	check(gust == Vector4(offset.x, offset.y, 1.0 / fx._snow_scale, 1.0), "full tree gust follows snow zoom")
+	fx.effects["wind"] = false
+	fx._process(0.0)
+	check(fx.globals.wfx_tree_gust == Vector4.ZERO, "wind toggle stops gusts during blizzard")
+	fx.effects["wind"] = true
+	fx._process(0.0)
+	check(fx.globals.wfx_tree_gust == gust, "wind toggle rejoins current swirl")
 	check(fx._snow_node.visible and not fx._rain_node.visible and native.layers == 0, "blizzard replaces rain on a clear map")
-	check(is_equal_approx(g(fx, "wfx_blizzard"), 3.0 / 19.0), "terrain snow builds at 1.5x speed from six seconds")
+	check(is_equal_approx(g(fx, "wfx_blizzard"), 4.5 / 19.0), "terrain and building snow build at 2.25x speed from six seconds")
+	check(transition[1].building_cover == g(fx, "wfx_blizzard"), "buildings start with terrain")
 	var emitted: int = fx._snow_emitted
 	var capacity: int = fx._snow_node.multimesh.visible_instance_count
 	for i in 100:
 		fx._process(0.1)
+		check(transition[1].building_cover == g(fx, "wfx_blizzard"), "buildings follow terrain throughout accumulation")
+		check(is_equal_approx(g(fx, "wfx_tree_snow"), (2.0 + (i + 1) * 0.1) / 18.0), "tree snow accumulates steadily past the terrain peak")
+		if i == 59:
+			check(is_equal_approx(g(fx, "wfx_blizzard"), 18.0 / 19.0), "still accumulating at 14 seconds")
+		if i == 64:
+			check(g(fx, "wfx_blizzard") == 1.0, "terrain and building cover reach full strength by 14.5 seconds")
 		check(fx._snow_emitted > emitted, "full blizzard emits fresh flakes every tenth of a second") # tolerance: fractional frames can emit different integer counts
 		emitted = fx._snow_emitted
 	check(fx._snow_node.multimesh.visible_instance_count == capacity, "continuous snowfall reuses the same slots")
@@ -314,11 +339,14 @@ func _run_all() -> void:
 	check(native.layers == 0 and fx._snow_node.visible and not fx._rain_node.visible, "Low detail keeps snow in place of native rain")
 	fx.detail = 1.0
 	fx._process(0.0)
-	check(is_equal_approx(g(fx, "wfx_blizzard"), 18.15 / 19.0), "terrain snow still accumulating at 18.1 seconds")
-	fx._process(56.0 / 3.0 - fx._blizzard_age) # land exactly on the boundary after the 0.1 s steps
-	check(g(fx, "wfx_blizzard") == 1.0, "maximum terrain blend at 18 and two-thirds seconds")
+	check(g(fx, "wfx_blizzard") == 1.0, "full snow remains after changing detail")
+	fx._process(24.0 - fx._blizzard_age)
+	check(g(fx, "wfx_tree_snow") == 1.0, "tree mask reaches its capped maximum at 24 seconds")
 	transition[1].state = weather_state("clear")
 	fx._process(7.5)
+	check(fx.globals.wfx_tree_gust == Vector4.ZERO, "tree gusts stop while accumulated snow melts")
+	check(g(fx, "wfx_tree_snow") == 0.5, "tree snow melts over 15 seconds")
+	check(transition[1].building_cover == 0.5, "buildings thaw with the terrain")
 	check(g(fx, "wfx_blizzard") == 0.5, "half the accumulated snow remains after 7.5 seconds")
 	fx._process(7.5)
 	check(g(fx, "wfx_blizzard") == 0.0, "temporary snow clears after 15 seconds")
@@ -327,6 +355,7 @@ func _run_all() -> void:
 	transition[1].state.winter_terrain = true
 	fx._process(0.1)
 	fx._process(56.0)
+	check(g(fx, "wfx_tree_snow") == 0.0, "winter foliage unchanged")
 	check(g(fx, "wfx_blizzard") == 0.0, "a winter map never doubles its cover")
 	transition[1].state.map_snowing = true
 	fx._process(0.1)

@@ -448,6 +448,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_fx_report"), &GameWorld::get_fx_report);
 	ClassDB::bind_method(D_METHOD("get_weather_report"), &GameWorld::get_weather_report); // lane WEATHER-1
 	ClassDB::bind_method(D_METHOD("get_weather_fx_state"), &GameWorld::get_weather_fx_state); // lane WEATHERFX-1
+	ClassDB::bind_method(D_METHOD("set_weather_fx_cover", "amount"), &GameWorld::set_weather_fx_cover);
 	ClassDB::bind_method(D_METHOD("set_weather_fx_sway", "scale"), &GameWorld::set_weather_fx_sway);
 	ClassDB::bind_method(D_METHOD("get_weather_fx_ground", "x", "y"), &GameWorld::get_weather_fx_ground);
 	ClassDB::bind_method(D_METHOD("get_fx_player"), &GameWorld::get_fx_player);
@@ -2018,7 +2019,7 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	if (presented && !m_streakWeather)
 	{
 		const auto *rec = presented->find(d->getObjectID());
-		if (rec && (rec->powerSnow || (rec->structure && m_weather && m_weather->blizzardTextures()))) return false;
+		if (rec && (rec->powerSnow || (rec->structure && m_weather && m_weather->blizzardCover() > 0.0f))) return false;
 	}
 	const bool fogHidden = d->isPlacementPhantom() || d->presentedLook(presented, m_shroudDrawn).hidden;
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogHidden != v.fogHidden;
@@ -2278,13 +2279,20 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	const bool fogChanged = fogHidden != v.fogHidden;
 	v.fogHidden = fogHidden;
 	v.fogLook = fogLook; // lane BLOBSHADOW-1
-	const bool blizzard = stealthRec && stealthRec->structure && !m_streakWeather && m_weather &&
-		m_weather->blizzardTextures() && !d->isPlacementPhantom();
-	const bool snow = stealthRec && (stealthRec->powerSnow || blizzard) && !ghost;
+	// The terrain, trees and buildings share the presentation clock, including
+	// thaw. Snowbind can add coverage at its own rate above the weather layer.
+	const float cover = stealthRec && stealthRec->structure && !m_streakWeather && m_weather &&
+		!ghost && !d->isPlacementPhantom() ? m_weather->blizzardCover() : 0.0f;
+	const bool blizzard = cover > 0.0f;
+	const bool snowbind = stealthRec && stealthRec->powerSnow && !ghost;
+	const bool snow = snowbind || blizzard;
 	const float previousSnow = v.snowAmount;
-	v.snowAmount = std::clamp(v.snowAmount + float(snow ? m_snowStep : -m_snowStep), 0.0f, 1.0f);
+	v.snowAmount = std::clamp(previousSnow + float(snowbind ? m_snowStep : -m_snowStep), cover, 1.0f);
+	// Leaving full cover must restore the two-texture material even when
+	// the blizzard is still visible or Snowbind just expired.
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged ||
-		snow != v.powerSnow || (previousSnow != v.snowAmount && (v.snowAmount == 0.0f || v.snowAmount == 1.0f));
+		snow != v.powerSnow || ((previousSnow == 1.0f) != (v.snowAmount == 1.0f)) ||
+		(previousSnow > 0.0f && v.snowAmount == 0.0f);
 	v.powerSnow = snow;
 	// lane TINT-1: RW 0x46F75A: the drawable's tint shifts the lights of everything it draws
 	const RGBColor tintNow = d->tintColor(presented ? (unsigned)presented->frame : 0u);
@@ -7599,6 +7607,11 @@ Dictionary GameWorld::get_weather_fx_state() const
 	Dictionary state = m_weather->fxState();
 	state["winter_terrain"] = m_streakWeather != 0;
 	return state;
+}
+
+void GameWorld::set_weather_fx_cover(double amount)
+{
+	if (m_weather) m_weather->setBlizzardCover(static_cast<float>(std::clamp(amount, 0.0, 1.0)));
 }
 
 void GameWorld::set_weather_fx_sway(double scale)

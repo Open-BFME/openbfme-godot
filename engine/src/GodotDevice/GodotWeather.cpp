@@ -452,7 +452,6 @@ void GodotWeather::advance(double seconds, int globalWeather, const std::string 
 	}
 	m_blizzard = casterSide && !casterSide->empty() && globalWeather == WEATHER_TYPE_RAINY &&
 		AsciiStringUtil::compareNoCase(*casterSide, m_blizzardSide) == 0;
-	m_blizzardSeconds = m_blizzard ? m_blizzardSeconds + std::max(0.0, seconds) : 0.0;
 	auto f = m_client.advance(seconds, globalWeather, *m_random, m_blizzard ? &m_blizzardSound : nullptr);
 	if (m_blizzard)
 	{
@@ -497,6 +496,7 @@ void GodotWeather::advance(double seconds, int globalWeather, const std::string 
 
 void GodotWeather::shutdown()
 {
+	m_blizzardCover = 0.0f;
 	WeatherAudio::release(this);
 	if (m_client.loaded())
 	{
@@ -605,7 +605,7 @@ Dictionary GodotWeather::fxState() const
 		return d;
 	}
 	d["blizzard"] = m_blizzard;
-	d["blizzard_textures"] = blizzardTextures();
+	d["blizzard_textures"] = m_blizzardCover > 0.0f;
 	d["weather"] = m_lastWeather;
 	const bool haveSetting = m_client.store().hasWeatherSetting();
 	d["map_snowing"] = haveSetting && m_client.store().finalSetting().isSnowing;
