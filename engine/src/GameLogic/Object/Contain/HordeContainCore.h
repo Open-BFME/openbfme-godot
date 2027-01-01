@@ -164,6 +164,22 @@ public:
 	bool slotAccepts(int slot, const std::string &memberTemplateName) const;
 
 	const std::vector<Slot> &slots() const { return m_slots; }
+	// ---- Enhanced, not retail: a battalion in a chosen number of files (HordeFiles.cpp) ----
+	bool fileSpacing(float &across, float &deep) const;
+	std::vector<int> occupiedRankSlots() const;
+	std::vector<Slot> slotsInFiles(int files) const;
+	void standInFiles(int files);
+	bool hasMachineRank() const
+	{
+		for (const RankInfo &r : m_data.m_rankInfo)
+		{
+			if (m_isMachine && m_isMachine(r.unitType))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 	const std::list<int> &freeList() const { return m_freeList; }
 	const std::vector<Member> &members() const { return m_members; }
 	// The index memberIndex holds for an id, or -1 when the map has no entry (no insertion).

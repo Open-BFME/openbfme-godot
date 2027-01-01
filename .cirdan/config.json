@@ -2,7 +2,7 @@
   "version": 1,
   "never_approve": true,
   "max_findings": 20,
-  "max_diff_chars": 120000,
+  "max_diff_chars": 300000,
   "max_input_chars": 5000000,
   "ignore_paths": [
     "engine/thirdparty/**"
@@ -73,7 +73,6 @@
       "title": "Correctness",
       "prompt_file": "checks/correctness.md",
       "trigger": "always",
-      "input": "full_diff",
       "scope": [
         "engine/src/**",
         "engine/tests/**",
@@ -103,7 +102,6 @@
       "title": "Golden Pins",
       "prompt_file": "checks/golden-pins.md",
       "trigger": "hashes",
-      "input": "full_diff",
       "scope": [
         "engine/tests/**",
         "engine/src/GameLogic/**",
@@ -124,7 +122,7 @@
       "title": "Edition Impact",
       "prompt_file": "checks/edition-impact.md",
       "trigger": "engine_src",
-      "input": "incremental",
+      "skip_unchanged": true,
       "scope": [
         "engine/src/**"
       ],

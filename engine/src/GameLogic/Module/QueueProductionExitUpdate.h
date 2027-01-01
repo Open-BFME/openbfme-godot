@@ -20,8 +20,7 @@
 // VEHICLE special case, aiFollowExitProductionPath's source is NULL, the horde object is moved with the aiIdle variant of setPosition).
 //
 // NOT PORTED (stop S-201, S-202): the AI half (AIUpdateInterface: aiFollowExitProductionPath, aiIdle, aiMoveToPosition) is handed to
-// GameLogic::aiCommands() (GameLogic/AI/AICommandSink.h) and not executed; the pathfinder calls (snapPosition RW 0x6EF225, adjustDestination RW
-// 0x6FE456, moveAlliesAwayFromDestination RW 0x6F85A6, addObjectToPathfindMap RW 0x6E85E9) and the partition manager's rally override search
+// GameLogic::aiCommands() (GameLogic/AI/AICommandSink.h) and not executed; addObjectToPathfindMap (RW 0x6E85E9) and the partition manager's rally override search
 // (queryRallyOverride finds no Slaughter contain: those objects are not ported) are skipped; the physics kick of an airborne exit (RW 0x792DBD).
 
 #pragma once

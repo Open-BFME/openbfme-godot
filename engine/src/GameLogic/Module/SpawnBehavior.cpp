@@ -258,29 +258,6 @@ void SpawnBehavior::orderSlavesToAttackPosition(const Coord3D &pos, int maxShots
 	}
 }
 
-namespace
-{
-// RW 0x6C91F7 / 0x6C9207: UNATTACKABLE is refused for every attacker; the rest is the port's bool ObjectWeapons::canAttackObject,
-// which stands in for RW's four answer codes (S-286).
-SpawnCanAttackResult spawnWeaponAnswer(const Object &spawn, int attackType, const Object *target, CommandSourceType source)
-{
-	if (!target || !spawn.getWeapons())
-	{
-		return SPAWN_ATTACKRESULT_NOT_POSSIBLE;
-	}
-	if (target->isKindOf((unsigned)CombatNames::kinds().unattackable) ||
-	    target->testStatus((unsigned)CombatNames::statuses().unattackable))
-	{
-		return SPAWN_ATTACKRESULT_NOT_POSSIBLE;
-	}
-	// RW 0x8629B4 / 0x862A0F pass the caller's attack type on to RW 0x68D6A6 / 0x68B5FA; only the forced types (1, 9) skip the
-	// relationship veto (ZH Object::getAbleToAttackSpecificObject, isForcedAttack). MERGEQ-63 port fix: was always forced.
-	const bool forced = attackType == SPAWN_ATTACK_NEW_TARGET_FORCED || attackType == SPAWN_ATTACK_CONTINUED_FORCED;
-	return spawn.getWeapons()->canAttackObject(*target, source, forced) ? SPAWN_ATTACKRESULT_POSSIBLE
-	                                                                 : SPAWN_ATTACKRESULT_NOT_POSSIBLE;
-}
-} // namespace
-
 // RW 0x862990 (slot 5) / 0x8629ED (slot 6), DONOR BFME2 SpawnBehavior_getCanAnySlavesAttackSpecificTarget.cpp 0x45F8E0 and
 // SpawnBehavior_getCanAnySlavesUseWeaponAgainstTarget.cpp 0x45F93D: ask every resolved spawn's weapons (RW 0x68D6A6 / 0x68B5FA);
 // POSSIBLE (3) / POSSIBLE_AFTER_MOVING (2) answer at once (RW 0x8629CC / 0x862A2D), INVALID_SHOT (1) is remembered (RW 0x8629D3 / 0x862A34)
@@ -295,10 +272,10 @@ SpawnCanAttackResult SpawnBehavior::canAnySlavesAttackSpecificTarget(int attackT
 		{
 			continue;
 		}
-		const SpawnCanAttackResult r = spawnWeaponAnswer(*o, attackType, target, source);
+		const SpawnCanAttackResult r = (SpawnCanAttackResult)ObjectWeapons::ableToAttackObject(*o, (unsigned)attackType, target, source); // RW 0x68D6A6
 		if (r >= SPAWN_ATTACKRESULT_POSSIBLE_AFTER_MOVING)
 		{
-			return SPAWN_ATTACKRESULT_POSSIBLE;
+			return r;
 		}
 		if (r == SPAWN_ATTACKRESULT_INVALID_SHOT)
 		{
@@ -319,11 +296,10 @@ SpawnCanAttackResult SpawnBehavior::canAnySlavesUseWeaponAgainstTarget(int attac
 		{
 			continue;
 		}
-		// The port's bool eligibility test is asked about the victim; RW's ground form chooses a bombard weapon for the point.
-		const SpawnCanAttackResult r = spawnWeaponAnswer(*o, attackType, target, source);
+		const SpawnCanAttackResult r = (SpawnCanAttackResult)o->getWeapons()->ableToUseWeaponAgainst((unsigned)attackType, target, pos, source); // RW 0x68B5FA
 		if (r >= SPAWN_ATTACKRESULT_POSSIBLE_AFTER_MOVING)
 		{
-			return SPAWN_ATTACKRESULT_POSSIBLE;
+			return r;
 		}
 		if (r == SPAWN_ATTACKRESULT_INVALID_SHOT)
 		{

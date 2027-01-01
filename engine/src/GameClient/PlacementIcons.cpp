@@ -448,6 +448,10 @@ void PlacementIcons::update(const InGameUI &ui, double elapsedMs, unsigned ghost
 			code = (int)BuildPlacement::isLocationLegalToBuild(m_logic, *icon.drawable->getPosition(), *icon.tt, icon.angle, ghostOptions, builder, nullptr);
 			plotFailed = plotFailed || code != 0;
 		}
+		if (m_castle && builder && BuildPlacement::ghostInTheWay(m_logic, *icon.drawable->getPosition(), *icon.tt, icon.angle, *builder))
+		{
+			code = (int)LBC_OBJECTS_IN_THE_WAY; // RW 0x6A3A57 .. 0x6A3A65
+		}
 		icon.code = code;
 		if (code == 0)
 		{

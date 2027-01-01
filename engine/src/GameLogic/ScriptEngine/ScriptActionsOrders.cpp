@@ -164,6 +164,7 @@
 #include "GameLogic/LivingWorld/StlportAlgorithm.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "GameLogic/ScriptEngine/ScriptEngineEditionRules.h"
 #include "GameLogic/SimMath.h"
 
 #include <map>
@@ -524,7 +525,7 @@ bool commandButtonIsReady(const CommandButton &b, Object &o)
 }
 
 // Object::canUseCommandButton (RW 0x692A75): a button with a power needs the object's module for it (RW 0x68C26D); then the object's command set must hold
-// this very button in one of its 33 slots (RW 0x69156B / RW 0x71EFA2, RW 0x80C837 bound 0x21, a pointer compare); no command set: false
+// this very button in one of its 33 slots (RW 0x69156B / RW 0x71EFA2, RW 0x80C837 bound 0x21, BFME2 32, a pointer compare); no command set: false
 bool objectCanUseCommandButton(const Object &o, const CommandButton &b)
 {
 	if (!b.m_specialPowerName.empty())
@@ -536,7 +537,7 @@ bool objectCanUseCommandButton(const Object &o, const CommandButton &b)
 		}
 	}
 	const CommandSet *set = TheCommandStore ? TheCommandStore->findCommandSet(o.getCommandSetName()) : nullptr;
-	for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i)
+	for (int i = 0; set && i < ScriptEngineEditionRules::commandSetSlots(o.logic().edition()); ++i)
 	{
 		if (set->getCommandButton(i) == &b)
 		{
@@ -1784,7 +1785,7 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			for (Object *m : members)
 			{
 				const CommandSet *set = TheCommandStore->findCommandSet(m->getCommandSetName()); // RW 0x69156B / RW 0x71EFA2
-				for (int i = 0; set && !source && i < CommandSet::MAX_BUTTONS; ++i)            // RW 0x80C837, bound 0x21
+				for (int i = 0; set && !source && i < ScriptEngineEditionRules::commandSetSlots(logic.edition()); ++i) // RW 0x80C837
 				{
 					const CommandButton *b = set->getCommandButton(i);
 					source = b && b->m_command == btn->m_command ? m : nullptr;
@@ -1844,7 +1845,7 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		}
 		const CommandSet *set = TheCommandStore ? TheCommandStore->findCommandSet(o->getCommandSetName()) : nullptr; // RW 0x69156B / 0x71EFA2
 		const std::string &ability = param(a, 1).stringValue;
-		for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i) // RW 0x80C837, bound 0x21
+		for (int i = 0; set && i < ScriptEngineEditionRules::commandSetSlots(logic.edition()); ++i) // RW 0x80C837
 		{
 			const CommandButton *b = set->getCommandButton(i);
 			if (!b || b->m_name.empty() || b->m_name != ability)
@@ -1967,7 +1968,7 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			}
 			const CommandSet *set = TheCommandStore->findCommandSet(o->getCommandSetName()); // RW 0x69156B / 0x71EFA2
 			bool found = false;
-			for (int i = 0; set && i < CommandSet::MAX_BUTTONS && !found; ++i) // RW 0x80C837, bound 0x21
+			for (int i = 0; set && i < ScriptEngineEditionRules::commandSetSlots(logic.edition()) && !found; ++i) // RW 0x80C837
 			{
 				found = set->getCommandButton(i) == b;
 			}

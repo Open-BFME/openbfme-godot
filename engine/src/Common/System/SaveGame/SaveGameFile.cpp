@@ -2,6 +2,7 @@
 // See Common/System/SaveGame/SaveGameFile.h (lane SAVE-2).
 
 #include "Common/System/SaveGame/SaveGameFile.h"
+#include "Common/GameEdition.h"
 #include "Common/PathIO.h"
 
 #include "Common/RecordingBuild.h"
@@ -502,11 +503,29 @@ bool SaveGameFile::write(const std::string &path, std::string *error) const
 	return true;
 }
 
+namespace
+{
+// EDITION-1: a save of the other edition is refused by the editions' names, before its build, data or rules are compared
+bool refusedEdition(const SaveGameHeader &save, const ProfileIdentity &running, SaveGameCompatibility &c)
+{
+	if (!ProfileIdentity::otherEdition(running, save.profile))
+	{
+		return false;
+	}
+	c.refusal = std::string("This save is of ") + gameEditionTitle(*save.profile.edition()) + "; the running game is " + gameEditionTitle(*running.edition()) + ".";
+	return true;
+}
+} // namespace
+
 SaveGameCompatibility SaveGameCompatibility::checkMenuSave(const SaveGameHeader &save, const ProfileIdentity &running, const std::string &campaignRefusal)
 {
 	// a campaign menu save holds no log, so the build that made it does not matter (an update between missions keeps the campaign), but its data and
 	// rules must be the running ones (a mod's other campaign list or archives are a named refusal), and its campaign, mission and difficulty must exist
 	SaveGameCompatibility c;
+	if (refusedEdition(save, running, c))
+	{
+		return c;
+	}
 	// lane PROFILE-2: a save of a build before PROFILE-2 (a version 1 identity) against the running identity in that format
 	const ProfileIdentity a = ProfileIdentity::fromText(dataOnly(ProfileIdentity::inFormatOf(running, save.profile).text));
 	const ProfileIdentity b = ProfileIdentity::fromText(dataOnly(save.profile.text));
@@ -528,6 +547,10 @@ SaveGameCompatibility SaveGameCompatibility::check(const SaveGameHeader &save, c
 	const std::string &, bool multiplayer)
 {
 	SaveGameCompatibility c;
+	if (refusedEdition(save, running, c))
+	{
+		return c;
+	}
 	if (save.engineId != runningEngineId)
 	{
 		// owner decision 2: a log-only save is refused by another build, naming the build that made it (SAVES.md section 5: replay with that build)

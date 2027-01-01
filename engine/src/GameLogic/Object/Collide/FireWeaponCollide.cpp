@@ -28,8 +28,8 @@ typedef FireWeaponCollideModuleData Data;
 
 // stop S-7591: the inferences of FireWeaponCollide.h's WHAT IS INFERENCE, noted when the module fires
 const char kStop[] =
-	"[S-7591] FireWeaponCollide (RW 0x8BF96B) fires at a contact of the port's own passes (AIWorld::processCollisions, not RW's collision manager "
-	"RW 0xB6D060); a missing CollideWeapon is a reported error (retail reads the null template, computeBonus RW 0x6CA7E8); an object without a WeaponSet fires "
+	"[S-7591] FireWeaponCollide (RW 0x8BF96B) fires at a contact of the collision manager (RW 0xB6D060; Enhanced mode: of the port's own passes, "
+	"AIWorld::processCollisions); a missing CollideWeapon is a reported error (retail reads the null template, computeBonus RW 0x6CA7E8); an object without a WeaponSet fires "
 	"through an own weapon host (S-924)";
 
 // RW 0x73AE79: a weapon template name; "None" (stricmp) stores none (the template is looked up by the module's constructor)
@@ -110,7 +110,7 @@ ObjectWeapons &FireWeaponCollide::weaponHost()
 	}
 	if (!m_ownHost)
 	{
-		m_ownHost = std::make_unique<ObjectWeapons>(*getObject()); // S-924 (inference, as FireWeaponUpdate)
+		m_ownHost = ObjectWeapons::makeStandalone(*getObject()); // S-924 (inference, as FireWeaponUpdate)
 	}
 	return *m_ownHost;
 }
@@ -216,7 +216,7 @@ void FireWeaponCollide::xfer(Xfer &x)
 		m_ownHost.reset();
 		if (ownHost)
 		{
-			m_ownHost = std::make_unique<ObjectWeapons>(*getObject());
+			m_ownHost = ObjectWeapons::makeStandalone(*getObject());
 		}
 	}
 	if (m_ownHost)

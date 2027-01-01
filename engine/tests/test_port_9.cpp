@@ -4,8 +4,8 @@
 // RotWK 2.01 installs the OpenContain collide interface (subobject at module + 0x24, vtable RW 0xC5D650, answered by BehaviorModuleInterface slot +0x04,
 // getCollide RW 0x64F3EA) in OpenContain (RW 0x867FC1), TransportContain (RW 0x86B6CF), HordeTransportContain (RW 0x87A2CF), SiegeEngineContain (RW 0x87F525)
 // and HordeSiegeEngineContain (RW 0x88051C) - every class that derives from OpenContain here. When two objects overlap, RW's contact pass calls
-// Object::onCollide (RW 0x68EEC3, Collidable vtable RW 0xC12368 slot +0x24), which calls each collide module's slot +0x00 (RW 0x68EF1E); the port's
-// AIWorld::processCollisions calls ObjectCollide::onCollide, which does the same through CollideModuleInterface::onCollide.
+// Object::onCollide (RW 0x68EEC3, Collidable vtable RW 0xC12368 slot +0x24), which calls each collide module's slot +0x00 (RW 0x68EF1E); here the
+// CollisionManager does that in Original mode, and in Enhanced mode AIWorld::processCollisions through ObjectCollide::onCollide.
 //
 // OpenContain::onCollide (RW 0x8659D8 .. 0x865A51):
 //   * RW 0x8659E0: !other -> return;
@@ -188,7 +188,7 @@ BoardTrace runBoardingTrace(const char *transportTemplate)
 	REQUIRE(transport != nullptr);
 	REQUIRE(rider != nullptr);
 	REQUIRE(transport->getContain() != nullptr);
-	const float contactRadius = 25.0f + 5.0f; // the transport's and the rider's radii, which AIWorld::processCollisions adds
+	const float contactRadius = 25.0f + 5.0f; // the transport's and the rider's radii: two circles touch inside their sum
 	REQUIRE(dist2D(*rider, *transport) == 60.0f); // spawned outside the 30 contact radius
 
 	rider->getAIUpdateInterface()->aiEnterObject(transport, CMD_FROM_PLAYER);
@@ -243,18 +243,20 @@ TEST_CASE("PORT-9 CollidePickup Yes vs No: a unit in AIEnterState is picked up o
 				" / no contact=", no.firstContactFrame, " boarded=", no.boardedFrame, " d=", no.distAtFirstContact);
 
 			// both templates move identically up to the first contact with the 30-unit combined radius
-			REQUIRE(yes.firstContactFrame == 10); // the rider walks 60 -> under 30 in ten frames
+			// pin: accuracy/attack-approach-move-ability: an order of frame 0 gets its path at once (RW 0x667F94's compare is unsigned: nothing waits in frames 0 and 1), so the
+			// walk is two frames earlier: contact 10 -> 8, boarded 11 -> 9 and 20 -> 18
+			REQUIRE(yes.firstContactFrame == 8); // the rider walks 60 -> under 30 in eight frames
 			REQUIRE(no.firstContactFrame == yes.firstContactFrame);
 
 			// CollidePickup Yes: the contact pass runs on the positions at the start of the frame, so the pickup lands one frame after the distance fell
 			CHECK_FALSE(yes.insideOnFirstContact);
-			CHECK(yes.boardedFrame == 11);
+			CHECK(yes.boardedFrame == 9);
 
 			// CollidePickup No: RW 0x865A3F returns on contact; the rider walks inside the footprint and enters at the entry position frames later
 			CHECK_FALSE(no.insideOnFirstContact);
 			CHECK(no.distAtFirstContact == 25.0f);
-			CHECK(no.boardedFrame == 20);
-			CHECK(no.boardedFrame - yes.boardedFrame == 9); // the pickup is what CollidePickup buys: 20 - 11
+			CHECK(no.boardedFrame == 18);
+			CHECK(no.boardedFrame - yes.boardedFrame == 9); // the pickup is what CollidePickup buys: 18 - 9
 		}
 	}
 }
@@ -269,6 +271,7 @@ TEST_CASE("PORT-9 collide gates: no enter order, another transport, a SHIP or a 
 		Port9World w;
 		Object *transport = w.unit("Port9TransportYes", 'A', 405.0f, 405.0f);
 		Object *walker = w.unit("Port9Rider", 'A', 425.0f, 405.0f);
+		w.frames(3); // past frame 1, where an order gets its path before the standing transport is on the map
 		const Coord3D dest{ 355.0f, 405.0f, 0.0f };
 		walker->getAIUpdateInterface()->aiMoveToPosition(dest, CMD_FROM_PLAYER);
 
@@ -284,7 +287,8 @@ TEST_CASE("PORT-9 collide gates: no enter order, another transport, a SHIP or a 
 			CHECK(transport->getContain()->getContainCount() == 0u);
 		}
 		INFO("contact frames: ", contactFrames);
-		CHECK(contactFrames == 6); // the walker starts inside the 30-unit radius and leaves it on the sixth frame
+		// pin: accuracy/attack-approach-move-ability: the order is given in frame 3 and its path is there at once: 6 -> 5
+		CHECK(contactFrames == 5); // the walker starts inside the 30-unit radius and leaves it on the fifth frame
 	}
 
 	SUBCASE("ordered into transport B while touching transport A (RW 0x865A06: enterTargetOf == B != A)")
@@ -328,9 +332,9 @@ TEST_CASE("PORT-9 collide gates: no enter order, another transport, a SHIP or a 
 	{
 		const BoardTrace ship = runBoardingTrace("Port9ShipTransport");
 		INFO("ship contact=", ship.firstContactFrame, " boarded=", ship.boardedFrame);
-		REQUIRE(ship.firstContactFrame == 10);
+		REQUIRE(ship.firstContactFrame == 8); // pin: accuracy/attack-approach-move-ability: as above
 		CHECK_FALSE(ship.insideOnFirstContact);
-		CHECK(ship.boardedFrame == 20); // it boards through AIEnterState, as the CollidePickup No case does
+		CHECK(ship.boardedFrame == 18); // it boards through AIEnterState, as the CollidePickup No case does
 	}
 
 	SUBCASE("a full container refuses the pickup (RW 0x865A23: isValidContainerFor(other, true, false))")

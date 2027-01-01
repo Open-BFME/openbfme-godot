@@ -28,15 +28,22 @@
 #include "Common/Thing/Thing.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/ClientEvents.h"
+#include "GameClient/DrawableGhost.h"
 #include "GameClient/DrawableShroud.h"
 #include "GameClient/LogicSnapshot.h"
 #include "GameClient/RenderInterpolation.h"
 #include "GameClient/StealthLook.h"
+#include "GameClient/TintEnvelope.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawModules.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DBoatWakeModelDraw.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDebrisDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLaserDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLightDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLuaDrawScriptHost.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DScriptedModelDraw.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DProjectileStreamDraw.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DRopeDraw.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 #include "Libraries/WWVegas/WWMath/matrix3d.h"
 
@@ -54,6 +61,7 @@ typedef std::uint32_t DrawableID;
 class ModuleFactory;
 class AnimationSoundModuleManager;
 class ModelConditionAudioLoops;
+class TerrainResourceClaimUsers;
 class LightPulsePool;
 
 // lane FX-2: the client effect player the draw modules call (GameClient/LiveFX). Read at call time, so drawables made before the player was installed use it too.
@@ -86,6 +94,7 @@ struct DrawServices
 	DrawableFXHost *fx = nullptr; ///< lane FX-2 (null: EnteringStateFX and ParticleSysBone stay S-095)
 	AnimationSoundModuleManager *animationSounds = nullptr; ///< lane AUDIO-4: TheAnimationSoundModuleManager of the game's drawables
 	ModelConditionAudioLoops *audioLoops = nullptr; ///< the audio ModelConditionAudioLoopClientBehavior plays on
+	TerrainResourceClaimUsers *resourceClaimUsers = nullptr; ///< the TerrainResourceClientBehavior modules that show their feedback
 	LightPulsePool *lightPulses = nullptr; ///< lane FEAT-BLDFX-1 / LOCAL-28: the game's dynamic light pool (W3DLightDraw's and FXList LightPulse's lights), null before the client effects exist
 	// LOCAL-25: terrain height and normal sampler for presentation physics (calcPitchRoll / suspension)
 	std::function<float(float x, float y, Coord3D *normal)> groundHeight;
@@ -105,6 +114,11 @@ struct DrawEntry
 	std::string notDrawnReason;       ///< why a non-model entry draws nothing
 	std::unique_ptr<W3DScriptedModelDraw> draw; ///< MODEL kind
 	std::unique_ptr<W3DLightDraw> lightDraw;    ///< lane LOCAL-28: the W3DLightDraw runtime of a NOT_DRAWN entry whose data is a W3DLightDrawModuleData (lights are not a model)
+	std::unique_ptr<W3DBoatWakeModelDraw> boatWakeDraw;
+	std::unique_ptr<W3DDebrisDraw> debrisDraw;
+	std::unique_ptr<W3DLaserDraw> laserDraw;
+	std::unique_ptr<W3DProjectileStreamDraw> projectileStreamDraw;
+	std::unique_ptr<W3DRopeDraw> ropeDraw;
 	bool animated = false;            ///< advance() would change the draw (W3DScriptedModelDraw::needsAdvance, set at creation and on every flag change, never lowered by an advance: the pose after a blend's promotion is still pushed): advance() each render frame
 	bool missingModel = false;        ///< the model is not in the mounted archives (a retail data defect): not drawn
 	std::string lastModel;            ///< the model last handed to the device layer (the device layer keeps its own handle)
@@ -177,7 +191,7 @@ public:
 	DrawableID getID() const { return m_id; }
 	ObjectID getObjectID() const { return m_objectId; }
 	// SMOOTH-1: the object's KindOf bits as the creation event carried them (Object::isKindOfName for the render side)
-	void setKindOf(const KindOfMaskType &kindOf) { m_kindOf = kindOf; }
+	void setKindOf(const KindOfMaskType &kindOf);
 	bool isKindOfName(const char *name) const;
 	// lane SELWALL-1: the same by the bit's index (ObjectTemplateInfoBuilder::kindOfIndex; -1: false), for a per-frame test without the name lookup
 	bool isKindOfIndex(int bit) const;
@@ -226,6 +240,19 @@ public:
 	std::uint32_t customColorRevision() const { return m_customRevision; }
 	bool drawsInMirror() const { return m_drawsInMirror; }
 	void setDrawsInMirror(bool v) { m_drawsInMirror = v; }
+	// Wave 2 (#642): local sway rotation matrix driven by SwayClientUpdate (BFME2 0x004C923B)
+	Matrix3D &swayMatrix() { return m_swayMatrix; }
+	const Matrix3D &swayMatrix() const { return m_swayMatrix; }
+	bool hasSwayXform() const { return m_hasSwayXform; }
+	// after each change of swayMatrix(): a pose with a physics part is composed again, the sway under it
+	void setHasSwayXform(bool v)
+	{
+		m_hasSwayXform = v;
+		if (m_hasPhysicsXform)
+		{
+			composePhysicsPose();
+		}
+	}
 
 	std::vector<DrawEntry> &entries() { return m_entries; }
 	const std::vector<DrawEntry> &entries() const { return m_entries; }
@@ -236,6 +263,9 @@ public:
 	void friend_boundToObject();
 	// lane AUDIO-4: the client modules hear every transform change (Thing::setPosition / setOrientation / setTransform)
 	void reactToTransformChange(const Coord3D *oldPos, float oldAngle) override;
+	// RW 0x672ED1 / 0x672F0D: the selection feedback of the client modules (the callers' rules: GameClient/TerrainResourceClientBehavior.h)
+	void createSelectionFeedback();
+	void removeSelectionFeedback();
 	DrawServices &drawServices() { return m_services; }
 	DrawServices &drawServices() const { return m_services; }
 	bool hasAnimatedEntry() const;
@@ -256,6 +286,7 @@ public:
 	void flushPendingCapturePresentation();
 	void advanceTires(DrawEntry &e, double elapsedMs); ///< lane COMBAT-4: W3DTruckDraw's tire spin (RW 0x4CBFFB)
 	void stepLightDraw(DrawEntry &e, double elapsedMs); ///< lane LOCAL-28: the W3DLightDraw entry's flicker / pulse step (DrawableLight.cpp)
+	void stepLaserDraw(DrawEntry &e); ///< W3DLaserDraw consumes the client LaserUpdate's endpoint / width snapshot
 
 	// RW 0x6789B4 Drawable::showModule: the draw module whose tag is `name` (exact, case sensitive) takes the request (true: a module exists; the
 	// module-first rule: no fall through to a sub object of the same name) and its entry is hidden / shown (DrawEntry::moduleHidden).
@@ -285,6 +316,8 @@ public:
 		bool sameBasis = false; ///< a rotation about Z already set on this basis: no new orientation
 		float c = 0.0f, s = 0.0f;
 		bool committed = false; ///< lane PERF-HD: commitSync ran on the job pool with the reaction held back (DrawableManager::syncTransforms)
+		bool stealthSynced = false;  ///< syncStealthLookLocal ran on the job pool
+		bool physicsApplied = false; ///< applyPhysicsXformLocal ran on the job pool
 	};
 	// lane PERF-HD: while muted, a transform change does not reach the client modules (syncTransforms makes the reaction afterwards, in slot order)
 	void setReactionMuted(bool muted) { m_reactionMuted = muted; }
@@ -295,6 +328,9 @@ public:
 	bool calcPitchRoll(const Coord3D &pos, const Coord3D &dir, const LocomotorTemplate *loco, float &pitch, float &roll);
 	bool calcPhysicsXform(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose, PhysicsXformInfo &info);
 	void applyPhysicsXform(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose);
+	// The same where it touches nothing but this drawable (no locomotor, no step due, or a locomotor without a physics part: every soldier on foot), so
+	// several drawables may run it at once. False, and nothing done, for the others: they draw the shared client random or read the terrain
+	bool applyPhysicsXformLocal(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose);
 	void getPresentationPose(float outBasis[9], Coord3D &outPos) const;
 	Coord3D getPresentationPosition() const;
 	bool hasPhysicsXform() const { return m_hasPhysicsXform; }
@@ -312,6 +348,10 @@ public:
 		m_shroudLook.update(rec ? rec->objectShroud : 0, rec && rec->effectivelyDead, m_syncFrame,
 			view ? DrawableShroudLook::viewerKeyOf(view->localPlayer, view->visionPlayers) : 0);
 	}
+	// S-561: the drawable's models are drawn as last seen (GameClient/DrawableGhost.h)
+	bool isGhost() const { return m_ghost.active; }
+	// ... or would be, had the snapshot in which it became fogged been presented before it died (DrawableManager::destroyed)
+	bool mayLeaveGhost() const { return m_makesGhost && m_ghost.mayOutlive(); }
 	// lane VISUAL-2: the shroud look of the last sync: fullyObscured is RW Drawable +0x440 (attached particle systems do not emit), hidden: not drawn
 	const DrawableShroudLook &shroudLook() const { return m_shroudLook; }
 	// lane EVADAMAGE-1: RW Drawable +0x388 (0 at creation), the logic frame until which a damage Eva event here is "near the first" (EvaDamage.h); RW 0x671DFD
@@ -385,6 +425,12 @@ public:
 	// the snapshot's look drives the setter (retail's callers hand it (look, min, max, cycle) unconditionally); the object's HORDE parent
 	// (ObjectSnapshot::stealthParent, RW 0x693A1A) makes the drawable imitate instead. `mgr` resolves the parent drawable
 	void syncStealthLook(const ObjectSnapshot &rec);
+	// The same where it touches nothing but this drawable, so several drawables may run it at once. False, and nothing done, when it would draw the pulse's
+	// phase from the shared client random or reach the game's light pool
+	bool syncStealthLookLocal(const ObjectSnapshot &rec);
+	// Whether the client frame's fade step and stealth step (updateFade, updateStealthLook) would both change nothing; `parent` as updateStealthLook has
+	// it. Holds for the whole of DrawableManager::advance, whatever the order: a parent that is itself about to step answers false
+	bool clientStepIsIdle(const Drawable *parent) const;
 	// lane LOCAL-28: the light modules take the drawable's hidden state of this record right away (ZH Drawable::updateHiddenStatus -> setHidden,
 	// RW 0x4CF29D): hidden by stealth (its own look or the imitated parent's), by the logic (ObjectSnapshot::drawableHidden) or by this client.
 	// syncStealthLook ends with it, after the record's look is set (DrawableLight.cpp)
@@ -397,6 +443,14 @@ public:
 	bool stealthHidden() const { return m_stealth.hidden; }
 	// RW +0x3AB: a draw module's data is not affected by stealth (the drawable cannot hide for look 5)
 	bool cannotHideByStealth() const { return m_cannotHideByStealth; }
+
+	// ---- lane TINT-1: the drawable's colour tint (GameClient/TintEnvelope.h; RW Drawable + 0x68, the request + 0x6C .. + 0x88) ----
+	// RW 0x671A73: an FXList's TintDrawable; the next client frame starts the envelope. The counts are client frames (30 per second)
+	void requestTint(const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency, float amplitude);
+	// RW 0x7BC068 (the scripts' NAMED_FLASH_WHITE): `count` flashes of the colour (0x00RRGGBB), one every 15 client frames; 0 or less ends a running series
+	void setFlash(int count, std::uint32_t color);
+	bool stepTint(unsigned clientFrame); ///< one client frame (RW 0x675D46 .. 0x675F79); false: at rest, nothing left to step
+	RGBColor tintColor(unsigned logicFrame) const; ///< RW 0x672F9A: what the scene adds to the lights and the ambient (RW 0x46F75A); black without a tint
 
 private:
 	void addEntry(DrawServices &services, const ThingTemplate::Nugget &nugget, std::vector<std::string> &problems);
@@ -413,6 +467,8 @@ private:
 	std::uint32_t m_customRevision = 0;
 	unsigned m_changeCount = 0;
 	bool m_drawsInMirror = false;
+	bool m_hasSwayXform = false;
+	Matrix3D m_swayMatrix;
 	unsigned m_constructionLogicFrame = ~0u; ///< RENDER-2: the logic frame the cached construction percents were refreshed in
 	float m_geometryHeight = -1.0f;          ///< RENDER-2: RW 0xAD1920 of the template's shapes (computed on first use)
 	std::vector<DrawEntry> m_entries;
@@ -425,6 +481,17 @@ private:
 	bool m_shadowsEnabled = true; ///< RW Drawable +0x114 bit 2 (TOP20 #24)
 	bool m_phantomLook = false;  ///< lane FBSIM-1: pending dozer site, shown with its placement preview
 	Fade m_fade; ///< lane PROJ-2
+	struct Tint
+	{
+		TintEnvelope envelope;
+		bool requested = false; ///< status bit 0x20
+		RGBColor color{ 0.0f, 0.0f, 0.0f };
+		unsigned attackFrames = 0, decayFrames = 0, sustainFrames = 0;
+		float frequency = 0.0f, amplitude = 0.0f;
+		int flashCount = 0;              ///< + 0x168
+		std::uint32_t flashColor = 0;    ///< + 0x16C
+	};
+	std::unique_ptr<Tint> m_tint; ///< lane TINT-1: null until the first request or flash, then kept (RW + 0x68)
 	StealthLook::State m_stealth;            ///< lane STEALTHLOOK-1: RW Drawable +0xB4 .. +0xD4, +0x164, +0x358, +0x43E
 	bool m_cannotHideByStealth = false;      ///< lane STEALTHLOOK-1: RW +0x3AB, set at construction (GameClient/StealthLook.cpp)
 	ObjectID m_stealthParentId = INVALID_ID; ///< lane STEALTHLOOK-1: the imitated parent's object (ObjectSnapshot::stealthParent)
@@ -438,6 +505,9 @@ private:
 	UnsignedInt m_syncFrame = 0;
 	const ObjectSnapshot *m_syncRec = nullptr;
 	DrawableShroudLook m_shroudLook; ///< lane VISUAL-2
+	DrawableGhost m_ghost;           ///< S-561
+	void syncGhost(const ObjectSnapshot &rec); ///< with this record's stealth look: syncStealthLook ends with it
+	bool m_makesGhost = false;       ///< ShroudManager::makesGhost (set with the kind-of bits)
 	UnsignedInt m_evaDamageFarFrame = 0; ///< lane EVADAMAGE-1: RW + 0x388
 	bool m_zBasisCached = false;
 	bool m_reactionMuted = false; ///< lane PERF-HD: see setReactionMuted
@@ -459,6 +529,9 @@ private:
 	unsigned m_physicsClientFrame = 0;  ///< retail's stamp at the locomotor info + 0xAC (RW 0x67BE04 / 0x67BE17)
 	PhysicsXformInfo m_lastPhysicsInfo;
 	float m_presentationBasis[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+	float m_physicsBaseBasis[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }; ///< the interpolated pose the physics part is applied to
+	Coord3D m_physicsBasePosition{ 0.0f, 0.0f, 0.0f };
+	void composePhysicsPose(); ///< interpolated x sway (Drawable::m_instance) x physics (docs/MAINLOOP.md 6.5) into the presentation pose
 	Coord3D m_presentationPosition;
 
 	struct PendingCapturePresentation

@@ -26,6 +26,7 @@
 
 #pragma once
 
+#include "Common/GameEdition.h"
 #include "Common/RandomValue.h"
 #include "GameLogic/LivingWorld/LivingWorldData.h"
 #include "GameLogic/LivingWorld/SciencePurchasePointTracker.h"
@@ -64,6 +65,7 @@ const char *turnPhaseName(int phase);
 
 // The War of the Ring acceptance stops (docs/STOPS.md S-1320..S-1335): one line per stop, "[S-13xx] what is not ported / inferred"
 const std::vector<std::string> &stopLines();
+std::vector<std::string> stopLines(GameEdition edition); // the same, and the edition's own (BFME2: S-7890)
 
 // Unit facts the strategic game needs from the object templates (provided by the host from TheThingFactory; tests may stub it)
 struct UnitInfo
@@ -128,6 +130,8 @@ struct SetupSlot
 
 struct GameSetup
 {
+	// the edition whose rules the war runs (LivingWorldEditionRules.h): the host sets it from the mounted data (isBfme2Data). A save keeps its own
+	GameEdition edition = GameEdition::RotWK201;
 	std::string campaign; // the LivingWorldCampaign with the Scenario block
 	std::vector<SetupSlot> slots;
 	std::uint32_t seed = 0;
@@ -163,6 +167,7 @@ struct ArmyMember
 	std::vector<std::string> upgrades;
 	int rank = 0;
 	int upgradeBuilding = 0;
+	bool disbanding = false; // BFME2 only (EditionRules::disbandWaitsForTurnEnd): + 0xC4, leaves the army when the orders phase ends
 };
 
 struct Army
@@ -422,13 +427,16 @@ struct StrategicNotice
 		SAVE_REQUESTED = 5,  // WOTR2 milestone 8 (step 4): ProcessSaveGameCommand RW 0x629750 kind 1: `defeated` (the asker) asks to save the LAN war
 		                     // (`player`: each other live human, who answers Yes / No)
 		SAVE_REFUSED = 6,    // kind 2: `defeated` (the refuser) said No (`player`: the asker)
-		LEAVE_VOTE = 7       // after the save (MSG 0x6B9, MSG_LW_REQUEST_ENDGAME): leave the war for now? (`player`: each live human)
+		LEAVE_VOTE = 7,      // after the save (MSG 0x6B9, MSG_LW_REQUEST_ENDGAME): leave the war for now? (`player`: each live human)
+		HERO_CUT_OFF = 8     // BFME2's PrepareRetreats 0x6B9FDB: a lost army with no friendly neighbour went to `region`, its home or the nearest
+		                     // friendly land (LW:HeroCutOffTitle, LW:HeroCutOffTextHomeBase / LW:HeroCutOffTextNearest: `home`)
 	};
 	int kind = HERO_KILLED;
 	int player = -1;          // who sees it (PLAYER_DEFEATED: everyone but the defeated, -1)
-	std::string hero;         // HERO_KILLED: the army's hero template ("" for a garrison: retail shows an empty name)
+	std::string hero;         // HERO_KILLED, HERO_CUT_OFF: the army's hero template ("" for a garrison: retail shows an empty name)
 	int defeated = -1;        // PLAYER_DEFEATED: the player removed
-	int region = -1;          // RTS_DEMOTED: the battle's region
+	int region = -1;          // RTS_DEMOTED: the battle's region; HERO_CUT_OFF: where the army goes
+	bool home = false;        // HERO_CUT_OFF: `region` is the player's home region
 	std::vector<std::pair<std::string, int>> repelled; // ATTACK_REPELLED: {hero template, the region the army stays in}
 };
 
@@ -468,9 +476,13 @@ public:
 	// MSG_LW_BUILD_BUILDING 0x6AA (BuildBuilding RW 0x7F32A8): in plot `slot` (-1: the first free plot, as the AI's SubmitOrders RW 0x7F1779 picks)
 	bool orderBuild(int player, int region, const std::string &building, std::string *error, int slot = -1);
 	// MSG_LW_DISBAND_ARMY_MEMBER 0x6B1 (RW 0x6B4933 then RW 0x71AAEC): a member that is not KindOf HERO leaves the army at once, its owner paid the
-	// unit's cost now (RW 0x80F018, capped by ScenarioMaxResources); the army stays, even empty
+	// unit's cost now (RW 0x80F018, capped by ScenarioMaxResources); the army stays, even empty. BFME2 0x6B3F3B marks it instead (ArmyMember::disbanding)
 	bool disbandArmyMember(int player, int armyId, int memberKey, std::string *error);
-	bool canDisbandArmyMember(int armyId, int memberKey) const; // CanDisband RW 0x6B48CE
+	bool canDisbandArmyMember(int armyId, int memberKey) const; // CanDisband RW 0x6B48CE, BFME2 0x6B3E7E (not one marked already)
+	// BFME2 only: MSG_LW_DISBAND_ARMY 0x6B2 (BFME2 0x6B3EFA: every member CanDisband allows) and MSG_LW_CANCEL_ARMY_MEMBER_DISBAND 0x6B3
+	// (BFME2 0x6BE284: the mark goes; the upgrade it cancelled stays cancelled). Refused in a RotWK war, whose cases are not ported (S-1336)
+	bool disbandArmy(int player, int armyId, std::string *error);
+	bool cancelDisbandArmyMember(int player, int armyId, int memberKey, std::string *error);
 	bool orderRecruit(int player, int region, int buildingSlot, int armyIndex, std::string *error);
 	bool canRecruit(int player, int region, int buildingSlot, int armyIndex, std::string *error) const; // orderRecruit's checks, nothing changed
 	// lane WOTR-2: MSG_LW_DEQUEUE_UNIT_AT_INDEX (RW 0x8FF6F8: a full refund at the current cost, index 0 resets the head's turns), MSG_LW_DEQUEUE_UNIT
@@ -570,6 +582,7 @@ public:
 	void update();
 
 	// ---- state ----
+	GameEdition edition() const { return m_edition; } // the one accessor of the edition variant (LivingWorldEditionRules.h)
 	int turn() const { return m_turn; }
 	int phase() const { return m_phase; }
 	bool finished() const { return m_finished; }
@@ -627,6 +640,7 @@ public:
 	int treasury(int player) const;
 	int incomePerTurn(int player) const;
 	int commandPointLimit(int player) const;       // RW 0x6E1FD8
+	int maxWorldCommandPoints(int player) const;   // the player template's MaxWorldCP, the limit's own limit
 	int commandPointsUsed(int player) const;       // RW 0x6E22B3: the armies' plus the queued points (the AI's cpUsed)
 	int armiesCommandPoints(int player) const;     // RW 0x6E1F6C: every army's entries, heroes included (the Palantir's "used")
 	int armyCommandPoints(const Army &army) const;
@@ -654,7 +668,7 @@ public:
 	bool saveState(std::vector<std::uint8_t> &out, std::string *error) const;
 	// Restores a saved game into this logic, which must be new (never started). `data` gives what the save does not hold because the world's data
 	// rebuilds it (the ranks, the RTS player templates' rank fields, ResourceMultiplierLimit: GameSetup's data parts, as `start` takes them); its
-	// campaign, seed, slots and victory type are not read (the save holds them). Every name and index is checked against the stores: an unknown
+	// campaign, seed, slots and victory type are not read (the save holds them); its edition must be the save's. Every name and index is checked against the stores: an unknown
 	// campaign, template or building, a region count that is not the region campaign's, or an index out of range is a named error (rule 10).
 	// WOTR2 milestone 6 (spec Q 1.4, 3): `battleSave` (a save inside a fought battle, retail's mode 3): the state must be in the battles phase with exactly
 	// one battle fought in real time (RTS_REQUESTED: retail's L + 0xB8 / + 0xB5 == 0); a map save holds none
@@ -687,7 +701,12 @@ private:
 	friend struct LivingWorldLogicTestAccess; // tests: a state no order can make (a damaged or hostile save's)
 	friend class LivingWorldAI;               // the strategic AI submits its orders through retail's functions (LivingWorldAI.h)
 	friend struct LivingWorldAITestAccess;    // tests of the AI (test_wotr4.cpp)
+	friend struct LivingWorldEditionTestAccess; // tests of the edition variants (test_bfme2_livingworld_edition.cpp)
 	void log(const std::string &text);
+	void setEdition(GameEdition e);
+	void removeDisbandedMembers();                         // BFME2 0x7191B1 -> 0x80DDD6 (leaving the orders phase)
+	int nearestFriendlyRegion(int player, int from) const; // BFME2 0x7EFB2E with the goal 0xC370C4; -1 none
+	bool withinMemberReach(const Army &from, int region) const; // the path test of a member's move: RW 0x6B77AC, BFME2 0x6B6B5B
 	bool canAdvance() const;
 	bool checkMove(int player, int armyId, int region, std::string *error) const; // CanArmyMoveTo RW 0x6B57E7 and the phase gates
 	void enterPhase(int previous);
@@ -771,7 +790,9 @@ private:
 	const std::vector<Condition> &victoryConditions(int kind) const; // 0 player defeat, 1 team defeat, 2 team victory
 
 	const LivingWorldStores &m_stores;
-	UnitInfoSource m_units;
+	UnitInfoSource m_unitSource; // the host's unit facts
+	UnitInfoSource m_units;      // the same as this edition sees them (setEdition)
+	GameEdition m_edition = GameEdition::RotWK201; // set by start / loadState, hashed only when it is BFME2 (a RotWK war's hash is unchanged)
 	const Campaign *m_campaign = nullptr;
 	const RegionCampaign *m_regionCampaign = nullptr;
 	std::vector<PlayerState> m_players;

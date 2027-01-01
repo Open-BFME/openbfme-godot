@@ -33,6 +33,7 @@
 #include "GameLogic/ConstructionSite.h"
 #include "Common/Team.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/LengthEstimate.h"
 #include "GameLogic/ObjectFilter.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -152,27 +153,19 @@ const Bfme1FieldRowsRegistration kBfme1CastleMemberRowsRegistration(kCastleMembe
 
 #undef CM_OFF
 
+// RW 0x644FD0 / BFME2 0x638954 (ZH normalizeAngle): into (-pi, pi]
 float normalizeAngle(float a)
 {
 	const float pi = 3.14159265f, twoPi = 6.2831853f;
-	while (a < SimMath::subf32(0.0f, pi))
-	{
-		a = SimMath::addf32(a, twoPi);
-	}
 	while (a > pi)
 	{
 		a = SimMath::subf32(a, twoPi);
 	}
+	while (a <= -pi)
+	{
+		a = SimMath::addf32(a, twoPi);
+	}
 	return a;
-}
-
-// Coord3D::GetLengthEstimate, RW 0x4035AC: |the larger of x, y| + 0.25 * |the smaller| (0.25 at RW 0xBD1904), then the same with that result and |z|;
-// every step is stored as a float32, the x87 runs at 24-bit precision (the copies in AmbientAIUpdate.cpp and AISpecialPowerDecisions.cpp read the same body)
-float lengthEstimate3D(float x, float y, float z)
-{
-	const auto absf = [](float a) { return a < 0.0f ? SimMath::subf32(0.0f, a) : a; };
-	const auto estimate = [](float a, float b) { return a > b ? SimMath::addf32(a, SimMath::mulf32(b, 0.25f)) : SimMath::addf32(b, SimMath::mulf32(a, 0.25f)); };
-	return estimate(estimate(absf(x), absf(y)), absf(z));
 }
 
 bool templateKindOf(GameLogic &logic, const ThingTemplate &tt, const char *name)
@@ -240,7 +233,7 @@ CastleBehavior::CastleBehavior(Thing *thing, const CastleBehaviorModuleData *dat
 	: FoundationAIUpdate(thing, data)
 	, m_data(data)
 {
-	// asleep until the object is complete (onBuildComplete wakes the module); RW 0x79A901 starts the state at 0
+	// RW 0x79A901 / BFME2 0x7983D4: the state starts at 0 and the module is awake from here on (RW 0x79AA32: setWakeFrame(object, 1), as FoundationAIUpdate's constructor)
 }
 
 // lane CASTLEAREA-1: RW 0x79AAA7 (the module's destructor) frees the areas (RW 0x79A37D)
@@ -289,7 +282,11 @@ void CastleBehavior::onBuildComplete()
 	{
 		obj->setStatus((unsigned)unattackable, true);
 	}
-	setWakeFrame(obj, UPDATE_SLEEP_NONE);
+	// RW 0x798238 wakes nothing: the module polls from its constructor on. One loaded from a save written while it still slept until here is woken
+	if (friend_getNextCallFrame() == (UnsignedInt)UPDATE_SLEEP_FOREVER)
+	{
+		setWakeFrame(obj, UPDATE_SLEEP_NONE);
+	}
 }
 
 UpdateSleepTime CastleBehavior::update()
@@ -788,31 +785,16 @@ Object *CastleBehavior::createOwnedObject(const CastleTemplateEntry &entry, Play
 		return nullptr;
 	}
 	// lane BACKLOG2: RW 0x79899A: the castle's creation interface (its + 0x20 vtable RW 0xC30DE8 slot 4 = RW 0x859198) with (the castle, the template, the position,
-	// the angle, the player of the team chosen above, instant): the site is cleared first (RW 0x858C41), the object made (slot 7, RW 0x858701: below, the port's
-	// placement, S-303), then the units in the way are pushed out (RW 0x858CFC)
+	// the angle, the player of the team chosen above, instant): the site is cleared first (RW 0x858C41), the object made (slot 7, RW 0x858701 / BFME2 0x85569D, the
+	// castle standing for the plot: a member with a WorkerName gets its worker there, as retail's citadels do), then the units in the way are pushed out
+	// (RW 0x858CFC). RW 0x798BDD's second onBuildComplete of an instant member finds nothing left to complete
 	Player *creator = mine ? &owner : logic.players().getNeutralPlayer();
 	ConstructionSite::clearSiteForFoundation(logic, *tt, pos, angle);
-	Object *obj = logic.newObject(tt, team, ObjectStatusMaskType{});
+	Object *obj = Construction::constructOnFoundation(*castle, *this, *tt, pos, angle, *creator, instant);
+	ConstructionSite::moveObjectsForFoundation(logic, *castle, *tt, pos, angle, *creator); // RW 0x8591F4, whatever construct answered
 	if (!obj)
 	{
 		return nullptr;
-	}
-	obj->setOrientation(angle);
-	obj->setPosition(&pos);
-	obj->friend_onBuildComplete();
-	if (AIWorld *ai = logic.aiWorld())
-	{
-		ai->addObjectToPathfindMap(*obj);
-	}
-	if (mine && obj->isKindOfName("STRUCTURE"))
-	{
-		// lane PLAY-4: RW 0x7987EE makes no Player::onStructureCreated call (RW 0x6AAF3B is not among its calls): since that call sets GettingBuiltBehavior's
-		// + 0x36 and spawns the worker of a plot or castle builder, the castle's complete members do not get it here (they spawned workers that faded at once)
-		Construction::onStructureConstructionComplete(owner, castle, *obj, false);
-	}
-	if (creator)
-	{
-		ConstructionSite::moveObjectsForFoundation(logic, *castle, *tt, pos, angle, *creator); // RW 0x8591F4
 	}
 	if (!instant)
 	{

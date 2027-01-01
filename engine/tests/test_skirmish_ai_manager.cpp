@@ -606,7 +606,7 @@ TEST_CASE("skirmish ai pending attack: recruitment survives a brain update and l
 		REQUIRE(unit->getAIUpdateInterface());
 		// lane PORT-13: AIData's constructor sets AttackMoveUsesFormations = true (RW 0x6FFD9E) and UseFormations = true (RW 0x6FFDE5); SimpleAttack (RW 0x8F18A3)
 		// calls AIGroup::groupAttackMoveToPosition(pos, INT_MAX, CMD_FROM_PLAYER) (RW 0x774E2F -> gatherAndMoveInFormation mode 1 -> moveFormationToPos RW 0x773D4D),
-		// so the CAN_ATTACK members (Object::isAbleToAttack RW 0x691269 == true) march in the formation attack state 61 (command 0x25) instead of armAttackMove
+		// so the CAN_ATTACK members (Object::isAbleToAttack RW 0x691269 == true) march in the formation attack state 61 (command 0x25) instead of an attack-move of their own
 		CHECK(unit->getAIUpdateInterface()->currentStateId() == (unsigned)AI_FOLLOW_PATH_AS_TEAM_ATTACK);
 		CHECK(unit->getAIUpdateInterface()->formationId() == 1);
 	}
@@ -1041,7 +1041,13 @@ TEST_CASE("skirmish ai roaming defense: EASY only, the 5 s scheduling, the zero-
 	CHECK_FALSE(first->getAIUpdateInterface()->attackMoveActive());
 	CHECK_FALSE(later->getAIUpdateInterface()->attackMoveActive());
 	CHECK(free->getAIUpdateInterface()->attackMoveActive() == (!allAssigned && !refused));
-	REQUIRE(fx.logic->random().callLog().size() == (allAssigned ? 0 : 1));
+	// the destination draw; an accepted attack-move then starts its own attack machine in the idle state (RW 0x75060F -> 0x7489B6, which draws)
+	REQUIRE(fx.logic->random().callLog().size() == (allAssigned ? 0 : refused ? 1 : 2));
+	if (!allAssigned && !refused)
+	{
+		CHECK(fx.logic->random().callLog()[1].file == "AIStates.cpp");
+		CHECK(fx.logic->random().callLog()[1].line == 0x94A);
+	}
 	if (!allAssigned)
 	{
 		auto *u = free->getAIUpdateInterface();
@@ -1080,7 +1086,8 @@ TEST_CASE("skirmish ai roaming defense: EASY only, the 5 s scheduling, the zero-
 		CHECK(free->getAIUpdateInterface()->stateMachine().goalPosition().x == next.x);
 		CHECK(free->getAIUpdateInterface()->stateMachine().goalPosition().y == next.y);
 		CHECK(free->getAIUpdateInterface()->stateMachine().goalPosition().z == next.z);
-		CHECK(fx.logic->random().callLog().size() == 0);
+		REQUIRE(fx.logic->random().callLog().size() == 1); // the order's own attack machine again (RW 0x75060F)
+		CHECK(fx.logic->random().callLog()[0].line == 0x94A);
 	}
 	ai->brain.tactics.pop_back(); // the assignment fixture is separate from the roaming snapshot
 	roundTrip(); // ended, before removal
@@ -1351,7 +1358,12 @@ TEST_CASE("skirmish ai farm choice: the farm and production selectors' draws (RW
 	AITacticalAI::updateBrain(*fx.logic, *ai, ai); // the started FarmKillSquad body
 	REQUIRE(ai->brain.tactics.size() == 1);
 	AITactic &active = ai->brain.tactics[0];
-	const auto &calls = fx.logic->random().callLog();
+	auto calls = fx.logic->random().callLog();
+	REQUIRE(!calls.empty());
+	// the last draw is the squad's: its attack-move order starts the state's attack machine in the idle state (RW 0x75060F -> 0x7489B6)
+	CHECK(calls.back().file == "AIStates.cpp");
+	CHECK(calls.back().line == 0x94A);
+	calls.pop_back();
 	REQUIRE(!calls.empty());
 	CHECK(calls[0].file == "AIFarmKillSquad.cpp");
 	CHECK(calls[0].line == 0x203);
@@ -1415,8 +1427,10 @@ TEST_CASE("skirmish ai farm choice: the farm and production selectors' draws (RW
 	active.squadTarget = INVALID_ID;
 	fx.logic->random().clearCallLog();
 	AITacticalAI::updateBrain(*fx.logic, *ai, ai);
-	const auto &after = fx.logic->random().callLog();
-	REQUIRE(after.size() == 2); // the 0x21D id draw and the caller's 0x8B
+	auto after = fx.logic->random().callLog();
+	REQUIRE(after.size() == 3); // the 0x21D id draw, the caller's 0x8B and the squad's attack-move order (as above)
+	CHECK(after.back().line == 0x94A);
+	after.pop_back();
 	CHECK(after[0].file == "AIFarmKillSquad.cpp");
 	CHECK(after[0].line == 0x21D);
 	CHECK(after[0].lo == 0);
@@ -1567,7 +1581,14 @@ TEST_CASE("skirmish ai WotR battle start: fixed base orders, exact RNG and save-
 			REQUIRE_MESSAGE(fx.logic->saveSnapshot(saved, &error), error);
 			fx.logic->random().clearCallLog();
 			auto want = fx.logic->random();
-			if (beforeRun) want.getValue(0, 0, "AITacticsGenerator.cpp", 0x1BC); // a second clone before the key is set
+			if (beforeRun)
+			{
+				want.getValue(0, 0, "AITacticsGenerator.cpp", 0x1BC); // a second clone before the key is set
+				for (int ordered = 0; ordered < 2; ++ordered) // the unit's and the hero's attack-move: each starts its attack machine in the idle state (RW 0x75060F)
+				{
+					want.getValue(0, 2 * (int)LOGICFRAMES_PER_SECOND, "AIStates.cpp", 0x94A);
+				}
+			}
 			std::vector<std::uint32_t> hashes;
 			for (int pass = 0; pass < 2; ++pass)
 			{

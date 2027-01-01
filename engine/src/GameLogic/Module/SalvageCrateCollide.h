@@ -52,8 +52,8 @@
 //     (RW 0x9933FE), version >= 2: the ever-executed byte (+ 0x14, Xfer slot 0x90 bool).
 // WHAT IS INFERENCE (OpenBFME):
 //   * the contacts: RotWK's collision manager registers every object whose KindOf has no NO_COLLIDE and (with GlobalData's flag off) no HORDE (RW 0x68E31F:
-//     template + 0x108 bit 30, + 0x115 bit 5, then RW 0xB6C470) and meets the overlapping pairs both ways (RW 0xB6D060). The port's pairs come from the
-//     AI units' overlap pass (AIWorld::processCollisions), which has no crate, so the crates get their own pass in the same row, after it
+//     template + 0x108 bit 30, + 0x115 bit 5, then RW 0xB6C470) and meets the overlapping pairs both ways (RW 0xB6D060): Original mode's CollisionManager.
+//     Enhanced mode's pairs come from the AI units' overlap pass (AIWorld::processCollisions), which has no crate, so the crates get their own pass in the same row, after it
 //     (AIWorld::processCrateContacts): each live crate in id order meets the AI objects (no NO_COLLIDE, no HORDE) whose shapes overlap its own (the
 //     projectile pass's narrow test, lower id's geometry first), in id order, both ways, the lower id's collide modules first (S-780 / S-581). An object
 //     without an AI can never execute a 2.01 crate (no BuildingPickup in the data), so the pass leaves them out;

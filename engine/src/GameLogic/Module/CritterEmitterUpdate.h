@@ -32,9 +32,9 @@
 //   * xfer RW 0x8CD256: UpdateModule (RW 0x850C60), then (not a light CRC) version (1, 1) (RW 0x404F15), + 0x24, + 0x25 (Xfer slot 0x90, bool).
 //   * BFME2 1.06 cross-check (decomp above): the same fields, steps, line numbers and xfer.
 // WHAT IS INFERENCE (OpenBFME):
-//   * the collision manager is the port's contact passes (AIWorld::processCollisions, CombatState::processProjectileContacts; stops S-780 / S-581): an
-//     object out of the manager (Object::isOutOfCollisionManager) is left out of both passes, as RW's removed record makes no pairs. A contain's re-entry
-//     into the world (RW 0x68E31F, which re-adds every object) does not clear the flag here;
+//   * Enhanced mode has the port's contact passes for the collision manager (AIWorld::processCollisions, CombatState::processProjectileContacts; stops
+//     S-780 / S-581): an object out of the manager (Object::isOutOfCollisionManager) is left out of both passes, as RW's removed record makes no pairs.
+//     A contain's re-entry into the world (RW 0x68E31F, which re-adds every object) does not clear the flag here, in either mode;
 //   * the FX names are resolved at the parse as retail does (an unknown name stores none, the log line is not written); the OCL names are kept and
 //     resolved at the call (RW: at the parse; the same lists unless a later INI replaces one);
 //   * the snapshot is retail's two bools after UpdateModule, plus (OpenBFME) whether the object is out of the collision manager.

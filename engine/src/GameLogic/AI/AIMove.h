@@ -130,6 +130,10 @@ public:
 	// RW 0x662A0E (a type 7 portal, after destroyPath RW 0x66276B): the AI's vslot 0x60 with CMD_FROM_AI (RW 0x66D8F5, the AI's private idle: INFERENCE S-4857,
 	// the port's aiIdle(CMD_FROM_AI)); default nothing
 	virtual void idleFromAI() {}
+	// RW 0x669F8A .. 0x669FA5 (a mineshaft's portal): the mineshaft `exit` lets this unit out once it is inside (MineshaftPortalBehaviour::addObjectToExit)
+	virtual void expectAtMineshaft(PathfindObjectID exit) { (void)exit; }
+	// RW 0x669FDE .. 0x66A017: an AI group of this unit alone enters `container` (RW 0x774EDF) with CMD_FROM_AI
+	virtual void enterContainerFromAI(PathfindObjectID container) { (void)container; }
 	// RW 0x66606E .. 0x66607C: computePath made the exit-production straight path: the AI's path-through-units flag is dropped (AI + 0x3BA = 0, RW 0x666079) and
 	// the machine's goal becomes the destination (RW 0x6654AD with CMD_FROM_AI: no clip, then RW 0x8DB810: unless the machine is locked, angle FLT_MAX); default nothing
 	virtual void finishExitQuickPath(const Coord3D &destination) { (void)destination; }
@@ -164,6 +168,7 @@ public:
 	Path *path() const { return m_path; }
 	void destroyPath();
 	void setPath(Path *path);
+	void replacePath(Path *path); // only the path (AI + 0x140): the goal, the waiting and the blocked state stay (RW 0x669B14, 0x66CC8C, 0x66CDDA)
 	AIGoalType goalType() const { return m_goalType; }
 	void setGoalOnPath();
 	void setGoalExplicit(const Coord3D &p);
@@ -214,6 +219,8 @@ public:
 	void requestPath(const Coord3D &dest, bool isFinalGoal);
 	// the queue handler of Pathfinder::processPathfindQueue
 	void doPathfind();
+	// lane UBER-MT (Enhanced only, AIMovePlan.cpp): the search doPathfind would ask the pathfinder for now, nothing changed; false: none, or one that is not planned
+	bool planSearch(PathfindSearchPlan &plan) const;
 	// lane MODULES-3: RW requestSafePath 0x663C6B (AIMoveSafe.cpp): `repulsor` becomes the first repulsor (+ 0x18C; the previous one, when different, the second,
 	// + 0x190), the other requests are dropped, the safe flag (+ 0x3B5) is set; within two frames of the last path the queue waits 2 * LOGICFRAMES_PER_SECOND frames
 	// and the path is destroyed, else the unit queues with its own position as the requested destination; doPathfind then calls findSafePath
@@ -297,7 +304,8 @@ private:
 	bool isDoingGroundMovement() const;
 	bool pointAheadIsPortal() const;
 	// lane WALL-2: RW 0x669E8F .. 0x66A27E, the portal branch of doLocomotor: the unit walks (is put on) the point ahead of its path, by the waypoint's type
-	void moveThroughPortal(Locomotor &loco, const PathfindWaypoint &portal, float speed, const LocomotorPathPoint &first);
+	// `firstNode`: the waypoint id of the node of `first` (RW [ebp - 0x5C] + 0x20)
+	void moveThroughPortal(Locomotor &loco, const PathfindWaypoint &portal, float speed, const LocomotorPathPoint &first, int firstNode);
 public:
 	bool onPortal() const { return m_onPortal; } // RW AI + 0x3BB
 private:
@@ -342,6 +350,26 @@ private:
 	unsigned m_notedBits = 0; // note: the known stops already in m_stops
 };
 
+// What a state derived from the move state does in its own computePath (vslot 0x44) before the common request: it may move the goal; false asks for no path
+class AIMovePathGate
+{
+public:
+	virtual bool beforePathRequest(Coord3D &goal) = 0;
+
+protected:
+	~AIMovePathGate() = default;
+};
+
+// A state whose computePath (vslot 0x44) replaces the common request altogether: it moves the goal, asks for the path and copies the waiting flag itself
+class AIMovePathMaker
+{
+public:
+	virtual bool computePath() = 0;
+
+protected:
+	~AIMovePathMaker() = default;
+};
+
 // AIInternalMoveToState (RW vtable 0xC27448): move to a position, then optionally turn to a final angle.
 class AIMoveToState
 {
@@ -377,8 +405,16 @@ public:
 	// lane PHYS-1: the owning state made the request itself (its computePath, e.g. AIAttackMeleeEngageState RW 0x7471CF / AIAttackMeleeApproachState RW 0x746DB6): computePath
 	// only adopts the mover's waiting state
 	void setExternalRequest(bool on) { m_external = on; }
+	// state 26's computePath (RW 0x741AA6): the path is already installed (the move-away handler's), so no request: it only sets + 0x49, and the first update
+	// reserves the path's end as the unit's goal
+	void setInstalledPath(bool on) { m_installedPath = on; }
 	// lane MODULES-3: computePath consumes `*budget` (the owning state's + 0x4C) instead of requesting a path (RW 0x741B27 / 0x741C48)
 	void setComputePathBudget(int *budget) { m_pathBudget = budget; }
+	// state 0x3F's computePath (RW 0x749344); set again by the state after a load
+	void setPathGate(AIMovePathGate *gate) { m_pathGate = gate; }
+	// the ranged attack's Pursue and Approach (AIAttackApproach.h); set again by the state after a load
+	void setPathMaker(AIMovePathMaker *maker) { m_pathMaker = maker; }
+	void setWaitingForPath(bool waiting) { m_waitingForPath = waiting; } // + 0x49
 	// how many times update asked for a new path (the repath cadence the tests pin)
 	int pathRequests() const { return m_pathRequests; }
 	// the OpenBFME state hash of the state (MOVE-1)
@@ -401,7 +437,10 @@ private:
 	bool m_attack = false;                                 // lane PHYS-1
 	bool m_meleeApproach = false, m_meleeBypass = false;
 	bool m_external = false;
+	bool m_installedPath = false;
 	PathfindObjectID m_attackVictim = PATHFIND_INVALID_ID;
+	AIMovePathGate *m_pathGate = nullptr; // the owning state (not saved: the state sets it)
+	AIMovePathMaker *m_pathMaker = nullptr; // likewise
 	int *m_pathBudget = nullptr; // lane MODULES-3: the owning state's budget (hashed by the state)
 };
 
@@ -435,6 +474,7 @@ public:
 	}
 	void doPathfind(PathfindObjectID id) override;
 	void doBlockedRepath(PathfindObjectID id) override;
+	bool planPathfind(PathfindObjectID id, PathfindSearchPlan &plan) override; // lane UBER-MT (AIMovePlan.cpp)
 	// RW 0x6F2364: Pathfinder::processPathfindQueue with this world as the handler (blocked repaths to half the cell budget, then requests)
 	void processQueues();
 

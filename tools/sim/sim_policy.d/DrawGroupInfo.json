@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/DrawGroupInfo.cpp",
+  "reason": "drawgroupinfo.ini and the control group's number drawn beside a selected unit (RW 0x673F6D); presentation only: it reads the player's hotkey squads and never mutates simulation state"
+ }
+]

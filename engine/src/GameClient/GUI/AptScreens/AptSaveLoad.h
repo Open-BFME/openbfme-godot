@@ -25,7 +25,11 @@
 //   * the replay list (RW 0x818D41): both lists get 4 columns of 28 / 36 / 19 / 17 percent of their width; for every replay file (TheLocalFileSystem's list
 //     of Replays\*.BfME2Replay) a row: column 0 the map's display name (the map file name when the map cache does not know it), column 1 the file name
 //     without its extension, columns 2 and 3 the recording's time and date (RW 0x6DD1B2 / 0x6DD0DE; the movie heads them Time and Date), all in 0xFFFFFFFF, or 0xFF808080 when the replay's version is not
-//     this one; the file named GUI:LastReplay goes to the AutoSaveList, the others to the GameList;
+//     this one; the file named GUI:LastReplay goes to the AutoSaveList, the others to the GameList. The save page (mode 3, the score screen's Save Replay
+//     RW 0x924C83: 3, 4, 0) starts with a "GUI:NewSaveReplayFile" row in (200, 200, 200), selected; the default name is GUI:DefaultReplayFileName with the
+//     first free number (RW 0x77F9E3); the save copies the last replay under the name (RW 0x77FDF0: the host's part, ShellAction::SaveReplayFile) and shows
+//     APT:ReplaySaveCompleteMessageBox or APT:ReplaySaveErrorMessageBox (RW 0x817E36). Over a running game (+ 0x29C) retail copies the recording so far
+//     (RW 0x77FB6D): not ported (S-1125);
 //   * the saved-game list (GameState::populateSaveGameListbox RW 0x6E04AD, BFME2 decomp GameStateAutoSave.cpp tier B same-shape): the same four columns;
 //     on the save page first a "GUI:NewSaveGame" row in (200, 200, 200); per file of the type (Campaign: types 0, 1, 8; Skirmish: 2) a row (column 0 the
 //     map's display name, 1 the file name without its extension, 2 the time, 3 the date) in (239, 204, 82) for a campaign save, else white; auto-saves
@@ -110,6 +114,7 @@ private:
 	void doDelete();
 	void askConfirmation(const char *kind, int waitState);
 	void setDefaultFileName();
+	bool fileExists(const std::string &nameUtf8) const; ///< a listed file of the page's type has the name
 	void refreshButtons();   // RW 0x816927 -> RW 0x8165A1
 	void saveButtonEnable(); // RW 0x816F24
 	void enableLists(bool enable);
@@ -119,7 +124,7 @@ private:
 	std::u16string text(const std::string &label) const;
 	// column 0 of a save (populateSaveGameListbox -> getMapDisplayName)
 	std::string mapName(const SaveLoadInfo::Save &save) const;
-	// the selected row's index into SaveLoadInfo::saves (-1: none or the new-save row)
+	// the selected row's index into SaveLoadInfo::saves, on the replay page ::replays (-1: none or the new file's row)
 	int selectedSave();
 
 	ShellEnvironment &m_env;
@@ -133,8 +138,8 @@ private:
 	int m_selectedRow = -1;
 	std::vector<std::string> m_rows;
 	std::vector<std::string> m_gameListPaths, m_autoSavePaths;
-	std::vector<int> m_gameListSaves;     // lane SAVE-2: GameList row -> SaveLoadInfo::saves index (-1 the new-save row)
-	std::vector<int> m_autoSaveSaves;     // lane CAMPSAVE-1: AutoSaveList row -> SaveLoadInfo::saves index
+	std::vector<int> m_gameListSaves;     // lane SAVE-2: GameList row -> index into SaveLoadInfo::saves, on the replay page ::replays (-1 the new file's row)
+	std::vector<int> m_autoSaveSaves;     // lane CAMPSAVE-1: AutoSaveList row -> the same
 	std::string m_loaded;
 	std::string m_pendingPath, m_pendingName; // the file / typed name a confirmation waits for
 	unsigned m_generation = 0;

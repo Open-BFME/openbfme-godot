@@ -163,7 +163,7 @@ float AIBaseBuilder::baseAngle(const Coord3D &pos, float extentX, float extentY)
 	{
 		c = 1.0f;
 	}
-	float a = (float)SimMath::acosDet((double)c); // MSVCR71 acos through RW 0x42F4F0 (S-167: the CRT bits are not proven equal)
+	float a = (float)SimMath::acosDet((double)c); // MSVCR71 acos through RW 0x42F4F0
 	if (SimMath::subf32(SimMath::mulf32(dx, 0.0f), dy) > 0.0f)
 	{
 		a = SimMath::mulf32(a, -1.0f);
@@ -496,7 +496,7 @@ int checkRequest(GameLogic &logic, const AIBuildRequest &req, Player &player)
 	// RW 0x97DC99 (a plain request's whole check, lane AIEXPAND-1)
 	Object *dozer = logic.findObjectByID(req.producer);
 	const DozerAIUpdate *d = dozer ? dynamic_cast<const DozerAIUpdate *>(dozer->getAIUpdateInterface()) : nullptr;
-	if (!dozer || !d || d->taskTarget() != INVALID_ID) // AIUpdate vslot 0x1B8 (S-414: taken as "has a task", travelling to a site included)
+	if (!dozer || !d || !d->isIdle()) // RW 0x97DCC4 / BFME2 0x973D26: AIUpdate vslot 0x1B8 (isIdle, RW 0x6643FC): a builder that walks out of its finished site is not idle yet
 	{
 		return 8;
 	}
@@ -1648,14 +1648,16 @@ int checkWithReserve(GameLogic &logic, const AIBuildRequest &r, Player &player, 
 	return code;
 }
 
-// RW 0x96190B before vslot 0x3C: a request with + 0x21 whose cost (vslot 0x24, ftol) is above 0 and within the reserve draws it from the reserve (RW 0x99E79A)
+// RW 0x96190B / BFME2 0x95ADE2 before vslot 0x3C: a request with + 0x21 whose missing money (RW 0x961931 .. 0x961946: ftol(the cost, vslot 0x24, - the player's
+// money, fild)) is above 0 and within the reserve draws that amount from the reserve (RW 0x99E79A)
 void drawExecutionCost(GameLogic &logic, const AIBuildRequest &r, Player &player)
 {
-	const int cost = requestCost(logic, r, player);
+	const double cost = (double)(float)requestCost(logic, r, player);
+	const int missing = (int)SimMath::ftol2Low32(SimMath::pc24SubW(cost, SimMath::fildU32(player.getMoney()->countMoney())));
 	const AIStatCollector *rec = logic.skirmishAI().record(player.getPlayerIndex());
-	if (r.reserveMoney && rec && cost > 0 && (std::uint32_t)cost <= rec->reserve())
+	if (r.reserveMoney && rec && missing > 0 && (std::uint32_t)missing <= rec->reserve())
 	{
-		AIBaseBuilder::withdrawFromReserve(logic, player, (std::uint32_t)cost);
+		AIBaseBuilder::withdrawFromReserve(logic, player, (std::uint32_t)missing);
 	}
 }
 

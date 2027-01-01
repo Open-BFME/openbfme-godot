@@ -318,8 +318,8 @@ TEST_CASE("commands: malformed formation and firing-arc orders with non-finite v
 	CHECK_FALSE(b->getAIUpdateInterface()->isIdle());
 }
 
-// issue #100: an accepted oriented player move replaces an earlier attack-move (as aiMoveToPosition does); with the formation order's attack flag the
-// accepted move's installed slot goal is armed (RW 0x94E72B -> RW 0x770CA5); a refused member and an internal (CMD_FROM_AI) move keep the earlier intent
+// issue #100: an accepted order replaces an earlier attack-move (state 0x21); with the formation order's attack flag each accepted member enters the attack-move
+// to its own slot (RW 0x94E72B -> RW 0x770CA5 -> RW 0x66C0B9); a refused member and an internal temporary move keep the running one
 namespace
 {
 struct FormationIntentWorld : MoveWorld
@@ -368,7 +368,7 @@ struct RoutedIntentAI : AIUpdateInterface
 };
 }
 
-TEST_CASE("formation intent: an attack formation arms each accepted member's own installed slot goal, which the resume after an interruption takes")
+TEST_CASE("formation intent: an attack formation sends each accepted member on an attack-move to its own slot, which an internal temporary move does not end")
 {
 	FormationIntentWorld w;
 	Object *a = w.spawn("Walker", 105.0f, 105.0f);
@@ -381,15 +381,20 @@ TEST_CASE("formation intent: an attack formation arms each accepted member's own
 	for (Object *o : { a, b })
 	{
 		AIUpdateInterface *ai = w.aiOf(o);
-		const Coord3D slot = ai->stateMachine().goalPosition();
 		CHECK(ai->attackMoveActive());
-		ai->aiMoveToPosition(Coord3D{ 205.0f, 305.0f, 0.0f }, CMD_FROM_AI); // an internal temporary move keeps the intent
+		ai->aiMoveToPosition(Coord3D{ 205.0f, 305.0f, 0.0f }, CMD_FROM_AI); // an internal move runs as a temporary state beside the attack-move
 		CHECK(ai->stateMachine().inTemporaryState());
-		ai->aiMoveToPositionAndOrientate(Coord3D{ 305.0f, 305.0f, 0.0f }, 0.0f, CMD_FROM_AI); // an internal oriented move too
 		CHECK(ai->attackMoveActive());
-		REQUIRE(ai->resumeAttackMove());
-		checkGoal(ai->stateMachine().goalPosition(), slot);
 	}
+	for (int f = 0; f < 300 && (w.aiOf(a)->stateMachine().inTemporaryState() || w.aiOf(b)->stateMachine().inTemporaryState()); ++f)
+	{
+		w.frames(1);
+	}
+	w.frames(1);
+	CHECK(w.aiOf(a)->attackMoveActive());
+	CHECK(w.aiOf(b)->attackMoveActive());
+	checkGoal(w.aiOf(a)->stateMachine().goalPosition(), slotA);
+	checkGoal(w.aiOf(b)->stateMachine().goalPosition(), slotB);
 }
 
 TEST_CASE("formation intent: held, command-locked and paralyzed members keep their earlier intent while the accepted member takes its new slot")
@@ -413,7 +418,7 @@ TEST_CASE("formation intent: held, command-locked and paralyzed members keep the
 	SUBCASE("player commands prevented, no earlier attack-move") { lock = true; prior = false; }
 	if (prior)
 	{
-		REQUIRE(ai->armAttackMove(old));
+		REQUIRE(ai->aiAttackMoveToPosition(old, CMD_FROM_PLAYER));
 	}
 	if (lock)
 	{
@@ -436,7 +441,8 @@ TEST_CASE("formation intent: held, command-locked and paralyzed members keep the
 	CHECK(ai->attackMoveActive() == prior);
 	ai->setPreventPlayerCommands(false);
 	refused->clearDisabled(disabled);
-	CHECK(ai->resumeAttackMove() == prior);
+	w.frames(1);
+	CHECK(ai->attackMoveActive() == prior);
 	if (prior)
 	{
 		checkGoal(ai->stateMachine().goalPosition(), old);
@@ -460,18 +466,17 @@ TEST_CASE("formation intent: a plain formation move after an attack-move ends it
 	{
 		AIUpdateInterface *ai = w.aiOf(o);
 		CHECK_FALSE(ai->attackMoveActive());
-		// the interruption: the move is broken off internally (a fight's end idles the unit with CMD_FROM_AI); the idle state's resume must not
-		// take the old attack-move point (AIIdleState::update -> resumeAttackMove)
+		// the interruption: the move is broken off internally (a fight's end idles the unit with CMD_FROM_AI); the unit stays where it is
 		ai->aiIdle(CMD_FROM_AI);
 	}
-	w.frames(3);
+	w.frames(30); // longer than the idle state's longest sleep (20 frames)
 	for (Object *o : { a, b })
 	{
 		CHECK(w.aiOf(o)->isIdle());
-		CHECK_FALSE(w.aiOf(o)->resumeAttackMove());
+		CHECK_FALSE(w.aiOf(o)->attackMoveActive());
 	}
 	// a direct oriented player move ends an attack-move the same way
-	REQUIRE(w.aiOf(a)->armAttackMove(Coord3D{ 805.0f, 805.0f, 0.0f }));
+	REQUIRE(w.aiOf(a)->aiAttackMoveToPosition(Coord3D{ 805.0f, 805.0f, 0.0f }, CMD_FROM_PLAYER));
 	GameMessage m(MSG_DO_MOVE_AND_ORIENTATE_OBJECTTO, w.player);
 	m.appendObjectIDArgument(a->getID());
 	m.appendLocationArgument(Coord3D{ 605.0f, 405.0f, 0.0f });
@@ -482,7 +487,7 @@ TEST_CASE("formation intent: a plain formation move after an attack-move ends it
 	CHECK_FALSE(w.aiOf(a)->attackMoveActive());
 }
 
-TEST_CASE("formation intent: a subclass that takes the routed oriented move also gets the attack-move, toward the slot point, and no base intent")
+TEST_CASE("formation intent: a subclass that takes routed commands gets the attack-move with a final angle (AI command 0x51) to its slot, and no base attack-move")
 {
 	FormationIntentWorld w;
 	w.w.modules.bindModuleProc("AIUpdateInterface", MODULETYPE_BEHAVIOR,
@@ -498,16 +503,15 @@ TEST_CASE("formation intent: a subclass that takes the routed oriented move also
 	REQUIRE(ai);
 	ai->routing = true;
 	w.order(true);
-	REQUIRE(ai->types.size() == 2);
-	const int orientedMove = AIUpdateInterface::kCommandUnidentifiedMove;
-	CHECK(ai->types[0] == orientedMove);
-	CHECK(ai->types[1] == 0xF);
-	checkGoal(ai->positions[1], ai->positions[0]);
+	REQUIRE(ai->types.size() == 1);
+	CHECK(ai->types[0] == 0x51); // RW 0x770CA5
+	const Coord3D slotB = w.aiOf(b)->stateMachine().goalPosition();
+	CHECK_FALSE((ai->positions[0].x == slotB.x && ai->positions[0].y == slotB.y)); // its own slot of the row
 	CHECK_FALSE(ai->attackMoveActive());
 	CHECK(w.aiOf(b)->attackMoveActive());
 }
 
-TEST_CASE("formation intent: the armed slot goal and a refused member's kept goal survive an obfme:AIWorld save and load")
+TEST_CASE("formation intent: the slot goal and a refused member's running attack-move survive an obfme:AIWorld save and load")
 {
 	FormationIntentWorld w;
 	Object *a = w.spawn("Walker", 105.0f, 105.0f);
@@ -516,17 +520,15 @@ TEST_CASE("formation intent: the armed slot goal and a refused member's kept goa
 	w.select(w.player, { a, b });
 	w.frames(1);
 	const Coord3D old{ 805.0f, 805.0f, 0.0f };
-	REQUIRE(w.aiOf(b)->armAttackMove(old));
+	REQUIRE(w.aiOf(b)->aiAttackMoveToPosition(old, CMD_FROM_PLAYER));
 	b->setDisabled(DISABLED_PARALYZED, 100000);
 	w.order(true);
 	const Coord3D slot = w.aiOf(a)->stateMachine().goalPosition();
 	std::vector<std::uint8_t> saved;
 	w.logic->gameState().saveBlocks({ "obfme:AIWorld" }, saved);
 	const auto hash = w.logic->computeStateHash();
-	for (Object *o : { a, b })
-	{
-		REQUIRE(w.aiOf(o)->armAttackMove(Coord3D{ 905.0f, 105.0f, 0.0f })); // a different retained goal, the object not moved
-	}
+	w.aiOf(a)->stateMachine().setGoalPosition(Coord3D{ 905.0f, 105.0f, 0.0f }); // a different goal, the object not moved
+	w.aiOf(b)->stateMachine().setGoalPosition(Coord3D{ 905.0f, 105.0f, 0.0f });
 	CHECK_FALSE(w.logic->computeStateHash() == hash);
 	w.logic->gameState().loadBlocks({ "obfme:AIWorld" }, saved);
 	CHECK(w.logic->computeStateHash() == hash);
@@ -536,8 +538,6 @@ TEST_CASE("formation intent: the armed slot goal and a refused member's kept goa
 	b->clearDisabled(DISABLED_PARALYZED);
 	REQUIRE(w.aiOf(a)->attackMoveActive());
 	REQUIRE(w.aiOf(b)->attackMoveActive());
-	REQUIRE(w.aiOf(a)->resumeAttackMove());
 	checkGoal(w.aiOf(a)->stateMachine().goalPosition(), slot);
-	REQUIRE(w.aiOf(b)->resumeAttackMove());
 	checkGoal(w.aiOf(b)->stateMachine().goalPosition(), old);
 }

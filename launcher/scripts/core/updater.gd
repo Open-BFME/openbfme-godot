@@ -172,18 +172,70 @@ func set_test_api_base(origin: String) -> String:
 	return ""
 
 
-## the player's channel; until they pick one, the channel of this launcher's own version (lane RELTEST-1: a preview launcher defaulted to
-## Stable, so a new player's first start said "There is no stable release yet." with Play off while only previews exist)
+## the player's channel; until they pick one, alpha builds (v0.x) follow Nightly ("preview") so all alpha testers share one unified
+## stream, v1.0.0+ follows its own release channel (stable for plain releases, preview for pre-releases), and development runs stay on stable.
 func channel() -> String:
 	return get_state("launcher", "channel", default_channel())
 
 
 func default_channel() -> String:
-	return Semver.channel_of(release_version()) if Semver.is_valid(release_version()) else "stable"
+	var p := Semver.parse(release_version())
+	if not p.ok:
+		return "stable"
+	if p.core[0] == 0:
+		return "preview"
+	return Semver.channel_of(release_version())
 
 
 func set_channel(c: String) -> void:
-	set_state("launcher", "channel", c)
+	_state_lock.lock()
+	_reload_state()
+	state.set_value("launcher", "channel", c)
+	state.set_value("launcher", "alpha_nightly_migrated", true)
+	state.save(data_dir.path_join("state.cfg"))
+	_state_lock.unlock()
+
+
+static func _is_alpha_migrated(cfg: ConfigFile) -> bool:
+	var v: Variant = cfg.get_value("launcher", "alpha_nightly_migrated", false)
+	return typeof(v) == TYPE_BOOL and v
+
+
+## One-time migration for alpha builds (v0.x): players upgrading from an earlier alpha (such as v0.4.12) who previously had
+## channel="stable" saved in state.cfg move once to Nightly ("preview"). Any subsequent manual switch back to Stable
+## writes alpha_nightly_migrated=true via set_channel() and is preserved across restarts.
+func migrate_alpha_channel() -> bool:
+	var p := Semver.parse(release_version())
+	if not p.ok or p.core[0] != 0:
+		return false
+	var cur: Variant = get_state("launcher", "alpha_nightly_migrated", false)
+	if typeof(cur) == TYPE_BOOL and cur:
+		return false
+	var migrated := false
+	var save_err := OK
+	_state_lock.lock()
+	_reload_state()
+	if not _is_alpha_migrated(state):
+		var next := ConfigFile.new()
+		var path := data_dir.path_join("state.cfg")
+		if next.load(path) != OK:
+			for section in state.get_sections():
+				for key in state.get_section_keys(section):
+					next.set_value(section, key, state.get_value(section, key))
+		if str(next.get_value("launcher", "channel", "")) == "stable":
+			next.set_value("launcher", "channel", "preview")
+			migrated = true
+		next.set_value("launcher", "alpha_nightly_migrated", true)
+		save_err = next.save(path)
+		if save_err == OK:
+			state = next
+	_state_lock.unlock()
+	if save_err != OK:
+		Log.line("LAUNCHER could not save alpha channel migration to state.cfg (error %d)" % save_err)
+		return false
+	if migrated:
+		Log.line("LAUNCHER migrated channel stable -> preview (unified alpha nightly)")
+	return migrated
 
 
 func selected() -> String:

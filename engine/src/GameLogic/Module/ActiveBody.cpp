@@ -25,6 +25,7 @@
 #include "GameLogic/Module/DamageModule.h"
 #include "Common/PlayerList.h"
 #include "GameLogic/Module/BloodthirstyUpdate.h"
+#include "GameLogic/Module/BridgeBehavior.h"
 #include "GameLogic/Module/HeroModules.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/ObjectCreationList.h"
@@ -649,6 +650,22 @@ void HighlanderBody::attemptDamage(DamageInfo &info)
 {
 	info.m_input.m_amount = HighlanderClampAmount(info.m_input.m_amount, getHealth(), info.m_input.m_damageType);
 	ActiveBody::attemptDamage(info);
+}
+
+void ActiveBody::setIndestructible(bool on)
+{
+	m_indestructible = on;
+	Object *us = getObject();
+	static const int bridge = CombatNames::kindOf("BRIDGE");
+	const BridgeBehavior *behavior = us->isKindOf((unsigned)bridge) ? BridgeBehavior::of(us) : nullptr;
+	for (int i = 0; behavior && i < BRIDGE_MAX_TOWERS; ++i)
+	{
+		Object *tower = us->logic().findObjectByID(behavior->getTowerID((BridgeTowerType)i));
+		if (tower && tower->getBodyModule())
+		{
+			tower->getBodyModule()->setIndestructible(on);
+		}
+	}
 }
 
 // RW 0x8C3FA3, in the order of scratch/weapon1/damage.md 2.7

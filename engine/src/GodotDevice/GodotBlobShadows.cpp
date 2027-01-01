@@ -181,9 +181,16 @@ void BlobShadowLayer::end()
 		return;
 	}
 	m_viewport->set_update_mode(SubViewport::UPDATE_ALWAYS);
-	// the globals exist once W3D_Ensure_Light_Globals ran (a set before is lost): the texture goes with every frame's rectangle
+	// the globals exist once W3D_Ensure_Light_Globals ran (a set before is lost)
 	W3D_Ensure_Light_Globals();
-	rs->global_shader_parameter_set(StringName("blob_shadow_tex"), m_viewport->get_texture()->get_rid()); // a sampler global takes the RID (as sel_data)
+	// Only another texture: setting a sampler global makes the renderer build every material that reads it again, and the draw records of all their models,
+	// also when it is the same one. What the global holds is one thing for all worlds, so the memory of it is too (this thread only)
+	static RID shown;
+	if (const RID texture = m_viewport->get_texture()->get_rid(); texture != shown) // a sampler global takes the RID (as sel_data)
+	{
+		rs->global_shader_parameter_set(StringName("blob_shadow_tex"), texture);
+		shown = texture;
+	}
 	rs->global_shader_parameter_set(StringName("blob_shadow_rect"), Vector4(m_x0, m_y0, (float)kSize / m_sx, (float)kSize / m_sy));
 }
 

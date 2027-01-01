@@ -82,13 +82,6 @@ bool kindOf(const Object &o, const char *name)
 	return b >= 0 && o.isKindOf((unsigned)b);
 }
 
-// RW 0x68BEED: the object's current locomotor has the AIR surface
-bool usesAirborneLocomotor(const Object &obj)
-{
-	const AIUpdateInterface *ai = obj.getAIUpdateInterface();
-	return ai && ai->curLocomotor() && (ai->curLocomotor()->getTemplate().m_surfaces & (unsigned)LOCOMOTORSURFACE_AIR);
-}
-
 bool isZero(const Coord3D &c)
 {
 	return c.x == 0.0f && c.y == 0.0f && c.z == 0.0f;
@@ -113,17 +106,37 @@ std::string DockUpdate::stopLine()
 		   "Dock* bones and whose NumberApproachPositions is -1); a dock with a positive NumberApproachPositions is reported";
 }
 
-// RW 0x99230C
-DockUpdate::DockUpdate(Thing *thing, const DockUpdateModuleData *data)
-	: UpdateModule(thing, data)
-	, m_baseData(data)
+// RW 0x68BEED: the object's current locomotor has the AIR surface
+bool DockUpdate::usesAirborneLocomotor(const Object &obj)
 {
-	m_numberApproachPositions = data->m_numberApproachPositions;
+	const AIUpdateInterface *ai = obj.getAIUpdateInterface();
+	return ai && ai->curLocomotor() && (ai->curLocomotor()->getTemplate().m_surfaces & (unsigned)LOCOMOTORSURFACE_AIR);
+}
+
+// the fields of RW 0x99230C
+void DockUpdate::resetDockState()
+{
+	m_enterPosition = m_dockPosition = m_exitPosition = Coord3D{ 0.0f, 0.0f, 0.0f };
+	m_numberApproachPositions = m_baseData->m_numberApproachPositions;
+	m_numberApproachPositionBones = -1;
+	m_positionsLoaded = false;
+	m_activeDocker = INVALID_ID;
+	m_dockerInside = false;
+	m_dockCrippled = false;
+	m_dockOpen = true;
 	const size_t n = m_numberApproachPositions == DYNAMIC_APPROACH_VECTOR_FLAG ? (size_t)DEFAULT_APPROACH_VECTOR_SIZE
 	                                                                          : (m_numberApproachPositions > 0 ? (size_t)m_numberApproachPositions : 0u);
 	m_approachPositions.assign(n, Coord3D{ 0.0f, 0.0f, 0.0f });
 	m_approachPositionOwners.assign(n, INVALID_ID);
 	m_approachPositionReached.assign(n, false);
+}
+
+// RW 0x99230C
+DockUpdate::DockUpdate(Thing *thing, const DockUpdateModuleData *data)
+	: UpdateModule(thing, data)
+	, m_baseData(data)
+{
+	resetDockState();
 	if (Object *obj = getObject())
 	{
 		obj->logic().noteStop(stopLine()); // the dock positions are the dock object's own (no bones)

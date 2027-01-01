@@ -19,6 +19,7 @@
 #pragma once
 
 #include "Common/ArchiveFileSystem.h"
+#include "Common/BridgeTowerType.h" // the index of RoadType::towerObjectName
 #include "Common/MapObject.h"
 #include "GameEngineDevice/W3DDevice/GameClient/WorldHeightMap.h"
 
@@ -62,15 +63,6 @@ struct RoadType
 	std::string repairedToFX[BODY_STATES][MAX_BRIDGE_BODY_FX];    // +0x114
 	float transitionEffectsHeight = 0.0f;      // +0x144 TransitionEffectsHeight (RW 0x42ED00)
 	int numFXPerType = 0;                      // +0x148 NumFXPerType (parseInt RW 0x42EC5E)
-};
-
-// BridgeTowerType, the index of RoadType::towerObjectName (getTowerObjectName RW 0x6813E2 reads +0x54 + 4 * type)
-enum BridgeTowerType
-{
-	BRIDGE_TOWER_FROM_LEFT = 0,
-	BRIDGE_TOWER_FROM_RIGHT = 1,
-	BRIDGE_TOWER_TO_LEFT = 2,
-	BRIDGE_TOWER_TO_RIGHT = 3,
 };
 
 struct RoadTypeIndex

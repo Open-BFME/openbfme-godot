@@ -340,11 +340,15 @@ func _run_single_player() -> bool:
 	var unlocked: bool = not game._options_file.is_empty() and FileAccess.get_file_as_string(game._options_file).contains("BCU = true")
 	var entries: Array = game.solo_play_entries()
 	entries.sort()
-	var expected := ["BonusCampaign." + ("bttn" if unlocked else "bttnDisabled"), "Expansion1Campaign.bttn", "LoadGame.bttn", "Skirmish.bttn", "WarOfTheRing.bttn"]
-	if game.BFME2_CAMPAIGNS:
-		expected.append_array(["EvilCampaign.bttn", "GoodCampaign.bttn"]) # lane BFME2CAMP1: the BFME2 campaigns are entries of the same list
-		expected.sort()
-	return _check(entries == expected, "the Solo Play list's entries %s are retail's and the BFME2 campaigns' %s (Options.ini BCU %s)" % [entries, expected, unlocked])
+	var expected := ["LoadGame.bttn", "Skirmish.bttn"]
+	if game._shell.is_war_of_the_ring_offered():
+		expected.append("WarOfTheRing.bttn")
+	if game._has_rotwk_campaigns():
+		expected.append_array(["BonusCampaign." + ("bttn" if unlocked else "bttnDisabled"), "Expansion1Campaign.bttn"])
+	if game._has_bfme2_campaigns():
+		expected.append_array(["EvilCampaign.bttn", "GoodCampaign.bttn"])
+	expected.sort()
+	return _check(entries == expected, "the Solo Play list's entries %s match the mounted edition %s (Options.ini BCU %s)" % [entries, expected, unlocked])
 
 
 func _run_eight() -> bool:

@@ -71,8 +71,8 @@ static func _regex_escape(s: String) -> String:
 
 
 ## The game folders the game will use or offer: {found: bool, rotwk, bfme2, source: "env" | "config" | "downloaded" | ""}. found only
-## when both folders exist. The first complete source wins, in the game's order (InstallLocator::configured reads each folder from the
-## environment, then from the config; discover() offers the downloaded folders first).
+## when both folders exist. As in InstallLocator::configured, even one environment override bypasses discovery.
+## Otherwise, use a complete saved choice or the folders offered first by discover().
 static func game_folders(user_dir: String = GameOptions.game_user_dir()) -> Dictionary:
 	var chosen := read_cfg(user_dir.path_join(CONFIG))
 	var from := "config"
@@ -85,8 +85,9 @@ static func game_folders(user_dir: String = GameOptions.game_user_dir()) -> Dict
 		var d: Dictionary = s[1]
 		var r: String = d.get("ROTWK_INSTALL", "")
 		var b: String = d.get("BFME2_INSTALL", "")
-		if r != "" and b != "":
-			return {"found": DirAccess.dir_exists_absolute(r) and DirAccess.dir_exists_absolute(b), "rotwk": r, "bfme2": b, "source": s[0]}
+		var complete := r != "" and b != ""
+		if complete or s[0] == "env":
+			return {"found": complete and DirAccess.dir_exists_absolute(r) and DirAccess.dir_exists_absolute(b), "rotwk": r, "bfme2": b, "source": s[0]}
 	return {"found": false, "rotwk": "", "bfme2": "", "source": ""}
 
 

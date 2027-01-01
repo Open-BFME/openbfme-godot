@@ -280,14 +280,15 @@ TEST_CASE("skirmish ai units: each of the 7 factions as the Medium computer on E
 		CHECK(run.factories >= 1);
 		CHECK(run.unitsQueued >= 2);
 		CHECK(hordes >= 1);
-		// every horde trained is a member of the faction's ArmyDefinition
+		// every horde trained is a member of the faction's ArmyDefinition; a Thrall Master is one, the battalion that takes his place is not
+		const std::set<std::string> called = { "AngmarOrcWarriors", "AngmarWolfRiders", "AngmarRhudaurSpearmen", "AngmarRhudaurSlingers" };
 		const PlayerTemplate *pt = s->world->playerTemplates().findPlayerTemplate(faction);
 		REQUIRE(pt);
 		const ArmyDefinition *army = s->world->skirmishAI().findArmy(pt->m_side);
 		REQUIRE(army);
 		for (const auto &kv : run.army)
 		{
-			bool member = false;
+			bool member = called.count(kv.first) == 1;
 			for (const ArmyMemberDefinition &m : army->members)
 			{
 				member = member || m.unit == kv.first;

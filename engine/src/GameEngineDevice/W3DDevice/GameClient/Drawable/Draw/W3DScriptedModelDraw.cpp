@@ -66,9 +66,9 @@ void W3DScriptedModelDraw::initializeState()
 		// W3DModelDraw::W3DModelDraw (ZH W3DModelDraw.cpp:1741-1746): "all draw modules must have an IDLE state"
 		throw std::runtime_error("*** ASSET ERROR: all draw modules must have an IDLE state");
 	}
-	if (m_data.m_alphaCameraFadeOuterRadius > 0.0f || m_data.m_birthFadeTime != 0 || m_data.m_staticSortLevelWhileFading != -1)
+	if (m_data.m_birthFadeTime != 0 || m_data.m_staticSortLevelWhileFading != -1)
 	{
-		stop("S-096", "the module sets AlphaCameraFade* / BirthFadeTime / StaticSortLevelWhileFading; the camera distance fade and the birth fade are not applied");
+		stop("S-096", "the module sets BirthFadeTime / StaticSortLevelWhileFading; the birth fade and the sort level of the camera distance fade are not applied");
 	}
 	if (m_data.m_dependencySharedModelFlags.any())
 	{

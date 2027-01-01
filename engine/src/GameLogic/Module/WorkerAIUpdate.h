@@ -130,9 +130,11 @@ public:
 
 	void crc(StateHasher &hasher) const override;
 	static std::string stopLine(); ///< [S-5203]
+	// RW 0x8AA6E6 (BFME2 0x8A7010): the supply-truck machine of an AI with a supply interface (the worker's and SupplyTruckAIUpdate's)
+	static std::unique_ptr<AIStateMachine> makeSupplyTruckMachine(AIUpdateInterface &ai);
 
 protected:
-	void commandArriving() override;                                              // RW 0x8AE798 before the gate
+	void commandArriving(CommandSourceType source, int command, Object *target, const Coord3D *position) override; // RW 0x8AE798 before the gate
 	void commandAccepted(CommandSourceType source, int command, Object *target) override;
 	void privateHarvest(const Coord3D &pos, CommandSourceType source) override;  // RW 0x8ACE75
 	void privateDock(Object *dock, CommandSourceType source) override;           // RW 0x8ACE4A
@@ -141,7 +143,6 @@ protected:
 private:
 	void createMachines(); // RW 0x8AD5CA
 	std::unique_ptr<AIStateMachine> makeWorkerMachine();
-	std::unique_ptr<AIStateMachine> makeSupplyTruckMachine();
 	void updateSupplyStatus(); // Object RW 0x690E4E (the CARRYING model condition)
 
 	// the module data (RW 0xC058C8)

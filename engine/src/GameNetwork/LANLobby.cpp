@@ -22,9 +22,10 @@ enum : std::uint8_t
 constexpr std::uint64_t kResendMs = 150;
 constexpr std::uint8_t kLobbyVersion = LANLobby::kVersion;
 // lane P16: the START of a wide (16-slot-record) game; the rest of the datagram is identical to kLobbyVersion (5 before CHEAT-1's Cheat Mode field, 7
-// before WOTR2 milestone 8's game mode, 9 before step 4's resume fields, 11 before Command Point Scaling, 13 before MTU-safe fragmentation, now 15). The legacy START's version byte is kLobbyVersion, so the two share one number space: 13 is never a lobby
-// version (a START of 13 is an older extended one, refused by name)
-constexpr std::uint8_t kExtendedStartVersion = 15;
+// before WOTR2 milestone 8's game mode, 9 before step 4's resume fields, 11 before Command Point Scaling, 13 before MTU-safe fragmentation, 15 before
+// per-slot preorder flags, now 17). The legacy START's version byte is kLobbyVersion, so the two share one number space: 15 is never a lobby
+// version (a START of 15 is an older extended one, refused by name)
+constexpr std::uint8_t kExtendedStartVersion = 17;
 constexpr size_t kMaxDatagramBytes = 65507;
 // OpenBFME wire extension (stop S-724: retail LANMessage at RW 0x84C264 is 472 bytes; OpenBFME's JOIN/START carry ProfileIdentity
 // and NewGameMessage and fragment to <= 1,200 bytes to stay below Ethernet MTU and macOS's 9,216-byte default maxdgram).
@@ -225,7 +226,7 @@ std::vector<std::uint8_t> LANLobby::encodeStart(const LobbyStart &s)
 	NetByteWriter w = header(LOBBY_START);
 	w.u8(s.game.game.serializedSlotCount() == LEGACY_MAX_SLOTS ? kLobbyVersion : kExtendedStartVersion);
 	w.str(s.profile.text);
-	NetPacket::writeNewGameMessage(w, s.game, true, true); // versions 8+: game mode; versions 12+: scaleCommandPoints
+	NetPacket::writeNewGameMessage(w, s.game, true, true, true); // versions 8+: game mode; versions 12+: scaleCommandPoints; versions 16+: slotPreorder
 	w.i32(s.runAhead);
 	w.i32(s.crcInterval);
 	// lane P16: the per-slot network entries follow the record's wire layout: 8 for a legacy (<=8 start) map, 16 for an extended one
@@ -260,7 +261,7 @@ bool LANLobby::decodeStart(const std::vector<std::uint8_t> &d, LobbyStart &out, 
 		return false;
 	}
 	out.profile = ProfileIdentity::fromText(r.str());
-	if (!NetPacket::readNewGameMessage(r, out.game, error, true, true, true, true))
+	if (!NetPacket::readNewGameMessage(r, out.game, error, true, true, true, true, true))
 	{
 		return false;
 	}

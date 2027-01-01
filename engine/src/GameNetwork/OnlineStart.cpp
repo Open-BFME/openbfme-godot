@@ -399,6 +399,15 @@ bool parse(const std::string &json, const ProfileIdentity &ownProfile, const Lim
 		gs.startPos = (int)startPos;
 		gs.teamNumber = (int)team;
 		gs.accepted = true;
+		gs.isPreorder = false;
+		if (const JsonValue *preorder = js.get("preorder"))
+		{
+			if (preorder->type != JsonValue::BOOL)
+			{
+				return fail(error, at + "\"preorder\" must be true or false");
+			}
+			gs.isPreorder = preorder->boolean;
+		}
 		// lane ONLINEMENU-1: the slot's handicap (GameSlot + 0x20; lobby.mjs signAndStart). Absent: a START or replay record written before the lobby
 		// carried one, whose games were all played at 0; present, it must be one of the Handicap combo's values (RW 0x840B9D) or the START is refused
 		gs.handicap = 0;

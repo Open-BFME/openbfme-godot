@@ -28,12 +28,17 @@
 //     VeterancyPipDrawObjectFilter; the images Good_Vet / Good_Vet_Dot, or Evil_Vet / Evil_Vet_Dot when the object's player template is Evil (RW 0x675530); the rank of the tracker's current level (none at rank <= 1 or for a level of RequiredExperience <= 1 without a next one); a horde member
 //     draws none; a HORDE draws them on its banner carrier's drawable (H+0x26C), else its first member's (RW 0x67939F); rank / 5
 //     big icons above rank % 5 dots, centred over the icon anchor's screen point lifted 7 pixels; sizes = image size * (screen / 1024 x 768) * 0.5 / zoom, 2 * that
-//     scale between them. // INFERENCE / NOT PORTED (S-1950, S-1951): the other lists (1: the group number, 3, 5) and the caption, the drawable caption font, the wall upgrade test.
+//     scale between them;
+//   * list 3, the group number (queued RW 0x6792F7 .. 0x67932D, drawn RW 0x673F6D after the marks, RW 0x679A04): a selected drawable (+ 0x43C) whose object the
+//     local player controls and has in a control group: the group's number (GameClient/DrawGroupInfo.h) up and left of the health bar's corner; a HORDE's at its
+//     banner carrier's, else its first member's; a member of a horde draws none.
+// INFERENCE / NOT PORTED (S-1950, S-1951): the other lists (1, 5) and the caption, the drawable caption font, the wall upgrade test.
 
 #pragma once
 
 #include "Common/GameCommon.h"
 #include "Common/INIDataTypes.h"
+#include "GameClient/GUI/GameWindow.h"
 #include "GameLogic/ObjectTypes.h"
 
 #include <cstdint>
@@ -43,6 +48,7 @@
 #include <vector>
 
 class DrawableManager;
+class FontMetricsSource;
 class GameLogic;
 class GameTextSource;
 struct LogicSnapshot;
@@ -50,6 +56,7 @@ class MappedImageCollection;
 class Player;
 class TacticalView;
 class ThingTemplate;
+struct DrawGroupInfo;
 struct ObjectFilter;
 
 struct IconUIOp
@@ -70,6 +77,8 @@ struct IconUIOp
 	ObjectID object = 0;
 	float width = 1.0f;                ///< OPEN_RECT: the outline's line width (Display +0xE0's fifth argument; Render2D Add_Outline)
 	float stageTextSize = 0.0f;        ///< TEXT: a size in 800 x 600 stage pixels, scaled with the window (0: the device's caption size)
+	GameFont font;                     ///< TEXT: drawn in this font, with x its left edge; no name: the device's caption font, x its centre
+	int dropX = 1, dropY = 1;          ///< TEXT with a font: the drop shadow's offset
 };
 
 struct IconUISettings
@@ -80,6 +89,8 @@ struct IconUISettings
 	const MappedImageCollection *images = nullptr;
 	const GameTextSource *text = nullptr;
 	float zoom = 1.0f;                   ///< View::getZoom (+0x124)
+	const DrawGroupInfo *groupInfo = nullptr; ///< drawgroupinfo.ini (null: no group numbers; the HUD reported why)
+	FontMetricsSource *metrics = nullptr;     ///< measures the group numbers
 	// lane OPTS-2 (the OpenBFME Interface option, NOT retail; client only): which objects show a health bar besides retail's selected / moused-over
 	// ones: RETAIL none, DAMAGED those below their maximum health, ALWAYS every one (the kind and visibility rules of RW 0x676346 still apply; lane ZOOM-1:
 	// ALWAYS also takes infantry and cavalry, as AllHealthBars does, so every unit and building of every player shows its bar)
@@ -101,7 +112,7 @@ class DrawableIconUI
 {
 public:
 	static std::string constructionText(const GameTextSource *text, double percent);
-	// the ops of this frame, in retail's list order (0, then 2), drawables in id order within a list
+	// the ops of this frame, in retail's list order (0, 2, then 3), drawables in id order within a list
 	void build(GameLogic &logic, const DrawableManager &drawables, const TacticalView &view, const IconUISettings &settings, const std::set<ObjectID> &selected,
 		ObjectID mousedOver, std::vector<IconUIOp> &out);
 	const std::set<std::string> &notes() const { return m_notes; }

@@ -96,6 +96,7 @@ bool setLook(State &s, int look, float min, float max, float cycle, float phaseD
 
 // the +0xB8 != +0xBC / +0xB8 == +0xBC part of RW 0x673114: one client-frame step
 void update(State &s);
+bool atRest(const State &s); ///< update() would change nothing: no pulse, and the blend is over
 
 // Compose the drawable's other presentation opacity (e.g. projectile fade) with its stealth opacity.
 // Kept in the client-only translation unit so this arithmetic never enters the simulation audit.
@@ -103,6 +104,7 @@ float drawOpacity(float baseOpacity, const State &s);
 
 // the parent branch of RW 0x673114: the member takes the parent drawable's +0xB4 / +0x43E / +0x164. Returns whether +0x43E changed
 bool imitate(State &s, const State &parent);
+bool imitates(const State &s, const State &parent); ///< imitate() would change nothing
 
 // the draw module data's +0x78 query the ctor ANDs into +0x3AB (RW 0x464A02 for the model draw family, RW 0x8BD372 default 1): true unless the entry's
 // data is a W3DModelDrawModuleData with AffectedByStealth clear

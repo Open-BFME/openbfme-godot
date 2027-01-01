@@ -8,6 +8,7 @@
 #include "Common/ModEngineFeatures.h"
 #include "Common/NumericState.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/StructureEditionRules.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
@@ -357,7 +358,8 @@ bool BuildAssistant::isInProducersCommandSet(Object &builder, const ThingTemplat
 			return false;
 		}
 		int revives = 0;
-		for (int i = 0; i < CommandSet::MAX_BUTTONS; ++i)
+		const int slots = StructureEditionRules::commandSetSlots(logic.edition(), CommandSet::MAX_BUTTONS); // one loop with the scan below in the binaries
+		for (int i = 0; i < slots; ++i)
 		{
 			const CommandButton *button = set->getCommandButton(i);
 			if (!button || button->m_command != GUI_COMMAND_REVIVE)
@@ -383,8 +385,10 @@ bool BuildAssistant::isInProducersCommandSet(Object &builder, const ThingTemplat
 		return false;
 	}
 	Player *player = builder.getControllingPlayer();
-	// lane MODS-3: the bound at RW 0x7950E5 is 64 under edain-unchained.commandset-limit (the revive count above keeps 33, as that game.dat does)
-	for (int i = 0; i < CommandSet::slotCapacity(); ++i)
+	// lane MODS-3: the bound at RW 0x7950E5 is 64 under edain-unchained.commandset-limit (the revive count above keeps 33, as that game.dat does); BFME2 1.06: 32
+	// (BFME2 0x792C81, StructureEditionRules.h)
+	const int slots = StructureEditionRules::commandSetSlots(logic.edition(), CommandSet::slotCapacity());
+	for (int i = 0; i < slots; ++i)
 	{
 		const CommandButton *button = set->getCommandButton(i);
 		if (!button)

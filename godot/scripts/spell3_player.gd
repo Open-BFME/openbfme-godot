@@ -196,6 +196,29 @@ func probe_each(ids: Array) -> Array:
 	return out
 
 
+## the attribute modifier lists each object holds (AttributeModifierPool, by name)
+func probe_modifiers(ids: Array) -> Array:
+	var out: Array = []
+	for id in ids:
+		out.append(world.get_object(int(id)).get("modifiers", []))
+	return out
+
+
+## the lists every own soldier gained and no enemy soldier did (Taint / Elven Wood: the area object's aura reaches the caster's side on the painted ground only)
+static func aura_lists(own0: Array, own1: Array, foe0: Array, foe1: Array) -> Array:
+	if own1.is_empty():
+		return []
+	var gained := func(before: Array, after: Array, i: int) -> Array: return after[i].filter(func(n): return not before[i].has(n))
+	var out: Array = gained.call(own0, own1, 0)
+	for i in range(1, own1.size()):
+		var g: Array = gained.call(own0, own1, i)
+		out = out.filter(func(n): return g.has(n))
+	for i in foe1.size():
+		var g: Array = gained.call(foe0, foe1, i)
+		out = out.filter(func(n): return not g.has(n))
+	return out
+
+
 func probe_positions(ids: Array) -> Dictionary:
 	var at := {}
 	for id in ids:
@@ -280,7 +303,7 @@ func accepted_spot(k: int, spot: Vector2, bad: Array = [], force_move: bool = fa
 
 ## the slot k clicked (and the ground at `aim` when it wants a target); the result judged by what the power's class must do:
 ##   OCLSpecialPower: objects made (the damage OCLs: the enemy probes lose health); PlayerHealSpecialPower: the wounded probe healed;
-##   a power with an attribute modifier: victims; the weather powers: the map weather modifier; Devastation: trees felled; Taint / Elven Wood: the area object;
+##   a power with an attribute modifier: victims; the weather powers: the map weather modifier; Devastation: trees felled; Taint / Elven Wood: the area object and its aura on the own soldiers;
 ##   PlayerUpgrade: triggered; ProductionSpeedBonus: a bonus; Untamed Allegiance: a creep defected (n/a without creeps); Scavenger: a passive, active
 func cast_and_judge(k: int, aim: Vector2) -> Dictionary:
 	var me: int = game._local_index
@@ -450,6 +473,8 @@ func cast_and_judge(k: int, aim: Vector2) -> Dictionary:
 	var own0 := probe_health([probes.own[0], probes.own[2]])
 	var foe0 := probe_health(probes.foe)
 	var foe_at0 := probe_positions([probes.foe[0], probes.foe[1]])
+	var own_mods0 := probe_modifiers(probes.own.slice(0, 2)) # the soldiers
+	var foe_mods0 := probe_modifiers(probes.foe.slice(0, 2))
 	var mine0 := object_ids(game._local_name)
 	var spx := slot_pixel(k)
 	if spx.x < 0:
@@ -513,6 +538,8 @@ func cast_and_judge(k: int, aim: Vector2) -> Dictionary:
 			made.append(mine1[id].template)
 	var healed := probe_health([probes.own[0], probes.own[2]]) - own0
 	var own_each1 := probe_each(probes.own)
+	var own_mods1 := probe_modifiers(probes.own.slice(0, 2))
+	var foe_mods1 := probe_modifiers(probes.foe.slice(0, 2))
 	var farm_expected: float = own_each0[2] + farm_drift * float(Time.get_ticks_msec() - cast_t0) / 1000.0
 	var damage := foe0 - probe_health(probes.foe)
 	var flung := probe_moved(foe_at0) # a shockwave (MetaImpactNugget: Undermine) throws the enemy soldiers; the quiet baseline leaves them standing
@@ -544,7 +571,6 @@ func cast_and_judge(k: int, aim: Vector2) -> Dictionary:
 	var triggered: bool = int(eff.get("triggers", 0)) > int(eff0.get("triggers", 0))
 	var ok := false
 	var why := ""
-	var stop := ""
 	var damage_ocl: bool = bool(eff.get("fires_weapons", false)) # the OCL's object fires weapons (FireWeaponUpdate) or floods: the enemy probes must lose health
 	match cls:
 		"OCLSpecialPower":
@@ -554,8 +580,6 @@ func cast_and_judge(k: int, aim: Vector2) -> Dictionary:
 			ok = int(eff.get("created", 0)) > 0 and ((damage > 0.0 or flung >= 10.0) if damage_ocl else (not live_made.is_empty() or damage > 0.0)) # a bombard's projectiles leave nothing but damage
 			why = "made %d object(s) %s, the player's new objects %s; enemy probes lost %.0f, the enemy soldiers thrown %.0f" % [int(eff.get("created", 0)),
 				JSON.stringify(eff.get("created_names", [])), JSON.stringify(live_made.slice(0, 4)), damage, flung]
-			if int(eff.get("created", 0)) == 0 and int(eff.get("unported", 0)) > int(eff0.get("unported", 0)):
-				why += " (an unported create location: stop S-931)"
 		"PlayerHealSpecialPower":
 			# the soldier (Heal) or the farm (Rebuild: HealAffects STRUCTURE) gains: the farm measured against its own drift without a cast
 			ok = triggered and int(eff.get("healed", 0)) > 0 and (own_each1[0] > own_each0[0] or own_each1[2] > farm_expected + 1.0)
@@ -571,12 +595,11 @@ func cast_and_judge(k: int, aim: Vector2) -> Dictionary:
 			ok = triggered and int(eff.get("weather", 0)) != 0 and (not bool(eff.get("has_modifier", false)) or str(eff.get("weather_modifier", "")) != "")
 			why = "weather %d, map modifier '%s', sunbeams %s" % [int(eff.get("weather", 0)), str(eff.get("weather_modifier", "")), str(eff.get("sunbeams", "-"))]
 		"TaintSpecialPower", "ElvenWoodSpecialPower":
-			# review r3: the area object is made, but its terrain area's bonuses are not ported (S-856: RW 0xAD49B0 finds no object in a TAINT / ELVEN_WOOD
-			# area): reported as that stop, not as a pass
-			ok = false
-			why = "area object %s, victims %d; the terrain area's bonuses are not ported (stop S-856)" % [str(eff.get("area_object", false)), int(eff.get("victims", 0))]
-			if triggered and bool(eff.get("area_object", false)):
-				stop = "stop S-856"
+			# lane TAINTAREA-1: the area object's AttributeModifierAuraUpdate gives its list to the caster's units on the painted ground, within its RefreshDelay (2 s)
+			var aura := aura_lists(own_mods0, own_mods1, foe_mods0, foe_mods1)
+			ok = triggered and bool(eff.get("area_object", false)) and not aura.is_empty()
+			why = "area object %s, the own soldiers alone gained %s (own %s -> %s, enemy %s -> %s)" % [str(eff.get("area_object", false)), JSON.stringify(aura),
+				JSON.stringify(own_mods0), JSON.stringify(own_mods1), JSON.stringify(foe_mods0), JSON.stringify(foe_mods1)]
 		"PlayerUpgradeSpecialPower":
 			ok = triggered
 			why = "the player upgrade granted (triggers %d)" % int(eff.get("triggers", 0))
@@ -590,10 +613,6 @@ func cast_and_judge(k: int, aim: Vector2) -> Dictionary:
 			ok = triggered and (not bool(eff.get("has_modifier", false)) or int(eff.get("victims", 0)) > int(eff0.get("victims", 0)))
 			why = "modifier victims %d -> %d" % [int(eff0.get("victims", 0)), int(eff.get("victims", 0))]
 	r["result"] = "ok" if ok else "FAIL"
-	if not ok and why.contains("stop S-931"):
-		r["result"] = "stop S-931" # the registered gap (Dragon Strike): reported, not counted as a harness failure
-	if not ok and stop != "":
-		r["result"] = stop
 	if not left.is_empty():
 		r["result"] = "FAIL"
 		why += "; not isolated: %d object(s) of the cast still there after 15 s of cleanup (%s)" % [left.size(), JSON.stringify(left.slice(0, 5))]
@@ -680,8 +699,6 @@ func _scenario_spellbook() -> String:
 		results.append(r)
 		if r.result == "FAIL":
 			fails.append("%s: %s" % [r.power, r.why])
-		elif r.result != "ok":
-			print("SPELL3 known stop: %s: %s" % [r.power, r.why])
 		hud.camera_look_at(base)
 		await game._step(6)
 	print("SPELL3 TABLE " + JSON.stringify(results))

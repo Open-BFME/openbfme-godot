@@ -619,6 +619,23 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 	return tex;
 }
 
+void W3DTextureCache::rememberHouseSource(const std::string &path, const HouseSource &source)
+{
+	constexpr int64_t maxBytes = 8 * 1024 * 1024;
+	const int64_t bytes = source.Pixels.size();
+	if (bytes > maxBytes || HouseSources.count(path)) return;
+	while (!HouseOrder.empty() && (HouseBytes + bytes > maxBytes || HouseOrder.size() >= 128))
+	{
+		auto oldest = HouseSources.find(HouseOrder.front());
+		HouseBytes -= oldest->second.Pixels.size();
+		HouseSources.erase(oldest);
+		HouseOrder.pop_front();
+	}
+	HouseSources.emplace(path, source);
+	HouseOrder.push_back(path);
+	HouseBytes += bytes;
+}
+
 Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &name, const HouseColorParams &params, std::vector<std::string> &errors, std::vector<std::string> &notes)
 {
 	// an asset pack's replacement first, as Load_Texture: a pack that lays its model's texture out anew needs its own team region
@@ -647,7 +664,23 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 	std::string error;
 	LoadTimer decodeTime(&LoadProfile::decode);
 	Ref<Image> image;
-	if (packFile)
+	const W3DTextureCache::HouseSource *mask = nullptr;
+	if (!packFile && SharedTextures)
+	{
+		const auto cached = SharedTextures->HouseSources.find(res.Path);
+		if (cached != SharedTextures->HouseSources.end()) mask = &cached->second;
+	}
+	if (mask)
+	{
+		++HouseHits;
+		image = Image::create_from_data(mask->Width, mask->Height, false, Image::FORMAT_RGBA8, mask->Pixels);
+		if (!mask->PackedNote.empty())
+		{
+			notes.push_back(mask->PackedNote);
+			PackedHouseTextureNotes[cacheKey] = mask->PackedNote;
+		}
+	}
+	else if (packFile)
 	{
 		image = Load_Asset_Pack_Image(Packs, name, error);
 		if (image.is_null())
@@ -695,6 +728,13 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 	{
 		image->clear_mipmaps();
 		PackedByteArray px = image->get_data();
+		// PackedByteArray detaches on ptrw(). Never recolour an earlier team's output.
+		if (!packFile && SharedTextures && !mask)
+		{
+			const auto note = PackedHouseTextureNotes.find(cacheKey);
+			SharedTextures->rememberHouseSource(res.Path, { px, image->get_width(), image->get_height(),
+				note == PackedHouseTextureNotes.end() ? std::string() : note->second });
+		}
 		Recolor_House_Pixels(params, px.ptrw(), (std::size_t)(px.size() / 4));
 		image->set_data(image->get_width(), image->get_height(), false, Image::FORMAT_RGBA8, px);
 		image->generate_mipmaps();
@@ -947,6 +987,8 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 		specColor = Color(0, 0, 0, 1);
 	}
 
+	key.ParticleMaterial = ParticleMaterial && surf.Kind == MATERIAL_CLASSIC;
+
 	// stop S-5015: the ModelConditionState's `Texture = A B` pairs of the model being built (the SNOW state's KBHall.tga -> KBHall_snow.tga of 159 faction
 	// buildings): every texture this surface names A is loaded as B, before the house colour lookup reads it. INFERENCE: retail's swap routine was not read
 	for (std::string *name : { &tex[0], &tex[1], &normalMapName })
@@ -1066,6 +1108,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	}
 	if (Floor) W3D_Apply_Floor_State(key);
 	key.AlphaOverride = AlphaOverride; // lane BUILD-5 r3
+	key.ObjectShroud = ObjectShroud;
 	key.SelectionDecals = SelectionDecals && key.Blend == W3D_GODOT_BLEND_OPAQUE && !AlphaOverride; // lane SELWALL-1: the generator's opaque surfaces only
 	if (KeyOnly)
 	{
@@ -1123,6 +1166,31 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	out.Material = mat;
 	out.Key = key;
 	return out;
+}
+
+std::string W3D_Material_Difference(const W3DShaderKey &a, const Ref<ShaderMaterial> &materialA, const W3DShaderKey &b, const Ref<ShaderMaterial> &materialB)
+{
+	auto code = [](W3DShaderKey key) {
+		key.Dual = false; // one or two bones per vertex
+		key.Tangents = key.Tangents && key.NormalMap;
+		return Generate_W3D_Shader_Code(key);
+	};
+	if (code(a) != code(b)) return "shader";
+	auto differs = [&](const char *name) { return materialA->get_shader_parameter(name) != materialB->get_shader_parameter(name); };
+	for (const char *name : { "w3d_tex0", "w3d_tex1", "w3d_normal", "w3d_hc_tex" })
+	{
+		if (differs(name)) return "texture";
+	}
+	for (const char *name : { "w3d_diffuse", "w3d_ambient_mat", "w3d_emissive", "w3d_spec_color" })
+	{
+		if (differs(name)) return "colour";
+	}
+	if (Vector3(materialA->get_shader_parameter("w3d_spec_color")) != Vector3() && differs("w3d_shininess")) return "shine"; // without a specular colour it is not seen
+	for (const char *name : { "w3d_alpha_ref", "w3d_bump", "w3d_m0r0", "w3d_m0r1", "w3d_m1r0", "w3d_m1r1" })
+	{
+		if (differs(name)) return name;
+	}
+	return std::string();
 }
 
 } // namespace godot

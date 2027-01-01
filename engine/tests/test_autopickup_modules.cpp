@@ -4,6 +4,7 @@
 
 #include "doctest.h"
 
+#include "AISceneTestUtil.h"
 #include "BuildTestUtil.h"
 #include "PeImage.h"
 #include "StartTestUtil.h"
@@ -214,6 +215,9 @@ TEST_CASE("autopickup1: the Watcher's head scans every ScanDelayTime, grabs a so
 	const Player *computer = playerAtStart(logic, 4);
 	REQUIRE(human);
 	REQUIRE(computer);
+	// the easy computer's roaming defence orders its free units away from frame 35 on, the head too: the first scan comes after a random wait of up to 50 frames
+	// pin: accuracy/construction-dozer-action: the start's new draws (the push out RW 0x8591F4 finds the citadels) move that wait from 15 to 37 frames, past frame 35
+	testutil::deferRoamingDefense(logic, computer->getPlayerIndex());
 	const Coord3D at = besideFortress(logic, human, 700.0f, 0.0f);
 	Object *head = g.live->createObject("WatcherHead", computer->getPlayerIndex(), at, 0.0f, &err);
 	REQUIRE_MESSAGE(head, err);
@@ -328,8 +332,7 @@ TEST_CASE("autopickup1: the WAKE_AUTO_PICKUP button (RW 0x68C8DE) wakes the Moun
 	CHECK(!trees->buttonWake()); // RW 0x8995F3: cleared by the scan
 	CHECK(trees->buttonWoken()); // + 0x29 stays
 	CHECK(orcs->scans() == 0);
-	// NONE +TREE: the terrain tree point (RW 0x67F52B) is reported (S-7160)
-	CHECK(stopHits(logic, "[S-7160]") > before); // tolerance: once for the tree point, once more when a tree object is within 600 (the grab power)
+	CHECK(stopHits(logic, "[S-7160]") == before); // the tree itself: test_troll_tree.cpp
 	for (int i = 0; i < 10; ++i)
 	{
 		g.live->stepFrame();

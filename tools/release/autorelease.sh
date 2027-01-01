@@ -45,7 +45,8 @@
 #      staging branch staging/<version> of the remote, GitHub can only build what it has, and .github/workflows/release-package.yml is
 #      dispatched there once per such platform (RELGH-2: macOS always: the Mac build host is in no release's path any more) (actions_build.py: the run GitHub created for that dispatch, recorded in $WORK/actions.json).
 #      They build while step 4 runs; each is collected after it (4m / 5x), and the staging branch is deleted after the last one and on any
-#      failure (the cleanup). A failed, refused or timed-out run fails the release (no fallback to a host);
+#      failure (the cleanup). A failed, refused or timed-out run fails the release (no fallback to a host); only a run GitHub had no machine
+#      for is started again (actions_build.py no_machine);
 #  4m. (MACREL-1, RELGH-2) the macOS Apple Silicon package, built by release-package.yml on GitHub's macos-15 runner (package_macos.py
 #      at the candidate commit, ad-hoc signed, nothing signed with the release key there), collected here;
 #   5. checks the returned packages on the Deck, with the scripts of a trusted checkout ($WORK/trusted: a fresh worktree of the tag made
@@ -124,7 +125,7 @@
 #   is refused: the Mac is for tests only), OPENBFME_RELEASE_LINUX_BUILDER and OPENBFME_RELEASE_WINDOWS_BUILDER (host: the build host's
 #   library only; actions: GitHub Actions builds the GDExtension too and the build host's, inside the returned package, must be byte for byte
 #   GitHub's: step 5x; the packages and their tests stay on the build host, they need the game files), OPENBFME_RELEASE_ACTIONS_TIMEOUT
-#   (7200: seconds one GitHub build may take, then it is cancelled and the release fails),
+#   (7200: seconds one platform's GitHub build may take, with every run started for it, then it is cancelled and the release fails),
 #   OPENBFME_RELEASE_LEGACY_LAUNCHERS (1; lane ONEZIP-1: 0 leaves the launcher-only archives out of the release, manifest format 3:
 #   only once the launchers published before ONEZIP-1 are retired, docs/RELEASE.md "One archive": they cannot read such a release).
 #   Tests only: OPENBFME_RELEASE_MIN_COMMIT replaces MIN_CONTROL (stand-in mode only).

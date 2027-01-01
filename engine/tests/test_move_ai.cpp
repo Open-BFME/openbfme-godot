@@ -8,6 +8,7 @@
 #include "Common/ModEngineFeatures.h"
 #include "GameLogic/Module/AmbientAIUpdate.h"
 #include "GameLogic/Module/StancesBehavior.h"
+#include "GameLogic/Object/CollisionManager.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -415,11 +416,14 @@ TEST_CASE("move: the collision pass finds overlapping units whatever their size 
 	mw.spawn("Giant", 205.0f, 505.0f);
 	mw.spawn("Giant", 505.0f, 505.0f); // 300 away from the nearest: no overlap
 	mw.frames(2);
-	mw.ai->processCollisions();
+	CHECK(mw.ai->collisionPairsLastFrame() == 1);
+	mw.ai->processCollisions(); // Enhanced mode's own pass finds the same pairs
 	CHECK(mw.ai->collisionPairsLastFrame() == 1);
 	// a small unit between two big ones that do not touch the small one's bucket neighbours
 	mw.spawn("Walker", 355.0f, 505.0f); // 150 from the giant at 205 (radii 60 + 8): clear
 	mw.spawn("Walker", 255.0f, 505.0f); // 50 from the giant at 205 (radii 60 + 8): overlaps it
+	mw.logic->collision().update();
+	CHECK(mw.logic->collision().touchingLastUpdate() == 2);
 	mw.ai->processCollisions();
 	CHECK(mw.ai->collisionPairsLastFrame() == 2);
 }
@@ -467,7 +471,7 @@ TEST_CASE("ambient AI: animals and civilians choose wander goals, respect zero p
 	Object *still = mw.spawn("StillAnimal", 505, 505);
 	Object *civilian = mw.spawn("Civilian", 705, 705);
 	mw.frames(3);
-	CHECK(std::string(AmbientAIUpdate::stopLine()) == "[S-5910] ambient wandering is ported from RotWK AnimalAIUpdate::update (RW 0x882058) and WanderAIUpdate::update (RW 0x8ACAFA): the idle gate, the RNG draws and their order, the SALT_LICK scan, the return-to-origin test (Coord3D::GetLengthEstimate, RW 0x4035AC), ConditionForEntry, and the enemy scan of every UpdateTimer frame with its not-an-ally, alive and KindOf filters. An animal flees with aiFleeFromObject (RW 0x881FF3, state 20), not again from the same enemy while it runs, its FleeDistance widening the safe path once; off the ground layer (RW 0x881FCC) it goes back to its origin first and takes no wander goal there. Not ported: state 19 and WanderAIUpdate WildBeast acquisition, which reports this stop and issues no wander order.");
+	CHECK(std::string(AmbientAIUpdate::stopLine()) == "[S-5910] ambient wandering is ported from RotWK AnimalAIUpdate::update (RW 0x882058): the idle gate, the RNG draws and their order, the SALT_LICK scan, the return-to-origin test (Coord3D::GetLengthEstimate, RW 0x4035AC) and the enemy scan of every UpdateTimer frame with its not-an-ally, alive and KindOf filters. An animal flees with aiFleeFromObject (RW 0x881FF3, state 20), not again from the same enemy while it runs, its FleeDistance widening the safe path once; off the ground layer (RW 0x881FCC) it goes back to its origin first and takes no wander goal there. Not ported: state 19.");
 	const auto report = mw.logic->report();
 	CHECK(std::find(report.stops.begin(), report.stops.end(), AmbientAIUpdate::stopLine()) != report.stops.end());
 	CHECK(mw.aiOf(still)->isIdle());
