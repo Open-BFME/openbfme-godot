@@ -2467,6 +2467,8 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 	case PLAYER_COMPLETED_SPECIAL_POWER:
 	case PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED:
 	{
+		// RW 0x007E4EF4 -> RW 0x00758D83 (list +0x1A408, written by RW 0x007599EA);
+		// BFME2 0x007E4317 -> BFME2 0x0075727C: identical evaluation in both editions.
 		ObjectID source = INVALID_ID;
 		if (c.resolved == PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED)
 		{

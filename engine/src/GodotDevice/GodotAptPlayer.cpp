@@ -3573,6 +3573,7 @@ Dictionary AptMenuPlayer::lobby_state()
 		d["team"] = (int64_t)s.teamNumber;
 		d["start"] = (int64_t)s.startPos;
 		d["handicap"] = (int64_t)s.handicap; // lane OWNERFIX-2
+		d["preorder"] = s.isPreorder;
 		d["name"] = s.isOccupied() ? toGodot(u16ToUtf8(s.name)) : String();
 		slots.push_back(d);
 	}

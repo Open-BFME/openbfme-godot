@@ -1147,12 +1147,15 @@ bool AIUpdateInterface::aiAttackMoveToPosition(const Coord3D &pos, CommandSource
 	return true;
 }
 
+// RW 0x007C80EF / BFME2 0x007C7653 (AICommandInterface::aiAttackMoveToObject, command 0x49 with m_obj = target).
+// INFERENCE: RoutedCommand reuses type 0xF with target populated so subclass routing/deferral preserves the target object.
 bool AIUpdateInterface::aiAttackMoveToObject(Object *target, CommandSourceType source)
 {
 	if (!target || !acceptCommand(source, 0xF)) return false;
 	RoutedCommand command;
 	command.type = 0xF;
 	command.position = *target->getPosition();
+	command.target = target;
 	command.source = source;
 	command.maxShots = 0x7fffffff;
 	if (routeCommand(command)) return true;

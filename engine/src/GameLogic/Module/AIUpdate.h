@@ -158,6 +158,8 @@ public:
 	// lane MODULES-3 r2: the attack-move order passes aiDoCommand's gate (RW 0x667174) before anything changes: a refused order arms nothing (false)
 	// RW 0x696266: direct command 0xF, with the unlimited shot count used by targetless tactics.
 	bool aiAttackMoveToPosition(const Coord3D &goal, CommandSourceType source);
+	// RW 0x007C80EF / BFME2 0x007C7653 (AICommandInterface::aiAttackMoveToObject, command 0x49 with m_obj = goal).
+	// INFERENCE: routed through RoutedCommand type 0xF with target populated so existing subclass deferral paths handle it.
 	bool aiAttackMoveToObject(Object *goal, CommandSourceType source);
 	bool armAttackMove(const Coord3D &goal, CommandSourceType source = CMD_FROM_PLAYER);
 	bool attackMoveActive() const { return m_attackMoveActive; }
