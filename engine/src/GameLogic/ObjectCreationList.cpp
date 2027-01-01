@@ -29,6 +29,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
+#include "GameLogic/Module/RingBodyEldestModules.h"
 #include "GameLogic/Module/SlavedUpdate.h"
 #include "GameLogic/Module/StrafeAreaUpdate.h"
 #include "GameLogic/Module/StructureModules.h"
@@ -449,7 +450,10 @@ void ObjectCreationList::doStuffToObj(GameLogic &logic, const OCLNugget &n, Obje
 	const unsigned d = n.disposition;
 	if ((d & OCLNugget::SPAWNED_MODELCONDITION_TRIGGER) && source && obj->findModule("SpawnedModelConditionCreate"))
 	{
-		unported(logic, m_unportedUses, "SPAWNED_MODELCONDITION_TRIGGER (SpawnedModelConditionCreate RW 0x7A7960)");
+		if (auto *module = dynamic_cast<SpawnedModelConditionCreate *>(obj->findModule("SpawnedModelConditionCreate")))
+		{
+			module->applySpawnerTrigger(source);
+		}
 	}
 	if (d & OCLNugget::LIKE_EXISTING)
 	{

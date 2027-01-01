@@ -16,6 +16,7 @@
 #include "GameLogic/Module/HeroModules.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
 #include "GameLogic/Module/UpgradeModuleClasses.h"
+#include "GameLogic/Module/RingBodyEldestModules.h"
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/BuildStops.h"
@@ -2024,6 +2025,10 @@ GameLogic::Report GameLogic::report() const
 		"every draw; the radar lists are client state), initObject's upgrade refresh and command points (RW 0x693D38 / 0x693D51), the safe occlusion frame (OCCLUDE-1: RW 0x69A687)");
 	r.stops.push_back("[S-146] players: a Player carries the index, name, faction template, type, colour, money, default team and relationships only; energy, sciences, upgrades, build list, AI, command points and the spell book belong to the lanes that port them");
 	r.stops.push_back("[S-149] ActiveBody / HordeContain: the members' facing is inference; ActiveBody's FX / OCL names are stored unresolved (lane DECOMP-1: GlobalData + 0xB4 / + 0xB8 are UnitDamagedThreshold / UnitReallyDamagedThreshold, GameData table RW 0xBFF580 rows RW 0xBFF980 / 0xBFF990)");
+	for (const std::string &line : RainOfFireUpdate::stopLines())
+	{
+		r.stops.push_back(line);
+	}
 	for (const std::string &u : unportedPhaseWork())
 	{
 		r.stops.push_back("[S-143] " + u);
