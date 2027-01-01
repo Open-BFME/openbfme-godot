@@ -7,6 +7,7 @@
 #include "Common/BfmeGame.h"
 #include "Common/INI.h"
 #include "Common/PathIO.h"
+#include "GameClient/MessageStream/HotKey.h"
 #include "GameClient/MessageStream/MetaEvent.h"
 
 #include <cctype>
@@ -467,6 +468,71 @@ std::vector<KeyBindings::Row> KeyBindings::rows() const
 		out.push_back(r);
 	}
 	return out;
+}
+
+std::vector<KeyBindings::HotKeyConflict> KeyBindings::hotKeyConflicts(const std::vector<HotKeyTranslator::Entry> &entries) const
+{
+	auto foldAscii = [](char32_t c) -> char32_t { return (c >= U'A' && c <= U'Z') ? (c - U'A' + U'a') : c; };
+	std::vector<HotKeyConflict> out;
+	for (int a = 0; a < ActionCount; ++a)
+	{
+		const Action action = (Action)a;
+		const Binding &b = m_bindings[a];
+		if (b.key == KEY_NONE || b == defaultBinding(action))
+		{
+			continue;
+		}
+		// HotKeyTranslator accepts no-modifier and Shift-only presses, refusing Ctrl and Alt (RW 0x75B0E1).
+		// Held camera actions fire whatever modifier is down, so they always overlap; press actions overlap only without Ctrl/Alt.
+		if (!isHeld(action) && (b.modState & (MOD_CTRL | MOD_ALT)) != 0)
+		{
+			continue;
+		}
+		const char32_t ch = HotKeyTranslator::usCharOf(b.key);
+		if (ch == 0)
+		{
+			continue;
+		}
+		const char32_t folded = foldAscii(ch);
+		for (const HotKeyTranslator::Entry &e : entries)
+		{
+			if (e.availability == HotKeyTranslator::Availability::Hidden || e.key == 0)
+			{
+				continue;
+			}
+			if (foldAscii(e.key) == folded)
+			{
+				HotKeyConflict c;
+				c.action = action;
+				c.hotkey = e.key;
+				c.slot = e.slot;
+				c.inPalantir = e.inPalantir;
+				out.push_back(c);
+				break;
+			}
+		}
+	}
+	return out;
+}
+
+std::string KeyBindings::hotKeyConflictMessage(const HotKeyConflict &conflict, const Binding &binding)
+{
+	std::string msg = std::string(actionName(conflict.action)) + " = " + bindingText(binding) + ": conflicts with active command button hotkey '";
+	if (conflict.hotkey >= 0x20 && conflict.hotkey < 0x7F)
+	{
+		msg.push_back((char)conflict.hotkey);
+	}
+	else
+	{
+		msg += "?";
+	}
+	msg += "'";
+	if (conflict.slot >= 0)
+	{
+		msg += conflict.inPalantir ? " (palantir slot " : " (slot ";
+		msg += std::to_string(conflict.slot) + ")";
+	}
+	return msg;
 }
 
 bool KeyBindings::loadForGame(ArchiveFileSystem &fs, const std::string &path, KeyBindings &keys, std::string *error)
