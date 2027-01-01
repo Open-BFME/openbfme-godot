@@ -41,8 +41,10 @@ struct DrawableShroudLook
 
 	// `objectShroud`: the presented ObjectShroudStatus for the local player (0 OBJECTSHROUD_INVALID: no shroud displayed; no record and ALWAYS_VISIBLE present CLEAR, RW 0x68D8F7)
 	// `viewerKey`: whose shroud it is (viewerKeyOf); another viewer (a caster's / observer's POV switch) starts without a clear frame (INFERENCE, S-4970)
-	void update(int objectShroud, bool effectivelyDead, UnsignedInt logicFrame, unsigned long long viewerKey = 0)
+	// Returns whether the drawable was uncovered: fullyObscured went from set to clear for the same viewer (RW 0x678F81 .. 0x678F8C: EvaSighting.h)
+	bool update(int objectShroud, bool effectivelyDead, UnsignedInt logicFrame, unsigned long long viewerKey = 0)
 	{
+		const bool wasObscured = fullyObscured && viewerKey == viewer;
 		if (viewerKey != viewer)
 		{
 			viewer = viewerKey;
@@ -67,5 +69,6 @@ struct DrawableShroudLook
 		}
 		fullyObscured = ss >= (int)OBJECTSHROUD_FOGGED;
 		hidden = ss == (int)OBJECTSHROUD_SHROUDED;
+		return wasObscured && !fullyObscured;
 	}
 };

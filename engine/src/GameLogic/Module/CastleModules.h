@@ -110,6 +110,7 @@
 #include "GameLogic/Module/DamageModule.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -195,6 +196,8 @@ public:
 	const std::vector<ObjectID> &members() const { return m_members; }
 	const std::vector<ObjectID> &crew() const { return m_crew; }
 	const std::vector<ObjectID> &defenseFoundations() const { return m_defenseFoundations; }
+	// RW 0x7999E2: the callback on the castle, its occupant (null: none), then the lists + 0x74, + 0x50, + 0x68, + 0x5C (null: gone)
+	void forEachPart(const std::function<void(Object *)> &fn);
 	bool keepGone() const { return m_keepGone; }
 	float timer() const { return m_timer; }
 	// RW 0x79BE6A: makes the layout's objects (see the file comment); false + the reason in lastError()

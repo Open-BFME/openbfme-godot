@@ -44,12 +44,12 @@ void Eva::setEnabled(bool enabled)
 	m_enabled = enabled;
 }
 
-bool Eva::reportEventByName(const std::string &name, const Coord3D *position, double nowMs)
+bool Eva::reportEventByName(const std::string &name, const Coord3D *position, double nowMs, const Coord3D *where)
 {
-	return reportEvent(m_ini.eva.findIndex(name, false), position, nowMs);
+	return reportEvent(m_ini.eva.findIndex(name, false), position, nowMs, where);
 }
 
-bool Eva::reportEvent(int index, const Coord3D *position, double nowMs)
+bool Eva::reportEvent(int index, const Coord3D *position, double nowMs, const Coord3D *where)
 {
 	const EvaEventRecord *r = m_ini.eva.record(index, false);
 	if (!r || !m_enabled)
@@ -88,6 +88,9 @@ bool Eva::reportEvent(int index, const Coord3D *position, double nowMs)
 	p.reportedMs = nowMs;
 	p.hasPosition = position != nullptr;
 	p.position = position ? *position : Coord3D();
+	const Coord3D *jump = where ? where : position; // RW 0x5DC455
+	p.hasJump = jump != nullptr;
+	p.jump = jump ? *jump : Coord3D();
 	m_pending.push_back(p);
 	return true;
 }
@@ -211,13 +214,13 @@ void Eva::update(double nowMs)
 	if (m_speech >= AHSV_FirstHandle)
 	{
 		++m_counters.played;
-		if (rec.countAsJumpToLocation && chosen.hasPosition) // RW 0x5DD80D .. 0x5DD826
+		if (rec.countAsJumpToLocation && chosen.hasJump) // RW 0x5DD80D .. 0x5DD826
 		{
 			if (m_jumpPositions.size() >= kMaxJumpPositions)
 			{
 				m_jumpPositions.erase(m_jumpPositions.begin());
 			}
-			m_jumpPositions.push_back(chosen.position);
+			m_jumpPositions.push_back(chosen.jump);
 		}
 	}
 	else

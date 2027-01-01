@@ -224,6 +224,21 @@ TEST_CASE("eva: an event that plays gives its position to the space bar once (RW
 	CHECK_FALSE(r.eva->reportEventByName("BuildingLost", nullptr, r.t));
 }
 
+TEST_CASE("eva: a report that names where it happened sends the space bar there, not to the voice's place (RW 0x5DC455)")
+{
+	EvaRig r;
+	const Coord3D voice{ 100, 100, 0 }, where{ 900, 900, 0 };
+	r.eva->reportEventByName("BuildingLost", &voice, r.t, &where);
+	CHECK(r.eva->takeJumpPositions().empty()); // reported, not yet played
+	r.run(30.0);
+	const std::vector<Coord3D> got = r.eva->takeJumpPositions();
+	REQUIRE(got.size() == 1);
+	CHECK(got[0].x == 900.0f);
+	Coord3D last;
+	REQUIRE(r.eva->lastPlayedPosition(r.ini.eva.findIndex("BuildingLost", false), &last));
+	CHECK(last.x == 100.0f); // the voice's
+}
+
 TEST_CASE("eva retail: BuildingStolen for the Elves plays CampElfBuildingLost through the real audio INI and archives, for every side of the event")
 {
 	retailtest::Mount *mount = retailtest::pureMount();

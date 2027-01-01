@@ -23,6 +23,7 @@
 #include "GameClient/MapObjectDrawables.h"
 #include "GameLogic/GameLogic.h"
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <set>
@@ -100,6 +101,10 @@ public:
 	// hides counts as hidden only while that shroud is displayed (ShroudView::displayed)
 	void updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
 		const std::function<void(const std::string &, const Coord3D *)> &reportEva = {});
+
+	// EvaSighting.h: the drawables the shroud uncovered since the last call, on the HUD's pass (the logic worker is idle). Without `report` TheEva hears them
+	void updateEvaSightings(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented, float voiceScanRange,
+		const EvaSighting::ReportFn &report = {});
 
 	struct Report
 	{
@@ -184,6 +189,7 @@ private:
 	std::vector<DrawableID> m_swayDrawables; ///< Wave 2 (#642): drawables with active SwayClientUpdate modules
 	bool m_swayStepped = false;              ///< whether m_swayClientFrame is set
 	unsigned m_swayClientFrame = 0;          ///< the client frame of the last sway step (one step per client frame)
+	std::atomic<bool> m_anyUncovered{ false }; ///< a drawable waits for updateEvaSightings (set by the sync's chunks)
 	std::vector<DrawableID> m_pendingEvaAnnounces; ///< Wave 2 (#642): drawables with pending EvaAnnounceClientCreate modules
 	bool m_evaNotResumed = false; ///< a loaded save made such a drawable: S-7780 is to be noted
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)
