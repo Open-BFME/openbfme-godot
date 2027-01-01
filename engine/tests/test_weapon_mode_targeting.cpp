@@ -57,6 +57,22 @@ Object DualRangefinder
   Behavior = AIUpdateInterface ModuleTag_AI
   End
 End
+Object DualRider
+  KindOf = CAVALRY ARCHER CAN_ATTACK SELECTABLE
+  WeaponSet
+    Conditions = None
+    Weapon = PRIMARY SwordWeapon
+  End
+  WeaponSet
+    Conditions = WEAPONSET_TOGGLE_1
+    Weapon = SECONDARY BowWeapon
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+End
 Object TestStructure
   KindOf = STRUCTURE SELECTABLE
   Geometry = BOX
@@ -105,6 +121,10 @@ TEST_CASE("weapon mode targeting: automatic bow acquisition follows the archer c
 	CHECK(scan() == nullptr);
 	CHECK(info->getPriority(*hero, *building, false) == 35.0f);
 	WeaponSetToggle::setObjectWeaponSetFlag(*hero, WeaponSetToggle::WEAPONSET_TOGGLE_1, true);
+	auto &infantry = w.store.data().combatChains[0];
+	infantry.targetTypes[0] = 6;
+	infantry.targetPriorityModifiers[0] = 40.0f;
+	CHECK(info->getPriority(*hero, *building, true) == 35.5f);
 	CHECK(scan() == building);
 	WeaponSetToggle::setObjectWeaponSetFlag(*hero, WeaponSetToggle::WEAPONSET_TOGGLE_1, false);
 	Object *soldier = w.unit("Dummy", 'B', 420, 300);
@@ -147,4 +167,23 @@ TEST_CASE("weapon mode targeting: sword-first archer uses the melee chain and to
 	CHECK(info->getPriority(*unit, *building, true) == 36.0f);
 	WeaponSetToggle::setObjectWeaponSetFlag(*unit, WeaponSetToggle::WEAPONSET_TOGGLE_1, true);
 	CHECK(info->getPriority(*unit, *building, true) == 0.0f);
+}
+
+TEST_CASE("weapon mode targeting: a secondary-only bow switches back to an unclassified rider's cavalry chain")
+{
+	ModeWorld w;
+	auto &cavalry = w.store.data().combatChains[3];
+	cavalry.targetTypes[0] = 6;
+	cavalry.targetPriorityModifiers[0] = 80.0f;
+	Object *rider = w.unit("DualRider", 'A', 300, 300);
+	Object *building = w.unit("TestStructure", 'B', 360, 300);
+	auto *ai = rider->getAIUpdateInterface();
+	REQUIRE(ai);
+	const auto *info = ai->attackInfo();
+	REQUIRE(info);
+	CHECK(info->getPriority(*rider, *building, true) == 36.0f);
+	WeaponSetToggle::setObjectWeaponSetFlag(*rider, WeaponSetToggle::WEAPONSET_TOGGLE_1, true);
+	CHECK(info->getPriority(*rider, *building, true) == 0.0f);
+	WeaponSetToggle::setObjectWeaponSetFlag(*rider, WeaponSetToggle::WEAPONSET_TOGGLE_1, false);
+	CHECK(info->getPriority(*rider, *building, true) == 36.0f);
 }

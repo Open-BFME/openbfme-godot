@@ -29,13 +29,13 @@ namespace
 // Indices in SkirmishAI::TheAIKindOfNames (RW 0xDB55C8).
 constexpr int kInfantry = 0, kArcher = 1, kCavalry = 3, kStructure = 6;
 
-// Enhanced-only: use the selected PRIMARY for targeting, without changing the player's
+// Enhanced-only: use the toggled weapon for targeting, without changing the player's
 // stance slot, its modifiers, or the unit's threat category as perceived by other units.
 int weaponModeChain(const Object &hunter, int original)
 {
 	const ObjectWeapons *weapons = hunter.getWeapons();
 	const WeaponTemplateSet *active = weapons ? weapons->templateSet() : nullptr;
-	if (!active || !active->m_template[PRIMARY_WEAPON])
+	if (!active)
 	{
 		return -1;
 	}
@@ -59,26 +59,32 @@ int weaponModeChain(const Object &hunter, int original)
 	{
 		return -1;
 	}
-	const WeaponTemplate *primary = active->m_template[PRIMARY_WEAPON];
-	const WeaponTemplate *alternate = other->m_template[PRIMARY_WEAPON];
-	if (!alternate || primary->m_meleeWeapon == alternate->m_meleeWeapon)
+	// Mounted archers can switch from a PRIMARY lance to a SECONDARY-only
+	// bow. Resolve each set independently, including just after a toggle
+	// when no target has been acquired and the current slot can be empty.
+	const auto modeWeapon = [](const WeaponTemplateSet &set) {
+		return set.m_template[PRIMARY_WEAPON] ? set.m_template[PRIMARY_WEAPON] : set.m_template[SECONDARY_WEAPON];
+	};
+	const WeaponTemplate *selected = modeWeapon(*active);
+	const WeaponTemplate *alternate = modeWeapon(*other);
+	if (!selected || !alternate || selected->m_meleeWeapon == alternate->m_meleeWeapon)
 	{
 		return -1;
 	}
 	// Hordes use rangefinders, not projectile weapons. Some bow heroes and
 	// mounted archers lack ARCHER, while thrown rocks and bombs aren't bows.
-	const WeaponTemplate *bow = primary->m_meleeWeapon ? alternate : primary;
+	const WeaponTemplate *bow = selected->m_meleeWeapon ? alternate : selected;
 	if (!hunter.isKindOfName("ARCHER") &&
 	    (!(bow->m_antiMask & (WEAPON_ANTI_AIRBORNE_VEHICLE | WEAPON_ANTI_AIRBORNE_MONSTER)) ||
 	     !(hunter.isKindOfName("HERO") || hunter.isKindOfName("CAVALRY"))))
 	{
 		return -1;
 	}
-	if (!primary->m_meleeWeapon)
+	if (!selected->m_meleeWeapon)
 	{
 		return kArcher;
 	}
-	return original == kArcher ? (hunter.isKindOfName("CAVALRY") ? kCavalry : kInfantry) : original;
+	return original < 0 || original == kArcher ? (hunter.isKindOfName("CAVALRY") ? kCavalry : kInfantry) : original;
 }
 
 // RW 0x6A92EC (AICombatChain's constructor, through SkirmishAIData's RW 0x6A9807): TargetTypes -1, modifiers 0. The data TheSkirmishAIManager holds
@@ -132,7 +138,8 @@ float AttackPriorityInfo::doModPriorityByCombatChain(float priority, const Objec
 	// RW 0x758B68: the hunter's ThreatBreakdown AIKindOf (template + 0x530)
 	GameLogic &logic = hunter.logic();
 	const int original = AIThreatFinder::threatCategory(*hunter.getTemplate());
-	const int mode = logic.uber() ? weaponModeChain(hunter, original) : -1;
+	// BFME1's experimental data keeps its authored priorities in either profile.
+	const int mode = logic.uber() && !logic.things().bfme1Data() ? weaponModeChain(hunter, original) : -1;
 	const int chain = mode >= 0 ? mode : original;
 	if (chain < 0 || chain >= SkirmishAI::AI_KINDOF_COUNT)
 	{
