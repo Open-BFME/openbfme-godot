@@ -105,9 +105,9 @@ def test_a_published_launcher_on_its_default_channel_updates_to_the_plain_releas
     r = launch(tmp_path, server, keys["release"], "--update", "--play", exe=exe)
     assert r.code == 0 and r.has("update installed v0.4.6") and r.has("play v0.4.6"), r
     assert "played v0.4.6 from" in played(tmp_path)
-    # the channel it does this on: stable, the v0.4.5 launcher's default (the old launcher stored no pick)
+    # the channel it does this on: preview (Nightly), the unified alpha default channel (includes plain releases too)
     r = launch(tmp_path, server, keys["release"], "--update", exe=exe)
-    assert r.code == 0 and r.has("up to date: v0.4.6 installed, newest stable release v0.4.6"), r
+    assert r.code == 0 and r.has("up to date: v0.4.6 installed, newest preview release v0.4.6"), r
     server.publish("v0.5.0", one_download_release(tmp_path / "n2", "v0.5.0", keys["release"], None, b"the launcher of v0.5.0", fmt=3))
     r = launch(tmp_path, server, keys["release"], "--update", "--self-update", "--list", exe=exe)
     assert r.code == 0 and r.has("update installed v0.5.0") and r.has("launcher update v0.5.0 staged"), r

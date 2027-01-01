@@ -56,6 +56,8 @@ bool isEquivalentTo(const ThingTemplate *a, const ThingTemplate *b);
 
 // RW 0x763543
 bool allows(GameLogic &logic, const ObjectFilter &filter, const ThingTemplate *tmpl, const Player *objectPlayer, const Player *otherPlayer);
+// steps 3 to 6 of it: the names, the masks and the rule, whoever owns the thing
+bool allowsTemplate(GameLogic &logic, const ObjectFilter &filter, const ThingTemplate &tmpl);
 // RW 0x7640C1: the object's template and controlling player
 bool allows(GameLogic &logic, const ObjectFilter &filter, const Object &obj, const Player *otherPlayer);
 // lane MODCOMPAT-MOD1: RW 0x76379C(mask, 0, 0), the filter asked about a KindOf mask with no template and no players (AutoPickUpUpdate's tree test RW

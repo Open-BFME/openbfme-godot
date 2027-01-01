@@ -173,6 +173,7 @@ public:
 	// (filled in by the compiler) to waitIdle, which names the site of every blocking wait (logicWaitSites)
 	GameLogic &logic(const char *file = __builtin_FILE(), int line = __builtin_LINE()) { holdLogic(file, line); return *m_logic; }
 	DrawableManager &drawables() { return *m_drawables; }
+	WW3DAssetManager &assets() { return m_assets; } ///< the drawables' models (client side only)
 	// RENDER-2: the launch bone provider the logic's projectile launches ask (CombatState::setLaunchOffsets)
 	DrawableLaunchBones &launchBones(const char *file = __builtin_FILE(), int line = __builtin_LINE()) { holdLogic(file, line); return *m_launchBones; }
 	const LoadedMap &map() const { return m_map; }
@@ -300,6 +301,8 @@ public:
 	std::string logicFailure() const;
 	// the exception's what(), or a name for one that is no std::exception
 	static std::string describeWorkerFailure(std::exception_ptr failure);
+	// Load roads.ini Bridge blocks into logic.bridges(); fatal on RotWK / BFME2, reported under S-5017 on BFME1.
+	static bool loadBridgeTemplates(ArchiveFileSystem &fs, GameLogic &logic, std::string *error);
 	// diagnostic (tests, --crash-test-logic): the worker's next frame throws std::runtime_error(text)
 	void setWorkerFrameFailure(const std::string &text);
 	struct ClientWindowStats
@@ -381,6 +384,7 @@ public:
 	struct Report
 	{
 		std::string map;
+		std::string mapsFolder = "maps"; ///< NewGameStart::mapsFolder: where `map`'s folder is
 		size_t mapObjects = 0;                  ///< ObjectsList entries
 		size_t classifiedFull = 0, clientOnlyObjects = 0;
 		MapObjectLoopResult loop;

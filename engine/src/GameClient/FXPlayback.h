@@ -76,6 +76,11 @@ public:
 	// lane FX-4: a ViewShake nugget (RW 0x5DFF32 -> TheTacticalView vslot 0x1AC = W3DView::shake RW 0x486D86) with the angle already drawn from the client stream:
 	// true when the world shook its camera (else it is noted as an event, as before)
 	virtual bool viewShake(const Coord3D & /*epicenter*/, int /*type*/, float /*angle*/) { return false; }
+	// a Laser nugget's laser (FXServices::laser): true when the world took it (else it is noted as an event)
+	virtual bool laser(const std::string & /*laserTemplate*/, const FXObject * /*parent*/, const Coord3D * /*start*/, const Coord3D * /*end*/,
+		const FXObject * /*secondary*/) { return false; }
+	// one client frame, before its particle systems move (RW GameClient::update runs the drawables' client updates first)
+	virtual void clientStep() {}
 	// lane WEATHER-1: the map's weather the FXList nuggets filter on (RW TheWritableGlobalData + 0x138: 0 NORMAL, 1 SNOWY; the map's WorldInfo "weather")
 	virtual int mapWeather() const = 0;
 };

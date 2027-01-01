@@ -32,7 +32,7 @@ const REQUIRED_ROWS := {
 		"Retail.AdvancedOption8", "Retail.Detail"],
 	"Audio": ["OpenBFMEAudioDevice", "OpenBFMEMasterVolume", "OpenBFMEMuteUnfocused", "Retail.AmbientVolume", "Retail.EAX3", "Retail.HighAudioQuality",
 		"Retail.MovieVolume", "Retail.MusicVolume", "Retail.SoundFxVolume", "Retail.VoiceVolume"],
-	"Camera": ["OpenBFMEConfineMouse", "OpenBFMEEdgeScroll", "OpenBFMEFreeCamera", "OpenBFMEInvertDragScroll", "OpenBFMEMaxZoomOut", "OpenBFMERotateSpeed",
+	"Camera": ["OpenBFMEBattleLines", "OpenBFMEConfineMouse", "OpenBFMEEdgeScroll", "OpenBFMEFreeCamera", "OpenBFMEInvertDragScroll", "OpenBFMEMaxZoomOut", "OpenBFMERotateSpeed",
 		"Retail.ScrollSpeed"],
 	"Interface": ["AlternateMouseSetup", "OpenBFMECrashReports", "OpenBFMEGameClock", "OpenBFMEHealthBars", "OpenBFMEMainMenuStyle", "OpenBFMEPingKey", "OpenBFMEPingWheel", "OpenBFMEUIScale", "Retail.HealthBars"],
 	"Online": ["OpenBFMEShareResults", "OpenBFMEShowPing", "Retail.OnlineIp", "Retail.OnlinePortNum", "Retail.RefreshNat", "Retail.SendDelay",
@@ -43,8 +43,8 @@ const REQUIRED_ROWS := {
 const REQUIRED_BAR := ["accept", "cancel", "reset"]
 const REQUIRED_MAIN := ["MultiPlayNav", "MyHeroes", "OptionsNav", "QuitMainMenu", "SoloPlayNav", "corner"] # the corner button (a 194 x 105 box) has no name
 const REQUIRED_SUB := {
-	# lane BFME2CAMP1 (owner): RotWK's list also has BFME2's Evil / Good Campaign rows (an OpenBFME addition, AptMainMenu.h ExtraRows)
-	"SoloPlayNav": ["BonusCampaign", "EvilCampaign", "Expansion1Campaign", "GoodCampaign", "LoadGame", "Skirmish", "WarOfTheRing"],
+	# EDITION-1: RotWK's native Solo Play list only exposes campaigns loaded by RotWK's own legend
+	"SoloPlayNav": ["BonusCampaign", "Expansion1Campaign", "LoadGame", "Skirmish", "WarOfTheRing"],
 	"MultiPlayNav": ["LocalNetwork", "Online", "Replay"],
 	"OptionsNav": ["AdvancedSettings", "Credits", "Settings"],
 }

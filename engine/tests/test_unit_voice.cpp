@@ -9,6 +9,7 @@
 
 #include "Common/Audio/AudioIni.h"
 #include "Common/Audio/AudioEntryPoints.h"
+#include "Common/Audio/AudioEditionRules.h"
 #include "GameClient/LiveGameAudio.h"
 #include "GameClient/UnitVoiceResponse.h"
 #include "GameLogic/ActionManager.h"
@@ -543,6 +544,19 @@ TEST_CASE("unit voice: enter kinds: VoiceGarrison into a structure, VoiceGetHeal
 	CHECK(UnitVoiceResponse::voiceTargetArgument(MSG_DO_GUARD_OBJECT) == 0);
 	CHECK(UnitVoiceResponse::voiceTargetArgument(MSG_CREATE_SELECTED_GROUP) == -1);
 	CHECK(UnitVoiceResponse::voiceTargetArgument(MSG_DO_MOVETO) == -1);
+}
+
+TEST_CASE("unit voice edition: the same empty contain returns the BFME2 1.06 enter id")
+{
+	VoiceRig r;
+	REQUIRE(r.f.w.load("Object Keep\n  KindOf = STRUCTURE SELECTABLE\nEnd\n", INI_LOAD_OVERWRITE, "enter-edition.ini").empty());
+	r.f.logic->setEdition(GameEdition::BFME2_106);
+	const ObjectID keep = r.make("Keep");
+	const Object *target = r.f.logic->findObjectByID(keep);
+	REQUIRE(target);
+	CHECK(static_cast<int>(ActionManager::getEnterMessage(*target, {})) == 0xAF); // BFME2 0x81C5F6: ENTER
+	CHECK(AudioEditionRules::enterKind(GameEdition::BFME2_106, static_cast<int>(ActionManager::getEnterMessage(*target, {}))) ==
+		  AudioEditionRules::EnterKind::Enter);
 }
 
 // LOCAL-6: SpecialPower UnitSpecificSoundToUse* looks up in UnitSpecificSounds (RW 0x8DF7FE, 0x8DFCE1, 0x898069)

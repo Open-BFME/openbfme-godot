@@ -177,6 +177,8 @@ public:
 	// The mouse in stage pixels: kind 0 move, 1 left button down, 2 up. Moves set the pointed row (the help line); a press on a tab is the page's
 	// (returns true: the gadgets and the movie must not see it).
 	bool mouse(int kind, float x, float y);
+	// For a page covering a menu. Its gadgets, then its buttons, take priority over the movie.
+	bool modalMouse(int kind, float x, float y);
 
 	// The page's frames and texts, drawn before (under) the gadgets.
 	void decorate(GadgetDrawList &out) const;
@@ -232,6 +234,7 @@ private:
 	std::vector<OpenBFMEPageEvent> m_events;
 	std::function<void(const OpenBFMEPageEvent &)> m_sink;
 	bool m_shown = false;
+	bool m_dismissingList = false;
 	bool m_syncing = false; // set while the page itself moves a gadget (no events)
 	int m_hoverRow = -1;
 	int m_helpTop = kHelpTop;

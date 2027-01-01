@@ -32,6 +32,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/Module/HeroModules.h"
 #include "GameLogic/Module/SpellBookPowers.h"
+#include "GameLogic/Module/SpellEffectModules.h"
 #include "GameLogic/Module/StealthAbilityModules.h"
 #include "GameLogic/Module/WeaponChangeSpecialPower.h"
 #include "GameLogic/Object/AttributeModifierPool.h"
@@ -202,7 +203,64 @@ struct Targets
 	Object *enemyUnit = nullptr, *enemyBuilding = nullptr, *allyUnit = nullptr, *neutralBuilding = nullptr;
 };
 
-std::vector<float> expectedHits(const WeaponTemplate &w, const Object &victim, const Player *attackerPlayer, std::string &text, const Object *attacker = nullptr);
+// one DamageNugget against one victim: its damage, what the armour and the nugget's scalars leave of it, and what the attacker's bonuses do to it
+struct NuggetHit
+{
+	float damage;  ///< its Damage times the DamageScalar that takes the victim
+	float armor;   ///< the armour's coefficient
+	bool takesAdd; ///< AcceptDamageAdd
+	bool magic;    ///< SPELL_DAMAGE instead of DAMAGE_MULT
+	bool innate;   ///< the weapon's UseInnateAttributes: DAMAGE_MULT counts the innate lists (SPELL_DAMAGE always does)
+	/// (damage + DAMAGE_ADD) x DAMAGE_MULT against the armour (FillDamageInfo's steps 4 and 5)
+	float with(float add, float mult, float multWithoutInnate, float spell) const
+	{
+		return (damage + (takesAdd && damage != 0.0f ? add : 0.0f)) * (magic ? spell : (innate ? mult : multWithoutInnate)) * armor;
+	}
+};
+std::vector<float> expectedHits(const WeaponTemplate &w, const Object &victim, const Player *attackerPlayer, std::string &text, const Object *attacker = nullptr,
+								std::vector<NuggetHit> *nuggets = nullptr);
+
+// the weapons an object's FireWeaponUpdate modules fire around it all the time (Karsh's ChillSoulRadiusWeapon: 1 MAGIC to the enemies within 50)
+std::vector<const WeaponTemplate *> auraWeapons(const Object &o)
+{
+	std::vector<const WeaponTemplate *> out;
+	for (const std::unique_ptr<BehaviorModule> &m : o.modules())
+	{
+		const FireWeaponUpdate *f = dynamic_cast<const FireWeaponUpdate *>(m.get());
+		const FireWeaponUpdateModuleData *d = f ? dynamic_cast<const FireWeaponUpdateModuleData *>(f->getModuleData()) : nullptr;
+		for (size_t i = 0; d && i < d->m_nuggets.size(); ++i)
+		{
+			if (const WeaponTemplate *w = shared().world->weaponStores().weapons().findWeaponTemplate(d->m_nuggets[i].weaponName))
+			{
+				out.push_back(w);
+			}
+		}
+	}
+	return out;
+}
+
+// a horde none of whose members has a weapon (the Necromancer and his acolytes: no WeaponSet): its own weapon only passes the attack on (HordeAttackNugget),
+// so an attack order takes no health
+bool unarmedHorde(const Object &o)
+{
+	const ContainModuleInterface *c = const_cast<Object &>(o).getContain();
+	if (!c || !o.isKindOfName("HORDE") || !const_cast<ContainModuleInterface *>(c)->getContainedItemsList() || const_cast<ContainModuleInterface *>(c)->getContainedItemsList()->empty())
+	{
+		return false;
+	}
+	for (Object *m : *const_cast<ContainModuleInterface *>(c)->getContainedItemsList())
+	{
+		ObjectWeapons *w = m->getWeapons();
+		for (int slot = 0; w && slot < WEAPONSLOT_COUNT; ++slot)
+		{
+			if (w->weaponInSlot(slot))
+			{
+				return false;
+			}
+		}
+	}
+	return true;
+}
 
 // The hits the caster (the unit and its horde's members) lands, frame by frame: a victim's health drop in a frame whose body records one of the
 // casters as its last damager in that frame (ActiveBody's last damage record, RW + 0xAC)
@@ -214,6 +272,10 @@ struct HitTracker
 		ObjectID victim;
 		float amount;
 		float left; ///< the victim's health after it
+		float add;  ///< the caster's DAMAGE_ADD, DAMAGE_MULT and SPELL_DAMAGE in that frame (its level, the lists on it)
+		float mult;
+		float multWithoutInnate;
+		float spell;
 	};
 	std::set<ObjectID> casters;
 	std::map<ObjectID, float> health;
@@ -271,7 +333,15 @@ struct HitTracker
 			auto it = health.find(o->getID());
 			if (it != health.end() && h < it->second && body->lastDamageFrame() == logic.getFrame() && casters.count(body->lastDamager()))
 			{
-				hits.push_back({ logic.getFrame(), o->getID(), it->second - h, h });
+				Hit hit{ logic.getFrame(), o->getID(), it->second - h, h, 0.0f, 1.0f, 1.0f, 1.0f };
+				if (const Object *source = logic.findObjectByID(body->lastDamager()))
+				{
+					source->attributeModifierSum(ATTRIBUTE_MODIFIER_DAMAGE_ADD, nullptr, hit.add);
+					source->attributeModifierProduct(ATTRIBUTE_MODIFIER_DAMAGE_MULT, nullptr, true, hit.mult);
+					source->attributeModifierProduct(ATTRIBUTE_MODIFIER_DAMAGE_MULT, nullptr, false, hit.multWithoutInnate);
+					source->attributeModifierProduct(ATTRIBUTE_MODIFIER_SPELL_DAMAGE, nullptr, true, hit.spell);
+				}
+				hits.push_back(hit);
 			}
 			health[o->getID()] = h;
 		}
@@ -337,7 +407,7 @@ struct EffectProbe
 		Kind kind;
 		std::string what;       ///< the module class and its INI value, for the report
 		std::string modifier;   ///< MODIFIER: the list name
-		const WeaponTemplate *weapon = nullptr; ///< DAMAGE
+		const WeaponTemplate *weapon = nullptr; ///< DAMAGE; MODIFIER: the special weapon that gives the list
 		float amount = 0.0f;                    ///< LEVEL: LevelGrantSpecialPower's Experience
 		std::set<std::string> templates;        ///< SPAWN: the templates the module makes (its OCLs' CreateObject ObjectNames, a SpecialObject)
 	};
@@ -469,9 +539,21 @@ struct EffectProbe
 				{
 					p.expects.push_back(spawnOf(cls + " SpecialWeapon " + wd->m_specialWeapon + " (WeaponOCLNugget)", made));
 				}
-				if (!damage && !grab && !ocl)
+				bool modifier = false;
+				for (size_t i = 0; !damage && !grab && !ocl && i < ws.size() && ws[i]; ++i)
 				{
-					p.unasserted.push_back(cls + " SpecialWeapon " + wd->m_specialWeapon + (hordeAttack ? " (HordeAttackNugget: the members' own attack)" : " (no Damage, Grab or OCL nugget)"));
+					for (const std::shared_ptr<WeaponNugget> &n : ws[i]->m_nuggets)
+					{
+						if (const AttributeModifierNugget *an = dynamic_cast<const AttributeModifierNugget *>(n.get()))
+						{
+							modifier = true;
+							p.expects.push_back({ MODIFIER, cls + " SpecialWeapon " + wd->m_specialWeapon + " AttributeModifier " + an->m_attributeModifier, an->m_attributeModifier, w });
+						}
+					}
+				}
+				if (!damage && !grab && !ocl && !modifier)
+				{
+					p.unasserted.push_back(cls + " SpecialWeapon " + wd->m_specialWeapon + (hordeAttack ? " (HordeAttackNugget: the members' own attack)" : " (no Damage, Grab, OCL or AttributeModifier nugget)"));
 				}
 			}
 			else if (const ArrowStormUpdateModuleData *ad = dynamic_cast<const ArrowStormUpdateModuleData *>(d))
@@ -513,6 +595,18 @@ struct EffectProbe
 					if (activated && activated != m && depth < 2)
 					{
 						expectFrom(activated, holder, nullptr, p, depth + 1);
+						// a power module it triggers starts the ability update of its own power (the Necromancer's Black Ice: the module of
+						// SpecialAbilityNecroBlackIceWeaponStarter starts the WeaponFireSpecialAbilityUpdate that fires AngmarNecroBlackIceWeapon)
+						SpecialPowerModuleInterface *power = activated->getSpecialPower();
+						const SpecialPowerTemplate *own = power ? power->getSpecialPowerTemplate() : nullptr;
+						for (size_t k = 0; own && k < holder.modules().size(); ++k)
+						{
+							SpecialAbilityUpdate *u = dynamic_cast<SpecialAbilityUpdate *>(holder.modules()[k].get());
+							if (u && u != m && u->abilityData()->m_specialPowerTemplateName == own->getName())
+							{
+								expectFrom(u, holder, nullptr, p, depth + 1);
+							}
+						}
 					}
 				}
 			}
@@ -743,12 +837,17 @@ struct EffectProbe
 				{
 					// the caster's hits are its ability's alone: the sweeps turn the idle mood scan off (nothing attacks unless ordered) and the
 					// victims stand with twenty times their health (no hit is cut short by a death). So the caster has landed no hit before the cast,
-					// and the first frame it lands any after it holds a hit of the weapon's size against that victim (Weapon.ini x Armor.ini; the
-					// level's damage bonus allowed: up to 2.5 x)
+					// and the first frame it lands any after it holds a hit of the weapon's size against that victim (Weapon.ini x Armor.ini, with the
+					// damage bonuses the caster has in that frame)
 					const int before = hits->maxVictims(0, frame);
 					UnsignedInt first = 0;
 					for (const HitTracker::Hit &x : hits->hits)
 					{
+						// the caster's aura reaches the victim before the ability does (Karsh walks up to it): not the ability's hit
+						if (isAuraHit(x))
+						{
+							continue;
+						}
 						first = x.frame >= frame && (first == 0 || x.frame < first) ? x.frame : first;
 					}
 					if (before > 0)
@@ -757,10 +856,11 @@ struct EffectProbe
 					}
 					for (const HitTracker::Hit &x : hits->hits)
 					{
-						auto it = hitNominal.find(x.victim);
-						const float nominal = it == hitNominal.end() ? 0.0f : it->second, sum = it == hitNominal.end() ? 0.0f : hitSum.at(x.victim);
-						// at least its biggest nugget, at most all its nuggets at once with the level's bonus
-						if (x.frame == first && nominal > 0.0f && x.amount >= nominal * 0.9f && x.amount <= sum * 2.5f)
+						const Levelled ability = levelled(abilityHits, e.weapon, x);
+						const float nominal = ability.biggest, sum = ability.sum;
+						// at least its biggest nugget, at most all its nuggets at once (and the auras' shots in the same frame)
+						// tolerance: a drop is the difference of two healths
+						if (x.frame == first && nominal > 0.0f && x.amount >= nominal - 0.01f && x.amount <= sum + aurasSum(x) + 0.01f)
 						{
 							got = str("its first hit after the cast (frame %u) %.0f, the weapon's %.0f (all nuggets %.0f) against the victim's armour; no hit before the cast",
 									  first - frame, (double)x.amount, (double)nominal, (double)sum);
@@ -913,8 +1013,7 @@ struct EffectProbe
 						if (x.frame >= frame && x.amount > best)
 						{
 							best = x.amount;
-							auto it = hitNominal.find(x.victim);
-							nominal = it == hitNominal.end() ? 0.0f : it->second;
+							nominal = levelled(abilityHits, e.weapon, x).biggest;
 						}
 					}
 					detail = str(" (the caster's biggest hit after the cast %.0f, the weapon's against that victim %.0f; %d victims hit in a frame before the cast)", (double)best,
@@ -961,36 +1060,96 @@ struct EffectProbe
 		}
 		return all;
 	}
-	// DAMAGE: the special weapon's biggest nugget against each object present before the cast (filled by nominals())
-	std::map<ObjectID, float> hitNominal;
-	std::map<ObjectID, float> hitSum;
+	// per weapon, its nuggets against each object present before the cast (filled by nominals())
+	using WeaponHits = std::map<const WeaponTemplate *, std::map<ObjectID, std::vector<NuggetHit>>>;
+	WeaponHits abilityHits; ///< DAMAGE: the special weapons
+	WeaponHits auraHits;    ///< the holders' aura weapons (auraWeapons)
+	struct Levelled
+	{
+		float biggest = 0.0f, sum = 0.0f;
+	};
+	/// the weapon's nuggets against the hit's victim with the bonuses its caster had in that frame
+	static Levelled levelled(const WeaponHits &of, const WeaponTemplate *weapon, const HitTracker::Hit &x)
+	{
+		Levelled out;
+		const auto victims = of.find(weapon);
+		if (victims == of.end() || !victims->second.count(x.victim))
+		{
+			return out;
+		}
+		for (const NuggetHit &n : victims->second.at(x.victim))
+		{
+			const float h = n.with(x.add, x.mult, x.multWithoutInnate, x.spell);
+			out.biggest = std::max(out.biggest, h);
+			out.sum += h;
+		}
+		return out;
+	}
+	/// all the auras' shots at once against the hit's victim
+	float aurasSum(const HitTracker::Hit &x) const
+	{
+		float sum = 0.0f;
+		for (const auto &kv : auraHits)
+		{
+			sum += levelled(auraHits, kv.first, x).sum;
+		}
+		return sum;
+	}
+	/// the hit is one aura's shot, or that of several auras in the same frame
+	bool isAuraHit(const HitTracker::Hit &x) const
+	{
+		std::vector<float> sums{ 0.0f }; // of every choice of auras
+		for (const auto &kv : auraHits)
+		{
+			const float one = levelled(auraHits, kv.first, x).sum;
+			for (size_t i = 0, n = one > 0.0f ? sums.size() : 0; i < n; ++i)
+			{
+				sums.push_back(sums[i] + one);
+			}
+		}
+		for (size_t i = 1; i < sums.size(); ++i)
+		{
+			// tolerance: a drop is the difference of two healths; an immortal victim keeps 1
+			if (std::fabs(x.amount - sums[i]) < 0.01f || (x.left <= 1.0f && x.amount <= sums[i]))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 	void nominals(GameLogic &logic)
 	{
+		for (ObjectID id : holders)
+		{
+			const Object *holder = logic.findObjectByID(id);
+			for (const WeaponTemplate *aura : holder ? auraWeapons(*holder) : std::vector<const WeaponTemplate *>())
+			{
+				nuggetsOf(logic, *aura, auraHits);
+			}
+		}
 		for (const Expect &e : expects)
 		{
 			if (e.kind != DAMAGE || !e.weapon)
 			{
 				continue;
 			}
-			for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+			nuggetsOf(logic, *e.weapon, abilityHits);
+		}
+	}
+	/// the weapon's nuggets against every other player's object, once per weapon
+	void nuggetsOf(GameLogic &logic, const WeaponTemplate &w, WeaponHits &of)
+	{
+		if (of.count(&w))
+		{
+			return;
+		}
+		std::map<ObjectID, std::vector<NuggetHit>> &victims = of[&w];
+		for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+		{
+			std::string text;
+			if (o->getControllingPlayer() != player && o->getBodyModule())
 			{
-				if (o->getControllingPlayer() == player || !o->getBodyModule())
-				{
-					continue;
-				}
-				std::string text;
-				const std::vector<float> h = expectedHits(*e.weapon, *o, player, text);
-				// the biggest single nugget (not the sum expectedHits appends): a frame's drop holds at least it when the weapon's hit lands
-				float m = 0.0f;
-				for (size_t k = 0; k < (h.size() > 1 ? h.size() - 1 : h.size()); ++k)
-				{
-					m = std::max(m, h[k]);
-				}
-				if (m > 0.0f)
-				{
-					hitNominal[o->getID()] = std::max(hitNominal[o->getID()], m);
-					hitSum[o->getID()] = std::max(hitSum[o->getID()], h.back()); // every nugget at once (expectedHits' last entry with several)
-				}
+				expectedHits(w, *o, player, text, nullptr, &victims[o->getID()]);
 			}
 		}
 	}
@@ -1559,21 +1718,30 @@ void unitsOf(const std::string &faction, Results &res)
 				// a position power whose result is on own units (a level grant, a heal) is cast at an own horde made there; one whose result is on
 				// enemies (a dominate, a hit, a curse, a terror, a grab) at the enemy unit; the others at the ground by the unit
 				bool atOwn = false, atEnemy = false, terror = false;
+				float blast = 0.0f; // the widest reach of a weapon fired around the caster
+				const bool untargeted = !cb->hasOption(COMMAND_OPTION_NEED_TARGET_ENEMY_OBJECT | COMMAND_OPTION_NEED_TARGET_NEUTRAL_OBJECT | COMMAND_OPTION_NEED_TARGET_ALLY_OBJECT | COMMAND_OPTION_NEED_TARGET_POS);
 				for (const EffectProbe::Expect &x : EffectProbe::take(g.logic(), u, t).expects)
 				{
 					terror = terror || x.kind == EffectProbe::TERROR;
 					atOwn = atOwn || x.kind == EffectProbe::LEVEL || x.kind == EffectProbe::HEAL;
 					atEnemy = atEnemy || x.kind == EffectProbe::OWNER || x.kind == EffectProbe::DAMAGE || x.kind == EffectProbe::CURSE || x.kind == EffectProbe::TERROR
-							  || x.kind == EffectProbe::GRAB;
+							  || x.kind == EffectProbe::GRAB || (x.kind == EffectProbe::MODIFIER && x.weapon);
+					for (size_t k = 0; untargeted && x.kind == EffectProbe::DAMAGE && x.weapon && k < x.weapon->m_nuggets.size(); ++k)
+					{
+						const DamageNugget *dn = dynamic_cast<const DamageNugget *>(x.weapon->m_nuggets[k].get());
+						blast = dn ? std::max(blast, dn->m_radius) : blast;
+					}
 				}
 				// a screech terrifies within its EffectRange (180 for the Nazgul) around the caster: the enemy soldiers come closer than the site's
-				if (terror)
+				// a power without a target fires its weapon around the caster (the mountain giant's Stomp reaches 50): a player uses it with the enemy near
+				const bool near = !terror && blast > 0.0f && blast < 160.0f; // tolerance: the site's enemy stands 160 away (refreshTargets)
+				if (terror || near)
 				{
 					if (Object *old = g.logic().findObjectByID(enemyUnitId))
 					{
 						g.logic().destroyObject(old);
 					}
-					enemyUnitId = g.rig.make(enemyName, c.x + 90.0f, c.y + 20.0f, enemy)->getID();
+					enemyUnitId = g.rig.make(enemyName, c.x + (near ? blast * 0.8f : 90.0f), c.y + (near ? 0.0f : 20.0f), enemy)->getID();
 					g.step(5);
 					toughen(g.logic(), enemyUnitId);
 				}
@@ -2325,6 +2493,10 @@ void fightsOf(const std::string &faction, Results &res)
 					outcome = lost > 0.0f ? str("first damage after %u frames at %.0f, %.0f health in the 25 frames after", first, off, lost)
 										  : str("the enemy %s lost no health in 200 frames after the click, then %.0f apart (sent: %s)", wallsOnly ? "structure" : "horde", apart,
 												g.lastMessages().c_str());
+					if (ue && te && lost <= 0.0f && unarmedHorde(*ue) && g.lastMessages().find("MSG_DO_ATTACK_OBJECT") != std::string::npos)
+					{
+						outcome = "unarmed: none of its members has a weapon, the ordered attack takes no health in 200 frames";
+					}
 				}
 				for (ObjectID id : { uid, tid })
 				{
@@ -2334,13 +2506,13 @@ void fightsOf(const std::string &faction, Results &res)
 					}
 				}
 				g.step(2);
-				if (outcome.rfind("first damage", 0) == 0)
+				if (outcome.rfind("first damage", 0) == 0 || outcome.rfind("unarmed", 0) == 0)
 				{
 					break;
 				}
 				firstOutcome = firstOutcome.empty() ? outcome : firstOutcome;
 			}
-			if (outcome.rfind("first damage", 0) == 0)
+			if (outcome.rfind("first damage", 0) == 0 || outcome.rfind("unarmed", 0) == 0)
 			{
 				res.pass(item, outcome);
 			}
@@ -2381,7 +2553,7 @@ namespace
 {
 // the damage a weapon's hit can do to `victim`: per DamageNugget (its own, or its projectile's warhead's) Damage x the victim's armour coefficient for
 // the nugget's DamageType (the INI's numbers: Weapon.ini, Armor.ini); the sum of them as one more candidate (a hit of every nugget at once)
-std::vector<float> expectedHits(const WeaponTemplate &w, const Object &victim, const Player *attackerPlayer, std::string &text, const Object *attacker)
+std::vector<float> expectedHits(const WeaponTemplate &w, const Object &victim, const Player *attackerPlayer, std::string &text, const Object *attacker, std::vector<NuggetHit> *nuggets)
 {
 	std::vector<float> out;
 	const ActiveBody *body = dynamic_cast<const ActiveBody *>(victim.getBodyModule());
@@ -2431,17 +2603,22 @@ std::vector<float> expectedHits(const WeaponTemplate &w, const Object &victim, c
 					continue; // lane FLY-1: a FireLogicNugget feeds fires, it hits no victim (RW 0x8F8014 answers false: Drogoth's WingBlast's INCREASE_FUEL_ON_EXISTING_FIRE)
 				}
 				const float coef = armor ? armor->getCoefficient(d->m_damageType) : 1.0f;
-				// the nugget's DamageScalar entries whose filter takes the victim (Weapon.ini `DamageScalar = 80% ANY +HERO`)
+				// the nugget's first DamageScalar whose filter takes the victim (FillDamageInfo's step 3; Weapon.ini `DamageScalar = 80% ANY +HERO`)
 				float scalar = 1.0f;
 				for (const DamageScalarEntry &e : d->m_damageScalar)
 				{
 					if (ObjectFilterMatch::allows(victim.logic(), e.filter, victim, attackerPlayer))
 					{
-						scalar *= e.scalar;
+						scalar = e.scalar;
+						break;
 					}
 				}
 				const float hit = d->m_damage * coef * scalar;
 				out.push_back(hit);
+				if (nuggets)
+				{
+					nuggets->push_back({ d->m_damage * scalar, coef, d->m_acceptDamageAdd, d->m_damageType == DAMAGE_MAGIC, wt->m_useInnateAttributes });
+				}
 				sum += hit;
 				text += str(" %g x %g%s (type %d)", (double)d->m_damage, (double)coef, scalar != 1.0f ? str(" x %g", (double)scalar).c_str() : "", d->m_damageType);
 			}
@@ -2498,6 +2675,7 @@ void damageOf(const std::string &faction, Results &res, bool siege = false)
 		v = g.logic().findObjectByID(vid);
 		std::string outcome;
 		bool ok = false;
+		const bool unarmed = a && unarmedHorde(*a); // asked now: the hero may have killed the whole horde by the end
 		if (!a || !v || !g.select(a))
 		{
 			outcome = "the attacker could not be selected with a click";
@@ -2566,6 +2744,14 @@ void damageOf(const std::string &faction, Results &res, bool siege = false)
 					std::set<const WeaponTemplate *> seen;
 					for (Object *sh : shooters)
 					{
+						for (const WeaponTemplate *aura : auraWeapons(*sh)) // Karsh's aura reaches the enemy before his touch does
+						{
+							if (seen.insert(aura).second)
+							{
+								const std::vector<float> e = expectedHits(*aura, *v, g.rig.local, nowText, sh);
+								now.insert(now.end(), e.begin(), e.end());
+							}
+						}
 						ObjectWeapons *w = sh->getWeapons();
 						for (int slot = 0; w && slot < 3; ++slot) // the primary, secondary and tertiary weapon of its current set
 						{
@@ -2592,7 +2778,9 @@ void damageOf(const std::string &faction, Results &res, bool siege = false)
 			{
 				a = g.logic().findObjectByID(aid);
 				v = g.logic().findObjectByID(vid);
-				outcome = "the enemy hero lost no health in 400 frames (sent: " + g.lastMessages() + ")" +
+				ok = unarmed && g.lastMessages().find("MSG_DO_ATTACK_OBJECT") != std::string::npos;
+				outcome = ok ? "ordered onto the enemy it takes no health in 400 frames: none of its members has a weapon"
+					: "the enemy hero lost no health in 400 frames (sent: " + g.lastMessages() + ")" +
 					(a && v ? str("; then %.0f apart, the attacker's weapon %s", dist2d(*a->getPosition(), *v->getPosition()),
 								  a->getWeapons() && a->getWeapons()->currentWeapon() && a->getWeapons()->currentWeapon()->getTemplate()
 									  ? a->getWeapons()->currentWeapon()->getTemplate()->getName().c_str() : "none")
@@ -3480,6 +3668,36 @@ std::vector<float> hitSizes(factb::HudGame &g, const std::vector<ObjectID> &vict
 	return out;
 }
 
+// what `victim` loses to `attacker` alone in each of `frames` frames (another man of the horde, its banner carrier, may strike in the same frame); INVALID_ID: to anyone
+std::vector<float> hitsBy(factb::HudGame &g, ObjectID attacker, ObjectID victim, int frames)
+{
+	if (attacker == INVALID_ID)
+	{
+		return hitSizes(g, { victim }, frames);
+	}
+	std::map<unsigned, float> perFrame;
+	CombatState &combat = g.logic().combat();
+	const CombatState::DamageTrace previous = combat.damageTrace();
+	combat.setDamageTrace([&](const Object &hit, std::uint32_t source, float dealt, float taken) {
+		if (taken > 0.0f && source == attacker && hit.getID() == victim)
+		{
+			perFrame[g.logic().getFrame()] += taken;
+		}
+		if (previous)
+		{
+			previous(hit, source, dealt, taken);
+		}
+	});
+	g.step(frames);
+	combat.setDamageTrace(previous);
+	std::vector<float> out;
+	for (const auto &[frame, taken] : perFrame)
+	{
+		out.push_back(taken);
+	}
+	return out;
+}
+
 // the members of `o` (or `o`) that carry `up` or would take it (a horde's banner carrier, which the upgrade does not reach, left out)
 std::vector<ObjectID> carriersOf(GameLogic &logic, Object *o, const UpgradeTemplate *up);
 
@@ -3683,16 +3901,16 @@ void upgradeEffectsOf(const std::string &faction, Results &res)
 						{
 							// one attacker: a horde keeps one member that carries the upgrade (the others leave), so each frame's drop on the hero is one
 							// member's hit (its nuggets), never k members landing together
+							ObjectID kept = INVALID_ID;
 							if (u && u->getContain() && u->isKindOfName("HORDE"))
 							{
 								std::vector<Object *> leave;
-								bool kept = false;
 								for (ObjectID id : withMembersIds(u))
 								{
 									Object *x = g.logic().findObjectByID(id);
-									if (x && !kept && (x->hasUpgrade(ut) || x->affectedByUpgrade(ut)))
+									if (x && kept == INVALID_ID && (x->hasUpgrade(ut) || x->affectedByUpgrade(ut)))
 									{
-										kept = true;
+										kept = id;
 										continue;
 									}
 									if (x)
@@ -3715,7 +3933,7 @@ void upgradeEffectsOf(const std::string &faction, Results &res)
 							else
 							{
 								g.clickAt({ v->getPosition()->x, v->getPosition()->y, v->getPosition()->z + 15.0f });
-								out.drops = hitSizes(g, { vid }, 250);
+								out.drops = hitsBy(g, kept, vid, 250);
 							}
 						}
 						else
@@ -3936,12 +4154,10 @@ TEST_CASE("factc units: every Goblin and Angmar unit, horde and hero ability and
 			  { { "* Command_ToggleStance", "S-289" },
 				{ "GoblinArcherHorde Command_GoblinArcherPoisonArrows", "S-1997|HordeAttackNugget" },
 				{ "MordorWorker Command_Harvest", "S-1993 closed: the sweep asserts no SPECIAL_HARVEST effect; test_lumber1.cpp does|no effect of it is asserted" },
-				{ "WildMountainGiant Command_SpecialAbilityWildMountainGiantStomp", "S-2006|WildMountainGiantStomp: no result" },
 				{ "WildPorter Command_PorterExtinguishFire", "S-1997|PorterFireExtinguisher: no result" } });
 	factcCase("units", "FactionAngmar", unitsOf,
 			  { { "* Command_ToggleStance", "S-289" },
-				{ "AngmarDarkRangerHorde Command_AngmarLongShotAbility", "S-1997|HordeAttackNugget" }, { "AngmarKarsh Command_WhisperofDeath", "S-2006|AngmarWhisperofDeath: no result" },
-				{ "AngmarNecromancerHorde Command_NecromancerBlackIce", "S-2006|no effect of it is asserted" },
+				{ "AngmarDarkRangerHorde Command_AngmarLongShotAbility", "S-1997|HordeAttackNugget" },
 				{ "AngmarPorter Command_PorterExtinguishFire", "S-1997|PorterFireExtinguisher: no result" } });
 }
 
@@ -3964,11 +4180,13 @@ TEST_CASE("factc fights: every Goblin and Angmar unit, horde and hero attacks an
 	}
 	factcCase("fights", "FactionWild", fightsOf, {});
 	// lane PLAY-4 r3: the sites are kept on the map, where the enemy is in sight: the clicks are attack orders (S-565's fogged target, a move, no longer
-	// happens here); the Necromancers stop short of the enemy as in the damage sweep (S-2005)
+	// happens here); the Necromancers take no health, as in the damage sweep (unarmedHorde)
 	// Lane TARGET-1: the Thrall Master's guard no longer charges the staged horde before the click: RotWK's search refuses a NO_AUTO_ACQUIRE searcher (the
 	// guard's qualifier 0x40, RW 0x949E79 -> RW 0x7006D7), which the earlier stand-in did not; the clicked member stands 180 away, past its
-	// VISION_STANDARD_MELEE, so the order on the fogged target is refused (RW 0x82C167, S-565) at 170 and 420
-	factcCase("fights", "FactionAngmar", fightsOf, { { "fight AngmarNecromancerHorde", "S-2005|lost no health" }, { "fight AngmarThrallMaster", "S-565|lost no health" } });
+	// VISION_STANDARD_MELEE, fogged for the player at 170 and 420
+	// pin: accuracy/attack-approach-move-ability: an attack order asks nothing about the fog (RW 0x66BD33 and RW 0x68D6A6 read no shroud status; no attack is among RW 0x82C167's nine callers),
+	// so the order on the member past his sight is taken and he fights
+	factcCase("fights", "FactionAngmar", fightsOf, {});
 }
 
 TEST_CASE("factc damage: the first hit of every Goblin and Angmar unit, horde and hero on an enemy hero, and of every siege engine on a structure")
@@ -3983,12 +4201,10 @@ TEST_CASE("factc damage: the first hit of every Goblin and Angmar unit, horde an
 	// Lane TARGET-1: the archers' first frame of damage on the hero is one hit again (3.75): RotWK's target search and the horde member pick (RW 0x68D30E ->
 	// 0x86FA87) moved the volley's timing
 	factcCase("damage", "FactionWild", heroDamageOf, {});
-	// lane PLAY-4 r3: RotWK's melee reach (RW 0x6ED843's footprint boxes) brings the Goblin King, the Marauder swords and the Dark Dunedain onto Boromir (S-2005
-	// keeps the Necromancers); on the site kept on the map the Thrall Master's target is in sight (S-565 no longer applies)
-	// and Karsh's first loss on the site kept on the map is his touch's two nuggets (63), not S-2004's 0.25.
-	// Lane PATHPERF-1 (the merge): on the site on clear ground (freeSpot's placement rules) Karsh's first loss is the 0.25 again (S-2004)
-	factcCase("damage", "FactionAngmar", heroDamageOf,
-			  { { "damage AngmarNecromancerHorde", "S-2005|lost no health" }, { "damage AngmarKarsh", "S-2004|the first hit took 0.25" } });
+	// lane PLAY-4 r3: RotWK's melee reach (RW 0x6ED843's footprint boxes) brings the Goblin King, the Marauder swords and the Dark Dunedain onto Boromir; on
+	// the site kept on the map the Thrall Master's target is in sight (S-565 no longer applies)
+	// The Necromancers take no health: none of them has a WeaponSet (unarmedHorde). Karsh's first hit is his aura's 0.25 (auraWeapons: 1 MAGIC)
+	factcCase("damage", "FactionAngmar", heroDamageOf, {});
 	factcCase("siege damage", "FactionAngmar", siegeDamageOf, {});
 }
 

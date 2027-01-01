@@ -81,7 +81,7 @@ struct ObjectWorldRetail
 		legend.registerBlock(env.blocks);
 		things->registerBlocks(env.blocks);
 		// every other block: recording stubs (their parsers belong to other port steps)
-		RegisterRecordingBlockStubs(env.blocks, recorder, { "LoadSubsystem", "Object", "ObjectReskin", "ChildObject" }, StubExtent::Lenient);
+		RegisterRecordingBlockStubs(env.blocks, recorder, { "LoadSubsystem", "Object", "ObjectReskin", "ChildObject", "CrateData" }, StubExtent::Lenient);
 		ini = std::make_unique<INI>(env);
 		SubsystemLoadOptions options;
 		options.collectErrors = true;

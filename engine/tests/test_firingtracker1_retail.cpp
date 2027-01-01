@@ -137,9 +137,10 @@ TEST_CASE("firingtracker1 retail: Legolas firing at a fixed target gets CONTINUO
 		}
 	}
 	MESSAGE("shots " << shots << ", MEAN at " << meanFrame << ", FAST at " << fastFrame << ", count " << tracker.shotCount());
-	CHECK(shots == 29); // measured: 150 frames, LEGOLAS_DELAYBETWEENSHOTS
+	// pin: accuracy/attack-approach-move-ability: the attack aims in its order's own frame (RW 0x7486FD / BFME2 0x746D17), so the first shot comes a frame earlier (6 -> 5) and the thirtieth just fits in
+	CHECK(shots == 30); // measured: 150 frames, LEGOLAS_DELAYBETWEENSHOTS
 	CHECK(tracker.shotCount() == shots); // one victim, the owner standing: every shot counts on
-	CHECK(meanFrame == 6); // the first shot (ContinuousFireOne = 0: count 1 > 0)
+	CHECK(meanFrame == 5); // the first shot (ContinuousFireOne = 0: count 1 > 0)
 	CHECK(fastFrame == -1); // never: ContinuousFireTwo is the default 0x7FFFFFFF
 	CHECK(legolas->testModelCondition(mean));
 	CHECK_FALSE(legolas->testModelCondition(slow));
@@ -162,8 +163,9 @@ TEST_CASE("firingtracker1 retail: Legolas firing at a fixed target gets CONTINUO
 		}
 	}
 	MESSAGE("SLOW at " << slowFrame << ", cleared at " << clearFrame);
-	CHECK(slowFrame == 4); // the coast (LEGOLAS_RELOADTIME_MAX after the last shot's ready frame) ran out
-	CHECK(clearFrame == 10);
+	// pin: accuracy/attack-approach-move-ability: the last shot is the thirtieth, four frames nearer to the stop: 4 -> 8 and 10 -> 14
+	CHECK(slowFrame == 8); // the coast (LEGOLAS_RELOADTIME_MAX after the last shot's ready frame) ran out
+	CHECK(clearFrame == 14);
 	CHECK(clearFrame - slowFrame == 6); // RW 0xD9F608: cooldown frame = now + 5, the next cool down when now > it
 	game.advance(2.0);
 	CHECK(tracker.coastEnd() == 0u);

@@ -13,6 +13,7 @@
 #include "Common/StateHash.h"
 #include "Common/Team.h"
 #include "Common/Xfer.h"
+#include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
@@ -30,13 +31,20 @@
 struct PartitionManager::Entry
 {
 	Object *object = nullptr;
+	// + 0x14: the next entry of the node list
+	Entry *nodeNext = nullptr;
+	// lane UBER-MT (performance): the object's position and geometry, so that the walk rejects a far entry without reading the object, its template and
+	// the template's overrides. Written by prepareParallelQueries, never by a query; current while nearGeneration is nearGenerationNow (0: no copy, always so
+	// in a game without the parallel passes). markMoved and markDirty clear it
+	std::uint64_t nearGeneration = 0;
+	Coord3D nearPosition;
+	Geometry nearGeometry;
 	ObjectID id = INVALID_ID;
 	// + 0x08 / + 0x0C: the manager's entry list (newest first)
 	Entry **allPrev = nullptr;
 	Entry *allNext = nullptr;
-	// + 0x10 / + 0x14: the node list (the slot that points at this entry, the next entry)
+	// + 0x10: the node list's slot that points at this entry
 	Entry **nodePrev = nullptr;
-	Entry *nodeNext = nullptr;
 	// + 0x18 / + 0x1C: the dirty list
 	Entry **dirtyPrev = nullptr;
 	Entry *dirtyNext = nullptr;
@@ -80,6 +88,7 @@ void PartitionManager::reset()
 	{
 		e->geomKey = nullptr;
 		e->geom = nullptr;
+		e->nearGeneration = 0;
 	}
 	m_geometry.clear();
 	m_ownGeometry.clear();
@@ -152,12 +161,59 @@ PartitionHits::Pool &PartitionManager::hitPool() const
 
 void PartitionManager::prepareParallelQueries() const
 {
-	for (const Entry *e = m_entries; e; e = e->allNext)
+	// lane UBER-MT: the test and the entries' own copies on the job pool, the geometries that are not current here
+	const std::uint64_t generation = nearGenerationNow();
+	constexpr size_t kEntriesPerJob = 2048;
+	m_staleEntries.resize(JobSystem::chunkCount(m_byId.size(), kEntriesPerJob));
+	JobSystem::logic().parallelFor(m_byId.size(), kEntriesPerJob, [this, generation](size_t chunk, size_t begin, size_t end) {
+		m_staleEntries[chunk].clear();
+		for (size_t i = begin; i < end; ++i)
+		{
+			Entry *e = m_byId[i].get();
+			if (!e || !e->object || e->nearGeneration == generation)
+			{
+				continue;
+			}
+			if (entryGeometryCurrent(*e))
+			{
+				copyNear(*e, generation);
+			}
+			else
+			{
+				m_staleEntries[chunk].push_back(e);
+			}
+		}
+	});
+	for (const std::vector<Entry *> &stale : m_staleEntries)
 	{
-		if (e->object && !entryGeometryCurrent(*e))
+		for (Entry *e : stale)
 		{
 			entryGeometry(*e);
+			copyNear(*e, generation);
 		}
+	}
+}
+
+// the thing factory's name generation, which moves when a template gains or loses an override; never 0
+std::uint64_t PartitionManager::nearGenerationNow() const
+{
+	const std::uint64_t generation = m_logic.things().nameGeneration();
+	return generation != 0 ? generation : ~std::uint64_t(0);
+}
+
+void PartitionManager::copyNear(Entry &e, std::uint64_t generation) const
+{
+	e.nearPosition = *e.object->getPosition();
+	e.nearGeometry = entryGeometry(e);
+	e.nearGeneration = generation;
+}
+
+void PartitionManager::markMoved(const Object &obj)
+{
+	const ObjectID id = obj.getID();
+	if (id < m_byId.size() && m_byId[id])
+	{
+		m_byId[id]->nearGeneration = 0;
 	}
 }
 
@@ -219,6 +275,10 @@ bool PartitionManager::entryGeometryCurrent(const Entry &e) const
 
 const PartitionManager::Geometry &PartitionManager::entryGeometry(const Entry &e) const
 {
+	if (e.nearGeneration != 0 && e.nearGeneration == nearGenerationNow())
+	{
+		return e.nearGeometry; // lane UBER-MT
+	}
 	const bool current = entryGeometryCurrent(e);
 	if (!current && threadScope())
 	{
@@ -612,6 +672,7 @@ void PartitionManager::markDirty(Object &obj)
 		return;
 	}
 	Entry &e = *m_byId[id];
+	e.nearGeneration = 0;
 	if (e.dirtyPrev)
 	{
 		return;
@@ -824,23 +885,27 @@ inline bool PartitionManager::surelyBeyond(DistanceCalculationType type, const C
 	{
 		return false;
 	}
+	return surelyBeyond(type, c, *e.object->getPosition(), entryGeometry(e), radiusSqr);
+}
+
+inline bool PartitionManager::surelyBeyond(DistanceCalculationType type, const Coord3D &c, const Coord3D &position, const Geometry &g, double radiusSqr)
+{
 	using SimMath::addD;
 	using SimMath::mulD;
 	using SimMath::subD;
-	const Coord3D *p = e.object->getPosition();
+	const Coord3D *p = &position;
 	const double limit = mulD(radiusSqr, 1.00001);
 	const double dx = subD((double)p->x, (double)c.x);
 	const double dy = subD((double)p->y, (double)c.y);
 	const double s2 = addD(mulD(dx, dx), mulD(dy, dy));
 	if (type == FROM_BOUNDINGSPHERE_2D)
 	{
-		const double r = (double)entryGeometry(e).circle;
+		const double r = (double)g.circle;
 		const double q = SimMath::sqrtd(s2);
 		const double err = addD(mulD(addD(q, SimMath::absD(r)), 1.0e-5), 1.0e-20);
 		const double lo = subD(subD(q, r), err);
 		return lo > 0.0 && mulD(lo, lo) > limit;
 	}
-	const Geometry &g = entryGeometry(e);
 	const double dz0 = subD((double)p->z, (double)c.z);
 	const double dz = addD(dz0, (double)g.centerZ);
 	const double q = SimMath::sqrtd(addD(s2, mulD(dz, dz)));
@@ -848,6 +913,57 @@ inline bool PartitionManager::surelyBeyond(DistanceCalculationType type, const C
 	const double err = addD(mulD(mag, 1.0e-5), 1.0e-20);
 	const double lo = subD(subD(q, (double)g.sphere), err);
 	return lo > 0.0 && mulD(lo, lo) > limit;
+}
+
+// lane UBER-MT (performance): surelyBeyond from the entry's own copy, and the same bound for the centre types, whose exact test would read the object
+inline bool PartitionManager::surelyBeyondNear(DistanceCalculationType type, const Coord3D &c, const Entry &e, double radiusSqr)
+{
+	switch (type)
+	{
+		case FROM_BOUNDINGSPHERE_2D:
+		case FROM_BOUNDINGSPHERE_3D:
+			return surelyBeyond(type, c, e.nearPosition, e.nearGeometry, radiusSqr);
+		case FROM_CENTER_2D:
+		case FROM_CENTER_3D:
+		{
+			const double dx = SimMath::subD((double)e.nearPosition.x, (double)c.x);
+			const double dy = SimMath::subD((double)e.nearPosition.y, (double)c.y);
+			const double dz = type == FROM_CENTER_3D ? SimMath::subD((double)e.nearPosition.z, (double)c.z) : 0.0;
+			const double s2 = SimMath::addD(SimMath::addD(SimMath::mulD(dx, dx), SimMath::mulD(dy, dy)), SimMath::mulD(dz, dz));
+			return s2 > SimMath::addD(SimMath::mulD(radiusSqr, 1.00001), 1.0e-20);
+		}
+		default:
+			return false;
+	}
+}
+
+void PartitionManager::selectNear(DistanceCalculationType type, const Coord3D &center, float radius, std::vector<Object *> &objects) const
+{
+	constexpr size_t kEntriesPerJob = 2048;
+	const size_t chunks = JobSystem::chunkCount(m_byId.size(), kEntriesPerJob);
+	if (m_chunkNear.size() < chunks)
+	{
+		m_chunkNear.resize(chunks);
+	}
+	const double radiusSqr = (double)SimMath::pc24Mul(radius, radius); // withinRange's
+	const std::uint64_t generation = nearGenerationNow();
+	JobSystem::logic().parallelFor(m_byId.size(), kEntriesPerJob, [&](size_t chunk, size_t begin, size_t end) {
+		std::vector<Object *> &out = m_chunkNear[chunk];
+		out.clear();
+		for (size_t i = begin; i < end; ++i)
+		{
+			const Entry *e = m_byId[i].get();
+			if (e && e->object && !(e->nearGeneration == generation && surelyBeyondNear(type, center, *e, radiusSqr)))
+			{
+				out.push_back(e->object);
+			}
+		}
+	});
+	objects.clear();
+	for (size_t c = 0; c < chunks; ++c)
+	{
+		objects.insert(objects.end(), m_chunkNear[c].begin(), m_chunkNear[c].end());
+	}
 }
 
 // RW 0xA3A860 (the recursion kept as written: the node's list, then the children 0, 1 (y low), 2, 3 (y high) that overlap the cell rectangle)
@@ -863,7 +979,7 @@ void PartitionManager::walk(const Node *node, std::uint32_t childNodes, int x0, 
 			if (!center)
 			{
 				// RW 0xA3A8C3: the position inside [lo, hi] (a NaN passes), the distance from the rectangle's centre
-				const Coord3D *p = e->object->getPosition();
+				const Coord3D *p = e->nearGeneration == options.generation ? &e->nearPosition : e->object->getPosition();
 				if (p->x < region->loX || p->x > region->hiX || p->y < region->loY || p->y > region->hiY)
 				{
 					continue;
@@ -876,11 +992,16 @@ void PartitionManager::walk(const Node *node, std::uint32_t childNodes, int x0, 
 			}
 			else
 			{
+				const bool nearCurrent = e->nearGeneration == options.generation;
+				if (nearCurrent && options.preReject && surelyBeyondNear(type, *center, *e, radiusSqr))
+				{
+					continue; // lane UBER-MT: the exact test below would reject it (performance; the object is not read)
+				}
 				if (options.preFilter && !options.preFilter->allow(*e->object))
 				{
 					continue; // lane UBER-3W: the chain's first filter refuses it (a pure one; asked before the distance's square root)
 				}
-				if (options.preReject && surelyBeyond(type, *center, *e, radiusSqr))
+				if (!nearCurrent && options.preReject && surelyBeyond(type, *center, *e, radiusSqr))
 				{
 					continue; // the exact test below would reject it (performance)
 				}
@@ -953,6 +1074,7 @@ PartitionHits PartitionManager::iterateObjectsInRange(const Coord3D &center, flo
 	WalkOptions options;
 	options.preReject = m_preReject && !(x0 == 0 && y0 == 0 && x1 == kCells - 1 && y1 == kCells - 1);
 	options.preFilter = (filters.begin() != filters.end() && (*filters.begin())->beforeDistance()) ? *filters.begin() : nullptr;
+	options.generation = nearGenerationNow();
 	PartitionHits::Pool &pool = hitPool();
 	std::vector<PartitionHit> out = takeBuffer(pool);
 	for (int i = 0; i < kLayerCount; ++i)
@@ -978,7 +1100,8 @@ PartitionHits PartitionManager::iterateObjectsInRegion(const PartitionRegion &re
 	const int y1 = (int)cellY(region.hiY);
 	PartitionHits::Pool &pool = hitPool();
 	std::vector<PartitionHit> out = takeBuffer(pool);
-	const WalkOptions options; // a region walk asks no pre-filter and no pre-reject (both are range tests)
+	WalkOptions options; // a region walk asks no pre-filter and no pre-reject (both are range tests)
+	options.generation = nearGenerationNow();
 	for (int i = 0; i < kLayerCount; ++i)
 	{
 		if ((layers & 1u) != 0)
@@ -1413,6 +1536,7 @@ Object *PartitionManager::getClosestObject(const Coord3D &center, float maxDist,
 	}
 	Object *winner = nullptr;
 	float winnerDist = best;
+	const std::uint64_t generation = nearGenerationNow();
 	while (!heap.empty())
 	{
 		if (heap.front().key > bound)
@@ -1428,7 +1552,7 @@ Object *PartitionManager::getClosestObject(const Coord3D &center, float maxDist,
 		const Node *node = static_cast<const Node *>(cur.node);
 		for (const Entry *e = node->head; e; e = e->nodeNext)
 		{
-			if (m_preReject && surelyBeyond(type, center, *e, (double)best))
+			if (m_preReject && (e->nearGeneration == generation ? surelyBeyondNear(type, center, *e, (double)best) : surelyBeyond(type, center, *e, (double)best)))
 			{
 				continue; // lane UBER-2A (performance): the exact test below would reject it (d > best), the same decision
 			}
@@ -1540,8 +1664,103 @@ Object *PartitionManager::getClosestObject(const Coord3D &center, float maxDist,
 
 // ---- state hash ----------------------------------------------------------------------------------------------------------------------------------------------
 
+namespace
+{
+constexpr size_t kIdsPerHashRun = 4096;
+
+// every node that holds or leads to entries, in tree order (pre-order, children 0 .. 3), with its list in order
+template <class Node>
+void crcNode(StateHasher &h, const Node *n, std::uint32_t index, std::uint32_t childNodes)
+{
+	if (n->below == 0 && !n->head)
+	{
+		return;
+	}
+	h.addU32(index);
+	h.addI32(n->below);
+	for (auto *e = n->head; e; e = e->nodeNext)
+	{
+		h.addU32(e->id);
+	}
+	if (n->below == 0 || childNodes == 0)
+	{
+		return;
+	}
+	for (std::uint32_t c = 0; c < 4; ++c)
+	{
+		const std::uint32_t offset = 1 + c * childNodes;
+		crcNode(h, n + offset, index + offset, childNodes >> 2);
+	}
+}
+} // namespace
+
+void PartitionManager::crcTree(StateHasher &h, size_t tree) const
+{
+	crcNode(h, m_trees[tree].data(), (std::uint32_t)(tree * (size_t)kNodes), (std::uint32_t)kNodes >> 2);
+}
+
+// lane UBER-MT (Enhanced only): the entries by id (each names the next of the entry list, so the list's order is in it), every tree, and the rest
+size_t PartitionManager::beginHashRuns() const
+{
+	if (!m_logic.uber())
+	{
+		return m_hashRuns.begin(0);
+	}
+	size_t ids = m_byId.size(); // up to the last entry: how far the table once grew is no state
+	while (ids > 0 && !m_byId[ids - 1])
+	{
+		--ids;
+	}
+	m_hashIds = ids;
+	return m_hashRuns.begin(JobSystem::chunkCount(ids, kIdsPerHashRun) + m_trees.size() + 1);
+}
+
+void PartitionManager::hashRun(size_t run) const
+{
+	StateHasher h;
+	const size_t entryRuns = JobSystem::chunkCount(m_hashIds, kIdsPerHashRun);
+	if (run < entryRuns)
+	{
+		for (size_t i = run * kIdsPerHashRun, end = std::min(m_hashIds, (run + 1) * kIdsPerHashRun); i < end; ++i)
+		{
+			if (const Entry *e = m_byId[i].get())
+			{
+				h.addU32(e->id);
+				h.addI32(e->layerPlus1);
+				h.addU32(e->x);
+				h.addU32(e->y);
+				h.addU32(e->mask);
+				h.addU32(e->allNext ? e->allNext->id : (std::uint32_t)INVALID_ID);
+			}
+		}
+	}
+	else if (run < entryRuns + m_trees.size())
+	{
+		crcTree(h, run - entryRuns);
+	}
+	else
+	{
+		h.addU32((std::uint32_t)m_entryCount);
+		h.addFloat(m_loX);
+		h.addFloat(m_loY);
+		h.addFloat(m_scale);
+		h.addU32(m_entries ? m_entries->id : (std::uint32_t)INVALID_ID);
+		for (const Entry *e = m_dirty; e; e = e->dirtyNext)
+		{
+			h.addU32(e->id);
+		}
+	}
+	m_hashRuns.set(run, h);
+}
+
 void PartitionManager::crc(StateHasher &h) const
 {
+	if (m_logic.uber())
+	{
+		// enhanced-only (lane UBER-MT): the same state in runs of their own; a Faithful game's hash is the one chain below, as before
+		m_hashRuns.chain(h, *this);
+		return;
+	}
 	h.addU32((std::uint32_t)m_entryCount);
 	h.addFloat(m_loX);
 	h.addFloat(m_loY);
@@ -1559,35 +1778,9 @@ void PartitionManager::crc(StateHasher &h) const
 	{
 		h.addU32(e->id);
 	}
-	// every node that holds or leads to entries, in tree order (pre-order, children 0 .. 3), with its list in order
-	struct Walk
-	{
-		static void node(StateHasher &h, const Node *n, std::uint32_t index, std::uint32_t childNodes)
-		{
-			if (n->below == 0 && !n->head)
-			{
-				return;
-			}
-			h.addU32(index);
-			h.addI32(n->below);
-			for (const Entry *e = n->head; e; e = e->nodeNext)
-			{
-				h.addU32(e->id);
-			}
-			if (n->below == 0 || childNodes == 0)
-			{
-				return;
-			}
-			for (std::uint32_t c = 0; c < 4; ++c)
-			{
-				const std::uint32_t offset = 1 + c * childNodes;
-				node(h, n + offset, index + offset, childNodes >> 2);
-			}
-		}
-	};
 	for (size_t t = 0; t < m_trees.size(); ++t)
 	{
-		Walk::node(h, m_trees[t].data(), (std::uint32_t)(t * (size_t)kNodes), (std::uint32_t)kNodes >> 2);
+		crcTree(h, t);
 	}
 }
 
@@ -1601,14 +1794,17 @@ void PartitionManager::crc(StateHasher &h) const
 // dirty list (RW + 0x120) and every node's count (+ 0) and list (+ 4) as they are, never re-inserted (re-inserting would reverse equal-cell orders).
 // Pointers: an entry is saved as its object's id and linked again in the post-process (the retail scheme, ZH GameState::addPostProcessSnapshot). The
 // template geometry cache (m_geometry, the entries' geomKey / geom) and the hit buffer pool are caches, rebuilt on use.
+// Version 2 (an Original game's) has the same fields and says that TheCollisionManager's state (CollisionManager::xfer) comes next in the block; version 1 (the
+// Uber profile's, and every save made before that class) is the partition alone.
 
 
 
 
-void PartitionManager::xfer(Xfer &x)
+bool PartitionManager::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 1 };
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || !m_logic.uber() ? 2 : 1) };
 	x.xferVersion(v);
+	const bool collisions = v.current >= 2;
 	if (!x.isLoading())
 	{
 		x.xferReal(&m_loX);
@@ -1670,7 +1866,7 @@ void PartitionManager::xfer(Xfer &x)
 				}
 			}
 		}
-		return;
+		return collisions;
 	}
 	std::unique_ptr<PendingLoad> p = std::make_unique<PendingLoad>();
 	x.xferReal(&p->loX);
@@ -1721,6 +1917,7 @@ void PartitionManager::xfer(Xfer &x)
 		}
 	}
 	m_pendingLoad = std::move(p);
+	return collisions;
 }
 
 // RW 0xA3B220's descent without the counts: the node (index in its tree) an entry with these cells is linked in, and each node passed on the way

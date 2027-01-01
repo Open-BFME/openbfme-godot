@@ -56,12 +56,12 @@ inline constexpr const char *Scroll = "Scroll";
 class InGameUI
 {
 public:
-	struct FormationSlot { ObjectID object; Coord3D position; float angle; float radius; std::string preview; };
+	struct FormationSlot { ObjectID object; Coord3D position; float angle; float radius; std::string preview; std::vector<Coord2D> figures; }; // figures: a battle line's soldiers from `position`, unturned
 	bool formationActive = false;
 	int formationType = -1;
 	unsigned formationExpires = 0;
 	Coord3D formationAnchor{};
-	float formationAngle = 0, formationDragLength = 0;
+	float formationAngle = 0, formationDragLength = 0, formationLineWidth = 0;
 	const FormationAssistant *formationData = nullptr;
 	std::vector<FormationSlot> formationSlots;
 	InGameUI() = default;
@@ -90,6 +90,8 @@ public:
 	// (InGameUI::selectDrawable, BFME2 decomp InGameUISelectDrawable.cpp; deselectDrawable); setLogic gives it the logic whose frame it records
 	unsigned getFrameSelectionChanged() const { return m_frameSelectionChanged; }
 	void setLogic(const GameLogic *logic) { m_logic = logic; }
+	// Drawable::onSelected / onUnselected (RW 0x67580E / 0x675870): called for every object that enters (true) or leaves (false) the selection, after the change
+	void setSelectionHandler(std::function<void(ObjectID, bool)> handler) { m_selectionHandler = std::move(handler); }
 	int getMaxSelectCount() const { return m_maxSelect; }
 	void setMaxSelectCount(int n) { m_maxSelect = n; }
 	int selectMatching(HudContext &ctx, bool acrossMap);
@@ -213,6 +215,9 @@ public:
 	// ---- messages for the player (ZH InGameUI::message(label)): game text labels, drained by the HUD ----
 	void message(const std::string &label) { m_messages.push_back(label); if (m_messageHandler) m_messageHandler(label); }
 	void setMessageHandler(std::function<void(const std::string &)> handler) { m_messageHandler = std::move(handler); }
+	// OpenBFME's own text, not a label of the game's string file
+	void plainMessage(const std::string &text) { if (m_plainMessageHandler) m_plainMessageHandler(text); }
+	void setPlainMessageHandler(std::function<void(const std::string &)> handler) { m_plainMessageHandler = std::move(handler); }
 	std::vector<std::string> takeMessages();
 	const std::vector<std::string> &messages() const { return m_messages; }
 
@@ -336,6 +341,8 @@ private:
 	unsigned m_spellStoreToggles = 0, m_screenshots = 0, m_diplomacy = 0;
 	const GameLogic *m_logic = nullptr;
 	std::vector<ObjectID> m_selected;
+	std::function<void(ObjectID, bool)> m_selectionHandler;
+	void notifySelection(ObjectID id, bool selected);
 	const CommandButton *m_guiCommand = nullptr;
 	bool m_forceAttack = false, m_forceMove = false, m_waypoint = false, m_attackMoveTo = false, m_preferSelection = false;
 	std::function<void()> m_radiusCursorNone;
@@ -361,6 +368,7 @@ private:
 	std::set<ObjectID> m_clientHidden; ///< lane CHAT-1
 	bool m_networkGame = false;        ///< lane CHAT-1
 	std::function<void(const std::string &)> m_messageHandler;
+	std::function<void(const std::string &)> m_plainMessageHandler;
 	std::string m_placeTemplate;
 	ObjectID m_placeSource = INVALID_ID;
 	const CommandButton *m_placeCommand = nullptr;

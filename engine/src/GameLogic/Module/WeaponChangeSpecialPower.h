@@ -6,7 +6,7 @@
 //   * data: the SpecialPowerModuleData base (+0x00 .. +0x7B) and the table RW 0xC73D70: FlagsUsedForToggle (+0x7C, the weapon condition bit list
 //     RW 0x6C9951, 128 bits), ToggleOnSleepFrames (+0x8C) and ToggleOffSleepFrames (+0x90) (both parseInt RW 0x42EC5E), ToggleOnAttributeModifier
 //     (+0x94) and ToggleOffAttributeModifier (+0x98) (both parseAsciiString RW 0x42EE5E). Constructor RW 0x8C833F (tier A).
-//   * doSpecialPower (RW 0x8C8420, RotWK's own body: BFME2's 0x4C40BA is the string-anchored counterpart only): a mask of the model conditions
+//   * doSpecialPower (RW 0x8C8420, BFME2 0x8C40BA: the same but for the horde's members, whom BFME2 1.06 leaves alone: CombatEditionRules.h): a mask of the model conditions
 //     MOVING, ATTACKING, FIRING_OR_PREATTACK_A, FIRING_OR_PREATTACK_B is built (static at RW 0xDE9C38); the object is a horde when its template has
 //     KindOf HORDE (template + 0x115 bit 5). For every bit 0 .. 0x67 of FlagsUsedForToggle: an object that has the weapon set flag (RW 0x68DEEC) clears
 //     it (RW 0x691106), and a horde clears it on each member of its contain (vslot 0x108); else the flag is set (RW 0x691059), the mask's model

@@ -72,7 +72,7 @@ float edgeDistanceSquared2D(const Coord3D &posA, float radiusA, const Coord3D &p
 	const double dx = SimMath::pc24SubW((double)posA.x, (double)posB.x);
 	const double dy = SimMath::pc24SubW((double)posA.y, (double)posB.y);
 	const double s = SimMath::pc24AddW(SimMath::pc24MulW(dy, dy), SimMath::pc24MulW(dx, dx)); // RW 0x6634E6 .. 0x6634F1
-	const double d = SimMath::pc24SubW(SimMath::pc24SubW(SimMath::sqrtd(s), (double)radiusA), (double)radiusB);
+	const double d = SimMath::pc24SubW(SimMath::pc24SubW(SimMath::sqrtPC24(s), (double)radiusA), (double)radiusB);
 	const float narrow = SimMath::fstpDword(d);
 	return d < 0.0 ? 0.0f : SimMath::sseMul(narrow, narrow);
 }
@@ -82,12 +82,12 @@ float edgeDistanceSquared2D(const Object &a, const Coord3D &posA, const Object &
 	return edgeDistanceSquared2D(posA, boundingCircleRadius(a), posB, boundingCircleRadius(b));
 }
 
-float boxDistanceSquared2D(const Object &box, const Object &other)
+float boxDistanceSquared2D(const Object &box, const Coord3D &boxPos, const Object &other, const Coord3D &otherPos)
 {
 	// RW 0x68F430 (BFME2 1.06: the same body; tier B same-shape, the layout offsets only). The box's centre: its position moved by shape 0's offset turned by
 	// its angle (RW 0xAD1AE0(0), then RW 0xAD14F0 with Object + 0x44; no shape: the default shape, no offset)
 	const std::vector<ObjectGeometry::Shape> &shapes = box.geometryShapes();
-	Coord3D centre = *box.getPosition();
+	Coord3D centre = boxPos;
 	if (!shapes.empty())
 	{
 		const ObjectGeometry::Shape &s0 = shapes[0];
@@ -100,14 +100,11 @@ float boxDistanceSquared2D(const Object &box, const Object &other)
 		}
 	}
 	// GeometryInfo + 0x24 / + 0x28 (RW 0xAD2860): the larger of hi and -lo of the box around the active shapes (RW 0xAD2040), in x and in y
-	float lo[3], hi[3];
-	ObjectGeometry::localBox(shapes, lo, hi);
-	const float nx = -lo[0], ny = -lo[1];
-	const float major = hi[0] <= nx ? nx : hi[0];
-	const float minor = ny < hi[1] ? hi[1] : ny;
+	float major, minor;
+	ObjectGeometry::halfExtents(shapes, major, minor);
 	// the matrix (Object + 0x8, rows of four) is the basis (row major): + 0x8 / + 0x18 / + 0x28 its X axis, + 0xC / + 0x1C / + 0x2C its Y axis
 	const float *m = box.getBasis();
-	const Coord3D &p = *other.getPosition();
+	const Coord3D &p = otherPos;
 	const float dy = SimMath::sseSub(p.y, centre.y); // RW 0x68F48C (SSE)
 	const float dx = SimMath::sseSub(p.x, centre.x);
 	// RW 0x68F47B .. 0x68F50C: (m10 * dy + m00 * dx) + m20 * 0 on the x87 (PC24), fstp qword, the CRT fabs (RW 0xA3CF8A), fstp dword; the same on the Y axis
@@ -171,7 +168,7 @@ bool isAttackable(const Object &obj)
 	const CombatNames::Status &st = CombatNames::statuses();
 	// lane AI-2 r6: a structure under construction IS a target. ZH's AI::findClosestEnemy (AI.cpp:588) filters with PartitionFilterPossibleToAttack ->
 	// WeaponSet::getAbleToAttackSpecificObject (WeaponSet.cpp:458), which rejects MASKED, UNATTACKABLE and NO_ATTACK_FROM_AI but not UNDER_CONSTRUCTION, and this port's
-	// ObjectWeapons::canAttackObject agrees; the COMBAT-1 stand-in excluded it, so an unfinished structure whose builder died (83 % TrollCage) could never be acquired
+	// ObjectWeapons::ableToAttackObject agrees; the COMBAT-1 stand-in excluded it, so an unfinished structure whose builder died (83 % TrollCage) could never be acquired
 	// and kept its player alive for good (S-420). TARGET (lane DECOMP-2): RW's AI::findClosestEnemy (RW 0x701443, BFME2 decomp AIClosestObjectQueries.cpp tier A) runs
 	// the worker RW 0x7006D7, whose status tests are 0x17 / 0x25 / 0x26 / 0x4F (never UNDER_CONSTRUCTION = 2), and its PossibleToAttack filter (RW 0x660CA4 tier A) ->
 	// Object::getAbleToAttackSpecificObject RW 0x68D6A6 -> WeaponSet RW 0x6C9147 (statuses 0x33 NOT_IN_WORLD, 0x25, 0x3C UNATTACKABLE, 0x1A NO_ATTACK_FROM_AI, 0x1B)

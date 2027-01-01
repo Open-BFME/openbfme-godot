@@ -419,7 +419,9 @@ TEST_CASE("stunned AIUpdate: knocked-back unit does not attack, move, or deal da
 	}
 
 	CHECK_FALSE(heroPhys->isStunned());
-	CHECK(flailFrames == 7);
+	// pin: accuracy/attack-approach-move-ability: the push is a random draw (MetaImpactNugget.cpp:441 and 0x107C), and every AI machine draws four times as it is made before it (RW 0x753755,
+	// RW 0x7489B6): the hero flies to x = 537.7 in 4 frames (572.5 in 7 before)
+	CHECK(flailFrames == 4);
 	CHECK(stunnedFrames == 10);
 	CHECK(standUpFrames == 8);
 	CHECK(w.health(dummy) == hpAtKnockback);
@@ -427,7 +429,8 @@ TEST_CASE("stunned AIUpdate: knocked-back unit does not attack, move, or deal da
 	// Once recovered, hero resumes attacking dummy and deals damage.
 	heroAi->aiAttackObject(dummy, CMD_FROM_PLAYER);
 	const int dmgWait = w.runUntil([&] { return w.health(dummy) < hpAtKnockback; }, 15);
-	CHECK(dmgWait == 2);
+	// pin: accuracy/attack-approach-move-ability: as above: he lies farther from the dummy and walks two frames first (2 before)
+	CHECK(dmgWait == 4);
 	CHECK(w.health(dummy) == hpAtKnockback - 10.0f);
 
 	// Also verify attack-move orders issued while stunned do not move the unit or attack until recovery.
@@ -531,12 +534,15 @@ TEST_CASE("stunned AIUpdate: ShockwaveResistance 74 stops attacking while stunne
 	}
 	CHECK(w.health(dummyA) == hpA0);
 	// Immune hero and out-of-radius bystander kept attacking during those frames.
-	CHECK(w.health(dummyB) == hpB0 - 90.0f);
-	CHECK(w.health(dummyC) == hpC0 - 90.0f);
+	// pin: accuracy/attack-approach-move-ability: as above, another push: the stun is two frames longer, so both others land 11 hits of 10 (9 before)
+	CHECK(w.health(dummyB) == hpB0 - 110.0f);
+	// pin: accuracy/attack-approach-move-ability: as above
+	CHECK(w.health(dummyC) == hpC0 - 110.0f);
 
 	// Resistant hero resumes attacking after recovery.
 	resHero->getAIUpdateInterface()->aiAttackObject(dummyA, CMD_FROM_PLAYER);
 	const int recoverAttack = w.runUntil([&] { return w.health(dummyA) < hpA0; }, 15);
-	CHECK(recoverAttack == 2);
+	// pin: accuracy/attack-approach-move-ability: as above: he lands out of reach of the dummy and walks to it first (2 before)
+	CHECK(recoverAttack == 13);
 }
 

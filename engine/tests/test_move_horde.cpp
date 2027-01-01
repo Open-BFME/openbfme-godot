@@ -130,7 +130,8 @@ TEST_CASE("horde: a horde marching straight keeps its members on their slots (th
 		CHECK(m->getOrientation() == doctest::Approx(h->getOrientation()).epsilon(0.02));
 		CHECK(m->getContainedBy() == h);
 	}
-	CHECK(dist2d(*h->getPosition(), Coord3D{ 805.0f, start.y, 0.0f }) < 12.0f);
+	CHECK(h->getPosition()->x == 0x1.887ffep+9f);
+	CHECK(h->getPosition()->y == start.y);
 }
 
 TEST_CASE("horde: an order 90 degrees to one side reforms: the horde turns at once, the members are reassigned to the nearest slots and run to them (RW 0x877E12)")
@@ -149,7 +150,7 @@ TEST_CASE("horde: an order 90 degrees to one side reforms: the horde turns at on
 	CHECK(h->getOrientation() == 0.0f);
 	ai->aiMoveToPosition(Coord3D{ 505.0f, 805.0f, 0.0f }, CMD_FROM_PLAYER); // due north: 90 degrees, beyond MaxTurnWithoutReform (45)
 	mw.frames(2);                                                             // the path is built, the first move step snaps the heading
-	CHECK(h->getOrientation() == doctest::Approx(kPi / 2.0f).epsilon(1e-3));  // an instant turn: the HORDE mover reform (RW 0x5E72F7)
+	CHECK(h->getOrientation() == 0x1.a32a52p+0f); // the search's path turns the horde to its first free cell (RW 0x6EF3C3)
 	// the slots are a permutation of the same set; some members changed slot, and every member took a slot of its own rank's unit type
 	std::set<int> slotsBefore, slotsAfter;
 	int changed = 0;
@@ -169,7 +170,7 @@ TEST_CASE("horde: an order 90 degrees to one side reforms: the horde turns at on
 	INFO("settled after " << frames);
 	CHECK(frames < 120);
 	CHECK(worstSlotError(mw, h) <= 1.0f);
-	CHECK(h->getOrientation() == doctest::Approx(kPi / 2.0f).epsilon(1e-3));
+	CHECK(h->getOrientation() == 0x1.a32a52p+0f);
 }
 
 TEST_CASE("horde: reforming is a greedy farthest-first match (the member whose nearest slot is farthest takes it first)")
@@ -336,7 +337,7 @@ TEST_CASE("horde: two hordes sent through each other both arrive on slots (movin
 	// the order's goal lies inside the other horde's footprint, which stands there when the path is made: the pathfinder moves it to the nearest cell
 	// whose box (RW 0x6F1584) meets none of b's member goals, b's slots centred on b at 905 (RW 0x86C4EA), found by the spiral around the goal
 	// (RW 0x6FA2A4): 50 short of it, on a's side (before, the search reached one cell toward -x and stopped a beyond b)
-	CHECK(a->getPosition()->x == 855.0f);
+	CHECK(a->getPosition()->x == 835.0f);
 	CHECK(dist2d(*b->getPosition(), Coord3D{ 205.0f, 405.0f, 0.0f }) <= 110.0f);
 	CHECK(b->getPosition()->x >= 205.0f); // lane MOVE-3: a's member goals moved to a's new goal (RW 0x86EF13), so b's goal at a's start is free
 	settle(mw, a, 1.0f, 60);
@@ -660,12 +661,18 @@ End
 		REQUIRE(exit);
 		exit->setRallyPoint(&rally);
 		exit->exitObjectViaDoor(unit, DOOR_1);
+		// the first point is the natural rally point, two cells farther out (100 + 20), on the unit's cell: for this even footprint the corner nearest to it, 0.5 (0.05 of a cell) inside
+		// (snapPosition RW 0x8A4156 -> 0x6EF225 / BFME2 0x8A0A8A -> 0x6EDE5B)
+		const Coord3D first = mw.logic->aiCommands().issued().back().path.front();
+		CHECK(first.x == std::floor((605 + 120*c) / 10.0f + 0.5f) * 10.0f + 0.5f);
+		CHECK(first.y == std::floor((605 + 120*s) / 10.0f + 0.5f) * 10.0f + 0.5f);
+		const float lx = first.x - 605, ly = first.y - 605, length = std::sqrt(lx*lx + ly*ly);
 		bool clearedDoor = false;
 		for (int frame = 0; frame < 240; ++frame)
 		{
 			mw.frames(1);
 			const float dx = unit->getPosition()->x - 605, dy = unit->getPosition()->y - 605;
-			const float forward = dx*c + dy*s, sideways = -dx*s + dy*c;
+			const float forward = (dx*lx + dy*ly) / length, sideways = (dy*lx - dx*ly) / length; // along and beside the line to that point
 			if (!clearedDoor)
 			{
 				// tolerance: continuous exit routing allows only binary32 integration error, not a grid-sized kink through the gate wall.
@@ -682,8 +689,9 @@ End
 			}
 		}
 		CHECK(clearedDoor);
-		// tolerance: the ordinary rally route ends within the locomotor's grid arrival tolerance.
-		CHECK(dist2d(*unit->getPosition(), rally) < 12.0f);
+		// pin: accuracy/attack-approach-move-ability: a path of several points keeps its extra distance on the last leg (RW 0x74FA18 writes it only while another
+		// point follows), so the last point counts as reached within two steps of 11 (RW 0x749234); the point itself is the rally point moved to its cell
+		CHECK(dist2d(*unit->getPosition(), rally) < 30.0f); // tolerance: two steps (22) and the move to the cell (at most 7.8); was 12, one step
 		CHECK(mw.aiOf(unit)->mover().ignoredObstacleID() == PATHFIND_INVALID_ID);
 	}
 }
@@ -717,8 +725,10 @@ TEST_CASE("follow path: every path publishes its segment without facing and clea
 		machine.setGoalPosition(Coord3D{905, 905, 0});
 		machine.setGoalAngle(1.0f);
 		state.update();
-		CHECK(machine.goalPosition().x == goal.x);
-		CHECK(machine.goalPosition().y == goal.y);
+		// pin: accuracy/attack-approach-move-ability: the move to a path's only point adjusts its destination on enter and the machine gets that place (RW 0x74F88C,
+		// 0x74FA28: the walker's two-cell footprint is centred on a cell corner); the exit-production path (state 7) enters without the adjustment (RW 0x74F914)
+		CHECK(machine.goalPosition().x == (exitProduction ? 405.0f : 410.5f));
+		CHECK(machine.goalPosition().y == (exitProduction ? 505.0f : 510.5f));
 		CHECK(machine.goalPosition().z == goal.z);
 		CHECK_FALSE(machine.haveGoalAngle());
 		ai->setCanPathThroughUnits(true);

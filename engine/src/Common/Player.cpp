@@ -132,6 +132,8 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_costModifiers.clear();
 	m_upgradeDiscounts.clear();
 	m_spellRechargeModifierCount = 0;
+	m_radarCount = 0;
+	m_disableProofRadarCount = 0;
 	m_heroes.clear(); // HERO-1: the list is filled at the game start (RW 0x6B16EC)
 	resetAIPlayerRepair(); // LOCAL-94: RW AIPlayer::init (RW 0x8F83F9)
 	resetAITeamSeconds();  // SET_BASE_CONSTRUCTION_SPEED: a new game's AIPlayer has no script value (RW 0x8F7F2B)
@@ -235,6 +237,10 @@ void Player::crc(StateHasher &h) const
 	{
 		h.addBool(m_unitsShouldHunt); // lane DECOMP-2: hashed only once set (PLAYER_HUNT), so games without it keep their hash
 	}
+	if (m_isPreorder)
+	{
+		h.addBool(true); // PreorderCreate reads this at construction completion; false preserves existing game hashes.
+	}
 	// lane CAMP-1: the attacked-by flags, hashed only when one is set (a game without player damage keeps its hash)
 	for (int i = 0; i < kAttackedBySlots; ++i)
 	{
@@ -328,6 +334,12 @@ void Player::crc(StateHasher &h) const
 	if (m_spellRechargeModifierCount != 0)
 	{
 		h.addI32(m_spellRechargeModifierCount);
+	}
+	if (m_radarCount != 0 || m_disableProofRadarCount != 0)
+	{
+		h.addString("radar"); // names the pair: a radar count never reads as the modifier count above
+		h.addI32(m_radarCount);
+		h.addI32(m_disableProofRadarCount);
 	}
 	h.addU32(m_defaultTeam ? m_defaultTeam->getID() : 0u);
 	h.addU32((std::uint32_t)m_playerRelations.size());
@@ -794,10 +806,12 @@ void Player::checkLoadedIndices(int playerCount) const
 
 void Player::xfer(Xfer &x, TeamFactory &teams)
 {
-	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points, 5 AI team seconds, and 6 spell recharge modifier count.
+	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points, 5 AI team seconds, 6 spell recharge modifiers, 7 radar counts,
+	// and 8 preorder entitlement.
 	// Write the lowest version that holds the player's state.
-	const std::uint8_t saveVer = (m_spellRechargeModifierCount != 0) ? 6 : (m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2)));
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 6 : saveVer) };
+	const bool hasRadarState = m_radarCount != 0 || m_disableProofRadarCount != 0;
+	const std::uint8_t saveVer = m_isPreorder ? 8 : (hasRadarState ? 7 : (m_spellRechargeModifierCount != 0) ? 6 : (m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2))));
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 8 : saveVer) };
 	x.xferVersion(v);
 	// the identity the START made: checked, never overwritten
 	std::int32_t index = m_index;
@@ -1015,6 +1029,48 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	{
 		m_spellRechargeModifierCount = 0;
 	}
+	if (v.current >= 7)
+	{
+		x.xferInt(&m_radarCount);
+		x.xferInt(&m_disableProofRadarCount);
+	}
+	else if (x.isLoading())
+	{
+		m_radarCount = 0; // an older snapshot predates RadarUpgrade (or saved a player without radars)
+		m_disableProofRadarCount = 0;
+	}
+	if (v.current >= 8)
+	{
+		x.xferBool(&m_isPreorder);
+	}
+	else if (x.isLoading())
+	{
+		m_isPreorder = false;
+	}
+}
+
+// RW 0x6AB311 / BFME2 0x002AA91F
+bool Player::addRadar(bool disableProof)
+{
+	const bool had = hasRadar();
+	++m_radarCount;
+	if (disableProof)
+	{
+		++m_disableProofRadarCount;
+	}
+	return !had && hasRadar();
+}
+
+// RW 0x6AB3B4 / BFME2 0x002AA9C2
+bool Player::removeRadar(bool disableProof)
+{
+	const bool had = hasRadar();
+	--m_radarCount;
+	if (disableProof)
+	{
+		--m_disableProofRadarCount;
+	}
+	return had && !hasRadar();
 }
 
 // ---- LOCAL-94: AIPlayer structure repair queue & superweapon target computation ----------------------------------------------------

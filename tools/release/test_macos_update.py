@@ -316,6 +316,16 @@ def _installed_root(base: Path, launcher_app: Path) -> Path:
     return root
 
 
+def _wait_for_launchers_end(folder: Path, timeout: float = 30) -> bool:
+    """no launcher and no update helper started from below `folder` runs any more"""
+    deadline = time.monotonic() + timeout
+    while subprocess.run(["pgrep", "-f", str(folder) + ".*/OpenBFME Launcher"], capture_output=True).returncode == 0:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.2)
+    return True
+
+
 def _wait_for_version(root: Path, version: str, timeout: float = 30) -> bool:
     import time
 
@@ -609,6 +619,22 @@ def test_exported_launcher_authenticates_external_helper_and_corrupt_journal_bef
         server.stop()
 
 
+def stand_in_game(executable: Path) -> None:
+    """a program that only runs. It is built here: macOS 15 ends a copied and newly signed /bin/sleep at once, and no game ran then"""
+    source = executable.parent / "stand_in.c"
+    source.write_text("#include <stdlib.h>\n#include <unistd.h>\nint main(int n, char **a) { return (int)sleep(n > 1 ? (unsigned)atoi(a[1]) : 60); }\n",
+                      encoding="utf-8")
+    subprocess.run(["clang", "-o", str(executable), str(source)], check=True, capture_output=True)
+    source.unlink()
+
+
+def start_game(executable: Path, seconds: int) -> subprocess.Popen:
+    game = subprocess.Popen([str(executable), str(seconds)])
+    time.sleep(0.5)
+    assert game.poll() is None, f"the stand-in game ended at once ({game.returncode})"
+    return game
+
+
 def test_exported_launcher_defers_exchange_while_game_process_runs(exported_macos_launchers, tmp_path: Path):
     server = ReleaseServer()
     game = None
@@ -617,8 +643,7 @@ def test_exported_launcher_defers_exchange_while_game_process_runs(exported_maco
         home.mkdir()
         root = _installed_root(tmp_path / "install", exported_macos_launchers["a"])
         game_exe = root / "OpenBFME.app/Contents/MacOS/OpenBFME"
-        shutil.copyfile("/bin/sleep", game_exe)
-        game_exe.chmod(0o755)
+        stand_in_game(game_exe)
         subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(root / "OpenBFME.app")],
                        check=True, capture_output=True)
         # MACPLAY-1: the installed package with this stand-in game is a signed one (sealed again): a previous package is trusted only
@@ -629,7 +654,7 @@ def test_exported_launcher_defers_exchange_while_game_process_runs(exported_maco
         server.publish(VERSION, sidecars)
         staged = _run_exported(root / "OpenBFME Launcher.app", home, server, "--install=" + VERSION)
         assert staged.returncode == 0 and "staged" in staged.stdout + staged.stderr
-        game = subprocess.Popen([str(game_exe), "60"])
+        game = start_game(game_exe, 60)
         deferred = _run_exported(root / "OpenBFME Launcher.app", home, server, "--version")
         deadline = time.monotonic() + 10
         journal = {}
@@ -643,9 +668,16 @@ def test_exported_launcher_defers_exchange_while_game_process_runs(exported_maco
             time.sleep(0.1)
         assert journal.get("state") == "deferred", deferred.stdout + deferred.stderr
         assert (root / "VERSION").read_text(encoding="utf-8").startswith("OpenBFME v1.2.2")
+        # LAUNCHRESTART-1: the launcher the helper starts again leaves the update to the next start; one while they run would only say so
+        assert _wait_for_launchers_end(tmp_path), "a launcher of the deferred update still runs"
         game.terminate()
         game.wait(timeout=10)
         game = None
+        # the start the helper makes begins no second exchange by itself, even when nothing runs any more
+        waits = _run_exported(root / "OpenBFME Launcher.app", home, server, "--update-waits=" + VERSION, "--version")
+        assert waits.returncode == 0 and _wait_for_launchers_end(tmp_path), waits.stdout + waits.stderr
+        assert (root / "VERSION").read_text(encoding="utf-8").startswith("OpenBFME v1.2.2")
+        assert json.loads((_app_data(home) / "macos-update.json").read_text(encoding="utf-8"))["state"] == "deferred"
         resumed = _run_exported(root / "OpenBFME Launcher.app", home, server, "--version")
         assert resumed.returncode == 0, resumed.stdout + resumed.stderr
         assert _wait_for_version(root, VERSION), "the deferred update did not resume after the game exited"

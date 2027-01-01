@@ -35,6 +35,7 @@
 #include "Common/GameEdition.h"
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Module/BehaviorModule.h"
+#include "GameLogic/Module/CollideModule.h"
 #include "GameLogic/Module/UpdateModule.h"
 
 #include <string>
@@ -126,7 +127,7 @@ public:
 	int preLandingRelationshipMask(GameEdition edition) const;
 };
 
-class BezierProjectileBehavior : public UpdateModule, public ProjectileUpdateInterface
+class BezierProjectileBehavior : public UpdateModule, public ProjectileUpdateInterface, public CollideModuleInterface
 {
 public:
 	OBFME_MODULE_XFER(BezierProjectileBehavior) // lane SAVE-4b
@@ -141,6 +142,10 @@ public:
 	ObjectID projectileGetLauncherID() const override { return m_launcherID; }
 	bool projectileHandleCollision(Object *other) override;
 	bool projectileCanCollideWith(const Object *other) const override;
+	// the collide interface (vtable RW 0xC585C8, onCollide RW 0x85E52B), asked by the collision manager only
+	CollideModuleInterface *getContact() override { return this; }
+	void onCollide(Object *other, const Coord3D *loc, const Coord3D *normal) override;
+	bool wouldLikeToCollideWith(const Object &) const override { return false; } // not asked: getCollide does not answer this interface
 	void projectileNowJammed() override;
 	bool projectilePendingPositionOfFrame(unsigned frame, Coord3D &out) const override;
 	ClientInfo projectileClientInfo() const override;
@@ -160,8 +165,8 @@ public:
 	int bounceIndex() const { return m_altCurve; }
 	float heightScale() const { return m_heightScale; }
 
-	// RW 0x85EBEE
-	void projectileFireAtObjectOrPosition(const Object *victim, const Coord3D *victimPos);
+	// RW 0x85EBEE / BFME2 RVA 0x0045BB8A (virtual in retail vtable, overridden by MissileUpdate at BFME2 RVA 0x004A7732)
+	virtual void projectileFireAtObjectOrPosition(const Object *victim, const Coord3D *victimPos);
 	// RW 0x85E658: false never happens in the binary (kept for the shape)
 	bool calcFlightPath(bool recalcNumSegments);
 	// RW 0x85F08A

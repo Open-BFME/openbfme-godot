@@ -13,6 +13,7 @@
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/CampaignCarryoverEditionRules.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Module/GiantBirdAIUpdate.h"
 #include "GameLogic/Module/HeroModules.h"
@@ -529,7 +530,7 @@ void onCurrentMissionWon(GameLogic &logic, PlayerList &players, State &state)
 		state.upgrades.clear();
 		if (TheUpgradeCenter)
 		{
-			for (unsigned bit = 0; bit < 0x480; ++bit) // Player + 0x14C bits whose template has PersistsInCampaign (+ 0x78)
+			for (unsigned bit = 0; bit < CampaignCarryoverEditionRules::persistedUpgradeBitCount(logic.edition()); ++bit) // RW 0x5EBD4F / BFME2 0x5EC616
 			{
 				if (!player->getCompletedUpgradeMask().test(bit))
 				{

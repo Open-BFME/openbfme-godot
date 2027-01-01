@@ -22,6 +22,7 @@
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/GateModules.h"
 #include "GameLogic/NewGame/NewGame.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/System/ShroudManager.h"
@@ -162,9 +163,10 @@ struct AttackResult
 };
 
 // `targetName` empty: the map object named `gateName`; else the WALK_ON_TOP_OF_WALL piece nearest it that is no gate. `aiDefender`: the fortress side's
-// slot (SIEGEFIX-1's default false: a human slot that gives no order; test_siege1_attack.cpp keeps #64's Easy AI defender, true)
+// slot (SIEGEFIX-1's default false: a human slot that gives no order; test_siege1_attack.cpp keeps #64's Easy AI defender, true). `closeFirst`: the gate,
+// which stands open on the map, is closed before the unit is made
 inline AttackResult siegeAttack(starttest::Shared &s, const std::string &map, const std::string &gateName, const std::string &unit, bool wall, float d, int frames,
-								bool aiDefender = false)
+								bool aiDefender = false, bool closeFirst = false)
 {
 	AttackResult res;
 	FortressGame g(s, map, aiDefender);
@@ -178,6 +180,17 @@ inline AttackResult siegeAttack(starttest::Shared &s, const std::string &map, co
 	g.frames(2);
 	Object *gate = g.named(gateName);
 	REQUIRE(gate);
+	if (closeFirst)
+	{
+		GateOpenAndCloseBehavior *b = GateOpenAndCloseBehavior::findGate(*gate);
+		REQUIRE(b);
+		b->close();
+		for (int i = 0; i < 200 && b->state() != GateOpenAndCloseBehavior::CLOSED; ++i)
+		{
+			g.frames(1);
+		}
+		REQUIRE(b->state() == GateOpenAndCloseBehavior::CLOSED);
+	}
 	Player *me = g.ofFaction("FactionMordor");
 	REQUIRE(me);
 	g.game->shroud().revealMapForPlayerPermanently(me->getPlayerIndex());

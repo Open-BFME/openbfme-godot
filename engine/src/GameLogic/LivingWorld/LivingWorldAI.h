@@ -20,6 +20,9 @@
 // the whole AI in this one object, owned by LivingWorldLogic and rebuilt at start and after a load. Every decision walks vectors in retail's
 // orders: the multimaps' hinted inserts (STLport insert(begin(), v)) are emulated by hintedInsertPos; every random draw is the logic generator
 // with retail's range, file and line.
+//
+// BFME2 1.06 (LivingWorldEditionRules.h aiPlansByTreasury): the same classes and data, other plans. Its steps are in LivingWorldAIBfme2.cpp; the
+// dispatcher, the world information, the order executors and the queries are shared.
 
 #pragma once
 
@@ -61,6 +64,8 @@ struct AIPlayerInfo
 {
 	int treasury = 0;       // + 0x0C: ScenarioStartResources + the accumulated treasury (+ 0x318)
 	int regionCount = 0;    // + 0x14
+	// BFME2 1.06 only (0 in RotWK): the world command points its AI plans with (read by step 0 BFME2 0x8FB582)
+	int usedCP = 0, limitCP = 0, maxCP = 0;
 	std::vector<AIArmyInfo> named, unnamed; // + 0x1C hero armies / + 0x28 garrisons, the player's army order
 };
 
@@ -104,6 +109,7 @@ struct AIBuildingTypes
 	std::vector<std::string> spawnKeys;                     // + 0x14
 	int farmCP = 0;                                         // + 0x20
 	float castleArmor = 0.0f;                               // + 0x34
+	float averageArmyCP = 0.0f;                             // BFME2 1.06 only: a recruitable army's mean command points (BFME2 0x902FE9)
 	struct Spawner
 	{
 		std::string building;
@@ -162,6 +168,7 @@ public:
 
 private:
 	friend struct LivingWorldAITestAccess; // tests: the orders and the world information of one step
+	friend struct LivingWorldEditionTestAccess;
 	struct PlayerAI
 	{
 		bool attached = false;
@@ -175,6 +182,7 @@ private:
 		int builderBudget = 0;           // builder + 0x10
 		int prefLegendary = 0, prefAttack = 0, prefDefense = 0, prefExperience = 0, prefTreasury = 0; // mover + 0x14..0x24
 		int budget = 0;                  // + 0x18 (this[6]): the treasury at step 0 less the recruits
+		int usedCP = 0, limitCP = 0, maxCP = 0; // BFME2 1.06 only: + 0x0C / + 0x10 / + 0x14, the command points with the orders given so far
 		std::vector<AISpawnOrder> spawnOrders;
 		std::vector<AIBuildOrder> buildOrders;
 		std::vector<AIArmyOrder> armyOrders;
@@ -218,6 +226,7 @@ private:
 	AISpawnRef getUnitOfType(const PlayerAI &ai, int player, int type, int buildingId);                      // RW 0x9059E0
 	bool hasUnitToFightType(const PlayerAI &ai, int type, const std::string &building);                      // RW 0x9058A1
 	AISpawnRef getUnitToFightType(const PlayerAI &ai, int type, const std::string &building);                // RW 0x905C14
+	std::vector<int> fightCandidates(const AIBuildingTypes::Spawner &sp, int type) const; // the building's chains whose first target is `type`
 	int costOf(const AISpawnRef &unit, int player) const;
 	bool cpOk(int region, const AISpawnRef &unit) const;            // RW 0x7F1354
 	int unitKind(const AISpawnRef &unit) const;                     // the PlayerArmy's first entry's AutoResolveUnitType
@@ -237,6 +246,26 @@ private:
 	int pathStep(int player, int from, int to) const;               // inline in RW 0x9A53E6 / 0x9A4C70: -1 none
 	std::vector<int> victoryRegions(int team) const;                // RW 0x90220B
 	void defeatCapitals(int playerId, std::vector<int> &out) const; // RW 0x90216E -> 0x901AA3
+
+	// BFME2 1.06's own steps (LivingWorldAIBfme2.cpp)
+	void producerBfme2(int player, PlayerAI &ai);                                          // step 1 BFME2 0x8FB27E -> 0x99DD3F
+	void builderBfme2(int player, PlayerAI &ai);                                           // step 2 BFME2 0x8FB2C1 -> 0x99D2DA
+	void garrisonMoverBfme2(int player, PlayerAI &ai);                                     // step 3 BFME2 0x99BB50
+	void armyMoverBfme2(int player, PlayerAI &ai);                                         // step 4 BFME2 0x99C93C
+	void defendHomeBfme2(PlayerAI &ai, int player);                                        // BFME2 0x99C010
+	void regionBonusBfme2(PlayerAI &ai, int player, int difficulty);                       // BFME2 0x99C631
+	unsigned regionPriorityBfme2(int player, int region) const;                            // BFME2 0x99D8A5
+	void neededTroopsBfme2(PlayerAI &ai, const AIRegionInfo &ri, int budget, int *points); // BFME2 0x99D90C
+	bool counterTroopsBfme2(PlayerAI &ai, int player, const AIRegionInfo &ri, int budget, int *points); // BFME2 0x99DB48
+	int commandPointsOf(const AISpawnRef &unit) const;                                     // the SpawnArmy's army (its ArmySummary's points)
+	float farmScoreBfme2(const PlayerAI &ai, int player, int n, int region) const;         // BFME2 0x99CF34
+	float barracksScoreBfme2(const PlayerAI &ai, int player, int n, int region) const;     // BFME2 0x99CFAA
+	float armoryScoreBfme2(const PlayerAI &ai, int player, int region) const;              // BFME2 0x99CEE4
+	float castleScoreBfme2(const PlayerAI &ai, int player, const AIRegionInfo &ri) const;  // BFME2 0x99D089
+	float heldCastleScoreBfme2(const PlayerAI &ai, int player, const AIRegionInfo &ri) const; // BFME2 0x99D1DD
+	int nextRegionOnPath(int from, int to) const;                                          // BFME2 0x9009AA
+	std::string buildingTemplateOf(int buildingId) const;                                  // a building's template name by its id, "" none
+	static float castleLog(int distance);                                                  // (float)log(6 - distance), distance 0 .. 5
 
 	// garrison mover (LivingWorldAIGarrisonMover.cpp)
 	void distributeMembers(PlayerAI &ai, int player, const AIArmyInfo &g, const std::vector<int> &cands); // RW 0x9A3FB2

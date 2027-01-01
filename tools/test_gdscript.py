@@ -30,6 +30,7 @@ GAME_OWNERS = {
     "opts6_wait_test.gd": "tools/release/test_external_open.py",
     "release_message_test.gd": "tools/release/test_release_tools.py",
     "replay_args_test.gd": "tools/release/test_replay_open.py",
+    "save_replay_test.gd": "tools/release/test_replay_open.py",
     "save_route_test.gd": "tools/release/test_replay_open.py",
     "online_identity_test.gd": "tools/net/test_online_identity.py",
     "online_invite_test.gd": "tools/net/test_online_invite.py",
@@ -72,6 +73,7 @@ LAUNCHER_OWNERS = {
     "openbfme_mod_packs_test.gd": "tools/release/test_mods.py",
     "replay_association_test.gd": "tools/release/test_replay_open.py",
     "replay_open_test.gd": "tools/release/test_replay_open.py",
+    "self_restart_test.gd": "tools/release/test_launcher_restart.py",
     "update_fault_test.gd": "tools/release/test_launcher_updates.py",
     "update_status_test.gd": "tools/release/test_launcher.py",
     "verifyfiles_test.gd": "tools/test_verifyfiles.py",
@@ -105,6 +107,7 @@ ALLOWLIST = {
     "app_icon_test.gd": "bundled application icon resources",
     "child_output_test.gd": "a child process's line ends on every system; synthetic lines and Godot's own --version",
     "bfme1_launch_args_test.gd": "command-line parsing only; no game is started",
+    "cheat_panel_test.gd": "local Cheat Mode selections with a synthetic roster and temporary settings",
     "cah_camera_test.gd": "camera geometry against synthetic bounds",
     "detail_tiers_test.gd": "Options' Terrain and Shader Detail reach GameWorld and the terrain shader; synthetic detail levels and shell/game stubs",
     "menustyle_settings_test.gd": "temporary Options.ini and shell/game spies",
@@ -115,6 +118,7 @@ ALLOWLIST = {
     "online_list_test.gd": "online list parsing and paging against synthetic responses",
     "online_list_client_test.gd": "the native list client against synthetic responses",
     "online_war_phase_test.gd": "battle relay tickets name only human original seats while tactical seats retain AI",
+    "hero_notices_test.gd": "the hero notices reach the notification box; stub shell, HUD and audio",
     "timeline_markers_test.gd": "score timeline markers against a stub shell",
     "wotr_preview_visibility_test.gd": "hidden War of the Ring preview rendering and reveal; synthetic shell, no retail assets or readback",
     "save_failure_menu_test.gd": "late save refusals resume the shell and replace the loading canvas; synthetic world and shell",
@@ -142,10 +146,13 @@ DENYLIST = {
     "options_open_test.gd": "manual: needs a private BFME1 installation and/or private RotWK/BFME2 assets, the built GDExtension and audio setup; optional screenshots require a window/GPU",
     "w3d_fade_test.gd": "manual: needs private RotWK/BFME2 assets and a rendered viewport for opacity and depth checks",
     "w3d_shader_reuse_test.gd": "manual: requires the isolated native test extension built by w3d_shader_reuse_test.py; no retail assets",
+    "lan_start_clock_test.gd": "manual: requires private retail assets and a fixed 10 FPS clock",
     "harlindon_creep_combat_test.gd": "manual: requires private retail assets and a live skirmish",
     "fortress_exit_test.gd": "manual: requires private retail assets and a live skirmish",
     "water_normal_test.gd": "manual: requires GPU rendering for fixed-input water normals",
     "draw_cull_test.gd": "manual: requires GPU rendering and a frame_pre_draw for the draw-cull compaction",
+    "moving_texture_cull_test.gd": "manual: needs private RotWK/BFME2 assets and a frame_pre_draw; the moving textures of a model that leaves and enters the view",
+    "shadow_caster_cull_test.gd": "manual: needs private RotWK/BFME2 assets and GPU rendering; compares the picture with and without the shadow casters left out",
     "model_levels_battle_test.gd": "manual: needs private RotWK/BFME2 assets and GPU rendering; two worlds fight the same battle, with and without lighter model versions",
     "model_levels_test.gd": "manual: needs private RotWK/BFME2 assets, GPU rendering and a frame_pre_draw for the choice of a model's version",
     "standing_water_test.gd": "manual: requires private retail assets and GPU water rendering",
@@ -156,16 +163,16 @@ DENYLIST = {
     **dict.fromkeys(scripts("bfme1_hud bfme1_map_memory bfme1_plot bfme1_quit bfme1_castle_path bfme1_skirmish_ui bfme1_menu_backdrop bfme1"),
                     "manual: needs a private BFME1 installation"),
     **dict.fromkeys(scripts("""
-        asset_pack_house_color audio_stress backlog3_focus bfme2camp1 buildperf cah_awards_display camp2 campsave1 floating_money_text
+        asset_pack_house_color audio_stress backlog3_focus bfme2camp1 buildperf cah_awards_display camp2 campsave1 floating_money_text fx_batch_capacity
         apt_view3d_visibility game_world_free hero_radius_cursor hudredraw hud_globe_visibility menustyle_native menustyle net_uber netlag1 occlude1 opts4 opts5
-        macos_trackpad packed_model_texture pathperf1_render perf3_cull perfclient_views play3 player_house_color player_message_log
+        macos_trackpad menu_backdrop_return packed_model_texture pathperf1_render perf3_cull perfclient_views play3 player_house_color player_message_log
         pose_buffer pose_buffer_cull_query pose_buffer_query_trigger
         renderwait1_teardown road_shading selperf shellfix1 spellbook_reload terrain_lighting uberjoin1 ui4_resize
         controller_main_menu formation_placement mixed_formation_placement online16_fix_bridge p16_ui_dictionary
         p16_ui_legacy_shape spellbook_rightclick cah_camera_retail shellfb1_cursor shellfb1_spell_store_escape
     """) | {"object_corpus_sweep.gd"}, "manual: needs private RotWK/BFME2 assets and game/frame setup"),
     **dict.fromkeys(scripts("""
-        apt_canvas_pixel building_damage_fx building_render camera_distance_fade client_layer_shroud fx_render gamma_composite glow hud_image_mode_pixel instance_tint
+        apt_canvas_pixel buff_glow_follow building_damage_fx building_render camera_distance_fade client_layer_shroud fx_render gamma_composite glow hud_image_mode_pixel instance_tint
         menu_backdrop_resize object_shadow_building object_shadow_instances object_shadow_render online_branding
         pro_camera pro_camera_bokeh radial_background raised_overlay render_thread_effects render4 road_shader shader shader_warmup tangent_convention
     """), "manual: GPU/window/render readback required (some also need retail assets)"),

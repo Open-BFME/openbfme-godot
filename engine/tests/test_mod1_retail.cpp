@@ -37,6 +37,7 @@
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
+#include "GameLogic/Object/CollisionManager.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/Object/RetailObjectWorld.h"
 #include "GameLogic/Weapon.h"
@@ -763,8 +764,7 @@ TEST_CASE("crate pickups retail: shield promotes its collector once; ground cont
 	Coord3D ground{ 500.0f, 500.0f, 0.0f };
 	unit->setPosition(&ground);
 	g.logic->partition().update();
-	g.ai->processCollisions();
-	g.ai->processCrateContacts();
+	g.logic->collision().update();
 	CHECK(shield->isDestroyed() == true);
 	CHECK(unit->getExperienceTracker()->getRank() == 2);
 	crate->onCollide(unit, nullptr, nullptr);
@@ -815,8 +815,7 @@ TEST_CASE("crate pickups retail: a battalion collects gold and shields")
 	REQUIRE(CrateCollide::isCrate(*shield));
 	const auto before = g.player->getMoney()->countMoney();
 	g.logic->partition().update();
-	g.ai->processCollisions();
-	g.ai->processCrateContacts();
+	g.logic->collision().update();
 	CHECK(chest->isDestroyed() == true);
 	CHECK(shield->isDestroyed() == true);
 	CHECK(g.player->getMoney()->countMoney() == before + 100);

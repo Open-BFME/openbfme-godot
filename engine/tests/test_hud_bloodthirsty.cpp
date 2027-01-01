@@ -570,7 +570,9 @@ void checkNoSacrifice(factb::HudGame &g, Object *source, Object *target)
 	REQUIRE(s);
 	CHECK(s->bestTargetID() == INVALID_ID);
 	CHECK_FALSE(source->testStatus((unsigned)CombatNames::status("BLOODTHIRSTY")));
-	CHECK_FALSE(source->getAIUpdateInterface()->isAttacking());
+	// pin: accuracy/attack-approach-move-ability: isAttacking answers yes for the guard a standing battalion keeps (RW 0x662B3C, state 16), so the attack itself is asked
+	CHECK_FALSE(source->testStatus((unsigned)CombatNames::statuses().isAttacking));
+	CHECK(source->getAIUpdateInterface()->currentVictim() == nullptr);
 	if (Object *horde = target->getHordeObject(false))
 	{
 		if (BloodthirstyUpdate *t = BloodthirstyUpdate::find(*horde))

@@ -24,10 +24,9 @@
 // Lane BACKLOG-1 (the BFME2 decomp's BFMEActionManager::canEnterObject, AIEnterState::update and ActionManager::getCanAttackObject, tier B same-shape for RW
 // 0x82CBD5 / 0x756067 / 0x82CFD4): canEnterObject's DOZER + HARVESTER test (the container body's health fraction below 0.99) and collide-module branch, the
 // AIEnterState test of a contained container above the terrain (RW 0x756088 .. 0x7560A5) and its attack on an enemy container it can no longer enter.
-// INFERENCE / NOT PORTED (stop S-1101): behaviour slot 0x48 of the collide branch (no collide class a unit has would like to collide), the heal contain's
-// full-health test (slot 0x18, false for every contain this lane ports), the SHIP branches (RW 0x751668 / 0x75661B / 0x82CED4), getCanAttackObject's object
-// part (RW 0x68D6A6) as ObjectWeapons::canAttackObject (S-325) and its STRUCTURE / SPAWNS_ARE_THE_WEAPONS parts (reported), the members' AI slot 0x1C4 /
-// RW 0x5E821A of RW 0x875C93, the group manager (GameData + 0x11CA) of MSG_ENTER.
+// INFERENCE / NOT PORTED (stop S-1101): behaviour slot 0x48 of the collide branch (no collide class a unit has would like to collide), the SHIP branches (RW
+// 0x751668 / 0x75661B / 0x82CED4), getCanAttackObject's STRUCTURE / SPAWNS_ARE_THE_WEAPONS parts (reported; its object part is RW 0x68D6A6,
+// Combat/AttackAbility.cpp), the members' AI slot 0x1C4 / RW 0x5E821A of RW 0x875C93, the group manager (GameData + 0x11CA) of MSG_ENTER.
 
 #pragma once
 

@@ -9,8 +9,11 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/CommandButtonHelp.h"
 #include "GameClient/GUI/GameTextSource.h"
+#include "GameClient/LocalizedText.h"
+#include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/BehaviorModule.h"
+#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/System/ShroudManager.h"
@@ -90,11 +93,12 @@ MouseoverTooltip::Result MouseoverTooltip::compose(const Object &obj, GameLogic 
 	{
 		name = fetchOrMissing(text, "ThingTemplate:" + tt->getName()); // RW 0x69F95C
 	}
-	// a SupplyWarehouseDockUpdate appends its boxes' value (RW 0x69F9C0 / 0x69FA09): not ported (RotWK's skirmish data has none)
-	const bool warehouse = obj.findModule("SupplyWarehouseDockUpdate") != nullptr;
+	// a SupplyWarehouseDockUpdate appends the value of its boxes (RW 0x69F9C0 .. 0x69FA24: boxes * GlobalData + 0xA5C, ValuePerSupplyBox)
+	const auto *warehouse = dynamic_cast<const SupplyWarehouseDockUpdate *>(obj.findModule("SupplyWarehouseDockUpdate"));
 	if (warehouse)
 	{
-		r.unported.push_back("a supply warehouse's value (TOOLTIP:SupplyWarehouse, RW 0x69FA09, S-7187)");
+		const int value = (int)((unsigned)warehouse->getBoxesStored() * (unsigned)logic.economy().settings().valuePerSupplyBox); // imul: wraps
+		name += LocalizedText::format(fetchOrMissing(text, "TOOLTIP:SupplyWarehouse"), { value });
 	}
 	if (!player || !in.localPlayer)
 	{
@@ -149,7 +153,7 @@ std::vector<std::string> MouseoverTooltip::acceptanceStops()
 	         "template's DisplayName or ThingTemplate:<name>, the player's name in a network game, the local player's shroud at the object (a TREE: at the "
 	         "ground under the pointer), never a prop, the local player's units and structures and LINKED_TO_FLAG objects only with GameData's DebugAI; "
 	         "not ported: the control bar's TooltipRecord (ControlBar rva00405C04), a contain's apparent controlling player, a disguise's template, the "
-	         "drawable's script caption and the object's own name, a supply warehouse's value; the colour is not kept (RotWK's UseTooltipAltTextColor = No); "
+	         "drawable's script caption and the object's own name; the colour is not kept (RotWK's UseTooltipAltTextColor = No); "
 	         "INFERENCE: the request is cleared every frame the pointer is over the HUD, scrolls, selects or rests on no object (ZH clears it on every mouse "
 	         "event), TheRecorder's multiplayer test is the network game flag, the playable-side test the template's PlayableSide" };
 }

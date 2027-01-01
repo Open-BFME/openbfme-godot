@@ -8,6 +8,7 @@
 #include "Common/StateHash.h"
 #include "Common/Team.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
@@ -51,22 +52,6 @@ int fixedRound(int v)
 int kindIndex(const char *name)
 {
 	return CombatNames::kindOf(name);
-}
-
-
-// GeometryIsSmall (the template's last row; RW geometry + 4)
-bool geometryIsSmall(const ThingTemplate &tt)
-{
-	bool small = false;
-	for (const ThingTemplate::GeometryEvent &e : tt.geometryEvents())
-	{
-		if (e.row == "GeometryIsSmall" && !e.tokens.empty())
-		{
-			const std::string &t = e.tokens[0];
-			small = (t == "Yes" || t == "yes" || t == "YES");
-		}
-	}
-	return small;
 }
 } // namespace
 
@@ -191,6 +176,8 @@ void ShroudManager::setExtent(float loX, float loY, float hiX, float hiY, float 
 			}
 		}
 	}
+	m_ghosts.clear(); // their cells are the old grid's (S-561)
+	m_ghostPlaces.clear();
 	m_cells.swap(cells);
 	m_loX = loX;
 	m_loY = loY;
@@ -829,7 +816,7 @@ ObjectShroudStatus ShroudManager::computeStatus(const Record &r, int player, con
 		return (shrouded != 0 || fogged != 0) ? OBJECTSHROUD_PARTIAL_CLEAR : OBJECTSHROUD_CLEAR;
 	}
 	seen = -1;
-	// the ghost branch needs a ghost object (RW record + 8, not kept: S-561); the object's own test (vtable slot 0x14 = RW 0x68EDD0)
+	// the ghost branch (RW 0xB4E968 .. 0xB4E978, the snapshot) is the client's: GameClient/DrawableGhost.h; the object's own test (vtable slot 0x14 = RW 0x68EDD0)
 	if (obj && m_source.hidesWhenFogged && m_source.hidesWhenFogged(*obj, player))
 	{
 		return OBJECTSHROUD_SHROUDED;
@@ -846,6 +833,10 @@ void ShroudManager::evaluate(Record &r, int player, const Object *obj)
 	if (seen >= 0)
 	{
 		r.seen[p] = (std::uint8_t)seen;
+	}
+	if (player == m_localPlayer && obj && r.status[p] == (std::uint8_t)OBJECTSHROUD_FOGGED && r.previous[p] != (std::uint8_t)OBJECTSHROUD_FOGGED)
+	{
+		takeGhostPlace(*obj); // RW 0xB4E968 .. 0xB4E978
 	}
 	if (!r.covered.empty())
 	{
@@ -921,13 +912,14 @@ void ShroudManager::registerObject(Object &obj)
 
 void ShroudManager::unregisterObject(Object &obj)
 {
-	// RW 0xB4F510 -> 0xB4EAC0 (the ghost retention of RW 0xB4E190 is not ported, S-561): the look is queued off, the channels and the coverage go
+	// RW 0xB4F510 -> 0xB4EAC0: the look is queued off, the channels and the coverage go; what RW 0xB4E190 keeps for the client is a Ghost
 	Record *r = recordOf(obj);
 	if (!r)
 	{
 		return;
 	}
 	const std::uint32_t slot = m_slotById[r->id] - 1;
+	keepGhost(*r, obj);
 	removeLookOf(*r);
 	clearCoverage(*r);
 	m_dirty.erase(std::remove(m_dirty.begin(), m_dirty.end(), slot), m_dirty.end());
@@ -944,6 +936,7 @@ ShroudManager::TemplateVision ShroudManager::templateVision(const ThingTemplate 
 	try
 	{
 		shapes = ObjectGeometry::shapesOf(tt);
+		v.small = ObjectGeometry::isSmall(tt);
 	}
 	catch (const std::exception &e)
 	{
@@ -953,7 +946,6 @@ ShroudManager::TemplateVision ShroudManager::templateVision(const ThingTemplate 
 	{
 		v.shape = shapes.back(); // INFERENCE (S-562): the record reads the object's geometry info, here the template's last shape (see S-341)
 	}
-	v.small = geometryIsSmall(tt);
 	// the slots of the eight rows in the template's row-name table, resolved once per table and checked by name at every use (a table at a reused address
 	// with another layout resolves again); the VALUES are always the template's current ones
 	enum
@@ -1369,6 +1361,7 @@ void ShroudManager::update()
 	// the record and its object), then applied here in the list's order, the head first, exactly as the loop below takes them. Should the list change under
 	// the applies (no apply queues a record today), the loop below takes over from the first record that is not where the order expects it
 	constexpr size_t kParallelRecords = 32;
+	constexpr size_t kRecordsPerScan = 512; // lane UBER-MT
 	if (m_dirty.size() >= kParallelRecords)
 	{
 		m_preparedOrder.assign(m_dirty.rbegin(), m_dirty.rend()); // the processing order: the back (the head) first
@@ -1380,7 +1373,35 @@ void ShroudManager::update()
 		// review of #62: the prepare reads the radii (CombatQueries::boundingCircleRadius, of the object and its horde or container), and a template's
 		// first read makes its movement info (AIWorld::movementInfo inserts into a map); made here, before the jobs, the jobs only find them. Without an
 		// AIWorld there is no movement info to make (CombatQueries::geometry throws): the jobs read a radius only for a builder or a horde member
-		if (m_logic.aiWorld())
+		if (m_logic.aiWorld() && m_logic.uber())
+		{
+			// lane UBER-MT (Enhanced only): the same without the walk through every record: every object's movement info is there already, and the few with
+			// a geometry of their own (made on first use) are found on the pool
+			m_logic.aiWorld()->prepareParallelSearches();
+			std::vector<std::vector<const Object *>> own(JobSystem::chunkCount(n, kRecordsPerScan));
+			JobSystem::logic().parallelFor(n, kRecordsPerScan, [this, &own](size_t chunk, size_t begin, size_t end) {
+				for (size_t i = begin; i < end; ++i)
+				{
+					const Object *o = m_logic.findObjectByID(m_records[m_preparedOrder[i]].id);
+					const Object *h = o ? o->getContainedBy() : nullptr;
+					for (const Object *q : { o, h })
+					{
+						if (q && q->keepsOwnGeometry())
+						{
+							own[chunk].push_back(q);
+						}
+					}
+				}
+			});
+			for (const std::vector<const Object *> &chunk : own)
+			{
+				for (const Object *o : chunk)
+				{
+					CombatQueries::boundingCircleRadius(*o);
+				}
+			}
+		}
+		else if (m_logic.aiWorld())
 		{
 			for (const auto &k : m_preparedOrder)
 			{
@@ -1424,6 +1445,43 @@ void ShroudManager::update()
 	processPending(true);
 	// INFERENCE (S-562): the cached statuses are evaluated here for every live player instead of on demand, so the "seen" bytes do not depend on who asked
 	const int players = playerCountLimit();
+	if (m_logic.uber())
+	{
+		// lane UBER-MT (Enhanced only): the same statuses on the job pool. A status depends on the cells and on its own record and object alone; only the
+		// local player's new ghost (takeGhostPlace) is shared, so those records are left to this thread, in the same order
+		std::vector<std::vector<std::uint32_t>> ghosts(JobSystem::chunkCount(m_registration.size(), kRecordsPerScan));
+		JobSystem::logic().parallelFor(m_registration.size(), kRecordsPerScan, [this, players, &ghosts](size_t chunk, size_t begin, size_t end) {
+			for (size_t i = begin; i < end; ++i)
+			{
+				Record &r = m_records[m_registration[i]];
+				const Object *obj = nullptr;
+				for (int p = 0; p < players; ++p)
+				{
+					if (r.status[(size_t)p] != 0)
+					{
+						continue;
+					}
+					obj = obj ? obj : m_logic.findObjectByID(r.id);
+					int seen = -1;
+					if (p == m_localPlayer && r.previous[(size_t)p] != (std::uint8_t)OBJECTSHROUD_FOGGED && computeStatus(r, p, obj, seen) == OBJECTSHROUD_FOGGED)
+					{
+						ghosts[chunk].push_back(m_registration[i]);
+						continue;
+					}
+					evaluate(r, p, obj);
+				}
+			}
+		});
+		for (const std::vector<std::uint32_t> &chunk : ghosts)
+		{
+			for (std::uint32_t slot : chunk)
+			{
+				evaluate(m_records[slot], m_localPlayer, m_logic.findObjectByID(m_records[slot].id));
+			}
+		}
+		updateGhosts();
+		return;
+	}
 	for (std::uint32_t slot : m_registration)
 	{
 		Record &r = m_records[slot];
@@ -1436,6 +1494,7 @@ void ShroudManager::update()
 			}
 		}
 	}
+	updateGhosts();
 }
 
 int ShroudManager::playerCountLimit() const
@@ -1538,16 +1597,18 @@ std::vector<std::string> ShroudManager::stopLines()
 	return {
 		"[S-560] shroud channels: the three per-cell channels of RW 0xB51030 (BuildCost / ThreatValue / CampnessValue maps the AI reads, RW 0x68EC3B) are not "
 		"added; no AI consumer is ported",
-		"[S-561] ghost objects: a destroyed immobile object's record is not kept for the players that saw it fogged (RW 0xB4E190, the ghost object of RW "
-		"0x691602 / TheGhostObjectManager); its remembered building disappears when it dies",
+		"[S-561] ghost objects: a fogged immobile object is drawn as last seen, also after it died (RW 0xB4E190, 0xB4E890, the ghost object of RW 0x691602); "
+		"not ported: ghosts in a save (a loaded game remembers the buildings as they are then), a resized map keeps none, and a ghost's scrolling "
+		"textures do not stop",
 		"[S-562] shroud inference: the object statuses are evaluated eagerly in update() (retail on demand); the covered cells use the template's last geometry "
 		"shape; TheTerrainLogic::getExtent is boundary 0 (BFME2 donor, present-unmatched)",
 		"[S-563] shroud numerics: the look polygon's x87 extended-precision vertices are computed in binary64 with SimMath's sin / cos (RW fsin / fcos); "
 		"a horizontal first left edge (uninitialised slope in RW 0xB501A0) starts at the top vertex with slope 0",
 		"[S-564] object look: the SHROUD_CLEARING modifier (RW 0x804F39 type 0x14) and the object's own range (Object + 0x1B4) are read since lane DECOMP-1; the spied mask (player + 0x3C8), object + 0x30 / + 0x3F4 (radii "
 		"0.1) and DynamicShroudClearingRangeUpdate are not read; object + 0x480 (hide when fogged) is taken as set",
-		"[S-565] fogged targets: a human player's units cannot attack an object FOGGED or SHROUDED for that player unless the order comes from a script (RW "
-		"0x82C167, the action helper: human and not script, as ZH ActionManager isObjectShroudedForAction); its other callers and the other action types were not read",
+		"[S-565] fogged targets: a click of a human player does not attack an object FOGGED or SHROUDED for that player (an inference: RotWK does not draw it); the "
+		"attack order itself asks nothing about the fog (RW 0x66BD33, 0x68D6A6). RW 0x82C167 (human and not script, as ZH ActionManager isObjectShroudedForAction) "
+		"belongs to nine other actions; not all of their ports ask it",
 		"[S-566] stealth and detection: RotWK's invisibility (InvisibilityUpdate, StealthDetectorUpdate, the InvisibilityManager, the INVISIBLE_STEALTH / CAMOUFLAGE "
 		"conditions and the INVISIBLE_DETECTED statuses) is lane STEALTH-1's (S-1040 .. S-1042); the shroud does not change for a stealthed object",
 		"[S-567] shroud drawing: one texel per cell with bilinear filtering (terrain.fxo's ShroudSampler: linear, clamp) multiplies the terrain, the water, rivers and roads by the "

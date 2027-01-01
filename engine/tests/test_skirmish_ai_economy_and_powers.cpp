@@ -357,15 +357,10 @@ TEST_CASE("ActionManager building powers (0x52, 0x61, 0x67, 0x6A): checks struct
 	{
 		INFO(name);
 		const SpecialPowerTemplate *p = w.power(name);
-		bool unported = true;
-		CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, clearSpot, p, 0, &unported));
-		CHECK_FALSE(unported);
-		CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, onBlocker, p, 0, &unported));
-		CHECK_FALSE(unported);
-		CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, inCastleRadius, p, 0, &unported));
-		CHECK_FALSE(unported);
-		CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, outCastleRadius, p, 0, &unported));
-		CHECK_FALSE(unported);
+		CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, clearSpot, p, 0));
+		CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, onBlocker, p, 0));
+		CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, inCastleRadius, p, 0));
+		CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, outCastleRadius, p, 0));
 	}
 
 	const SpecialPowerTemplate *tower = w.power("TestLoneTower");
@@ -395,10 +390,8 @@ TEST_CASE("ActionManager Rebuild (0x57): requires alive completed allied damaged
 	w.frames(1);
 
 	const Coord3D spot{ 250.0f, 250.0f, 0.0f };
-	bool unported = true;
-	// Empty ground -> false (not unported).
-	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, spot, rebuild, 0, &unported));
-	CHECK_FALSE(unported);
+	// Empty ground -> false.
+	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, spot, rebuild, 0));
 
 	auto dealDamage = [](Object *o, float amount) {
 		DamageInfo info;
@@ -462,32 +455,27 @@ TEST_CASE("ActionManager Balrog Wings (0x41) and Call of the Deep (0x49): checks
 	const SpecialPowerTemplate *deep = w.power("TestCallOfTheDeep");     // type 0x49
 	const Coord3D clearGround{ 180.0f, 300.0f, 0.0f };
 	const Coord3D nearBuilding{ 265.0f, 250.0f, 0.0f };    // dist 15 < caster boundingCircleRadius (25)
-	const Coord3D outsideBuilding{ 280.0f, 250.0f, 0.0f }; // dist 30 > caster boundingCircleRadius (25)
+	// distance type 1 (RW 0x82E29E / BFME2 0x81D90A) goes to the building's bounding circle, sqrt(20 * 20 + 20 * 20) = 28.28: the two radii reach 53.28
+	const Coord3D touchingBuilding{ 303.0f, 250.0f, 0.0f };
+	const Coord3D outsideBuilding{ 304.0f, 250.0f, 0.0f };
 	const Coord3D onWalkway{ 450.0f, 450.0f, 15.0f };      // LAYER_TOP (!= LAYER_GROUND)
 
 	REQUIRE(w.ai->pathfinder().getLayerAt(onWalkway.x, onWalkway.y, onWalkway.z) == LAYER_TOP);
 
-	// 0x41 (Balrog Wings): clear ground -> true; near structure -> false; just outside radius -> true; raised walkway (!= LAYER_GROUND) -> false; cliff / impassable -> false.
-	bool unported = true;
-	CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, clearGround, wings, 0, &unported));
-	CHECK_FALSE(unported);
-	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, nearBuilding, wings, 0, &unported));
-	CHECK_FALSE(unported);
-	CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, outsideBuilding, wings, 0, &unported));
-	CHECK_FALSE(unported);
-	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, onWalkway, wings, 0, &unported));
-	CHECK_FALSE(unported);
+	// 0x41 (Balrog Wings): clear ground -> true; near structure -> false; just inside / outside both radii -> false / true; raised walkway (!= LAYER_GROUND) -> false; cliff / impassable -> false.
+	CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, clearGround, wings, 0));
+	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, nearBuilding, wings, 0));
+	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, touchingBuilding, wings, 0));
+	CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, outsideBuilding, wings, 0));
+	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, onWalkway, wings, 0));
 
 	// 0x49 (Call of the Deep): clear ground -> true; cell type 5 (CELL_BRIDGE_IMPASSABLE / impassable type 5) -> false; cliff / thirdPlane in grid -> false.
-	unported = true;
-	CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, clearGround, deep, 0, &unported));
-	CHECK_FALSE(unported);
+	CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, clearGround, deep, 0));
 	PathfindCell *c = w.ai->pathfinder().getCell(LAYER_GROUND, &clearGround);
 	REQUIRE(c != nullptr);
 	const PathfindCell::CellType savedType = c->getType();
 	c->setType((PathfindCell::CellType)5);
-	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, clearGround, deep, 0, &unported));
-	CHECK_FALSE(unported);
+	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, clearGround, deep, 0));
 	c->setType(savedType);
 	CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, clearGround, deep, 0));
 

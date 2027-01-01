@@ -75,15 +75,15 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	// version 5 (lane MODCOMPAT-MOD1): the machine kept while a temporary machine runs (RW AI + 0x34, beginTemporaryStateMachine), last, written only
 	// by an AI that keeps one
 	// version 6 (lane APPROACHGIVEUP-1): the auto-acquired victim flag (RW AI + 0x3C7, saved by RW 0x667416), last, written only by an AI that has it set
-	// version 7 (lane ATTACKMOVE-2): the attack-move's retry count and retry sleep frame (AIAttackMoveToState + 0x5C / + 0x58), last, written only by an AI
-	// whose march used a retry
+	// version 7 (lane ATTACKMOVE-2): the attack-move's retry count and retry sleep frame; retired (written 0), AIAttackMoveToState saves its own
 	// version 8 (reserved for LOCAL-187, PR #522): m_engagedExpireFrame (RW AI + 0x234, uint32_t)
 	// version 9 (reserved for AIRampageState, PR #501): the script lock (AI + 0x3C6, bool)
 	// version 10 (TEAM_GUARD_OBJECT): the guarded object (AI + 0x64, privateGuardObject), after the v8 and v9 slots, last, written only by an AI that
 	// has one
 	// version 11 (TEAM_REACHED_WAYPOINTS_END): the completed waypoint (RW AI + 0x13C, saved by RW 0x66767D .. 0x6676BB as the waypoint's id, 0x7FFFFFFF
 	// for none), after the v8 .. v10 slots, last, written only by an AI that has one (set until its next AI update)
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_completedWaypoint >= 0 ? 11 : m_guardObject != INVALID_ID ? 10 : attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
+	// version 12: the allowed to chase flag (RW AI + 0x3C1, saved by RW 0x667A2E), last, written only by an AI that has it set (an assault transport's member)
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_allowedToChase ? 12 : m_completedWaypoint >= 0 ? 11 : m_guardObject != INVALID_ID ? 10 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
 	for (std::uint32_t &w : m_luaConditionSnapshot)
@@ -96,11 +96,11 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 		AIXfer::inRange(m_lastCommandSource, CMD_FROM_PLAYER, CMD_FROM_AI, "ai: the last command's source");
 	}
 	AIXfer::objectId(x, m_currentVictim, "ai: the object id currentVictim");
-	AIXfer::objectId(x, m_targetHorde, "ai: the object id targetHorde");
+	AIXfer::objectId(x, m_orderedVictim, "ai: the object id orderedVictim"); // an older save has the battalion an attack order named here: no squad holds it, so it is never picked
 	AIXfer::objectId(x, m_moveAwayRequesters[0], "ai: the object id moveAwayRequesters[0]");
 	AIXfer::objectId(x, m_moveAwayRequesters[1], "ai: the object id moveAwayRequesters[1]");
 	x.xferBool(&m_canPathThroughUnits);
-	x.xferBool(&m_attackMoveActive);
+	x.xferBool(&m_olderAttackMove); // the attack-move is a state of the machine now (AIAttackMoveToState): set only between the load of an older save and the next update
 	x.xferInt(&m_attitude);
 	if (loading)
 	{
@@ -110,7 +110,11 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	x.xferBool(&m_fastCower);
 	AIXfer::uns(x, m_minCowerTime);
 	AIXfer::uns(x, m_maxCowerTime);
-	AIXfer::coord(x, m_attackMoveGoal);
+	AIXfer::coord(x, m_olderAttackMoveGoal);
+	if (!m_olderAttackMove)
+	{
+		m_olderAttackMoveGoal = Coord3D{ 0.0f, 0.0f, 0.0f };
+	}
 	AIXfer::uns(x, m_nextMoodCheck);
 	if (v.current >= 2)
 	{
@@ -348,17 +352,10 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	}
 	if (v.current >= 7)
 	{
-		x.xferInt(&m_attackMoveRetries);
-		AIXfer::uns(x, m_attackMoveSleepUntil);
-		if (loading)
-		{
-			AIXfer::inRange(m_attackMoveRetries, 0, kAttackMoveRetries, "ai: the attack-move's retries");
-		}
-	}
-	else if (loading)
-	{
-		m_attackMoveRetries = kAttackMoveRetries; // a version 2 .. 6 snapshot predates the retry tail (or no retry was used)
-		m_attackMoveSleepUntil = 0;
+		std::int32_t retiredRetries = 0;
+		std::uint32_t retiredSleepUntil = 0u;
+		x.xferInt(&retiredRetries);
+		x.xferUnsignedInt(&retiredSleepUntil);
 	}
 	if (v.current >= 8)
 	{
@@ -390,12 +387,21 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	{
 		m_completedWaypoint = -1; // a version 2 .. 10 snapshot predates the field (or was written with none)
 	}
+	if (v.current >= 12)
+	{
+		x.xferBool(&m_allowedToChase);
+	}
+	else if (loading)
+	{
+		m_allowedToChase = false; // a version 2 .. 11 snapshot predates the field (or was written without it)
+	}
 }
 
 void HordeAIUpdate::xferAIStateBody(Xfer &x)
 {
 	AIUpdateInterface::xferAIStateBody(x);
-	XferVersion v{ 1, 1 };
+	// version 2: the stored rally point (BFME2 1.06 buildings, StructureEditionRules.h), last, written only by a horde that has one
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_hasStoredRally ? 2 : 1) };
 	x.xferVersion(v);
 	AIXfer::objectId(x, m_engagedTarget, "horde ai: the object id engagedTarget");
 	AIXfer::objectId(x, m_cacheTarget, "horde ai: the object id cacheTarget");
@@ -426,6 +432,16 @@ void HordeAIUpdate::xferAIStateBody(Xfer &x)
 	AIXfer::u64(x, m_contactRefreshes);
 	x.xferBool(&m_newTarget);
 	AIXfer::u64(x, m_swarmTicks);
+	if (v.current >= 2)
+	{
+		x.xferBool(&m_hasStoredRally);
+		x.xferBool(&m_rallyAfterWalk);
+		AIXfer::coord(x, m_storedRally);
+	}
+	else if (x.isLoading())
+	{
+		m_hasStoredRally = false;
+	}
 }
 
 void DozerAIUpdate::xferAIStateBody(Xfer &x)

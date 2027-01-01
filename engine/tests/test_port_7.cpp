@@ -166,5 +166,5 @@ TEST_CASE("PORT-7: the ambient stop line names the ported scan and flee and what
 	// what this port brings in: the scan of every UpdateTimer frame with its three filters
 	CHECK(line.find("the enemy scan of every UpdateTimer frame with its not-an-ally, alive and KindOf filters") != std::string::npos);
 	CHECK(line.find("An animal flees with aiFleeFromObject (RW 0x881FF3, state 20)") != std::string::npos);
-	CHECK(line.find("Not ported: state 19 and WanderAIUpdate WildBeast acquisition") != std::string::npos);
+	CHECK(line.find("Not ported: state 19.") != std::string::npos);
 }

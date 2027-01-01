@@ -3,11 +3,13 @@
 // See GameLogic/ScriptEngine/ScriptEngine.h for the target facts and the stops.
 
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "GameLogic/ScriptEngine/ScriptEngineEditionRules.h"
 
 #include "Common/Crc32.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/StateHash.h"
+#include "Common/TeamThreats.h"
 #include "Common/Team.h"
 #include "Common/Xfer.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -38,6 +40,7 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 
@@ -174,6 +177,10 @@ void ScriptEngine::reset()
 		l.clear();
 	}
 	for (std::vector<TriggeredSpecialPower> &l : m_completedUpgrades) // lane MODCOMPAT-AI: RW 0x607FB3
+	{
+		l.clear();
+	}
+	for (std::vector<TriggeredSpecialPower> &l : m_completedSpecialPowers)
 	{
 		l.clear();
 	}
@@ -1178,10 +1185,24 @@ bool ScriptEngine::evaluateConditionsNoContext(const Script &s)
 	return false;
 }
 
+// a record of a registry entry the running edition lacks (ScriptEngineEditionRules.h) is reported, never run
+void ScriptEngine::noteOtherEdition(const ScriptTemplate *t)
+{
+	if (t && !t->name.empty())
+	{
+		note("[edition] " + t->name + " is RotWK 2.01's: BFME2 1.06 has no such script command and does nothing");
+	}
+}
+
 // RW 0x006092A9 (Condition::getUiFlags RW 0x007B327D -> ScriptEngine::getConditionTemplate RW 0x00603263)
 bool ScriptEngine::evaluateCondition(const ScriptCondition &c)
 {
 	++m_stats.conditionsEvaluated;
+	if (!ScriptEngineEditionRules::hasCondition(m_logic.edition(), c.resolved))
+	{
+		noteOtherEdition(ScriptTemplates::condition(c.resolved));
+		return false; // BFME2's parser makes it a CONDITION_FALSE: false before the NOT flag
+	}
 	const ScriptTemplate *t = ScriptTemplates::condition(c.resolved);
 	if (!t || (t->modeMask & gameMode()) == 0)
 	{
@@ -1217,6 +1238,11 @@ void ScriptEngine::executeActions(const std::vector<ScriptActionRec> &actions, R
 	for (const ScriptActionRec &a : actions)
 	{
 		const ScriptTemplate *t = ScriptTemplates::action(a.resolved);
+		if (!ScriptEngineEditionRules::hasAction(m_logic.edition(), a.resolved))
+		{
+			noteOtherEdition(t); // BFME2's parser makes it a NO_OP
+			continue;
+		}
 		if (!t || (t->modeMask & gameMode()) == 0)
 		{
 			continue;
@@ -1249,6 +1275,11 @@ void ScriptEngine::executeActions(const std::vector<ScriptActionRec> &actions, R
 void ScriptEngine::executeAction(const ScriptActionRec &a)
 {
 	const ScriptTemplate *t = ScriptTemplates::action(a.resolved);
+	if (!ScriptEngineEditionRules::hasAction(m_logic.edition(), a.resolved))
+	{
+		noteOtherEdition(t); // BFME2's parser makes it a NO_OP
+		return;
+	}
 	if (!t || (t->modeMask & gameMode()) == 0)
 	{
 		return;
@@ -2007,6 +2038,16 @@ void ScriptEngine::updateTeamStates()
 	// RW 0x6A8541: the 20 slots (RW 0x6ABE5B per player: Player + 0x34C, the prototypes in the order the player received them; RW 0x7A676D each
 	// prototype's instance list from its head). The port's prototypes are in creation order, which is the order a player received them
 	PlayerList &players = m_logic.players();
+	std::unique_ptr<TeamThreats> threats; // lane UBER-MT: the walk over every team's members, on the job pool
+	if (m_logic.uber() && ScriptEngineEditionRules::teamsKeepOrders(m_logic.edition()))
+	{
+		std::vector<Team *> all;
+		for (const auto &proto : players.teams().prototypes())
+		{
+			all.insert(all.end(), proto->teams().begin(), proto->teams().end());
+		}
+		threats = std::make_unique<TeamThreats>(m_logic, all);
+	}
 	for (int i = 0; i < players.getPlayerCount(); ++i)
 	{
 		const Player *p = players.getNthPlayer(i);
@@ -2195,7 +2236,8 @@ void ScriptEngine::updateTeamState(Team &t)
 		}
 		st.wasIdle = idle;
 	}
-	// RW 0x7A23E4 ..: when every living member with an AI is SUPPORT (template + 0x123 bit 2), the team goes to its owner's default team (RW 0x7A12F4)
+	// RW 0x7A2508 .. 0x7A2560: when every living member with an AI is SUPPORT (template + 0x123 bit 2), the team goes to its owner's default team (RW 0x7A12F4)
+	if (ScriptEngineEditionRules::supportOnlyTeamJoinsDefaultTeam(m_logic.edition()))
 	{
 		static const int kSupport = ObjectTemplateInfoBuilder::kindOfIndex("SUPPORT");
 		bool any = false, other = false;
@@ -2219,8 +2261,11 @@ void ScriptEngine::updateTeamState(Team &t)
 	// RW 0x7A1FB1 expires the + 0x140 registry: its record payload's + 8 / + 0xC are 0, so RW 0x79F99B answers false and nothing goes (lane RAI-POW).
 	// RW 0x7A2004 expires the + 0x13C workload (an order older than 3000 frames), then vslot 0x14 (RW 0x7A59CB) writes the team's threat order: the
 	// record ATTACK_HEAL_AOE (RW 0x9E691D) consumes (lane RAI-POW-4)
-	t.expireOrders(m_logic.getFrame());
-	t.updateThreatOrder(m_logic);
+	if (ScriptEngineEditionRules::teamsKeepOrders(m_logic.edition()))
+	{
+		t.expireOrders(m_logic.getFrame());
+		t.updateThreatOrder(m_logic);
+	}
 }
 
 // RW 0x7A09E4: a team flagged + 0x112 (built by an AIPlayer, not ported: never set here) waits until no member is mid-creation (RW 0x44DDEC(2)) and every
@@ -2568,6 +2613,20 @@ void ScriptEngine::crc(StateHasher &h) const
 			}
 		}
 	}
+	for (size_t i = 0; i < m_completedSpecialPowers.size(); ++i)
+	{
+		const std::vector<TriggeredSpecialPower> &l = m_completedSpecialPowers[i];
+		if (!l.empty())
+		{
+			h.addU32(0x5B8u | ((std::uint32_t)i << 12));
+			h.addU32((std::uint32_t)l.size());
+			for (const TriggeredSpecialPower &e : l)
+			{
+				h.addU32(e.nameCrc);
+				h.addU32(e.source);
+			}
+		}
+	}
 	for (size_t i = 0; i < m_objectCounts.size(); ++i) // LOCAL-94: RW + 0x1A264, hashed once a player has an entry
 	{
 		const auto &m = m_objectCounts[i];
@@ -2808,6 +2867,38 @@ bool ScriptEngine::isUpgradeCompleted(int playerIndex, const std::string &name, 
 			if (remove)
 			{
 				l.erase(it); // RW 0x702055
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+void ScriptEngine::notifyOfCompletedSpecialPower(int playerIndex, const std::string &name, ObjectID source)
+{
+	if (playerIndex < 0 || playerIndex >= kSpecialPowerListPlayers)
+	{
+		note("[S-1180] a special power completed by a player index outside the script engine's 20 lists is not recorded");
+		return;
+	}
+	m_completedSpecialPowers[(size_t)playerIndex].push_back({ specialPowerNameCrc(name), source });
+}
+
+bool ScriptEngine::isSpecialPowerCompleted(int playerIndex, const std::string &name, bool remove, ObjectID source)
+{
+	if (playerIndex < 0 || playerIndex >= kSpecialPowerListPlayers)
+	{
+		return false;
+	}
+	std::vector<TriggeredSpecialPower> &list = m_completedSpecialPowers[(size_t)playerIndex];
+	const std::uint32_t crc = specialPowerNameCrc(name);
+	for (auto it = list.begin(); it != list.end(); ++it)
+	{
+		if (it->nameCrc == crc && (source == INVALID_ID || source == it->source))
+		{
+			if (remove)
+			{
+				list.erase(it);
 			}
 			return true;
 		}

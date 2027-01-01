@@ -81,6 +81,8 @@ public:
 	OBFME_MODULE_XFER(EmotionTrackerUpdate) // lane SAVE-4b
 	EmotionTrackerUpdate(Thing *thing, const EmotionTrackerUpdateModuleData *data); ///< RW 0x8B62BE
 	UpdateSleepTime update() override;                                               ///< RW 0x8B5738
+	bool preparesUpdate() const override { return true; } // lane UBER-MT: the taunt search
+	void prepareUpdate() override;
 	SleepyUpdatePhase getUpdatePhase() const override { return PHASE_INITIAL; }     ///< lane IDLE-1 r2: vslot 0x30 = RW 0x851E97 (updates[0])
 	void crc(StateHasher &h) const override;
 
@@ -115,6 +117,16 @@ private:
 	mutable unsigned m_threatsFriend = 0;
 	void threatsComputed(int &enemyThreat, unsigned &friendThreat) const;
 	void tauntScan(Object *&taunt, float &closest);                       ///< RW 0x8B58B1 .. 0x8B59D1 (lane MODULES-3)
+	struct TauntSearch
+	{
+		Object *found = nullptr; ///< the closest target of a taunt or a point
+		bool seen = false;       ///< an enemy was seen
+	};
+	TauntSearch tauntSearch(); ///< tauntScan's search; changes nothing but this module's memo
+	// lane UBER-MT (Enhanced only): the search made on the job pool before the pass, for the update of the same frame (not state)
+	UnsignedInt m_preparedFrame = 0;
+	ObjectID m_preparedFound = INVALID_ID;
+	bool m_preparedSeen = false;
 
 	const EmotionTrackerUpdateModuleData *m_data;
 	std::array<bool, EMOTION_TYPE_COUNT> m_requested{};         ///< + 0x24

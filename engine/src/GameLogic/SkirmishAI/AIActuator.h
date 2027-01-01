@@ -15,7 +15,7 @@
 // `Sent` means that the order went out. Like a human's it may still come to nothing, and the commander finds out by looking.
 //
 // Not offered, because it changes nothing in the world or no human can do it in a skirmish: control groups and the order mode (state of the interface), beacons (network
-// games only), scatter and "create formation" (the logic has no such order), surrender.
+// games only), "create formation" (the logic has no such order), surrender. Player scatter is not exposed to the AI.
 
 #pragma once
 
@@ -34,6 +34,7 @@ class GameLogic;
 class Object;
 class Player;
 class SpecialPowerTemplate;
+class ThingTemplate;
 
 class AIActuator
 {
@@ -115,6 +116,8 @@ public:
 	// a left click on the button with `units` selected (its owner first), then on the target if the button waits for one. Unit production, heroes, upgrades, building
 	// with a worker or on a plot, walls, castles, gates, stances, weapon switches, formations, abilities with and without a target
 	Result press(const Units &units, int slot, const Target &target = Target::none());
+	// whether the ghost of the building behind this button is green at the place: what a human sees before the click
+	bool siteIsLegal(ObjectID builder, const ThingTemplate &what, const Target &target) const;
 	Result cancelQueued(ObjectID producer, int slot, bool all = false); ///< the right click on a production or upgrade button
 	Result autoAbility(ObjectID unit, int slot);                        ///< the right click on an ability button: cast by itself, or not
 

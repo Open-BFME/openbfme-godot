@@ -234,7 +234,9 @@ public:
 	}
 	float boxDistanceSquared(const RangeSubject &a, const RangeSubject &b) override
 	{
-		return CircleDistanceSquared(a.position, a.boundingCircleRadius, b.position, b.boundingCircleRadius); // a box counts as its bounding circle (S-320)
+		// RW 0x6CC193 .. 0x6CC1E1: the one that is a BOX, at its given place but with its own angle
+		const RangeSubject &box = a.isBox ? a : b, &other = a.isBox ? b : a;
+		return CombatQueries::boxDistanceSquared2D(*box.object, box.position, *other.object, other.position);
 	}
 	// RW 0x6ED843 (Pathfinder, the melee reach test of RW 0x6CC07C).
 	//   * the unit's current weapon (RW 0x68B58C(0)) must be a MeleeWeapon (RW 0x6ED86D), else false;
@@ -396,6 +398,17 @@ ObjectWeapons::ObjectWeapons(Object &owner)
 	, m_rangeHost(std::make_unique<RangeHost>(*this))
 	, m_trackerHost(std::make_unique<TrackerHost>(*this))
 {
+}
+
+std::unique_ptr<ObjectWeapons> ObjectWeapons::makeStandalone(Object &owner)
+{
+	std::unique_ptr<ObjectWeapons> w = std::make_unique<ObjectWeapons>(owner);
+	w->initWeapons();
+	return w;
+}
+
+void ObjectWeapons::initWeapons()
+{
 	updateWeaponSet();
 	makeCrushWeapons();
 }
@@ -492,7 +505,7 @@ void ObjectWeapons::fireTempWeapon(const WeaponTemplate *t, Object *source, cons
 	ObjectWeapons *host = source->getWeapons();
 	if (!host)
 	{
-		ownHost = std::make_unique<ObjectWeapons>(*source);
+		ownHost = ObjectWeapons::makeStandalone(*source);
 		host = ownHost.get();
 	}
 	const std::uint32_t now = source->logic().getFrame();
@@ -1288,12 +1301,24 @@ bool ObjectWeapons::canAttackObject(const Object &victim, CommandSourceType sour
 		return false;
 	}
 	// RW 0x6C9147: the non-forced relationship veto applies only to player commands (source 0).
-	if (!forced && source == CMD_FROM_PLAYER && m_owner->getRelationship(victim) != ENEMIES)
+	// RW 0x68D71F .. 0x68D78B: a HORDE asks through its first member that is no BANNER (contain slot 0x114): archers with fire arrows may be ordered onto their
+	// own player's placed mine, which is no enemy of the horde object and its range finder (Object::getRelationship). INFERENCE: a COMBO_HORDE's own pick (slot
+	// 0x50, RW 0x68D76C) is not ported; its first man stands for it
+	const Object *asker = m_owner;
+	if (const HordeContain *horde = !forced && source == CMD_FROM_PLAYER ? dynamic_cast<const HordeContain *>(m_owner->getContain()) : nullptr)
+	{
+		static const unsigned kSkipped = (unsigned)CombatNames::kindOf("BANNER"); // KindOf 164
+		if (const Object *member = horde->firstMemberNotKindOf(kSkipped))
+		{
+			asker = member;
+		}
+	}
+	if (!forced && source == CMD_FROM_PLAYER && asker->getRelationship(victim) != ENEMIES)
 	{
 		return false;
 	}
-	// VIS-1 (RW 0x82C167, the action helper; stop S-565): a human player's order (any source but a script) cannot target an object that is fogged or shrouded
-	// for that player
+	// VIS-1 (INFERENCE, stop S-565): a human player's click cannot target an object that is fogged or shrouded for that player: RotWK does not draw it. Its
+	// attack order asks no shroud status (RW 0x66BD33, RW 0x68D6A6)
 	if (source != CMD_FROM_SCRIPT && ShroudManager::isShroudedForAction(*m_owner, victim))
 	{
 		return false;
@@ -1468,9 +1493,29 @@ bool ObjectWeapons::isWithinAttackRangeWithBonus(const Object &victim, const Wea
 	return WeaponIsWithinAttackRange(t, bonus, *self->m_rangeHost, src, src.position, &vic, vic.position, 0.0f, true);
 }
 
+bool ObjectWeapons::isSlotWithinAttackRangeFromPoint(int slot, const Coord3D &firePoint, const Object *victim, const Coord3D &targetPos) const
+{
+	const Weapon *w = weaponInSlot(slot);
+	if (!w || !w->getTemplate())
+	{
+		return false;
+	}
+	ObjectWeapons *self = const_cast<ObjectWeapons *>(this);
+	WeaponBonus bonus;
+	w->computeBonus(*self->m_host, 0, bonus);
+	const RangeSubject src = subjectOf(*m_owner);
+	const RangeSubject vic = victim ? subjectOf(*victim) : RangeSubject();
+	return WeaponIsSourceWithGoalPositionWithinAttackRange(*w->getTemplate(), bonus, *self->m_rangeHost, src, firePoint, victim ? &vic : nullptr, targetPos);
+}
+
 bool ObjectWeapons::isWithinAttackRange(const Coord3D &pos) const
 {
-	const Weapon *w = weaponInSlot(m_curSlot);
+	return isSlotWithinAttackRange(m_curSlot, pos);
+}
+
+bool ObjectWeapons::isSlotWithinAttackRange(int slot, const Coord3D &pos) const
+{
+	const Weapon *w = weaponInSlot(slot);
 	if (!w || !w->getTemplate())
 	{
 		return false;
@@ -1786,6 +1831,18 @@ void ObjectWeapons::computeWeaponStatusConditions(std::array<int, WEAPONSLOT_COU
 		const int status = w->getStatus(host());
 		cond[(size_t)slot] = WeaponStatusCondition(*w->getTemplate(), *w, status, now, attacking, firing, aiming);
 	}
+}
+
+bool ObjectWeapons::weaponStatusConditionsChange(const std::array<int, WEAPONSLOT_COUNT> &cond) const
+{
+	for (int slot = 0; slot < 5; ++slot)
+	{
+		if (cond[(size_t)slot] >= 0 && cond[(size_t)slot] != m_slotCondition[(size_t)slot])
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void ObjectWeapons::applyWeaponStatusConditions(const std::array<int, WEAPONSLOT_COUNT> &cond)

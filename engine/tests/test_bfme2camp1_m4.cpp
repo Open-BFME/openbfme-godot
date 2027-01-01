@@ -698,6 +698,7 @@ TEST_CASE("bfme2camp1 AIUpdateInterface::transferAttack (RW 0x66826E): the curre
 	AIUpdateInterface *ai = u->getAIUpdateInterface();
 	REQUIRE(ai != nullptr);
 	REQUIRE(ai->aiAttackObject(v, CMD_FROM_SCRIPT, 0x7FFFFFFF));
+	w.frames(1); // pin: accuracy/attack-approach-move-ability: the attack's update writes the current victim (RW 0x75131F), not the order
 	REQUIRE(ai->currentVictimId() == v->getID());
 	REQUIRE(ai->stateMachine().goalObjectID() == v->getID());
 	ai->transferAttack(x->getID(), v->getID()); // not the victim: nothing changes
