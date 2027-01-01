@@ -7,6 +7,7 @@
 #include "Common/IniLoadProgress.h"
 #include "Common/BfmeGame.h"
 #include "Common/GameEdition.h"
+#include "Common/IniEditionRules.h"
 #include "Common/JobSystem.h"
 
 #include "Common/AsciiString.h"
@@ -18,6 +19,15 @@
 #include <map>
 #include <mutex>
 #include <stdexcept>
+
+namespace
+{
+// whose field rows and list names the environment's data may use (Common/IniEditionRules.h); BFME1's data keeps RotWK's (S-5017)
+GameEdition editionOf(INIEnvironment &env)
+{
+	return env.bfme2Data() ? GameEdition::BFME2_106 : GameEdition::RotWK201;
+}
+} // namespace
 
 // ---------------------------------------------------------------------------------------------
 // MultiIniFieldParse::add
@@ -162,6 +172,7 @@ void INI::unPrepFile()
 // ---------------------------------------------------------------------------------------------
 void INI::loadPrepared(const std::string &)
 {
+	const IniEditionRules::LoadScope loadEdition(editionOf(m_env)); // the name scans below this load ask whose data it is
 	try
 	{
 		while (m_endOfFile == false)
@@ -585,13 +596,13 @@ const FieldParse *findExtraRow(const FieldParse *extra, const char *token)
 }
 
 // ZH INI.cpp:324-346, B1 ini_parsers.cpp findFieldParse. community PR #36: `bfme1` (the environment reads BFME1 data) also looks in the table's
-// registered BFME1 rows, after its own rows and before its catch-all row
+// registered BFME1 rows, after its own rows and before its catch-all row. A row RotWK added is not there for BFME2 1.06's data (IniEditionRules.h)
 INIFieldParseProc findFieldParse(const FieldParse *parseTable, const char *token, int &offset, const void *&userData, INIEnvironment &env)
 {
 	const FieldParse *parse = parseTable;
 	for (; parse->token; ++parse)
 	{
-		if (std::strcmp(parse->token, token) == 0)
+		if (std::strcmp(parse->token, token) == 0 && IniEditionRules::hasFieldRow(editionOf(env), token))
 		{
 			offset = parse->offset;
 			userData = parse->userData;

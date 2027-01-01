@@ -2,7 +2,7 @@
 // Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0 (GameLogic/Module/LaserUpdate.h / .cpp).
 //
 // LaserUpdate: the ClientUpdate module of a laser's drawable, which has no object. It holds the beam's two ends and its width, moves the particle systems at
-// the ends and takes the drawable away when its time is over. The beam itself is W3DLaserDraw's (not drawn: S-7800).
+// the ends and takes the drawable away when its time is over. W3DLaserDraw copies its endpoint / width snapshot; beam geometry remains S-7860.
 //
 // TARGET FACTS (RotWK game.dat / BFME2 game.dat; both editions have the same bodies):
 //   * registered at RW 0x659313 (ClientUpdate), create RW 0x64D1FB, data RW 0x64D233, vtable RW 0xC2D768. Retail data: GandalfLaserBeam, GandalfLightningSword and

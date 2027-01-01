@@ -9,6 +9,7 @@
 #include "Common/PlayerTemplate.h"
 #include "Common/Team.h"
 #include "Common/Upgrade.h"
+#include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameLogicDispatch.h"
 #include "GameLogic/Object/Object.h"
@@ -71,6 +72,7 @@ void SelfDestruct::transferAssetsFromThat(GameLogic &logic, Player &ally, Player
 	const int inheritedBit = ObjectTemplateInfoBuilder::objectStatusIndex("INHERITED_FROM_ALLY_TEAM");
 	for (Object *o : transfer)
 	{
+		logic.economy().handOverCommandPoints(&that, &ally, *o); // BFME2 0x6AEBE7 .. 0x6AEBF8
 		if (inherited && inheritedBit >= 0)
 		{
 			o->setStatus((unsigned)inheritedBit, true); // RW 0x62684D(0x50, 1)

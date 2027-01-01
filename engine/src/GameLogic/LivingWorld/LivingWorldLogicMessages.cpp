@@ -14,6 +14,7 @@
 // building its id (+ 0x18), an ArmyToSpawn key its index + 1, a building template its index in the store [INFERENCE: retail sends the template's name key,
 // which the port does not keep], an army its id, a member its entry key.
 
+#include "GameLogic/LivingWorld/LivingWorldEditionRules.h"
 #include "GameLogic/LivingWorld/LivingWorldLogic.h"
 
 #include "GameLogic/GameMessage.h"
@@ -237,6 +238,20 @@ bool LivingWorldLogic::dispatchOrder(const ::GameMessage &m, int sender, std::st
 			return bad("the arguments are not (army, key)");
 		}
 		return disbandArmyMember(sender, a0, a1, error);
+	case MSG_LW_DISBAND_ARMY:              // BFME2 0x6B3EFA: (army)
+	case MSG_LW_CANCEL_ARMY_MEMBER_DISBAND: // BFME2 0x6BE284: (army, key)
+	{
+		if (!EditionRules::disbandWaitsForTurnEnd(m_edition))
+		{
+			return bad("not ported (S-1336)"); // RotWK's own handlers of 0x6B2 / 0x6B3
+		}
+		const bool whole = m.getType() == MSG_LW_DISBAND_ARMY;
+		if (!argInt(m, 0, a0) || (!whole && !argInt(m, 1, a1)))
+		{
+			return bad(whole ? "the argument is not an army" : "the arguments are not (army, key)");
+		}
+		return whole ? disbandArmy(sender, a0, error) : cancelDisbandArmyMember(sender, a0, a1, error);
+	}
 	case MSG_LW_MARK_UNIT_FOR_UPGRADE:   // RW 0x6B7BAA: (army, key)
 	case MSG_LW_UNMARK_UNIT_FOR_UPGRADE: // RW 0x6B605F: (army, key)
 		if (!argInt(m, 0, a0) || !argInt(m, 1, a1))
@@ -260,7 +275,7 @@ bool LivingWorldLogic::dispatchOrder(const ::GameMessage &m, int sender, std::st
 	case MSG_LW_REQUEST_ENDGAME: // 0x6B9: the leave-for-now vote after a LAN war's save: (yes, request)
 		return leaveVoteMessage(m, sender, error);
 	default:
-		// 0x6A5 / 0x6B9 .. 0x6BB (sessions, the exit vote, the battle barriers) come with the network steps; 0x6B2 .. 0x6B5, 0x6B7, 0x6BD / 0x6BE
+		// 0x6A5 / 0x6B9 .. 0x6BB (sessions, the exit vote, the battle barriers) come with the network steps; 0x6B2 / 0x6B3 in RotWK, 0x6B4, 0x6B5, 0x6B7, 0x6BD / 0x6BE
 		// are not ported (S-1336); 0x6B6 / 0x6BC have no case in retail either
 		return bad("not ported (S-1336)");
 	}

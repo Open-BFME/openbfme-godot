@@ -504,6 +504,7 @@ enum LocomotorFlags
 	LOCOMOTOR_FLAG_BRAKING = 0x01,      // RW 0x5E5970 sets, 0x5E5911 clears
 	LOCOMOTOR_FLAG_ALLOW_INVALID_POSITION = 0x02, // ZH ALLOW_INVALID_POSITION: set by the two runs off the map (RW 0x74BA3F / 0x752E5F); no mover of the port reads it (S-1101)
 	LOCOMOTOR_FLAG_BIT2 = 0x04,         // cleared by the dispatcher on entry (RW 0x5E8875); set by maintainCurrentPosition with the held position (RW 0x5E7D2A, lane EXIT-1)
+	LOCOMOTOR_FLAG_PRECISE_Z_POS = 0x08, // ZH PRECISE_Z_POS: a projectile that closes in on its target (RW 0x74E701 sets, 0x74A37F clears)
 	LOCOMOTOR_FLAG_NO_BRAKE = 0x10,     // moveForward does not start braking while it is set (setter not located)
 	LOCOMOTOR_FLAG_OVER_WATER = 0x20,   // the HOVER mover's last water test (RW 0x5E745D, ZH OVER_WATER; lane SHIP-1)
 	LOCOMOTOR_FLAG_BACKING_UP = 0x80,   // Legs / Wheels / HORDE movers
@@ -532,6 +533,8 @@ public:
 	void locomotorMoveTowardsPosition(LocomotorHost &host, const Coord3D &goal, float onPathDistToGoal, float desiredSpeed);
 	// RW 0x5E98D6 (lane SMOOTH-3): the angle goal (AIMover goal type 3) turns at this locomotor's rate instead of being set at once
 	void locomotorMoveTowardsAngle(LocomotorHost &host, float angle);
+	// RW 0x5E6810: turn towards the point at this locomotor's rate, then the object's transform is written (RW 0x70BA76)
+	void turnTowardsPosition(LocomotorHost &host, const Coord3D &goal);
 	// RW 0x5E7CC7 (lane EXIT-1): the locomotor of a unit without a goal (AIMover goal type 0, RW 0x669A60) holds its position: the walk's model conditions
 	// go (MOVING for the legged / wheeled / horde / treads appearances); returns whether the locomotor wants to be called every frame (RW's result)
 	bool locomotorMaintainCurrentPosition(LocomotorHost &host);

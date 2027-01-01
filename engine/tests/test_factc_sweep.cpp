@@ -54,6 +54,10 @@ Inventory startedInventory(SharedWorld &s, const std::string &faction)
 	factb::withStartedSkirmish(faction, [&](LiveGame &game, Player &p) {
 		for (Object *o = game.logic().getFirstObject(); o; o = o->getNextObject())
 		{
+			if (o->isKindOfName("DOZER") && !o->isKindOfName("SELECTABLE"))
+			{
+				continue; // the worker of the castle's citadel (RW 0x858A50 spawns it, a ...NoSelect template): no player can select it, so its buttons are out of reach
+			}
 			if (o->getControllingPlayer() == &p && std::find(seeds.begin(), seeds.end(), o->getTemplate()->getName()) == seeds.end())
 			{
 				seeds.push_back(o->getTemplate()->getName());
@@ -1935,7 +1939,7 @@ TEST_CASE("factc neutral lairs: every creep lair of the skirmish maps spawns its
 		// a Goblin party walks up to the lair: the creeps defend it
 		const Coord3D c = h.rig.freeSpot(lair->getPosition()->x, lair->getPosition()->y - 160.0f, 60.0f, true); // the party goes to the creeps
 		Object *party = h.rig.make("GoblinFighterHorde", c.x, c.y);
-		h.frames(10);
+		// Snapshot members and HP before stepping frames so early creep hits (e.g. FireDrake_Slaved striking within the first 10 frames once attacks aim in the order's frame, RW 0x7486FD) are counted too.
 		std::vector<ObjectID> members; // by id: the creeps may kill the party (and the dead leave the world)
 		float hp0 = 0.0f;
 		for (Object *m : withMembers(party))
@@ -1954,7 +1958,7 @@ TEST_CASE("factc neutral lairs: every creep lair of the skirmish maps spawns its
 			const Object *m = logic.findObjectByID(id);
 			lastHp.push_back(m && m->getBodyModule() ? m->getBodyModule()->getHealth() : 0.0f);
 		}
-		for (int f = 0; f < 250; ++f)
+		for (int f = 0; f < 260; ++f)
 		{
 			h.frames(1);
 			for (size_t k = 0; k < members.size(); ++k)

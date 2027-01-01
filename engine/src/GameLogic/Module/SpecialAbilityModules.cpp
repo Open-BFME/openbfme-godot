@@ -31,6 +31,7 @@
 #include "GameClient/FXList.h"
 #include <atomic>
 #include "GameLogic/BitFlags.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
@@ -583,8 +584,17 @@ void SpecialAbilityUpdate::initiateIntentToDoSpecialPower(const SpecialPowerTemp
 		return;
 	}
 	obj->setStatus(kStatusNoAutoAcquire, true); // RW 0x62684D(0x17, 1)
-	// RW 0x852F48 .. 0x852FB6: the AI's current goal is dropped (vslot 0x188, RW 0x76A252), AI + 0x3CA = 1, and the AI goes idle by the AI (twice when the last
-	// command came from a player who controls a computer player: the same effect here)
+	// RW 0x852F41 .. 0x852FC3: the ability runs on a machine of its own. The AI goes idle first, giving an earlier ability's machine back, but for a standing
+	// order of the AI's own or of a computer player's unit (AI vslot 0x16C) or an order with option bit 29: that one stays in the kept machine and goes on
+	// after the ability. Not ported: the AI's group forgets the unit (vslot 0x188, RW 0x76A252; the port's groups last one order) and AI + 0x3CA = 1
+	const Player *player = obj->getControllingPlayer();
+	const bool ownOrder = ai->lastCommandSource() == CMD_FROM_AI || (player && obj->logic().skirmishAI().findAI(player->getPlayerIndex()) != nullptr); // RW 0x6A950B
+	if (!ownOrder || (!ai->isOnStandingOrder() && ((m_options >> 29) & 1u) == 0))
+	{
+		ai->endTemporaryStateMachine(); // RW 0x6630D7
+		ai->aiIdle(CMD_FROM_AI);
+	}
+	ai->beginTemporaryStateMachine(); // RW 0x6630A9: nothing while a machine is kept
 	ai->aiIdle(CMD_FROM_AI);
 	m_noTarget = !targetObj && !loc;
 	if (m_data->m_unpackFrames == 0 || (m_noTarget && m_data->m_skipPackingWithNoTarget))
@@ -868,7 +878,7 @@ bool SpecialAbilityUpdate::withinStartAbilityRange()
 		static const int kChunkVendor = ObjectTemplateInfoBuilder::kindOfIndex("CHUNK_VENDOR");
 		if (kChunkVendor >= 0 && t->isKindOf((unsigned)kChunkVendor))
 		{
-			dist2 = CombatQueries::boxDistanceSquared2D(*t, *obj);
+			dist2 = CombatQueries::boxDistanceSquared2D(*t, *t->getPosition(), *obj, *obj->getPosition());
 		}
 		else if (isHorde(*obj) && m_data->m_approachUntilMembersInRange)
 		{
@@ -1183,7 +1193,7 @@ void SpecialAbilityUpdate::approachTarget()
 			bird->aiAbilityMoveTo(m_targetPos, CMD_FROM_AI);
 			return;
 		}
-		ai->aiMoveToPosition(m_targetPos, CMD_FROM_AI); // RW 0x852D59(pos, 2): AI command 0x47
+		ai->aiApproachPosition(m_targetPos, CMD_FROM_AI); // RW 0x852D59(pos, 2): AI command 0x47
 		return;
 	}
 	Object *t = target();
@@ -1203,12 +1213,8 @@ void SpecialAbilityUpdate::approachTarget()
 		return;
 	}
 	m_lastTargetPos = *t->getPosition();
-	// lane APPROACH-859, RW 0x853AEE .. 0x853B58 (BFME2 1.06: the same body, SpecialAbilityUpdate::rva00450AE9 / retail 0x450AE9 in Open-BFME-2).
-	// RW 0x853AF3: retail makes the AI ignore the target as an obstacle (RW 0x66831A, AI + 0x164) before the move. NOT PORTED (S-859): retail's commands
-	// 0x47 / 0x48 run their own move state (BFME2 AIMoveToStateSA, vtable 0xC11F00, onEnter 0x34C8C5 / update 0x347A51: a frame limit and an AI slot 136
-	// call the port's AI_MOVE_TO lacks), and with only the ignore the port's plain move goes to the target's centre unadjusted: the BFME2 tutorial's
-	// outpost capture and skirmish AI attacks stall (test_bfme2camp1 Beginner Tutorial objective 5, test_skirmish_ai_attack Isengard arrival)
-	++m_unported;
+	// RW 0x853AEE: the target is no obstacle for the AI (RW 0x66831A, AI + 0x164)
+	ai->mover().ignoreObstacle(m_targetID);
 	// RW 0x853AFB .. 0x853B15: a STRUCTURE target (template + 0x108 bit 7), a target on the ground layer (RW 0x68BBE0 == 1) or StartAbilityRange (+ 0x4C)
 	// not above 50 (RW 0xBD88C4, comiss / ja, read at RW 0x853A2E) moves to the object (RW 0x852DC5(target, 2): AI command 0x48)
 	static const int kStructure = ObjectTemplateInfoBuilder::kindOfIndex("STRUCTURE");
@@ -1225,7 +1231,7 @@ void SpecialAbilityUpdate::approachTarget()
 			bird->aiAbilityMoveTo(pos, CMD_FROM_AI); // lane FLY-1: the bird takes command 0x47 itself (RW 0x76D995)
 			return;
 		}
-		ai->aiMoveToPosition(pos, CMD_FROM_AI);
+		ai->aiApproachPosition(pos, CMD_FROM_AI);
 		return;
 	}
 	if (bird)
@@ -1233,7 +1239,7 @@ void SpecialAbilityUpdate::approachTarget()
 		bird->aiAbilityMoveToObject(t, CMD_FROM_AI); // RW 0x852DC5(target, 2): command 0x48 keeps the ID until RW 0x76DAEE executes it
 		return;
 	}
-	ai->aiMoveToObject(t, CMD_FROM_AI); // RW 0x853B53: RW 0x852DC5(target, 2)
+	ai->aiApproachObject(t, CMD_FROM_AI); // RW 0x853B53: RW 0x852DC5(target, 2)
 }
 
 // lane APPROACH-859: RW 0x851607 (thiscall, ret 8; BFME2 1.06 retail 0x44E85E, Open-BFME-2 SpecialAbilityUpdate::rva0044E85E, the same body).
@@ -1962,7 +1968,7 @@ void SpecialAbilityUpdate::finishAbility(bool ownerDying, bool aborted)
 	obj->setStatus(kStatusNoAutoAcquire, false);
 	if (AIUpdateInterface *ai = obj->getAIUpdateInterface())
 	{
-		(void)ai; // RW 0x853105: AI + 0x3CA = 0 and RW 0x6630D7 (the AI's goal flag: S-859)
+		ai->endTemporaryStateMachine(); // RW 0x853108
 	}
 	// RW 0x85311B .. 0x853131: the active loop's handle (+ 0x38) is removed and set to 1 before the preparation ends (RW 0x85310D removes the prep
 	// loop's + 0x34 inside endPreparation, RW 0x85260A)
@@ -2114,7 +2120,7 @@ ObjectWeapons *WeaponFireSpecialAbilityUpdate::weaponHost()
 	}
 	if (!m_ownHost)
 	{
-		m_ownHost = std::make_unique<ObjectWeapons>(*getObject()); // lane WALL-1: an object without a weapon set (see m_ownHost)
+		m_ownHost = ObjectWeapons::makeStandalone(*getObject()); // lane WALL-1: an object without a weapon set (see m_ownHost)
 	}
 	return m_ownHost.get();
 }
@@ -2153,9 +2159,9 @@ void WeaponFireSpecialAbilityUpdate::startUnpacking()
 	if (!(m_wf->m_skipContinue && m_triggerCount != 0))
 	{
 		setCondition(*getObject(), specialWeaponCondition(), true);
-		if (isHorde(*getObject()))
+		if (isHorde(*getObject()) && CombatEditionRules::specialWeaponConditionReachesHordeMembers(getObject()->logic().edition()))
 		{
-			++m_unported; // RW 0x6944A5: the horde passes the condition to its members (S-859)
+			++m_unported; // RW 0x6944A5: RotWK's horde passes the condition to its members (S-859); BFME2 1.06's does not (BFME2 0x89283E)
 		}
 	}
 	if (m_wf->m_playWeaponPreFireFX)
@@ -3089,8 +3095,7 @@ void SpecialAbilityModules::registerAll(ModuleFactory &modules)
 std::vector<std::string> SpecialAbilityModules::stopLines()
 {
 	return {
-		"[S-859] SpecialAbilityUpdate details not ported (the approach point RW 0x851607 runs since lane APPROACH-859): the target ignored as an obstacle "
-		"before the approach move (RW 0x853AF3: needs retail's ability move state, BFME2 AIMoveToStateSA), "
+		"[S-859] SpecialAbilityUpdate details not ported (the approach point RW 0x851607 runs since lane APPROACH-859): "
 		"Object + 0xA0 bit 6 in the command source test, PreTriggerUnstealthTime (DisableWhenWearingTheRing and LoseStealthOnTrigger: lane STEALTH-2), the paralysis "
 		"commands, FlipOwnerAfterPacking / Unpacking, FleeRangeAfterCompletion, ChainedButton, a horde's SPECIAL_WEAPON condition to its members, the power "
 		"module's finish notice (vslot 0x4C), sounds and voices (client): each counted (unported())",

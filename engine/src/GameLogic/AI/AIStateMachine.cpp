@@ -151,7 +151,9 @@ void AIStateMachine::clear()
 		// 0x8DB679) whether or not its lock let the state go
 		if (!temporaryStateLocked())
 		{
+			m_goalPath.clear(); // RW 0x754671
 			m_goalSquad.reset();
+			m_owner->wakeUpNow(); // RW 0x7546A2
 		}
 		return;
 	}
@@ -171,7 +173,9 @@ void AIStateMachine::clear()
 		s->onExit(EXIT_RESET);
 	}
 	internalClear();
+	m_goalPath.clear();  // RW 0x754671: the points of the path the last order gave (+ 0x3C)
 	m_goalSquad.reset(); // lane BFME2CAMP1: RW 0x754680 .. 0x75468F
+	m_owner->wakeUpNow(); // RW 0x7546A2: AI vslot 0x264 (RW 0x662592 -> 0x662552)
 }
 
 void AIStateMachine::setGoalSquadFromTeam(const Team &team)
@@ -182,6 +186,15 @@ void AIStateMachine::setGoalSquadFromTeam(const Team &team)
 		m_goalSquad = std::make_unique<AISquad>();
 	}
 	m_goalSquad->squadFromTeam(team, true);
+}
+
+void AIStateMachine::setGoalSquadFromHorde(Object &horde)
+{
+	if (!m_goalSquad)
+	{
+		m_goalSquad = std::make_unique<AISquad>();
+	}
+	m_goalSquad->squadFromHorde(horde, true);
 }
 
 StateReturnType AIStateMachine::resetToDefaultState()
@@ -350,6 +363,15 @@ StateReturnType AIStateMachine::internalSetState(unsigned id)
 		return status;
 	}
 	return checkForTransitions(*m_currentState, status);
+}
+
+void AIStateMachine::setGoalObject(ObjectID id)
+{
+	m_goalObjectID = id;
+	if (const Object *o = goalObject())
+	{
+		m_goalPosition = *o->getPosition();
+	}
 }
 
 // ZH State::friend_checkForTransitions: success / failure move to the state's successor
@@ -556,33 +578,31 @@ AIIdleState::AIIdleState(AIStateMachine &m)
 {
 }
 
-StateReturnType AIIdleState::onEnter()
+unsigned short AIIdleState::enterIdle(AIUpdateInterface &ai)
 {
-	m_inited = true;
 	// lane TARGET-1: RW 0x7489B6 (AIIdleState::onEnter): the AI's next mood check is pushed back (RW 0x662DD9: ForceIdleMSEC, randomly offset)
-	ai().resetNextMoodCheckTime();
-	// ZH: the idle countdown is randomised so the idle checks of many units do not spike on the same frame (S-221: the RW draw is not read)
-	m_initialSleepOffset = (unsigned short)ai().getObject()->logic().random().getValue(0, (int)kIdleCountdownDelay, "AIStates.cpp", 0x520);
-	// RW 0x7489B6: the stance countdown (+ 0x22) is 5 again on every entry (DONOR BFME2 0x00346FD0 AIIdleStateOnEnter.cpp: `m_22 = 5`)
-	m_stancesCountdown = 5;
-	// RW 0x007489B6 (0x007489D9..0x007489EF; DONOR BFME2 0x00346FD0 Rva0033FE65OnEnter.cpp):
-	// if ThingTemplate::ShouldClearShotsOnIdle (+0x645, row RW 0xDA4888) is set, zero FiringTracker::m_count (+0x20).
-	if (Object *obj = ai().getObject())
+	ai.resetNextMoodCheckTime();
+	Object &obj = *ai.getObject();
+	// RW 0x7489D9 .. 0x7489EF: ThingTemplate::ShouldClearShotsOnIdle (+0x645, row RW 0xDA4888) zeroes FiringTracker::m_count (+0x20)
+	if (const ThingTemplate *tt = obj.getTemplate())
 	{
-		if (const ThingTemplate *tt = obj->getTemplate())
+		if (const FieldValue *v = tt->getFinalOverride()->findField("ShouldClearShotsOnIdle"))
 		{
-			if (const FieldValue *v = tt->getFinalOverride()->findField("ShouldClearShotsOnIdle"))
+			if (const bool *clears = std::get_if<bool>(v); clears && *clears && obj.getWeapons())
 			{
-				if (const bool *b = std::get_if<bool>(v); b && *b)
-				{
-					if (ObjectWeapons *w = obj->getWeapons())
-					{
-						w->firingTracker().clearShotCount();
-					}
-				}
+				obj.getWeapons()->firingTracker().clearShotCount();
 			}
 		}
 	}
+	// RW 0x748A4F: the idle countdown is randomised so the idle checks of many units do not spike on the same frame
+	return (unsigned short)obj.logic().random().getValue(0, (int)kIdleCountdownDelay, "AIStates.cpp", 0x94A);
+}
+
+StateReturnType AIIdleState::onEnter()
+{
+	m_inited = true;
+	m_stancesCountdown = 5; // RW 0x7489C8: + 0x22 is 5 again on every entry
+	m_initialSleepOffset = enterIdle(ai());
 	return STATE_CONTINUE; // never sleep at the start: the cell check runs the first time through
 }
 
@@ -631,10 +651,18 @@ void AIIdleState::doInitIdleState()
 // stands (RW 0x662A21)
 StateReturnType AIIdleState::update()
 {
+	AIUpdateInterface &self = ai();
+	ObjectWeapons *const weapons = self.getObject()->getWeapons();
+	const Weapon *const weapon = weapons ? weapons->currentWeapon() : nullptr; // RW 0x68B58C(0)
+	// RW 0x7553CC (RW 0x6CA2C3): from the end of the current weapon's pre-attack to the end of its follow-through the idle unit only waits, frame by frame
+	if (weapon && self.frame() >= weapon->whenPreAttackFinished() && self.frame() < weapon->followThruEnd())
+	{
+		return STATE_CONTINUE;
+	}
 	doInitIdleState();
 	static const int kStatusInsideGarrison = ObjectTemplateInfoBuilder::objectStatusIndex("INSIDE_GARRISON"); // 0x3A (RW 0x44DDEC)
 	Object *ownerObject = ai().getObject();
-	if (ownerObject && !(kStatusInsideGarrison >= 0 && ownerObject->testStatus((unsigned)kStatusInsideGarrison)))
+	if (ownerObject && !self.hasTemporaryStateMachine() && !(kStatusInsideGarrison >= 0 && ownerObject->testStatus((unsigned)kStatusInsideGarrison)))
 	{
 		if (--m_stancesCountdown == 0)
 		{
@@ -645,24 +673,26 @@ StateReturnType AIIdleState::update()
 			}
 		}
 	}
-	AIUpdateInterface &self = ai();
-	if (self.attackMoveActive())
-	{
-		if (self.resumeAttackMove())
-		{
-			return STATE_CONTINUE; // the march goes on (the attack that interrupted it is over)
-		}
-	}
 	// lane TARGET-1, RotWK's AIIdleState::update (RW 0x7553AB, BFME2 decomp AIIdleStateUpdate.cpp same shape): the sleep is 2 seconds (RW 0xDE784C) plus the
 	// onEnter offset, which is used once; unless the object is disabled EMP / PARALYZED / TEMPORARILY_BUSY (+ 0x1C8 & 0x14 / 0x100) or the mood matrix's idle
 	// action has IgnoreAll (RW 0x664E18(0) & 0x10), the mood scan getNextMoodTarget(1, 1) (RW 0x66844A) runs; a target is attacked (RW 0x66C536, AI command
 	// source 2); none: the sleep is shortened to the next mood check (AI + 0x21C) when that comes sooner, and then the offset is kept for the next time.
-	// Not ported here: the weapon's frame-window test (RW 0x6CA2C3), the hunt status 0x49, the HORDE_MEMBER
-	// melee wait, the repulsors (KindOf + 0x10D bit 5) and the crate (RW 0x66810B: none in RotWK) (S-326)
+	// Not ported here: the repulsors (KindOf + 0x10D bit 5) and the crate (RW 0x66810B: none in RotWK) (S-326)
 	const unsigned short oldSleepOffset = m_initialSleepOffset;
 	unsigned timeToSleep = kIdleCountdownDelay + oldSleepOffset;
 	m_initialSleepOffset = 0;
 	const Object &obj = *self.getObject();
+	static const int kHuntWhenIdle = ObjectTemplateInfoBuilder::objectStatusIndex("HUNT_WHEN_IDLE"); // 0x49
+	static const int kHordeMember = ObjectTemplateInfoBuilder::objectStatusIndex("HORDE_MEMBER");      // 0x26
+	if (kHuntWhenIdle >= 0 && obj.testStatus((unsigned)kHuntWhenIdle))
+	{
+		self.aiHunt(CMD_FROM_AI); // RW 0x755463 .. 0x755475
+		return STATE_CONTINUE;
+	}
+	if (kHordeMember >= 0 && obj.testStatus((unsigned)kHordeMember) && weapon && weapon->getTemplate() && weapon->getTemplate()->m_meleeWeapon)
+	{
+		return STATE_CONTINUE; // RW 0x755481 .. 0x7554A0: a battalion's melee fighter waits for its battalion's orders, frame by frame
+	}
 	const bool disabled = obj.isDisabledByType(DISABLED_EMP) || obj.isDisabledByType(DISABLED_PARALYZED) || obj.isDisabledByType(DISABLED_TEMPORARILY_BUSY);
 	if (!disabled && !(self.moodAdjustment(0) & 0x10u))
 	{
@@ -687,13 +717,6 @@ StateReturnType AIIdleState::update()
 			m_initialSleepOffset = oldSleepOffset; // RW 0x7555C8: saved for the next time
 		}
 	}
-	// lane ATTACKMOVE-2: an attack ended inside the march's retry sleep: RotWK's attack-move state repaths on the sleep's last frame (RW 0x755975 .. 0x755991), so the
-	// port's idle state (which stands in for the attack-move state between its attacks) wakes then to resume the march
-	const UnsignedInt marchSleep = self.attackMoveSleepUntil();
-	if (self.attackMoveActive() && marchSleep > now && marchSleep - now < timeToSleep)
-	{
-		timeToSleep = marchSleep - now;
-	}
 	return STATE_SLEEP(timeToSleep);
 }
 
@@ -716,6 +739,7 @@ StateReturnType AIMoveToMachineState::onEnter()
 	}
 	m_goalPosition = goalObj ? *goalObj->getPosition() : machine().goalPosition();
 	m_move = std::make_unique<AIMoveToState>(a.mover(), m_goalPosition, m_adjustsDestination);
+	onMoveMade(*m_move);
 	if (machine().haveGoalAngle())
 	{
 		m_move->setFinalAngle(machine().goalAngle());
@@ -729,22 +753,15 @@ StateReturnType AIMoveToMachineState::update()
 	{
 		return STATE_FAILURE;
 	}
-	// lane ATTACKMOVE-2: the port's attack-move march is this state (AI_MOVE_TO, not a temporary state) while the AI's attack-move is armed: RotWK's
-	// AIAttackMoveToState (RW 0x755798) runs its retry sleep and repath around the same move update (RW 0x755572)
+	// RW 0x755572: an attitude whose mood turns a move into an attack-move (bit 4 of the move adjustment: a non-human player's ALERT or AGGRESSIVE unit) gives the
+	// attack-move command first; the attack-move state itself has the flag (+ 0x4C) off
 	AIUpdateInterface &self = ai();
-	const bool march = id() == (unsigned)AI_MOVE_TO && self.attackMoveActive() && !machine().inTemporaryState();
-	if (march)
+	if (id() == (unsigned)AI_MOVE_TO && (self.moodAdjustment(1) & 4u))
 	{
-		const UnsignedInt now = self.frame();
-		const UnsignedInt sleepUntil = self.attackMoveSleepUntil();
-		if (sleepUntil > now)
+		self.aiAttackMoveToPosition(Coord3D(m_goalPosition), CMD_FROM_AI);
+		if (!m_move)
 		{
-			return STATE_CONTINUE; // RW 0x755975 .. 0x755987: the march waits (the attack-move scan still runs)
-		}
-		if (sleepUntil == now)
-		{
-			onEnter();            // RW 0x755991: RW 0x74E151, the move state's onEnter again
-			m_move->forceRepath(); // RW 0x755996 .. 0x7559B4
+			return STATE_CONTINUE; // the machine is in the attack-move now. INFERENCE: retail still runs this left state's move update once
 		}
 	}
 	if (Object *goalObj = machine().goalObject())
@@ -752,12 +769,7 @@ StateReturnType AIMoveToMachineState::update()
 		m_goalPosition = *goalObj->getPosition(); // the goal object may have moved
 		m_move->setGoal(m_goalPosition);
 	}
-	const StateReturnType r = m_move->update();
-	if (march && (r == STATE_SUCCESS || r == STATE_FAILURE) && self.attackMoveRetry(m_move->pathGoal()))
-	{
-		return STATE_CONTINUE;
-	}
-	return r;
+	return m_move->update();
 }
 
 // RW 0x740C97 (slot 0x1C): the internal move's "waiting for a path" (+ 0x49) is cleared when a temporary state ends: the next update asks for a new path
@@ -795,60 +807,49 @@ AIFollowPathState::AIFollowPathState(AIStateMachine &m, bool exitProduction)
 {
 }
 
-StateReturnType AIFollowPathState::enterSegment()
+// the distance beyond the node the unit may keep its speed for: the leg to the next node, 40 (RW 0xBDD28C) more when another follows it; 0 at the last node
+float AIFollowPathState::extraDistance() const
+{
+	const Coord3D *pos = machine().goalPathPosition(m_index), *next = machine().goalPathPosition(m_index + 1);
+	if (!pos || !next)
+	{
+		return 0.0f;
+	}
+	const float leg = SimMath::length2d(SimMath::subf32(next->x, pos->x), SimMath::subf32(next->y, pos->y));
+	return machine().goalPathPosition(m_index + 2) ? SimMath::addf32(leg, 40.0f) : leg;
+}
+
+// RW 0x74F88C. The internal move starts without adjusting its destination in the middle of a path and on the exit-production path (id 7), and adjusts it (+ 0x48)
+// from then on at the last node: the first update reserves the end of the path as the unit's goal, for a unit leaving its factory too
+StateReturnType AIFollowPathState::onEnter()
 {
 	AIUpdateInterface &a = ai();
-	const Coord3D *pos = machine().goalPathPosition(m_index);
+	m_index = 0;
+	const Coord3D *pos = machine().goalPathPosition(0);
 	if (!pos)
 	{
 		return STATE_FAILURE;
 	}
 	m_goalPosition = *pos;
-	const Coord3D *next = machine().goalPathPosition(m_index + 1);
+	const bool last = machine().goalPathPosition(1) == nullptr;
 	m_adjustFinal = true;
-	bool adjusts = true;
+	a.setCurrentGoalPathIndex(0);
+	if (m_exitProduction || !last)
+	{
+		m_adjusts = false; // a one-node path keeps what the state's last use left (RW 0x74F8D9 .. 0x74F92B write + 0x48 in these two cases only)
+	}
 	if (m_exitProduction)
 	{
-		adjusts = false;
-		m_adjustFinal = true;
+		// RW 0x74F8E6 .. 0x74F8EE: the path-through-units flag once, on enter; computePath drops it after its one straight path (RW 0x666079)
+		a.setCanPathThroughUnits(true);
 	}
-	if (next)
-	{
-		adjusts = false; // in the middle of a path the final goal location is not set yet
-	}
-	else
-	{
-		adjusts = m_exitProduction ? false : m_adjustFinal;
-	}
-	m_move = std::make_unique<AIMoveToState>(a.mover(), m_goalPosition, adjusts);
+	m_move = std::make_unique<AIMoveToState>(a.mover(), m_goalPosition, m_adjusts);
 	const StateReturnType ret = m_move->onEnter();
-	if (next)
-	{
-		const float dx = SimMath::subf32(next->x, pos->x), dy = SimMath::subf32(next->y, pos->y);
-		float offset = SimMath::length2d(dx, dy);
-		if (machine().goalPathPosition(m_index + 2))
-		{
-			offset = SimMath::addf32(offset, 40.0f); // 4 * PATHFIND_CELL_SIZE_F
-		}
-		a.setPathExtraDistance(offset);
-	}
-	else
-	{
-		a.setPathExtraDistance(0.0f);
-	}
+	m_goalPosition = m_move->goal();
+	m_adjusts = last && m_adjustFinal;
+	m_move->setAdjustsDestination(m_adjusts);
+	a.setPathExtraDistance(extraDistance());
 	return ret;
-}
-
-StateReturnType AIFollowPathState::onEnter()
-{
-	m_index = 0;
-	if (m_exitProduction)
-	{
-		// RW 0x74F8E6 .. 0x74F8EE: the exit-production state (id 7) sets the path-through-units flag once, on enter; the segment advance (RW 0x74FA18) does not
-		// set it again, and computePath drops it after its one straight path (RW 0x666079)
-		ai().setCanPathThroughUnits(true);
-	}
-	return enterSegment();
 }
 
 void AIFollowPathState::onExit(StateExitType status)
@@ -862,6 +863,7 @@ void AIFollowPathState::onExit(StateExitType status)
 	// RW 0x74B79E / 0x74B7A5 (S-001): every follow-path exit clears both fields.
 	ai().setCanPathThroughUnits(false);
 	ai().mover().ignoreObstacle(PATHFIND_INVALID_ID);
+	ai().setCurrentGoalPathIndex(-1);
 	// RW 0x74B77D (BFME2 RVA 0x349D92): both path forms release individuals; the horde waits for its members in RW 0x89E2D0.
 	if (!owner().isKindOfName("HORDE"))
 	{
@@ -883,20 +885,62 @@ StateReturnType AIFollowPathState::update()
 		machine().clearGoalAngle();
 	}
 	const StateReturnType ret = m_move->update();
-	if (ret == STATE_SUCCESS)
+	if (ret != STATE_SUCCESS && ret != STATE_FAILURE)
 	{
-		// the next node of the path, or done (ZH: the path index advances when the segment's move succeeds)
-		m_move->onExit();
-		m_move.reset();
-		++m_index;
-		if (!machine().goalPathPosition(m_index))
-		{
-			return STATE_SUCCESS;
-		}
-		const StateReturnType e = enterSegment();
-		return e == STATE_SUCCESS ? STATE_CONTINUE : e;
+		return ret;
 	}
-	return ret;
+	// RW 0x74FA42: a failed move asks for the same node again, ten times in all (+ 0x54); after that and after an arrival the next node
+	AIUpdateInterface &a = ai();
+	if (ret == STATE_FAILURE && m_retries > 0)
+	{
+		--m_retries;
+	}
+	else
+	{
+		++m_index;
+	}
+	// RW 0x74FA7F: nodes less than 10 (RW 0xBD88D8, squared) from the unit are passed
+	const Coord3D at = *owner().getPosition();
+	const Coord3D *node = machine().goalPathPosition(m_index);
+	while (node)
+	{
+		const float dx = SimMath::subf32(node->x, at.x), dy = SimMath::subf32(node->y, at.y);
+		if (!(SimMath::addf32(SimMath::mulf32(dy, dy), SimMath::mulf32(dx, dx)) < 100.0f))
+		{
+			break;
+		}
+		node = machine().goalPathPosition(++m_index);
+	}
+	a.setCurrentGoalPathIndex(m_index);
+	if (!node)
+	{
+		return STATE_SUCCESS;
+	}
+	a.mover().startingMove(); // RW 0x74FAF2
+	m_goalPosition = *node;
+	m_adjusts = false;
+	if (machine().goalPathPosition(m_index + 1))
+	{
+		a.setPathExtraDistance(extraDistance());
+	}
+	else
+	{
+		// RW 0x74FBEC .. 0x74FC4C (+ 0x51, the override of the ground test, has no writer but the constructor's 0)
+		m_adjusts = m_adjustFinal && a.isDoingGroundMovement();
+		if (m_adjusts)
+		{
+			Pathfinder &pf = a.world().pathfinder();
+			if (!pf.adjustDestination(a.adapter(), a.locomotorInfo(), &m_goalPosition, nullptr))
+			{
+				return STATE_FAILURE;
+			}
+			pf.updateGoal(a.adapter(), &m_goalPosition, pf.getLayerAt(a.adapter(), m_goalPosition));
+		}
+	}
+	m_move->setGoal(m_goalPosition);
+	m_move->setAdjustsDestination(m_adjusts);
+	m_move->computePath(); // vslot 0x44 (RW 0x7475AC -> 0x745BFE); its answer is not read
+	return STATE_CONTINUE;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -972,8 +1016,15 @@ void AIMoveToMachineState::crc(StateHasher &h) const
 	}
 }
 
+void AIFollowPathState::crcPersistent(StateHasher &h) const
+{
+	h.addI32(m_retries);
+	h.addBool(m_adjusts);
+}
+
 void AIFollowPathState::crc(StateHasher &h) const
 {
+	crcPersistent(h);
 	h.addI32(m_index);
 	h.addBool(m_adjustFinal);
 	h.addFloat(m_goalPosition.x);

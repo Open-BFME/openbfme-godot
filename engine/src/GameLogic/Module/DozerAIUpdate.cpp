@@ -16,6 +16,7 @@
 #include "Common/Thing/RawModuleData.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/ActionManager.h"
 #include "GameLogic/BuildPlacement.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Construction.h"
@@ -25,9 +26,11 @@
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/ConstructionModules.h"
+#include "GameLogic/Module/EmotionModules.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/ObjectGeometry.h"
+#include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/UnitSpecificSound.h"
@@ -131,16 +134,17 @@ float toAngle(float x, float y)
 	return 0.0f > y ? (float)-a : (float)a;
 }
 
+// the primary machine's idle state (RW 0x88E582 / BFME2 1.06 0x88876B): once the builder is bored, RotWK 2.01 sends an AI player's builder that sees an enemy back
+// towards its base (RW 0x88E17F) unless it has the status 0x3A (RW 0x88E68B); BFME2 1.06 only restarts the clock (BFME2 0x888871). BFME1 mounts run under
+// GameEdition::RotWK201, so BFME1 templates stay on the non-retreating path rather than inheriting the RotWK-only retreat.
+bool boredBuilderRetreats(GameEdition e, const ThingTemplate *tmpl)
+{
+	return e == GameEdition::RotWK201 && !(tmpl && tmpl->bfme1Data());
+}
+
 bool sameOwnerUnfinished(const Object &dozer, const Object &structure)
 {
 	return !structure.isDestroyed() && structure.isUnderConstruction() && structure.getControllingPlayer() == dozer.getControllingPlayer();
-}
-
-// the stand-in of the ActionManager's canRepairObject (RW 0x82D7F2, not ported: S-1282): the dozer's owner's finished, living structure
-bool canRepair(const Object &dozer, const Object *structure)
-{
-	return structure && !structure->isDestroyed() && !structure->isEffectivelyDead() && !structure->isUnderConstruction() &&
-	       structure->getControllingPlayer() == dozer.getControllingPlayer();
 }
 } // namespace
 
@@ -605,18 +609,8 @@ bool DozerAIUpdate::resumeConstruction(Object &structure)
 
 bool DozerAIUpdate::repair(Object &structure)
 {
-	// RW 0x88BD8D: the dozer can repair (slot 0x50) and the ActionManager allows it (RW 0x82D7F2, S-1282), the structure has no other sole healer (RW 0x68B8D3);
-	// the command path RW 0x88E552 idles a dozer without a current task first
+	// the command path RW 0x88E552 / BFME2 0x88B00E idles a dozer without a current task first
 	Object *self = getObject();
-	if (!canRepair(*self, &structure))
-	{
-		return false;
-	}
-	const ObjectID healer = self->logic().getFrame() > structure.soleHealingBenefactorExpiry() ? (ObjectID)INVALID_ID : structure.soleHealingBenefactor();
-	if (healer != INVALID_ID && healer != self->getID())
-	{
-		return false;
-	}
 	if (m_primaryState < 0)
 	{
 		primarySetState(PRIMARY_IDLE);
@@ -624,6 +618,19 @@ bool DozerAIUpdate::repair(Object &structure)
 	if (m_currentTask == DOZER_TASK_INVALID)
 	{
 		aiIdle(CMD_FROM_AI);
+	}
+	// RW 0x88BD8D / BFME2 0x888AC9 (the worker's RW 0x8AD2D3 / BFME2 0x8A9BDE): the dozer takes the repair (slot 0x50, RW 0x88CB8A: not the structure it repairs
+	// already; a worker that is a HARVESTER is not asked), the ActionManager allows it (RW 0x82D7F2, which has the sole healer's test RW 0x68B8D3 too) and the
+	// task is set. No script gives this order, so its source makes no difference to the shroud test
+	static const int kHarvester = ObjectTemplateInfoBuilder::kindOfIndex("HARVESTER");
+	const bool asked = !(m_isWorker && kHarvester >= 0 && self->isKindOf((unsigned)kHarvester));
+	if (asked && m_currentTask == DOZER_TASK_REPAIR && getTaskTarget(DOZER_TASK_REPAIR) == structure.getID())
+	{
+		return false;
+	}
+	if (!ActionManager::canRepairObject(self, &structure, CMD_FROM_AI))
+	{
+		return false;
 	}
 	newTask(DOZER_TASK_REPAIR, structure);
 	return true;
@@ -767,9 +774,51 @@ void DozerAIUpdate::primaryReset()
 	primarySetState(PRIMARY_IDLE);
 }
 
+void DozerAIUpdate::retreatToBase()
+{
+	// RW 0x88E17F (RotWK 2.01 only: boredBuilderRetreats): only for a player TheSkirmishAIManager runs (RW 0x6A950B)
+	Object *self = getObject();
+	GameLogic &logic = self->logic();
+	const Player *owner = self->getControllingPlayer();
+	const AISkirmishPlayer *ai = owner ? logic.skirmishAI().findAI(owner->getPlayerIndex()) : nullptr;
+	if (!ai)
+	{
+		return;
+	}
+	// RW 0x88E1B7 .. 0x88E1CB: Object + 0x1B0 (the vision range before its modifiers) is set to 1.5 (RW 0xBDE8C8) times the vision range for the search and to
+	// that range after it (RW 0x88E3AF). S-1282: retail thereby applies a VISION modifier or height bonus of the builder twice and keeps it in + 0x1B0; the port
+	// has no + 0x1B0 and applies it once
+	const float range = SimMath::fstpDword(SimMath::pc24MulD((double)objectVisionRangeOf(*self), 1.5));
+	static const int kInert = ObjectTemplateInfoBuilder::kindOfIndex("INERT"), kMoveOnly = ObjectTemplateInfoBuilder::kindOfIndex("MOVE_ONLY");
+	// RW 0x88E1EE .. 0x88E281: the closest object (2D centres) the builder can see (RW 0xC1D66C), neither INERT nor MOVE_ONLY (KindOf 0x59, 0x86), on the same
+	// side of the map's edge (RW 0xC0F374: Object + 0x458 bit 3, never set here, S-1022), alive (RW 0xC10E20) and an enemy of the builder (RW 0xC11DC0, mask 1)
+	PartitionFilterFn threat([&](Object &o) {
+		return &o != self && !o.isEffectivelyDead() && !o.isKindOf((unsigned)kInert) && !o.isKindOf((unsigned)kMoveOnly) && self->getRelationship(o) == ENEMIES &&
+			   EmotionModules::canSeeObject(*self, o, range);
+	});
+	if (!logic.partition().getClosestObject(*self->getPosition(), range, FROM_CENTER_2D, { &threat }))
+	{
+		return;
+	}
+	// RW 0x88E292 .. 0x88E318: more than 50 (RW 0xBD88C4) further from the AI's base (RW 0x8F0284) than 200 (RW 0xBE4170), it walks up to those 200
+	const Coord3D &base = ai->build.startPosition, pos = *self->getPosition();
+	const float dx = SimMath::subf32(base.x, pos.x), dy = SimMath::subf32(base.y, pos.y), dz = SimMath::subf32(base.z, pos.z);
+	const float len2 = SimMath::addf32(SimMath::addf32(SimMath::mulf32(dz, dz), SimMath::mulf32(dy, dy)), SimMath::mulf32(dx, dx));
+	const float walk = SimMath::subf32(SimMath::fstpDword(SimMath::sqrtPC24((double)len2)), 200.0f);
+	if (!(walk > 50.0f))
+	{
+		return;
+	}
+	const double inv = (double)BFME2_Inverse_Sqrt(len2); // RW 0x441C56
+	const Coord3D to{ SimMath::addf32(SimMath::mulf32(SimMath::fstpDword(SimMath::pc24MulD((double)dx, inv)), walk), pos.x),
+		SimMath::addf32(SimMath::mulf32(SimMath::fstpDword(SimMath::pc24MulD((double)dy, inv)), walk), pos.y),
+		SimMath::addf32(SimMath::mulf32(SimMath::fstpDword(SimMath::pc24MulD((double)dz, inv)), walk), pos.z) };
+	aiMoveToPosition(to, CMD_FROM_PLAYER); // RW 0x88E3AA: source 0
+}
+
 int DozerAIUpdate::primaryUpdateIdle()
 {
-	// RW 0x88E582
+	// RW 0x88E582 / BFME2 0x88876B
 	Object *self = getObject();
 	GameLogic &logic = self->logic();
 	if (isIdle() && !m_markedIdle && !self->isEffectivelyDead())
@@ -786,15 +835,16 @@ int DozerAIUpdate::primaryUpdateIdle()
 	{
 		m_idleTimestamp = logic.getFrame();
 	}
-	// RW 0x88E64C: (frame - timestamp) as a float (fild, + 2^32 when negative) > BoredTime, no task pending, no status 0x3A: the bored wander (RW 0x88E17F, an AI
-	// player's dozer looking for something to repair within BoredRange) is not ported (S-1282); the clock restarts as retail's does before the call
+	// RW 0x88E64C / BFME2 0x888835: (frame - timestamp) as a float (fild, + 2^32 when negative) > BoredTime and no task pending: the clock restarts, and the
+	// retreat of RotWK 2.01 follows
+	const bool retreats = boredBuilderRetreats(logic.edition(), self->getTemplate());
 	const float idleFor = SimMath::fstpDword(SimMath::fildU32(logic.getFrame() - m_idleTimestamp));
-	if (idleFor > m_boredTime && !isAnyTaskPending() && !self->testStatus(0x3A))
+	if (idleFor > m_boredTime && !isAnyTaskPending() && !(retreats && self->testStatus(0x3A)))
 	{
 		m_idleTimestamp = logic.getFrame();
-		if (self->getControllingPlayer() && self->getControllingPlayer()->getPlayerType() == PLAYER_COMPUTER)
+		if (retreats)
 		{
-			logic.noteStop("[S-1282] dozer: the bored wander of an AI player's idle dozer (RW 0x88E17F) is not ported");
+			retreatToBase();
 		}
 	}
 	return STATE_CONTINUE;
@@ -1176,9 +1226,10 @@ UpdateSleepTime DozerAIUpdate::update()
 void DozerAIUpdate::dozerMachineStep()
 {
 	Object *self = getObject();
-	if (m_currentTask == DOZER_TASK_REPAIR && !canRepair(*self, self->logic().findObjectByID(getTaskTarget(DOZER_TASK_REPAIR))))
+	// RW 0x88CB41 .. 0x88CB73: the repair task ends when the ActionManager no longer allows it (RW 0x82D7F2, with the source of the last command: slot 0x23C)
+	if (m_currentTask == DOZER_TASK_REPAIR && !ActionManager::canRepairObject(self, self->logic().findObjectByID(getTaskTarget(DOZER_TASK_REPAIR)), lastCommandSource()))
 	{
-		cancelTaskInternal(DOZER_TASK_REPAIR); // RW 0x88CB6D (the ActionManager's test RW 0x82D7F2: S-1282)
+		cancelTaskInternal(DOZER_TASK_REPAIR);
 	}
 	// the primary machine (ZH StateMachine::updateStateMachine)
 	const int before = m_primaryState;

@@ -5,6 +5,7 @@
 #include "GameLogic/SnapshotXfer.h"
 
 #include "Common/GameCommon.h"
+#include "Common/IniEditionRules.h"
 #include "Common/Player.h"
 #include "Common/RandomValue.h"
 #include "Common/SpecialPower.h"
@@ -110,12 +111,12 @@ void AISpecialPowerUpdateModuleData::buildFieldParse(MultiIniFieldParse &p)
 
 void AISpecialPowerUpdateModuleData::parseSpecialPowerAIType(INI *ini, void *, void *store, const void *)
 {
-	// RW 0x992693: the next token compared (StringBase::compare) with each name in order; no match stores -1 (no error)
+	// RW 0x992693 (BFME2 0x98A617, over its 41 names): the next token compared (StringBase::compare) with each name in order; no match stores -1 (no error)
 	const std::string token = ini->getNextToken();
 	int index = -1;
 	for (int i = 0; i < AI_SPECIAL_POWER_TYPE_COUNT; ++i)
 	{
-		if (token == TheAISpecialPowerTypeNames[i])
+		if (token == TheAISpecialPowerTypeNames[i] && IniEditionRules::loadHasListName(TheAISpecialPowerTypeNames[0], TheAISpecialPowerTypeNames[i]))
 		{
 			index = i;
 			break;

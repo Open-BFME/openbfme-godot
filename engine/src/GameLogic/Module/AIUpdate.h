@@ -113,12 +113,18 @@ public:
 	unsigned evenIfSleepingOrders() const { return m_evenIfSleepingOrders; }
 	const Coord3D &lastEvenIfSleepingGoal() const { return m_lastEvenIfSleepingGoal; }
 	void aiMoveToObject(Object *obj, CommandSourceType source);
+	// AI commands 0x47 (RW 0x66721E) and 0x48 (RW 0x66434E): a special ability's move to its target, state 0x3F (AIAbilityApproach.h)
+	void aiApproachPosition(const Coord3D &pos, CommandSourceType source);
+	void aiApproachObject(Object *obj, CommandSourceType source);
+	// AI vslot 0x16C (RW 0x66281A -> the current state's slot 0x38): an order that goes on after an interruption (hunt, attack area, attack-move, the waypoint
+	// and team paths, wandering). A special ability leaves it standing in the machine it keeps
+	bool isOnStandingOrder() const;
 	// RW 0x770C2C (MSG_DO_MOVE_AND_ORIENTATE_OBJECTTO): a move that ends facing `angle`. False when the gate or the mobility test refuses it (nothing
-	// changed); true when the base installed the move (`takenGoal`: its clipped goal) or a subclass took it (`takenGoal`: `pos`)
-	bool aiMoveToPositionAndOrientate(const Coord3D &pos, float angle, CommandSourceType source, Coord3D *takenGoal = nullptr);
-	// Enhanced (docs/BATTLE-LINES.md, HordeFiles.cpp): the same order to a place the caller knows to be free of the units around it: no search for another one,
+	// changed); true when the base installed the move or a subclass took it
+	bool aiMoveToPositionAndOrientate(const Coord3D &pos, float angle, CommandSourceType source);
+	// Enhanced (docs/BATTLE-LINES.md, HordeFiles.cpp): the same order (`attackMove`: as an attack-move) to a place the caller knows to be free of the units around it: no search for another one,
 	// unless the middle of the place is no open ground or has no way to it
-	bool aiMoveToPlace(const Coord3D &pos, float angle, CommandSourceType source, Coord3D *takenGoal = nullptr);
+	bool aiMoveToPlace(const Coord3D &pos, float angle, CommandSourceType source, bool attackMove);
 	// lane SIEGE-1: AI command 0x27 (RW 0x7C821E -> AI vslot 0x118 RW 0x667290): the unit turns to face `pos` (state 0x25, GameLogic/Module/SiegeModules.cpp)
 	void aiFacePosition(const Coord3D &pos, CommandSourceType source);
 	void aiIdle(CommandSourceType source);
@@ -132,10 +138,14 @@ public:
 	// as the machine's temporary state for `frames` (RW 0x74168E); frames 0 is aiBusy
 	void aiBusyFor(unsigned frames, CommandSourceType source);
 	// ---- lane COMBAT-1: attack commands, the victim, the mood, death ----
-	// B1 aiAttackObject (AIUpdate.cpp privateAttackObject): clears the machine and enters AI_ATTACK_OBJECT with the victim as the goal; false when this object cannot attack it
+	// B1 aiAttackObject (AIUpdate.cpp privateAttackObject): clears the machine and enters the weapon choice before AI_ATTACK_OBJECT, or the squad attack on a battalion; false when the order is refused
 	// `maxShotsToFire`: the command's shot limit (AICommandParms m_intValue, RW 0x66C536), set on the current weapon once the state is entered
 	bool aiAttackObject(Object *victim, CommandSourceType source, int maxShotsToFire = 0x7FFFFFFF);
+	void aiGetHealed(Object *healDepot, CommandSourceType source);
 	bool aiForceAttackObject(Object *victim, CommandSourceType source, int maxShotsToFire = 0x7FFFFFFF); // retail callers pass NO_MAX_SHOTS_LIMIT or forward one
+	// RW 0x66D658: a unit that fights already, or marches attacking (state 0x21 / 0x3D), only takes the new goal object and drops its path unless the victim
+	// is `fleeing` (RW 0x7468D5); any other gets an attack order from the AI
+	bool retargetOrAttack(Object &victim, bool fleeing);
 	// lane PLAY-2: aiAttackPosition (RW 0x6961F1, AICommandType 0xE) -> privateAttackPosition (RW 0x66DE02; BFME2 decomp
 	// AIUpdateInterfacePrivateCommands.cpp:AIUpdateInterface::privateAttackPosition, tier B "edited": the RotWK differences are offsets and branch targets).
 	// The unit attacks the ground at `pos` (state AI_ATTACK_POSITION) firing at most `maxShotsToFire` shots; a weapon with a ContinueAttackRange first looks
@@ -149,31 +159,19 @@ public:
 	// `from`, become `to` (the goal by object, null when `to` is gone): a rebuild hole and its structure pass their attackers on (RebuildHoleModules)
 	void transferAttack(ObjectID from, ObjectID to);
 	void notifyVictimIsDead() { m_currentVictim = INVALID_ID; }
-	// the machine is in an attack state (AI_ATTACK_OBJECT / AI_FORCE_ATTACK_OBJECT / AI_ATTACK_POSITION)
+	// AI vslot 0x1BC (RW 0x662B3C), isStateActive below: the unit fights, also inside an attack-move, a squad attack, a hunt or a guard
 	// the module is being destroyed: the machine's exits run on an object whose drawable the world hooks already removed (they must not touch its model condition)
 	bool isDestroying() const { return m_destroying; }
 	bool isAttacking() const;
-	// ZH AIAttackMoveToState (stop S-328): the unit marches to `goal` and attacks what it meets, then resumes; any other order ends it
-	// lane MODULES-3 r2: the attack-move order passes aiDoCommand's gate (RW 0x667174) before anything changes: a refused order arms nothing (false)
-	// RW 0x696266: direct command 0xF, with the unlimited shot count used by targetless tactics.
-	bool aiAttackMoveToPosition(const Coord3D &goal, CommandSourceType source);
-	bool armAttackMove(const Coord3D &goal, CommandSourceType source = CMD_FROM_PLAYER);
-	bool attackMoveActive() const { return m_attackMoveActive; }
-	Object *attackMoveTarget();
-	// the idle state's resume after an attack interrupted the march: false when there is no march (ended or cancelled), or while its retry sleep lasts
-	bool resumeAttackMove();
-	// lane ATTACKMOVE-2: AIAttackMoveToState's retry tail (RW 0x755798 .. 0x755A18, BFME2 0x753C8B; ZH AIAttackMoveToState::update ATTACK_RETRY_COUNT): the
-	// march's move ended with `result` (success or failure). With a retry left (+ 0x5C >= 1) and the unit at least 80 from the path goal (6400.0 <= dy^2 +
-	// dx^2, RW 0xC2B3B0, SSE) one retry goes and the march sleeps 3 x LOGICFRAMES_PER_SECOND (RW 0xD9F608 = 5) frames: true. Else the attack-move is over: false
-	bool attackMoveRetry(const Coord3D &pathGoal);
-	static constexpr int kAttackMoveRetries = 5; // RW 0x75060F (onEnter, + 0x5C)
-	int attackMoveRetries() const { return m_attackMoveRetries; }
-	UnsignedInt attackMoveSleepUntil() const { return m_attackMoveSleepUntil; }
-	// the march's continuation (a player's move): false, nothing changed, when the gate refuses it (a locked temporary state, PreventPlayerCommands)
-	bool aiMoveToPositionFromAttackMove(const Coord3D &goal);
-	// the next member of the horde this unit was ordered against when its victim died; null when the horde is gone
-	Object *replacementVictim();
-	ObjectID targetHordeId() const { return m_targetHorde; }
+	// the attack-move (AIAttackMove.h): AI command 0xF (RW 0x696266), 0x49 (RW 0x007C80EF / BFME2 0x007C7653), and 0x51 with a final angle (RW 0x770CA5); false when refused
+	bool aiAttackMoveToPosition(const Coord3D &goal, CommandSourceType source, int maxShots = 0x7FFFFFFF);
+	bool aiAttackMoveToObject(Object *goal, CommandSourceType source);
+	bool aiAttackMoveToPositionAndFaceDirection(const Coord3D &goal, float angle, CommandSourceType source, int maxShots = 0x7FFFFFFF);
+	bool attackMoveActive() const { return attackMoveState() != nullptr; }
+	const class AIAttackMoveToState *attackMoveState() const; ///< the current state when it is the attack-move, else null
+	// RW Object + 0x4A8: the man of a battalion a player ordered this shooting unit against; the squad attack prefers him while he lives
+	ObjectID orderedVictim() const { return m_orderedVictim; }
+	void clearOrderedVictim() { m_orderedVictim = INVALID_ID; }
 	// RW 0x698F06 -> the AI part: the unit is dead (its machine goes to AI_DEAD, its movers stop)
 	void onDie();
 	bool isAiInDeadState() const { return m_mover->isAiDead(); }
@@ -199,6 +197,9 @@ public:
 	// lane TARGET-1: RotWK's getNextMoodTarget(calledByAI, calledDuringIdle) (RW 0x66844A): the target the unit's mood suggests (AI::findClosestEnemy with
 	// the mood's qualifiers and attack priority info), null when it looks for none now; calledByAI keeps the cadence (AI + 0x21C, MoodAttackCheckRate)
 	Object *getNextMoodTarget(bool calledByAI, bool calledDuringIdle);
+	// RW 0x668D8E (AI vslot 0x260): a unit that attacks a structure of its own accord looks every two seconds for a target near it that is no structure and takes
+	// it when it can get there; true: the machine's goal is that object now and the path is gone
+	bool leaveStructureForNearTarget();
 	// AI + 0x70: the attack priority info (AttackPriority.h); null for an empty AttackPriority name
 	const AttackPriorityInfo *attackInfo();
 	// lane BFME2CAMP1: AI + 0x70 set to a set of the script engine's table (NAMED_ / TEAM_APPLY_ATTACK_PRIORITY_SET RW 0x7BBC5B / 0x7BF864, a team prototype's
@@ -305,14 +306,14 @@ public:
 	// ---- lane MODCOMPAT-MOD1 (S-1422): the temporary state machine (RW AI + 0x34, the machine kept while a temporary one runs) ----
 	// RW 0x6630A9 (BFME2 decomp AIUpdateInterface::BeginTemporaryStateMachine, AIUpdateInterface_predicates.cpp, tier A): nothing when a machine is kept
 	// already; else AI vslot 0x160 (RW 0x63F3BF, nothing, in every AI class's vtable), the machine is kept at + 0x34, a new one is made (vslot 0x258) and
-	// started (machine slot 0x1C). Its callers: PickupStuffUpdate RW 0x895715 and SpecialAbilityUpdate's initiate RW 0x852FB1 (not wired here: S-859)
+	// started (machine slot 0x1C). Its callers: PickupStuffUpdate RW 0x895715 and SpecialAbilityUpdate's initiate RW 0x852FB1
 	void beginTemporaryStateMachine();
 	// RW 0x6630D7 (decomp AIUpdateInterface::rva0026331C, tier A): nothing without a kept machine; else the current machine is halted (machine slot 0x3C)
 	// and deleted unless it is the one whose update runs now (AI + 0x3E0: set around the machine's update while a machine is kept, RW 0x669725 ..
 	// 0x66974E; retail then drops the pointer without deleting the machine), the kept machine is the machine again and AI vslot 0x164 runs (RW 0x63F3BF,
 	// nothing, but GiantBirdAIUpdate's RW 0x76D3B1). Callers: aiDoCommand (RW 0x66A928: an order that is not CMD_FROM_AI), Object::defect /
 	// endDefection (RW 0x6993A4 / 0x69AC55), PhysicsBehavior's fling (RW 0x792E0E), PickupStuffUpdate (RW 0x895572), SpecialAbilityUpdate's finish
-	// (RW 0x853105, not wired: S-859)
+	// (RW 0x853108)
 	void endTemporaryStateMachine();
 	bool hasTemporaryStateMachine() const { return m_temporaryKeptMachine != nullptr; } // RW AI + 0x34 != 0
 
@@ -563,6 +564,7 @@ public:
 		}
 		stancesOnCommand(source);
 		cancelBloodthirstyCommand(*getObject(), command, target);
+		m_olderAttackMove = false;
 		m_victimAutoAcquired = false; // lane APPROACHGIVEUP-1: RW 0x66A9EE (this + 0x3A7 on the secondary base = AI + 0x3C7), every command past the gate
 		commandAccepted(source, command, target);
 		return true;
@@ -661,6 +663,7 @@ protected:
 		std::vector<Coord3D> path; // lane STEALTHFLY1: a follow path the bird keeps while attacking (GiantBirdAIUpdate::deferWhileAttacking)
 	};
 	virtual bool routeCommand(const RoutedCommand &command) { (void)command; return false; }
+	bool attackMoveCommand(const RoutedCommand &command, const float *angle); ///< RW 0x66C0B9
 	// lane STEALTHFLY1: the bodies of aiFollowPath / aiFollowPathAppend once aiDoCommand's gate (RW 0x667174) passed: AIUpdateInterface vslots 0x78
 	// (privateFollowPath) and 0x84 (privateFollowPathAppend), which GiantBirdAIUpdate overrides (RW 0x76B491 / 0x76D659: its own follow path state 0x3F6)
 	virtual void privateFollowPath(const std::vector<Coord3D> &path, Object *ignoreObject, CommandSourceType source, bool exitProduction);
@@ -670,6 +673,7 @@ protected:
 	virtual const char *machineName() const { return "AIUpdateInterfaceMachine"; }
 	// the state machine of the class (ZH makeStateMachine): the base states; a subclass adds its own
 	virtual std::unique_ptr<AIStateMachine> makeStateMachine();
+	void drawNestedMachineStarts();
 	// lane MODCOMPAT-MOD1: AI vslot 0x164, run by endTemporaryStateMachine (RW 0x66311F) once the kept machine is back: nothing (RW 0x63F3BF) but for
 	// GiantBirdAIUpdate (RW 0x76D3B1, not ported: S-4040)
 	virtual void onTemporaryStateMachineEnded() {}
@@ -727,12 +731,13 @@ private:
 	unsigned m_evenIfSleepingOrders = 0;           ///< lane BACKLOG2: observation only
 	Coord3D m_lastEvenIfSleepingGoal{ 0.0f, 0.0f, 0.0f };
 	ObjectID m_currentVictim = INVALID_ID;
-	ObjectID m_targetHorde = INVALID_ID;
-	bool m_attackMoveActive = false;
-	Coord3D m_attackMoveGoal{ 0.0f, 0.0f, 0.0f };
-	int m_attackMoveRetries = kAttackMoveRetries; ///< lane ATTACKMOVE-2: AIAttackMoveToState + 0x5C
-	UnsignedInt m_attackMoveSleepUntil = 0;      ///< lane ATTACKMOVE-2: AIAttackMoveToState + 0x58 (the frame the retry sleep ends; 0 none)
-	bool attackMoveRetryStateSet() const { return m_attackMoveActive && (m_attackMoveRetries != kAttackMoveRetries || m_attackMoveSleepUntil != 0); }
+	void startAttackOrder(Object &victim, bool squad, unsigned state, CommandSourceType source, class Weapon *weapon, int maxShots);
+	ObjectID m_orderedVictim = INVALID_ID; ///< RW Object + 0x4A8 (orderedVictim)
+	// a save made before AIAttackMoveToState kept the attack-move as a flag and a goal of the module: the unit is given the attack-move again at its next update,
+	// unless an order comes first
+	bool m_olderAttackMove = false;
+	Coord3D m_olderAttackMoveGoal{ 0.0f, 0.0f, 0.0f };
+
 	CombatSettings m_combat;
 	int m_guardMode = 0;                              ///< RW AI + 0x4C (lane PLAY-4)
 	int m_guardTargetType = 0;                        ///< RW AI + 0x54

@@ -41,6 +41,7 @@
 #include "Common/Thing/RwGrammar.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/ObjectTypes.h"
+#include "GameLogic/CrateSystem.h"
 
 #include <cstdint>
 #include <deque>
@@ -104,6 +105,8 @@ public:
 	NameKeyGenerator &nameKeys() { return m_keys; }
 	ModuleFactory &moduleFactory() { return m_modules; }
 	const RwGrammar &grammar() const { return m_grammar; }
+	CrateSystem &crates() { return m_crates; }
+	const CrateSystem &crates() const { return m_crates; }
 
 	// the single-table form of the object table, for the module-editing keywords' re-entry
 	const FieldParse *objectFieldParse() const { return m_objectRows.data(); }
@@ -136,6 +139,7 @@ private:
 	NameKeyGenerator &m_keys;
 	ModuleFactory &m_modules;
 	const RwGrammar &m_grammar;
+	CrateSystem m_crates;
 
 	std::deque<std::unique_ptr<ThingTemplate>> m_arena; ///< every template ever made (masters and overrides)
 	std::vector<ThingTemplate *> m_list;                ///< the master list, creation order

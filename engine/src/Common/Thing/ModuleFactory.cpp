@@ -2,6 +2,7 @@
 // ModuleFactory: see ModuleFactory.h for the RotWK addresses and the stops.
 
 #include "Common/Thing/ModuleFactory.h"
+#include "Common/IniEditionRules.h"
 #include "Common/ModEngineFeatures.h"
 
 #include "GameLogic/Module/UnportedModule.h"
@@ -129,7 +130,7 @@ int ModuleFactory::findModuleInterfaceMask(const std::string &name, ModuleType t
 std::shared_ptr<ModuleData> ModuleFactory::newModuleDataFromINI(INI *ini, const std::string &name, ModuleType type, const std::string &tag)
 {
 	const ModuleTemplate *mt = findModuleTemplate(name, type);
-	if (!mt)
+	if (!mt || !IniEditionRules::hasModuleClass(IniEditionRules::loadEdition(), name.c_str())) // BFME2 1.06's data knows BFME2's classes only
 	{
 		throw INIException(3, "Unknown module class '%s' (module type %d): RotWK returns NULL here and then dereferences it (acceptance stop S-075).", name.c_str(), (int)type);
 	}

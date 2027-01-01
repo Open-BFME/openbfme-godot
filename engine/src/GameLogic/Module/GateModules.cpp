@@ -28,6 +28,7 @@
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/StructureEditionRules.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 
 #include <cstddef>
@@ -787,7 +788,7 @@ void AIGateUpdate::onTrigger(Object &obj, bool entered)
 	}
 }
 
-// RW 0x8B4D34
+// RW 0x8B4D34 / BFME2 0x8B0C27
 UpdateSleepTime AIGateUpdate::update()
 {
 	Object *obj = getObject();
@@ -809,9 +810,10 @@ UpdateSleepTime AIGateUpdate::update()
 	{
 		if (gate->isOpen())
 		{
-			if (m_allies == 0)
+			// RW 0x8B4DA6: no ally inside; BFME2 1.06 wants an enemy inside as well (BFME2 0x8B0C9E)
+			if (m_allies == 0 && (m_enemies > 0 || StructureEditionRules::aiGateClosesWithoutEnemy(obj->logic().edition())))
 			{
-				gate->close(); // RotWK RW 0x8B4DA6: no ally inside
+				gate->close();
 			}
 		}
 		else if (m_allies > 0)

@@ -166,7 +166,9 @@ TEST_CASE("phys1 retail: the overlap statistic of hordes against a structure")
 		CHECK(attack.worst.unitsInsideStructures == 0);
 		// a unit centre may touch the pathfinder's raster edge of the structure (a cell is an obstacle when the footprint covers it, RW 0x936B7D): round 4 measured one
 		// Gondor fighter 1.46 inside for one frame while the horde walks around the barracks
-		CHECK(across.worst.centreDepth < 1.5f);
+		// pin: accuracy/attack-approach-move-ability: a member whose straight step is refused now keeps its detour (RW 0x66CC8C .. 0x66CCD0) instead of stepping back and forth, and the point it
+		// walks to lies one step ahead on that path (RW 0x766173), across the corner: a Gondor fighter is 2.45, a knight 2.39 inside for one frame
+		CHECK(across.worst.centreDepth < 2.5f); // tolerance: a corner cut by one step on cells of 10; the deepest measured are 2.45 and 2.39, for one frame each
 	}
 }
 

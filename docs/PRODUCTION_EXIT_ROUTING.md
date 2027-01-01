@@ -64,13 +64,14 @@ checks retain their existing expectations.
 
 ## Integration regression fixes (2026-10-29)
 
-A stationary transport can have no requested destination and its rider no
-machine goal. The resulting exit path consists entirely of zero-initialized
-waypoints. Following the maintainer's #133 recommendation, OpenContain keeps
-the ordinary search for this absent lane: after entering state 7, it clears
-the straight-leg flag only if the ship request, rider goal and computed exit
-waypoint are all zero in all three coordinates. Production exits and nonzero
-ship/rider destinations retain the unconditional first leg. This is an explicit
+A stationary transport can have no requested destination. The resulting exit
+path starts with zero-initialized waypoints (the rider's own goal is the ship's
+position: its exit command names the ship, RW 0x66468F / 0x664767, and a goal
+object sets the goal position, RW 0x8DB7E9). Following the maintainer's #133
+recommendation, OpenContain keeps the ordinary search for this absent lane:
+after entering state 7, it clears the straight-leg flag only if the ship request
+and the computed exit waypoint are zero in all three coordinates. Production
+exits and nonzero ship destinations retain the unconditional first leg. This is an explicit
 OpenBFME boundary policy, reported and registered under S-4160; it does not
 claim an additional RotWK binary finding or add save fields. The stationary
 transport regression retains its < 5 member-slot bound and now reports zero.

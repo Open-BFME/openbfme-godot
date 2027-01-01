@@ -26,6 +26,7 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/StructureEditionRules.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -55,7 +56,8 @@ int kindOfBit(const char *name)
 	return bit;
 }
 
-// RW 0x793D57: the object's command set (by name, from the control bar's store) offers a SELL button in one of its 33 slots
+// RW 0x793D57 / BFME2 0x791994: the object's command set (by name, from the control bar's store) offers a SELL button in one of its 33 slots (BFME2 1.06: 32,
+// StructureEditionRules.h)
 bool commandSetOffersSell(const Object &obj)
 {
 	if (!TheCommandStore)
@@ -67,7 +69,8 @@ bool commandSetOffersSell(const Object &obj)
 	{
 		return false;
 	}
-	for (int i = 0; i < CommandSet::MAX_BUTTONS; ++i)
+	const int slots = StructureEditionRules::commandSetSlots(obj.logic().edition(), CommandSet::MAX_BUTTONS);
+	for (int i = 0; i < slots; ++i)
 	{
 		const CommandButton *b = set->getCommandButton(i);
 		if (b && b->m_command == GUI_COMMAND_SELL)

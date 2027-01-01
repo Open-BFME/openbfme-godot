@@ -220,6 +220,7 @@ TEST_CASE("script3 attitude (RW 0x66E12A, 0x664CD6, 0x664D7E) and the idle scan 
 	CHECK(ai->getNextMoodTarget(false, true) == dummy);
 	// -3: nothing, and a current victim is dropped (the unit idles)
 	REQUIRE(ai->aiAttackObject(dummy, CMD_FROM_PLAYER));
+	w.frames(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	CHECK(ai->currentVictim() == dummy);
 	run(w.logic->scriptEngine(), act("NAMED_SET_ATTITUDE", { sp(14, "A1"), ip(20, -3) }));
 	CHECK(ai->attitude() == -3);
@@ -288,6 +289,7 @@ TEST_CASE("script3 TEAM_ATTACK_NAMED (RW 0x7C4613 -> AIGroup RW 0x77208A): every
 	Team *t = w.teamA();
 	REQUIRE(t);
 	run(w.logic->scriptEngine(), act("TEAM_ATTACK_NAMED", { sp(3, qual(t)), sp(14, "Victim") }));
+	w.frames(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	for (Object *o : team)
 	{
 		CHECK(o->getAIUpdateInterface()->currentVictim() == victim);
@@ -471,8 +473,9 @@ TEST_CASE("aidata1 TEAM_FOLLOW_WAYPOINTS: a skirmish AI team moves on when its c
 	const Advance human = firstAdvance(false, 20.0f);
 	const Advance skirmish = firstAdvance(true, 20.0f);
 	const Advance skirmishNoFudge = firstAdvance(true, 0.0f);
-	CHECK(human.frame == 16);   // a member's move ended about 8 from W1 (merge queue q28, on the archive with MERGEQ-27: 17, was 16; lane PATH-REBUILD: 16; an engine pin)
-	CHECK(skirmish.frame == 7); // the centre about 40 from W1
+	// pin: accuracy/attack-approach-move-ability: the order of frame 0 gets its path at once (RW 0x667F94's compare is unsigned: nothing waits in frames 0 and 1): 16 -> 14 and 7 -> 5
+	CHECK(human.frame == 14);   // a member's move ended about 8 from W1 (merge queue q28, on the archive with MERGEQ-27: 17, was 16; lane PATH-REBUILD: 16; an engine pin)
+	CHECK(skirmish.frame == 5); // the centre about 40 from W1
 	CHECK(skirmish.distance <= 60.0f); // tolerance: within 3 x 20 of W1 (the test's own centre, double precision)
 	CHECK(skirmishNoFudge.frame == human.frame); // a fudge of 0: only a member's arrival moves the team on
 }
@@ -691,6 +694,7 @@ TEST_CASE("script3 r2 attitude -3 (RW 0x66E145): the machine's goal object is cl
 	Object *dummy = w.unit("Dummy", 'B', 360.0f, 300.0f);
 	AIUpdateInterface *ai = a->getAIUpdateInterface();
 	REQUIRE(ai->aiAttackObject(dummy, CMD_FROM_PLAYER));
+	w.frames(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	REQUIRE(ai->stateMachine().goalObjectID() == dummy->getID());
 	ai->stateMachine().setTemporaryStateRW(AI_WAIT, -1); // locked: every command is refused (RW 0x667174)
 	REQUIRE(ai->stateMachine().temporaryStateLocked());

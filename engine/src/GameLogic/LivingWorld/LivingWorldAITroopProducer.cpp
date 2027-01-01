@@ -158,12 +158,9 @@ bool LivingWorldAI::hasUnitOfType(const PlayerAI &ai, int type, const std::strin
 	return type >= 0 && type < 10 && sp && !sp->byCategory[(size_t)type].empty(); // RW 0x904F3A
 }
 
-namespace
+std::string LivingWorldAI::buildingTemplateOf(int id) const
 {
-// a building's template name by its id, "" none
-std::string templateOf(const LivingWorldLogic &logic, int id)
-{
-	for (const RegionState &rs : logic.regions())
+	for (const RegionState &rs : m_logic.regions())
 	{
 		if (rs.owner < 0)
 		{
@@ -179,12 +176,11 @@ std::string templateOf(const LivingWorldLogic &logic, int id)
 	}
 	return std::string();
 }
-} // namespace
 
 AISpawnRef LivingWorldAI::getUnitOfType(const PlayerAI &ai, int player, int type, int buildingId)
 {
 	// RW 0x9059E0 (RotWK: by building id)
-	const std::string key = templateOf(m_logic, buildingId);
+	const std::string key = buildingTemplateOf(buildingId);
 	const AIBuildingTypes::Spawner *sp = ai.bt.spawner(key);
 	if (!sp)
 	{
@@ -266,9 +262,12 @@ const AutoResolveCombatChain *chainByIndex(const AutoResolveStores &ar, int idx)
 	return nullptr;
 }
 
+} // namespace
+
 // the distinct chains of a building (pointer order) whose highest-priority target (RW 0x8295CB; none: {INVALID, 0}) is `type`
-std::vector<int> fightCandidates(const AutoResolveStores &ar, const AIBuildingTypes::Spawner &sp, int type)
+std::vector<int> LivingWorldAI::fightCandidates(const AIBuildingTypes::Spawner &sp, int type) const
 {
+	const AutoResolveStores &ar = m_logic.stores().autoResolve;
 	std::vector<int> cand;
 	for (size_t i = 0; i < sp.byChain.size(); ++i)
 	{
@@ -290,7 +289,6 @@ std::vector<int> fightCandidates(const AutoResolveStores &ar, const AIBuildingTy
 	}
 	return cand;
 }
-} // namespace
 
 bool LivingWorldAI::hasUnitToFightType(const PlayerAI &ai, int type, const std::string &building)
 {
@@ -299,7 +297,7 @@ bool LivingWorldAI::hasUnitToFightType(const PlayerAI &ai, int type, const std::
 	{
 		return false;
 	}
-	const std::vector<int> cand = fightCandidates(m_logic.stores().autoResolve, *sp, type);
+	const std::vector<int> cand = fightCandidates(*sp, type);
 	if (cand.empty())
 	{
 		return false;
@@ -319,7 +317,7 @@ AISpawnRef LivingWorldAI::getUnitToFightType(const PlayerAI &ai, int type, const
 	}
 	if (type >= 0 && type < 10)
 	{
-		const std::vector<int> cand = fightCandidates(m_logic.stores().autoResolve, *sp, type);
+		const std::vector<int> cand = fightCandidates(*sp, type);
 		if (!cand.empty())
 		{
 			const int sel = cand[(size_t)random(0, (int)cand.size() - 1, kInfoFile, 331)];
@@ -366,7 +364,7 @@ bool LivingWorldAI::heroRecruit(PlayerAI &ai, int player, const AIRegionInfo &ri
 	{
 		for (int b : *list)
 		{
-			if (!hasUnitOfType(ai, kHero, templateOf(m_logic, b)))
+			if (!hasUnitOfType(ai, kHero, buildingTemplateOf(b)))
 			{
 				continue;
 			}
@@ -418,7 +416,7 @@ bool LivingWorldAI::counterRecruit(PlayerAI &ai, int player, const AIRegionInfo 
 	{
 		for (int b : *list)
 		{
-			const std::string key = templateOf(m_logic, b);
+			const std::string key = buildingTemplateOf(b);
 			for (int k = 0; k < 10; ++k)
 			{
 				const int t = order[k];
@@ -462,7 +460,7 @@ bool LivingWorldAI::picker(PlayerAI &ai, int player, const AIRegionInfo &ri, int
 	{
 		for (int b : *list)
 		{
-			const std::string key = templateOf(m_logic, b);
+			const std::string key = buildingTemplateOf(b);
 			int best = -100, bestType = 9;
 			for (int t = 0; t < 10; ++t)
 			{

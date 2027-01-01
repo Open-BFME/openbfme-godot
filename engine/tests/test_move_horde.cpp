@@ -661,12 +661,18 @@ End
 		REQUIRE(exit);
 		exit->setRallyPoint(&rally);
 		exit->exitObjectViaDoor(unit, DOOR_1);
+		// the first point is the natural rally point, two cells farther out (100 + 20), on the unit's cell: for this even footprint the corner nearest to it, 0.5 (0.05 of a cell) inside
+		// (snapPosition RW 0x8A4156 -> 0x6EF225 / BFME2 0x8A0A8A -> 0x6EDE5B)
+		const Coord3D first = mw.logic->aiCommands().issued().back().path.front();
+		CHECK(first.x == std::floor((605 + 120*c) / 10.0f + 0.5f) * 10.0f + 0.5f);
+		CHECK(first.y == std::floor((605 + 120*s) / 10.0f + 0.5f) * 10.0f + 0.5f);
+		const float lx = first.x - 605, ly = first.y - 605, length = std::sqrt(lx*lx + ly*ly);
 		bool clearedDoor = false;
 		for (int frame = 0; frame < 240; ++frame)
 		{
 			mw.frames(1);
 			const float dx = unit->getPosition()->x - 605, dy = unit->getPosition()->y - 605;
-			const float forward = dx*c + dy*s, sideways = -dx*s + dy*c;
+			const float forward = (dx*lx + dy*ly) / length, sideways = (dy*lx - dx*ly) / length; // along and beside the line to that point
 			if (!clearedDoor)
 			{
 				// tolerance: continuous exit routing allows only binary32 integration error, not a grid-sized kink through the gate wall.
@@ -683,8 +689,9 @@ End
 			}
 		}
 		CHECK(clearedDoor);
-		// tolerance: the ordinary rally route ends within the locomotor's grid arrival tolerance.
-		CHECK(dist2d(*unit->getPosition(), rally) < 12.0f);
+		// pin: accuracy/attack-approach-move-ability: a path of several points keeps its extra distance on the last leg (RW 0x74FA18 writes it only while another
+		// point follows), so the last point counts as reached within two steps of 11 (RW 0x749234); the point itself is the rally point moved to its cell
+		CHECK(dist2d(*unit->getPosition(), rally) < 30.0f); // tolerance: two steps (22) and the move to the cell (at most 7.8); was 12, one step
 		CHECK(mw.aiOf(unit)->mover().ignoredObstacleID() == PATHFIND_INVALID_ID);
 	}
 }
@@ -718,8 +725,10 @@ TEST_CASE("follow path: every path publishes its segment without facing and clea
 		machine.setGoalPosition(Coord3D{905, 905, 0});
 		machine.setGoalAngle(1.0f);
 		state.update();
-		CHECK(machine.goalPosition().x == goal.x);
-		CHECK(machine.goalPosition().y == goal.y);
+		// pin: accuracy/attack-approach-move-ability: the move to a path's only point adjusts its destination on enter and the machine gets that place (RW 0x74F88C,
+		// 0x74FA28: the walker's two-cell footprint is centred on a cell corner); the exit-production path (state 7) enters without the adjustment (RW 0x74F914)
+		CHECK(machine.goalPosition().x == (exitProduction ? 405.0f : 410.5f));
+		CHECK(machine.goalPosition().y == (exitProduction ? 505.0f : 510.5f));
 		CHECK(machine.goalPosition().z == goal.z);
 		CHECK_FALSE(machine.haveGoalAngle());
 		ai->setCanPathThroughUnits(true);

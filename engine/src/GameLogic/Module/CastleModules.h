@@ -32,10 +32,10 @@
 //         learns its castle (RW 0x79BFC9: module + 0x14 / + 0x18);
 //     then the castle centre gets the status UNSELECTABLE (RW 0x79C07E), its drawable is hidden, the model flags / pathfinder footprint are updated, and the state is 4.
 // lane BACKLOG2: the creation interface RW 0x859198 (the castle's + 0x20 vtable RW 0xC30DE8 slot 4) clears the site (RW 0x858C41) and pushes the units out (RW 0x858CFC)
-// around each member and each pre-built structure (GameLogic/ConstructionSite.h).
-// INFERENCE (stop S-303): the creation interface's construct (slot 7, RW 0x858701 with the castle as the plot) beyond placing the object (position, angle, team, the structure notifications of the starting base),
-// the faction decal, the damage evacuation of the member (EvacuateDamage is its own module) and WallUpgradeUpdate are not ported (CastleUpgrade is FACT-B's). The castle after its unpack is lane
-// CASTLE-1's (below; stops S-950 .. S-952).
+// around each member and each pre-built structure (GameLogic/ConstructionSite.h), with its construct between them (slot 7, RW 0x858701 with the castle as the plot:
+// Construction::constructOnFoundation).
+// NOT PORTED (stop S-303): the faction decal, the damage evacuation of the member (EvacuateDamage is its own module) and WallUpgradeUpdate (CastleUpgrade is FACT-B's).
+// The castle after its unpack is lane CASTLE-1's (below; stops S-950 .. S-952).
 //
 // Lane CASTLE-1 (TARGET FACTS, RotWK game.dat, S-001 caveat; static disassembly; the module's fields are offsets of the CastleBehavior module, `this` of RW 0x79CF2A is module + 0x10):
 //   * the data constructor RW 0x79C543: DecalSize 1.0, FadeTime 2.0, UnpackDelayTime 2.0, BuildTime 5.0, ScanDistance 100.0, MaxCastleRadius 0, CrewPrepareTime 18 frames, CrewPrepareInterval

@@ -269,6 +269,10 @@ struct GameLogicSettings
 	// (AIFollowWaypointPathState::update RW 0x755A20, asm RW 0x755B77 .. 0x755C08)
 	float chaseFromBehindLimit = 50.0f;
 	float skirmishGroupFudgeDistance = 0.0f;
+	// AICrushesInfantry + 0x8C (row RW 0xC1CDA0 / BFME2 0xC068D0, parseBool; ctor 1 RW 0x6FFD70): a computer player's turreted crushers drive over what they
+	// shoot at (RW 0x745901 / 0x746058). AllowForestFires + 0xBC (row RW 0xC1CE80 / BFME2 0xC069B0): a TREE is an enemy (RW 0x6C9390)
+	bool aiCrushesInfantry = true;
+	bool allowForestFires = false;
 	// lane PORT-40: AIData MaxRecruitRadius + 0x5C (row RW 0xC1CCD0, parseReal RW 0x42ED00; the constructor's 0.0, RW 0x6FFD04 with xmm0 zeroed at
 	// RW 0x6FFC01): the radius a team recruits units within — the script action TEAM_RECRUIT_UNITS (RW 0x7C2BFB -> Team RW 0x7A491C); the AI player
 	// reads it for its own team building too (RW 0x8F8E2C / RW 0x8F9530 -> Team RW 0x7A41D4), which is not ported (S-412)

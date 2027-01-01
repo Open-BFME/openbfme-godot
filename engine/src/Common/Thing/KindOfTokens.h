@@ -24,6 +24,10 @@ int indexOf(std::string_view name);
 const char *const *names();
 // Mirror of the bit-string loop of RW 0x65621C / 0x655B0B for a token list: sets `error` for what retail's INI load would have thrown on
 void parse(const RawTokens &raw, std::array<std::uint32_t, 7> &mask, std::string &error);
+// Retail scans an object's KindOf names while it reads the row (RW 0x65621C, BFME2 0x656499); the port keeps the row and scans it later, outside the INI
+// load. So the one thing the load's data decides is checked at the row: a kind RotWK added throws for BFME2 1.06's data, as in its own parser
+// (Common/IniEditionRules.h)
+void checkLoadEdition(const RawTokens &raw);
 // lane BUILD-3: the template's KindOf set: its KindOf rows applied in order to one set (ThingTemplate::kindOfRows: a copied template's rows first, so `+X` / `-X`
 // edit the inherited set as retail's bit-string parse does on the copied value); a template without recorded rows parses its KindOf field
 void parseTemplate(const ThingTemplate &tt, std::array<std::uint32_t, 7> &mask, std::string &error);

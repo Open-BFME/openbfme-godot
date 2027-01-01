@@ -7,6 +7,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/WeaponState.h"
@@ -375,14 +376,13 @@ void AIGroup::groupMoveToPosition(const Coord3D &posIn, bool addWaypoint, Comman
 		{
 			if (haveFinalAngle)
 			{
-				Coord3D taken;
-				if (ai->aiMoveToPositionAndOrientate(dest, finalAngle, source, &taken) && attackMove)
+				if (attackMove)
 				{
-					// RW 0x94E72B's per-object step sends an attack-move (RW 0x770CA5, range 0x7FFFFFFF) when the formation order's attack flag is set
-					// (BFME2 MoveToFormationGroupOrder::rva00547E5C, RVA 0x547E5C: aiAttackMoveToPositionAndFaceDirection instead of the plain move). The port runs it as
-					// the accepted oriented move plus its attack-move toward the installed (clipped) goal; a refused member keeps its earlier intent.
-					// The native attack-move-and-face state and the formation attack-team routing (S-4463) are not ported
-					ai->armAttackMove(taken, source);
+					ai->aiAttackMoveToPositionAndFaceDirection(dest, finalAngle, source); // RW 0x94E72B -> 0x770CA5, unlimited shots
+				}
+				else
+				{
+					ai->aiMoveToPositionAndOrientate(dest, finalAngle, source);
 				}
 			}
 			else
@@ -441,20 +441,16 @@ void AIGroup::groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &sl
 		accepted.push_back(AcceptedSlot{ o, ai, clampWaypointPosition(slot.position), slot.exact });
 	}
 	// Pass 2: issue each member's oriented move (and attack-move when flagged; RW 0x94E72B / BFME2 0x947E5C).
-	// aiMoveToPositionAndOrientate executes acceptCommand(...) once per member.
+	// The order itself executes acceptCommand(...) once per member.
 	for (const AcceptedSlot &entry : accepted)
 	{
-		Coord3D taken;
-		if (entry.exact ? entry.ai->aiMoveToPlace(entry.dest, finalAngle, source, &taken) : entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source, &taken))
+		// Enhanced, a battalion of a battle line (`exact`): the same order at the very place it got
+		const bool taken = entry.exact ? entry.ai->aiMoveToPlace(entry.dest, finalAngle, source, attackMove)
+		                 : attackMove  ? entry.ai->aiAttackMoveToPositionAndFaceDirection(entry.dest, finalAngle, source)
+		                               : entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source);
+		if (taken && source == CMD_FROM_PLAYER)
 		{
-			if (source == CMD_FROM_PLAYER)
-			{
-				delayMoodCheckForStealth(*entry.obj, *entry.ai);
-			}
-			if (attackMove)
-			{
-				entry.ai->armAttackMove(taken, source);
-			}
+			delayMoodCheckForStealth(*entry.obj, *entry.ai);
 		}
 	}
 }
@@ -509,15 +505,12 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 				pf.updateGoalAngle(adapter, &p, heading, LAYER_GROUND);
 				if (adapter.isKindOf(PK_HORDE))
 				{
-					ai->aiMoveToPosition(p, source);
+					attackMove ? (void)ai->aiAttackMoveToPosition(p, source) : ai->aiMoveToPosition(p, source);
 				}
-				else
+				else // it stops as its place was reserved
 				{
-					ai->aiMoveToPositionAndOrientate(p, pf.goalAngle(o->getID()), source); // it stops as its place was reserved
-				}
-				if (attackMove)
-				{
-					ai->armAttackMove(ai->stateMachine().goalPosition());
+					const float angle = pf.goalAngle(o->getID());
+					(void)(attackMove ? ai->aiAttackMoveToPositionAndFaceDirection(p, angle, source) : ai->aiMoveToPositionAndOrientate(p, angle, source));
 				}
 				continue;
 			}
@@ -538,10 +531,13 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 			dest = p;
 		}
 		// RW 0x94DF1B: the order's attack flag (+ 0x24) picks the attack-move (RW 0x696266(dest, 0x7FFFFFFF, 0)), else aiMoveToPosition(dest, 0) (RW 0x66C4CA)
-		ai->aiMoveToPosition(dest, source);
 		if (attackMove)
 		{
-			ai->armAttackMove(ai->stateMachine().goalPosition()); // the port's attack-move (lane COMBAT-1, S-328)
+			ai->aiAttackMoveToPosition(dest, source);
+		}
+		else
+		{
+			ai->aiMoveToPosition(dest, source);
 		}
 	}
 }
@@ -642,8 +638,7 @@ const char *AIGroup::forceAttackStopLine()
 		"SpawnBehaviorInterface slot 4 (RW 0x863807), the contain module's "
 		"weapon lock pass-through (Object::setWeaponLock / releaseWeaponLock, contain slots 0x168 / 0x16C) and the AI hook of the lock, the object form's "
 		"reserved-id branch (victim id 99999999 with the GameData flag + 0xBC: TerrainLogic RW 0x68449B makes a real object of the terrain prop at the click "
-		"and attacks it), the outside-the-playable-area refusal (Object + 0x458 bit 3 is never set); INFERENCE: PartitionFilterPossibleToAttack of the "
-		"ContinueAttackRange search is the non-forced canAttackObject";
+		"and attacks it), the outside-the-playable-area refusal (Object + 0x458 bit 3 is never set)";
 }
 
 bool AIGroup::isIdle() const
@@ -729,23 +724,18 @@ void AIGroup::groupAttackMoveToPosition(const Coord3D &pos, int maxShots, Comman
 			return; // the group marched; RW 0x774E2F's tail does not run
 		}
 	}
-	// NOT PORTED (follow-up): RW 0x774E96 .. 0x774ED8 gives each member with an AI aiAttackMoveToPosition(pos, maxShots, source) (RW 0x696266) when
-	// Object::isAbleToAttack (RW 0x691269), else aiMoveToPosition(pos, source) (RW 0x66C4CA); the port keeps lane COMBAT-1's group attack-move here
-	groupMoveToPosition(pos, false, source, false, 0.0f, true);
+	// RW 0x774E96 .. 0x774ED8: every member gets the point itself
 	for (Object *o : m_members)
 	{
 		if (AIUpdateInterface *ai = o->getAIUpdateInterface())
 		{
-			ai->armAttackMove(ai->stateMachine().goalPosition(), source);
-			if (maxShots != 0x7FFFFFFF)
+			if (o->isAbleToAttack()) // RW 0x691269
 			{
-				if (ObjectWeapons *w = o->getWeapons())
-				{
-					if (Weapon *cur = w->currentWeapon())
-					{
-						cur->setMaxShotCount(maxShots);
-					}
-				}
+				ai->aiAttackMoveToPosition(pos, source, maxShots);
+			}
+			else
+			{
+				ai->aiMoveToPosition(pos, source);
 			}
 		}
 	}
@@ -974,6 +964,11 @@ void AIGroup::cohereMoveSpeed(bool withLeader)
 
 void AIGroup::clearTemporarySpeedCaps()
 {
+	// Enhanced's battle lines cap a group's speed in every edition (AICommands::battleLineMove) and count on the next order to free it
+	if (!CombatEditionRules::ordersMatchAndFreeGroupSpeeds(m_logic.edition()) && !m_logic.uber())
+	{
+		return;
+	}
 	for (Object *o : m_members)
 	{
 		AIUpdateInterface *ai = o->getAIUpdateInterface();

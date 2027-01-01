@@ -40,6 +40,7 @@
 #include "GameLogic/ObjectFilter.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/StructureEditionRules.h"
 
 #include "Common/Player.h"
 #include "Common/PlayerTemplate.h"
@@ -56,8 +57,10 @@
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Combat/WeaponDelivery.h"
+#include "GameLogic/CoreEditionRules.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/Economy.h"
+#include "GameLogic/EconomyEditionRules.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
@@ -429,7 +432,8 @@ void Object::buildModules()
 	{
 		m_body->applyInitialDamageState();
 	}
-	// ZH Object::Object (Object.cpp:593, after the modules): the weapon set of an object that can have a weapon (RW 0x73C191)
+	// the weapon set of an object that can have a weapon (RW 0x73C191): still empty here, its weapons are made in initObject unless a module
+	// changes a weapon set flag before that
 	if (info.canPossiblyHaveAnyWeapon)
 	{
 		m_weapons = std::make_unique<ObjectWeapons>(*this);
@@ -1136,6 +1140,10 @@ void Object::defect(Object *newOwner, bool permanent)
 		c->onDefect(newOwner, permanent); // vslot 0x108
 	}
 	updateUpgradeModules(); // RW 0x6936FE
+	if (!CoreEditionRules::defectClearsAttackState(m_logic.edition()))
+	{
+		return; // BFME2 0x698A9C
+	}
 	for (int bit : { 37, 38, 39 }) // + 0x110 bits 5 .. 7
 	{
 		if (testModelCondition(bit))
@@ -1188,16 +1196,14 @@ void Object::setCapturedTeam(Team *team)
 	}
 }
 
-// RW 0x696F0A: the command points follow the owner (RW 0x6914B7: the old owner loses the object, the new one gains it, both without looking at the `counted` byte)
-// unless the object is only temporarily defected; then every module learns of the capture (the module slot at + 0x24, called with the two players)
+// RW 0x696F0A / BFME2 0x6966A0: in RotWK the command points follow the owner (RW 0x6914B7) unless the object is only temporarily defected (EconomyEditionRules.h:
+// BFME2 moves them elsewhere); then every module learns of the capture (the module slot at + 0x24, called with the two players)
 void Object::onOwnerChanged(Player *oldOwner, Player *newOwner)
 {
 	const int defected = ObjectTemplateInfoBuilder::objectStatusIndex("TEMPORARILY_DEFECTED");
-	if (!(defected >= 0 && testStatus((unsigned)defected)) && oldOwner && newOwner)
+	if (EconomyEditionRules::ownerChangeMovesCommandPoints(m_logic.edition()) && !(defected >= 0 && testStatus((unsigned)defected)) && oldOwner && newOwner)
 	{
-		Economy &economy = m_logic.economy();
-		economy.objectLost(*oldOwner, *this);
-		economy.objectGained(*newOwner, *this);
+		m_logic.economy().moveCommandPoints(*oldOwner, *newOwner, *this, false);
 	}
 	// RW 0x6AE049 .. 0x6AE068 (the gaining half of the owner change): a new owner that is not the neutral player collects the AutoDepositUpdate's initial capture bonus
 	if (newOwner && newOwner != m_logic.players().getNeutralPlayer())
@@ -1670,9 +1676,10 @@ void Object::teleportTo(const Coord3D *pos, bool keepAI)
 	}
 	if (AIUpdateInterface *ai = getAIUpdateInterface())
 	{
-		// RW 0x696EE3 .. 0x696EF9: aiIdle from source 2 with the status 0x5A (IS_LEAVING_FACTORY), else 0
+		// RW 0x696EE3 .. 0x696EF9: aiIdle from source 2 with the status 0x5A (IS_LEAVING_FACTORY), else 0; BFME2 1.06 always 2 (BFME2 0x69668B)
 		static const int leavingFactory = ObjectTemplateInfoBuilder::objectStatusIndex("IS_LEAVING_FACTORY");
-		ai->aiIdle(leavingFactory >= 0 && testStatus((unsigned)leavingFactory) ? CMD_FROM_AI : CMD_FROM_PLAYER);
+		const bool fromAI = StructureEditionRules::teleportIdleIsAlwaysTheAIs(m_logic.edition()) || (leavingFactory >= 0 && testStatus((unsigned)leavingFactory));
+		ai->aiIdle(fromAI ? CMD_FROM_AI : CMD_FROM_PLAYER);
 		ai->mover().destroyPath(); // RW 0x66276B
 	}
 }
@@ -1763,6 +1770,10 @@ void Object::friend_initObject()
 	{
 		m_logic.scriptEngine().notifyOfObjectCreationOrDestruction(); // RW 0x603300
 	}
+	if (m_weapons)
+	{
+		m_weapons->initWeapons(); // RW 0x693E0D .. 0x693E79: WeaponSet::updateWeaponSet, then the crush weapons
+	}
 	m_logic.emotions().objectInitialized(*this); // RW 0x693E79 .. 0x693E95 (lane MODULES-2): a SCARY or HERO object joins TheEmotionSystem's list
 	// lane HERO-2: RW 0x693EE8 .. 0x693F06: a CREATE_A_HERO (not while a save game loads, GameLogic + 0x6F) takes its player's Create-a-Hero record (RW 0x61B17D)
 	if (isKindOfName("CREATE_A_HERO"))
@@ -1784,12 +1795,13 @@ void Object::friend_initObject()
 	if (Player *owner = getControllingPlayer(); owner && m_logic.economy().isMultiplayerGame())
 	{
 		static const char *const kHandicapKinds[] = { "STRUCTURE", "FS_POWER", "FS_FACTORY", "FS_BASE_DEFENSE", "FS_TECHNOLOGY", "FS_CASH_PRODUCER", "INFANTRY",
-			"CAVALRY", "MONSTER", "MACHINE", "HERO", "SHIP" };
+			"CAVALRY", "MONSTER", "MACHINE", "HERO" };
 		bool kind = false;
 		for (const char *k : kHandicapKinds)
 		{
 			kind = kind || isKindOfName(k);
 		}
+		kind = kind || (CoreEditionRules::handicapAppliesToShips(m_logic.edition()) && isKindOfName("SHIP"));
 		const int n = -owner->getHandicap(); // neg eax (RW 0x6940E4); the handicap is one of the lobby values (no overflow)
 		if (kind && n > 0 && n <= 100 && n % 5 == 0)
 		{

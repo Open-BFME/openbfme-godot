@@ -14,6 +14,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Object/Object.h"
 
@@ -126,7 +127,10 @@ bool AICommands::move(GameLogic &logic, const GameMessage &m)
 			group.planningMoveToPosition(dest->location, type == MSG_DO_ATTACKMOVETO, CMD_FROM_PLAYER);
 			if (type == MSG_DO_ATTACKMOVETO)
 			{
-				group.cohereMoveSpeed(false); // RW 0x77AAEB .. 0x77AAEE, after either move order
+				if (CombatEditionRules::ordersMatchAndFreeGroupSpeeds(logic.edition()))
+				{
+					group.cohereMoveSpeed(false); // RW 0x77AAEB .. 0x77AAEE, after either move order; BFME2 1.06 has no such step (BFME2 0x778584)
+				}
 			}
 			else
 			{
@@ -138,7 +142,10 @@ bool AICommands::move(GameLogic &logic, const GameMessage &m)
 		{
 			// lane PORT-13: RW 0x77AAE6 -> AIGroup::groupAttackMoveToPosition (RW 0x774E2F) when PlanningModeEnabled (+ 0x11CA) is false
 			group.groupAttackMoveToPosition(dest->location, 0x7FFFFFFF, CMD_FROM_PLAYER);
-			group.cohereMoveSpeed(false); // RW 0x77AAEE, the group's speed matching without a leader
+			if (CombatEditionRules::ordersMatchAndFreeGroupSpeeds(logic.edition()))
+			{
+				group.cohereMoveSpeed(false); // RW 0x77AAEE, the group's speed matching without a leader; not in BFME2 1.06 (BFME2 0x778596)
+			}
 		}
 		else
 		{

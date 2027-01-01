@@ -298,20 +298,26 @@ TEST_CASE("atkstate1 gates: the non-enemy drop needs an AI command source and a 
 }
 
 // CASTLEATK-1: WeaponSet::getAbleToAttackSpecificObject refuses a victim with the status UNATTACKABLE (RW 0x6C9207; BFME2 0x6C84BC), forced or not, so no
-// order and no target search ever starts an attack on one. A RotWK castle's flag object (AngmarFortress: CastleBehavior::onBuildComplete RW 0x798299) keeps
+// target search finds one and an order on one ends before a shot. A RotWK castle's flag object (AngmarFortress: CastleBehavior::onBuildComplete RW 0x798299) keeps
 // the status for good; the hunt passes over it to its keep, which is attackable
-TEST_CASE("castleatk1: an attack order on an object with the status UNATTACKABLE (0x3C) is refused (RW 0x6C9207), forced too")
+TEST_CASE("castleatk1: an attack order on an object with the status UNATTACKABLE (0x3C) ends without a shot (RW 0x6C9207), forced too")
 {
 	AtkWorld w;
 	Object *archer = w.unit("AtkArcher", 'A', 300, 300);
 	Object *flag = w.unit("AtkHut", 'B', 420, 300);
 	w.frames(2);
 	flag->setStatus((unsigned)CombatNames::status("UNATTACKABLE"), true);
-	CHECK_FALSE(w.ai(archer)->aiAttackObject(flag, CMD_FROM_PLAYER));
-	CHECK_FALSE(w.ai(archer)->aiAttackObject(flag, CMD_FROM_AI));
 	CHECK_FALSE(archer->getWeapons()->canAttackObject(*flag, CMD_FROM_PLAYER, true));
-	w.frames(3);
-	CHECK(w.state(archer) != (unsigned)AI_ATTACK_OBJECT);
+	// pin: accuracy/attack-approach-move-ability: the unit's order itself asks nothing about the victim (RW 0x66BD33): it is taken, and the attack chooses no weapon and ends
+	for (CommandSourceType source : { CMD_FROM_PLAYER, CMD_FROM_AI })
+	{
+		CHECK(w.ai(archer)->aiAttackObject(flag, source));
+		w.frames(3);
+		CHECK(w.state(archer) == (unsigned)AI_IDLE);
+		CHECK(w.ai(archer)->stateMachine().goalObject() == nullptr);
+	}
+	w.frames(60);
+	CHECK(flag->getBodyModule()->getHealth() == flag->getBodyModule()->getMaxHealth());
 }
 
 TEST_CASE("castleatk1: a hunting unit passes over a nearer UNATTACKABLE structure (a castle flag) and damages the attackable one behind it")

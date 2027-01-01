@@ -479,8 +479,8 @@ TEST_CASE("wotr1 data: retail's refusals (unknown nugget, unknown player type, r
 	CHECK_THROWS_AS(parseText(s, "LivingWorldRegionCampaign Q\n Region R\n  RegionBonus = 3\n End\nEnd\n"), INIException);
 	try
 	{
-		parseText(s, "LivingWorldCampaign Q2\n Tutorial\n End\nEnd\n");
-		FAIL("Tutorial must stop");
+		parseText(s, "LivingWorldCampaign Q2\n Act One\n  WorldText\n  End\n End\nEnd\n");
+		FAIL("WorldText must stop");
 	}
 	catch (const INIException &e)
 	{
@@ -1314,14 +1314,15 @@ TEST_CASE("wotr1 logic: every logic field enters the hash")
 	CHECK(lw.stateHash() != h2);
 }
 
-TEST_CASE("wotr1 stops: the strategic game reports S-1320..S-1342")
+TEST_CASE("wotr1 stops: the strategic game reports S-1320..S-1342 and S-7880")
 {
 	const std::vector<std::string> &lines = stopLines();
-	REQUIRE(lines.size() == 23); // WOTR2 milestone 8: S-1336 .. S-1342
-	for (size_t i = 0; i < lines.size(); ++i)
+	REQUIRE(lines.size() == 24); // WOTR2 milestone 8: S-1336 .. S-1342; BFME2's tutorial campaign: S-7880
+	for (size_t i = 0; i < 23; ++i)
 	{
 		CHECK(lines[i].rfind("[S-13" + std::to_string(20 + i) + "]", 0) == 0);
 	}
+	CHECK(lines[23].rfind("[S-7880]", 0) == 0);
 }
 
 TEST_CASE("wotr1 logic: retail's move costs (a step into a same / allied owner's region 1, any other 2; a hero army spends 2, a garrison 1)")

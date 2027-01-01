@@ -92,6 +92,7 @@ public:
 	void removeFromContain(Object *obj) override;
 	void containReactToTransformChange() override;
 	bool isGarrisonable() const override { return true; }
+	bool calcBestGarrisonPosition(Coord3D &out, const Coord3D &target) const override; // RW 0x87B7E3
 	bool isPassengerAllowedToFire() const override { return true; } // slot 0xB4 RW 0x8BD372 (GarrisonContain, HordeGarrisonContain, TunnelContain; lane DECOMP-3)
 	bool isDisplayedOnControlBar() const override { return true; } // slot 0xC8 RW 0x8BD372 (lane UI-1)
 	bool isValidContainerFor(const Object &obj, bool checkCapacity, bool checkPath) const override;

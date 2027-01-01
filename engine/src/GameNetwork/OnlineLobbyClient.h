@@ -346,10 +346,10 @@ public:
 	// the local player's own slot (POST .../slot); kKeep leaves a field
 	static constexpr int kKeep = -1000;
 	// lane ONLINEMENU-1: `handicap` the slot's GameSlot + 0x20 (0, -5 .. -95: SkirmishGameSlot::handicapValid); kKeep leaves it
-	void setOwnSlot(int faction, int color, int startPos, int team, int handicap = kKeep);
+	void setOwnSlot(int faction, int color, int startPos, int team, int handicap = kKeep, int preorder = kKeep);
 	// host: a slot that is not a player's (its state open / closed / an AI level, and the AI's choices)
 	void setOtherSlot(int slot, SlotState state, int faction, int color, int startPos, int team, int handicap = kKeep,
-		const std::u16string &name = {});
+		const std::u16string &name = {}, int preorder = kKeep);
 	// lane ONLINEMENU-1: the local player's Create-a-Hero for its own slot (POST .../slot {"cah": base64 of its wire form | null}); false + *error when the
 	// record is over kMaxCreateAHeroBytes (nothing is sent)
 	bool setOwnCreateAHero(const CreateAHeroHero *hero, std::string *error);

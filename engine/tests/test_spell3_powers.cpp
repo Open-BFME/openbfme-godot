@@ -76,6 +76,7 @@ struct Spell3Game
 		std::string err;
 		REQUIRE_MESSAGE(GameLogicSettingsLoader::load(*s.mount->fs, logic->settings(), &err), err);
 		REQUIRE_MESSAGE(EconomySettings::load(*s.mount->fs, logic->economy().settings(), &err), err); // GameData's money values (as LiveGame loads them)
+		REQUIRE_MESSAGE(ProductionSettings::load(*s.mount->fs, logic->productionSettings(), &err), err); // the Citadel's parts build with GameData's build times (RW 0x856736)
 		logic->castleTemplates().setLoader(CastleTemplateStore::fileSystemLoader(*s.mount->fs)); // the castle layouts (Bases.big), as LiveGame installs them
 		logic->random().seedRandom(31);
 		dispatch = std::make_unique<GameLogicDispatch>(*logic);

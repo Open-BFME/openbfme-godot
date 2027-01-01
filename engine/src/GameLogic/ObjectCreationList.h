@@ -41,7 +41,7 @@
 //         lane SPELLFIX-1: StartingBusyTime (AI command 0x31: AIUpdateInterface::aiBusyFor, RW 0x5F1D2E) and ClearRemovables (ConstructionSite's
 //         clearRemovableForConstruction RW 0x796576 / moveObjectsForConstruction RW 0x797465, TerrainTrees::removeTreesForConstruction RW 0x684BCA).
 // NOT PORTED (stop S-530, counted in m_unportedUses and noted once per kind through GameLogic::noteStop): the other nugget kinds (CreateDebris,
-// ApplyRandomForce, FireWeapon, Attack); PutInContainer; the props of RW 0x5F12BE (a TREE, SHRUB or
+// ApplyRandomForce, FireWeapon); PutInContainer; the props of RW 0x5F12BE (a TREE, SHRUB or
 // OPTIMIZED_PROP template: RW 0x683D89 / 0x6808ED / 0x67D742); WaypointSpawnPoints (RW 0x5F1A60); OffsetInLocalSpace (the source's
 // transform, RW 0x5E07F7 / 0x70BA76); MoveUsesStrafeUpdate (RW 0x7A82AF); InvulnerableTime (RW 0x68C6C8:
 // RW 0x68B303 / 0x8E3ABB); FADE_AND_DIE_ORNAMENT / SPAWNED_MODELCONDITION_TRIGGER / FLOATING's modules (FadeAndDieOrnamentUpdate, SpawnedModelConditionCreate,
@@ -158,6 +158,10 @@ struct OCLNugget
 	bool inheritScriptingName = false;        // + 0x93
 	bool useJustBuiltFlag = false;            // + 0x94
 	unsigned justBuiltDuration = 1;           // + 0x98 (frames)
+	int numberOfShots = 0;                    // Attack nugget, passed to aiAttackPosition
+	int weaponSlot = 0;                       // Attack nugget, PRIMARY_WEAPON by default
+	std::string deliveryDecal;                // Attack nugget, client RadiusDecalTemplate name
+	float deliveryDecalRadius = 0.0f;         // Attack nugget
 	std::string waypointSpawnPoints;          // + 0x10C
 	std::map<std::string, std::string> otherFields; // the rows of the other nugget kinds, their text (S-530)
 };

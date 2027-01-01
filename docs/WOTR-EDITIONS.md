@@ -1,7 +1,7 @@
 # War of the Ring: BFME2 1.06 vs RotWK 2.01 (editions inventory)
 
-Analysis only (2026-10-29, lane WOTR-2 tree `lane/wotr2` at d9c2e055b; updated the same day from the LivingWorld
-editions census, section 1). No code was changed.
+Inventory of 2026-10-29 (lane WOTR-2 tree `lane/wotr2` at d9c2e055b; updated the same day from the LivingWorld
+editions census, section 1). The runtime rules it lists are ported since 2027-01-01: section 1.1.
 
 ## 1. What this is
 
@@ -56,6 +56,49 @@ the "More differing functions" tables at the end of each area.
 
 **Addresses.** `RW 0x...` is a RotWK 2.01 VA (0x400000 + rva). `B2 0x...` is a BFME2 1.06 image-relative rva:
 the decomp's `RvaXXXXXXXX` names and the xmap's `bfme2_rva` column.
+
+### 1.1 Ported (2027-01-01)
+
+The sections below are the inventory of 2026-10-29 as it was written. Since then the runtime rules were read in both
+`game.dat` files and ported as one edition variant: `engine/src/GameLogic/LivingWorld/LivingWorldEditionRules.h`,
+reached through `LivingWorldLogic::edition()` (the host sets `GameSetup::edition` from the mounted data; a save keeps
+it). BFME2's own AI steps are in `LivingWorldAIBfme2.cpp`. `test_bfme2_livingworld_edition.cpp` runs every row in both
+editions. Addresses in this table are VAs, BFME2's too.
+
+| Rule | RotWK 2.01 | BFME2 1.06 |
+|---|---|---|
+| Treasury | start, income, costs, refunds and the maximum (RW 0x6E1A40, 0x80F018, 0x6E0B4A, 0x6E291D) | none: queueing, dequeueing, building and destroying pay and refund nothing (BFME2 0x8FAEAA, 0x8FA9B1, 0x7F1C56, 0x7F1CA2) |
+| Queueing an army | the cost, no world command points (RW 0x8FF50E) | the armies', the queued and the army's own points within the limit (BFME2 0x8FA83E -> 0x6E1155) |
+| Producing it | the region's `CPLimit` only (RW 0x8FF849) | first the armies' and the army's own points within the limit, else the queue waits (BFME2 0x8FAA81 -> 0x6E112A) |
+| Region bonuses | `FertileTerritoryBonus` and the seven `ConcurrentRegionBonus` rows RotWK added | none of them; the army, resource, legendary, attack, defense and experience bonuses are the same |
+| An army's or a member's move | a hero army spends 2, a step across a border costs 2 (RW 0x6B57B0, 0x7F88CC, 0x6B77AC) | one step for every army (BFME2 0x6B27B5, 0x60EC99, 0x6B6B5B) |
+| Disbanding | at once, with a refund (RW 0x6B4933, 0x71AAEC) | a mark that can be taken back (BFME2 0x6B3F3B, 0x6BE284), a whole army too (BFME2 0x6B3EFA); the marked members leave when the orders phase ends (BFME2 0x7191E2, 0x80DDD6) |
+| A beaten army with no friendly neighbour | destroyed (RW 0x6BABA8) | goes home, else to the nearest friendly region (BFME2 0x6B9FDB, 0x7EFB2E) |
+| A reinforcement's walk-on points | a second pair before the start position (RW 0x80F754) | none (BFME2 0x80CCC6) |
+| Units left in a winner's garrison | all stay, the new ones are charged (RW 0x6BC7F0) | one for each unit it had, the rest are dropped (BFME2 0x6BBD52) |
+| Autoresolve unit types | nine, with SIEGE and SUPPORT (RW 0xDADBE4) | seven (BFME2 0xDC85E0) |
+| Scenario keys | `DisabledFactions`, `HistoricalScenario`, `UseMpRulesVictoryCondition` with `LivingWorldVictoryType` (RW 0xC7A410, 0xC7A3FC, 0x9026F2) | none of the four; `StartingRestriction` is in both |
+| AI: what it plans with | the treasury (RW 0x9004A6, 0x9A747A, 0x9A63BD) | the world command points (BFME2 0x8FB582, 0x99DD3F, 0x99D2DA) |
+| AI: garrisons | a drawn goal (RW 0x9A4205); a move needs a garrison with room there (RW 0x9006E5) | towards the nearest hero army, no draw (BFME2 0x99BB50); no test (BFME2 0x8FB7B2) |
+| AI: hero armies | plots, forts, legendary and fertile regions count (RW 0x9A5807, 0x9A53E6, 0x9A4C70) | they do not (BFME2 0x99C93C, 0x99C631, 0x99C010) |
+| AI: test battles | the player's own side must win (RW 0x9A4EBE) | an unowned region is always won, and the attackers' win always counts (BFME2 0x99C15B) |
+| AI: enemy capitals as targets | each in front of the list (RW 0x901AA3) | each at its end (BFME2 0x8FCDCF) |
+| AI: its battle vote | a test battle, perhaps a retreat (RW 0x9001FB) | no opinion (BFME2 0x8FB350) |
+
+Saves and the state hash: the strategic block is version 8. It holds the edition and the disband marks; an older
+block is a RotWK war. Each edition refuses the other's saves by name. A RotWK war's hash is unchanged (40 wars hash as
+they did before the port), a BFME2 war's starts with its own marker.
+
+Read and the same in both, or without effect in BFME2:
+
+- The closest-enemy helpers (RW 0x90526A, 0x905DA7, 0x90652D) follow the same rules; RotWK adds guards for a region
+  missing from the distance table.
+- The vote's retreat loop (row E9): RotWK's leaves after a human's retreat in a single player war (RW 0x6BEAF8 ..
+  0x6BEB11), BFME2's goes on (BFME2 0x6BDF2A ..). No BFME2 AI ever votes to retreat, so nothing follows from it there.
+
+Still open: BFME2's HUD (S-7890), its setup and score screens (E10), `AddPlayer` and the tutorial (S-1321, E13). In
+RotWK's own rules the 1.1 factors `SetUpAutoResolveBattle` gives a player with `ExtraStartResourcesBonus` or
+`FreeBuilderBonus` (RW 0x6BD5A5 .. 0x6BD5FA) are not ported; BFME2 0x6BC971 has none of them.
 
 ## 2. Headline numbers
 
@@ -389,7 +432,7 @@ These are the retail differences that matter if retail saves are ever read.
 | Setup screens | differ a lot. `SkirmishStrategic.big` is 7,402 B in BFME2 and 289,312 B in RotWK; `Skirmish.big` is 1,166,184 B and 43,888 B. `LanStrategic` and `OnlineStrategic` changed too. BFME2's strategic setup layout was not read. | same |
 | Score screen | BFME2 has a `scorescreen.big` that RotWK lacks. Our port's WotR score screen is RotWK's TimeLine type 6. Which screen BFME2's WotR end uses is **not verified**. `LivingWorldScoreKeeper` is identical (A). | archives; S-1334 |
 | Strategic HUD data rows | RotWK-only treasury and siege/support rows (3.4) | `strategichud.ini` |
-| Tutorial | BFME2 includes `WOTRTutorial.inc`; RotWK comments it out. The tutorial code (`LivingWorldTutorial`) is present and identical in both (A) and is not ported. | `riskcampaign.ini`; RW 0x7F9CE2.. = B2 0x3F841D.. |
+| Tutorial | BFME2 includes `WOTRTutorial.inc`; RotWK comments it out. The tutorial code (`LivingWorldTutorial`) is present and identical in both (A). Its data (`AddPlayer`, `Tutorial`) is read; playing it is not ported (S-7880). | `riskcampaign.ini`; RW 0x7F9CE2.. = B2 0x3F841D.. |
 
 
 **More differing functions (census 2026-10-29), 1.** B2 is an rva; byte sizes are RotWK vs BFME2.
