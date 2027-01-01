@@ -4,6 +4,7 @@
 #include "GameClient/UnitVoiceResponse.h"
 
 #include "Common/AsciiString.h"
+#include "Common/Audio/AudioEditionRules.h"
 #include "Common/Audio/AudioEntryPoints.h"
 #include "Common/Player.h"
 #include "Common/SpecialPower.h"
@@ -21,6 +22,7 @@
 
 #include <cctype>
 #include <cstdlib>
+#include <optional>
 #include <sstream>
 #include <utility>
 
@@ -988,12 +990,18 @@ bool UnitVoiceResponse::pickAndPlay(const std::vector<ObjectID> &selection, int 
 					fillName(c, obj, "VoiceEnter");
 					break;
 				}
-				// PR 284, RW 0x8DF50D .. 0x8DF716: by the enter kind (enterKind above)
+				// PR 284, RW 0x8DF50D .. 0x8DF716: by the edition's enter kind (AudioEditionRules)
 				static const int kHealPad = ObjectTemplateInfoBuilder::kindOfIndex("HEAL_PAD");   // template + 0x10C bit 0 (KindOf 32)
 				static const int kStructure = ObjectTemplateInfoBuilder::kindOfIndex("STRUCTURE"); // template + 0x108 bit 7
-				switch (enterKind)
+				const std::optional<AudioEditionRules::EnterKind> action = AudioEditionRules::enterKind(m_logic.edition(), enterKind);
+				if (!action)
 				{
-					case ActionManager::ENTER_MESSAGE_ENTER: // 0xB9, RW 0x8DF654
+					fillName(c, obj, "VoiceEnter");
+					break;
+				}
+				switch (*action)
+				{
+					case AudioEditionRules::EnterKind::Enter:
 						if (target->isKindOf((unsigned)kHealPad))
 						{
 							fillName(c, obj, "VoiceGetHealed");
@@ -1007,12 +1015,12 @@ bool UnitVoiceResponse::pickAndPlay(const std::vector<ObjectID> &selection, int 
 							fillName(c, obj, "VoiceEnter");
 						}
 						break;
-					case ActionManager::ENTER_MESSAGE_CONTEST: // 0xBA, RW 0x8DF626
+					case AudioEditionRules::EnterKind::Contest:
 						fillName(c, obj, "VoiceEnterHostile");
 						break;
-					case ActionManager::ENTER_MESSAGE_SLAUGHTER:    // 0xCB, RW 0x8DF571
-					case ActionManager::ENTER_MESSAGE_DELIVER_RING: // 0xCC, RW 0x8DF546
-						fillName(c, obj, enterKind == ActionManager::ENTER_MESSAGE_DELIVER_RING ? "VoiceDeliverRing" : "VoiceSendToSlaughterhouse");
+					case AudioEditionRules::EnterKind::Slaughter:
+					case AudioEditionRules::EnterKind::DeliverRing:
+						fillName(c, obj, *action == AudioEditionRules::EnterKind::DeliverRing ? "VoiceDeliverRing" : "VoiceSendToSlaughterhouse");
 						// RW 0x8DF5A3 .. 0x8DF5EE: else VoiceMoveToCamp (row 0x11), else in battle (RW 0x8DD7DC) VoiceMoveWhileAttacking (0x14), else VoiceMove (3)
 						if (!done(c))
 						{
@@ -1026,9 +1034,6 @@ bool UnitVoiceResponse::pickAndPlay(const std::vector<ObjectID> &selection, int 
 						{
 							fillRow(c, obj, VOICE_MOVE);
 						}
-						break;
-					default: // RW 0x8DF5F8
-						fillName(c, obj, "VoiceEnter");
 						break;
 				}
 				break;

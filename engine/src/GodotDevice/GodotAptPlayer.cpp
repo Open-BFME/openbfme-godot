@@ -1928,6 +1928,7 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(now)), " (", toGodot(sm->options.get(now)), ")");
 	}
 	sm->environment.options = &sm->options;
+	sm->environment.availableLinearCampaigns = world->object_world()->linearCampaigns().availableNames(); // EDITION-1: value snapshot; survives RetailObjectWorld::reloadState()
 	// lane CAMPSAVE-1: GlobalData::applyOptionPreferences (RW 0x641DED -> RW 0x6E5E16): TheGlobalData + 0xAF5 = Options.ini's BCU compared with "true" by
 	// _strcmpi (a missing key: false)
 	sm->environment.bonusCampaignUnlocked = sm->options.has("BCU") && AsciiStringUtil::compareNoCase(sm->options.get("BCU"), "true") == 0;

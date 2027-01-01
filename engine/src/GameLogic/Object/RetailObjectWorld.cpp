@@ -563,15 +563,11 @@ bool RetailObjectWorld::loadState(std::string *error)
 	options.bfme1 = isBfme1Data(m_fs);
 	options.bfme2 = isBfme2Data(m_fs); // lane BFME2MODE-0 (Common/GameEdition.h)
 	options.cinematics = true; // the census counts the Cinematic folder (338 templates), like the object-model retail test
+	m_s->m_linearCampaigns.setEdition(statedEdition(m_fs)); // lane BFME2CAMP1: campaigns keep the edition of the mounted subsystem legend
 	const auto t0 = std::chrono::steady_clock::now();
 	try
 	{
 		RunSubsystemIniLoad(m_s->m_legend, ini, options, m_s->m_report);
-		// lane BFME2CAMP1 (OpenBFME addition, SubsystemLegend.h): BFME2's GOOD / EVIL_CAMPAIGN from BFME2's own legend, after RotWK's campaigns
-		if (!options.bfme1)
-		{
-			LoadBfme2CampaignsFromLegend(m_s->m_legend, ini, options, m_s->m_report);
-		}
 	}
 	catch (const std::exception &e)
 	{

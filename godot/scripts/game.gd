@@ -1566,7 +1566,7 @@ func _process(delta: float) -> void:
 		_online_resume_tick()
 	if _state == State.MENU:
 		if _menu_style == "bfme2" and _frames % 5 == 0 and _shell.shell_stack().size() > 0 and _shell.shell_stack()[-1] == "MainMenu.apt":
-			_hide_bfme2_campaign_buttons() # lane DEVPORT-8: only while BFME2_CAMPAIGNS is off (lane BFME2CAMP1 turned it on)
+			_hide_bfme2_campaign_buttons() # EDITION-1: the mounted edition's campaign legend decides whether these rows exist
 		if _pending_menu_style != _menu_style and not _switching_menu_style and _clean_main_menu():
 			_switching_menu_style = true
 			call_deferred("_apply_pending_menu_style")
@@ -1939,15 +1939,8 @@ func _apply_pending_menu_style() -> void:
 	print("GAME main menu style: ", _menu_style)
 
 
-## lane DEVPORT-8: THE switch of the BFME2 Good / Evil campaigns. Lane BFME2CAMP1 turned it on with their entry point (start_bfme2_campaign): BFME2's own
-## MainMenu.apt GoodCampaign / EvilCampaign buttons show in the BFME2 menu style and start GOOD_CAMPAIGN / EVIL_CAMPAIGN (BFME2's legend's
-## LinearCampaign.ini, loaded after RotWK's campaigns: Common/SubsystemLegend.h LoadBfme2CampaignsFromLegend, an OpenBFME addition). Off, the buttons
-## are hidden (below) and a request is refused by name. Lane CAMPMENU-1 moved it here from the OpenBFME campaign panel (scripts/menu_campaigns.gd,
-## removed: the campaigns start from retail's own Solo Play buttons)
-const BFME2_CAMPAIGNS := true
-
-## lane DEVPORT-8: BFME2's own MainMenu.apt has GoodCampaign / EvilCampaign buttons (its Solo Play list: Skirmish, WarOfTheRing, EvilCampaign,
-## GoodCampaign, LoadGame). While BFME2_CAMPAIGNS is off they are hidden (their clip's _visible); { found: [clip paths], visible: [the
+## BFME2's MainMenu.apt has GoodCampaign / EvilCampaign buttons (its Solo Play list: Skirmish, WarOfTheRing, EvilCampaign, GoodCampaign, LoadGame).
+## They are available only when the mounted edition's campaign legend loaded both records. { found: [clip paths], visible: [the
 ## clips still visible], hittable: [their buttons the pointer would take] }
 const BFME2_CAMPAIGN_CLIPS := ["GoodCampaign", "EvilCampaign"]
 func bfme2_campaign_buttons() -> Dictionary:
@@ -1979,38 +1972,48 @@ func bfme2_campaign_buttons() -> Dictionary:
 
 
 func _hide_bfme2_campaign_buttons() -> void:
-	if BFME2_CAMPAIGNS:
+	if _has_bfme2_campaigns():
 		return
 	var top: int = _shell.shell_top_level()
 	var buttons := bfme2_campaign_buttons()
 	for clip in buttons.visible:
 		if not _shell.set_clip_property(top, clip, "_visible", 0.0):
 			print("GAME stop: the BFME2 campaign button ", clip, " could not be hidden")
-	# the list without its two rows: Load Game moves up into the first hidden row (EvilCampaign's), so the list has no hole
-	# (Skirmish, War of the Ring, Load Game; the nav's frame keeps its five-row size)
-	if "SoloPlayNav.EvilCampaign" in buttons.found:
+	# When the mounted edition populated the linear campaign snapshot (whether replacing Good/Evil with RotWK rows or shifting upper rows down for an
+	# incomplete campaign set), AptMainMenu already handled both hiding and layout; only collapse LoadGame upward when the snapshot is empty and C++ left
+	# the native rows untouched.
+	if "SoloPlayNav.EvilCampaign" in buttons.found and not _has_any_campaigns():
 		var evil_y: Dictionary = _shell.get_member(top, "SoloPlayNav.EvilCampaign", "_y")
 		var load_y: Dictionary = _shell.get_member(top, "SoloPlayNav.LoadGame", "_y")
 		if evil_y.get("found", false) and load_y.get("found", false) and str(load_y.value) != str(evil_y.value):
 			_shell.set_clip_property(top, "SoloPlayNav.LoadGame", "_y", float(evil_y.value))
 
 
-## lane BFME2CAMP1: BFME2 MainMenu.apt's GoodCampaign / EvilCampaign (AptMainMenu.cpp: the request "bfme2:good:<difficulty>"). TARGET FACTS (RotWK
-## game.dat, which keeps BFME2's starters without registering their handlers): AptMainMenu::GoodCampaign RW 0x91AF46 / EvilCampaign RW 0x91AF69 store the
-## command's first character (+ 0x2A8) and the menu states 9 -> 0xB / 0xC; the menu update (RW 0x91C349, table RW 0x91C70B: 0xB -> RW 0x91C3A3, 0xC
-## -> RW 0x91C3B4) calls RW 0x91C1C8 / 0x91C215, which run RW 0x91C108 (the difficulty 'E' / 'H' / else normal, the transition) with the starter
-## RW 0x91BE05 ("GOOD_CAMPAIGN", RW 0xC7CEB4) / RW 0x91BDA6 ("EVIL_CAMPAIGN", RW 0xC7CEA4) -> RW 0x91B1D2, the campaign start ANGMAR_CAMPAIGN's starter
-## RW 0x91BE64 uses too. The menu skips its music stop for 0xB / 0xC as for 0xD / 0xE (RW 0x91B432 .. 0x91B444). So the start is the Angmar
-## campaign's (campaign_flow.start) with the other name. Donor: BFME2 1.06 registers the two buttons (decomp AptMainMenuCallbacks.cpp 0x00514AE0 /
-## 0x00514B03, AptMainMenu.cpp). Off (BFME2_CAMPAIGNS), or without the campaign in TheLinearCampaignManager (a mod's legend), the request is
+## BFME2 MainMenu.apt's GoodCampaign / EvilCampaign (AptMainMenu.cpp: the request "bfme2:good:<difficulty>"). BFME2 1.06's own handlers start
+## GOOD_CAMPAIGN / EVIL_CAMPAIGN from that edition's LinearCampaign.ini. Without both records in TheLinearCampaignManager (including RotWK and BFME1
+## data), the buttons are hidden and a direct request is refused by name. The campaign records and their mission data stay with the mounted edition.
+## Donor: BFME2 1.06 registers the two buttons (decomp AptMainMenuCallbacks.cpp 0x00514AE0 / 0x00514B03, AptMainMenu.cpp). Without either campaign in
+## TheLinearCampaignManager (a mod's legend), the request is
 ## refused by name with the main menu's "not available" box (AptMainMenu::screenUnavailable: GuiFX.apt's message box) and that line is returned;
 ## else "" once the campaign has started
+func _has_any_campaigns() -> bool:
+	return _world != null and not _world.get_campaigns().is_empty()
+
+
+func _has_bfme2_campaigns() -> bool:
+	return _campaign_flow != null and not _campaign_flow.missions_of("GOOD_CAMPAIGN").is_empty() and not _campaign_flow.missions_of("EVIL_CAMPAIGN").is_empty()
+
+
+func _has_rotwk_campaigns() -> bool:
+	return _campaign_flow != null and not _campaign_flow.missions_of("ANGMAR_CAMPAIGN").is_empty() and not _campaign_flow.missions_of("ANGMAR_BONUS_CAMPAIGN").is_empty()
+
+
 func start_bfme2_campaign(alignment: String, argument: String = "") -> String:
 	if alignment not in ["good", "evil"]:
 		_fail("unknown BFME2 campaign alignment: " + alignment)
 		return ""
 	var campaign_name := "%s_CAMPAIGN" % alignment.to_upper()
-	if BFME2_CAMPAIGNS and not _campaign_flow.missions_of(campaign_name).is_empty():
+	if not _campaign_flow.missions_of(campaign_name).is_empty():
 		_campaign_flow.start(campaign_name, _campaign_flow.difficulty_from_command(argument))
 		return ""
 	var line: String = _shell.shell_screen_unavailable("BFME2%sCampaign" % alignment.capitalize())
