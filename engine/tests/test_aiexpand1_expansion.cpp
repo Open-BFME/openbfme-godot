@@ -638,8 +638,10 @@ TEST_CASE("aiexpand1 expansion in a game: the Medium Men computer kept above 300
 	// pin: merge queue q66 (measured once on the merged tree and at each merge point; #338's idle stance countdown, RW 0x7553AB / 0x743864: a Battle / HoldGround / Porcupine unit idle after a fight or a move guards where it stands again, moves the AI game, #363 keeps it): the start is chosen at 1821 -> 1519
 	// pin: accuracy/construction-dozer-action: the castles' parts and workers, the awake plots and castles, the exit cells and the AIs' builders (the rules and addresses in
 	// test_construction_dozer_action_parity.cpp) move this AI game: the start is chosen at 1519 -> 2123
-	CHECK(chosenFrame == 2123);
-	CHECK(tacticFrame == 2123);
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): attacks start by aiming (RW 0x7486FD / BFME2 0x746D17), the AIs' attack-moves are the state 0x21 (RW 0x755798 / BFME2 0x753C8B) and every AI machine draws four times as it is made
+	// (RW 0x753755, RW 0x7489B6), which moves this AI game; the same start is chosen: 2123 -> 1519
+	CHECK(chosenFrame == 1519);
+	CHECK(tacticFrame == 1519);
 	// merge queue q35 (#132's ground-structure melee reach, measured once on the merged tree and at each merge point; SIMSMALL-1, #178 and #179 keep the archive's values): the same start is chosen at 1519, its request at 1894 (2196), in progress at 1895 (2197), complete with the second base at 2635 (2937)
 	// lane PATH-REBUILD (RW 0x767B0E: every found path bent from the unit's facing with its corners rounded; measured on the lane's tree, Windows MSVC): the same
 	// start is chosen at 1519, its request at 1569 (1894), in progress at 1570 (1895), complete with the second base at 2372 (2635)
@@ -657,10 +659,11 @@ TEST_CASE("aiexpand1 expansion in a game: the Medium Men computer kept above 300
 	// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593) moves this AI game: request 2196 -> 1894, in progress 2197 -> 1895, complete and second base 2939 -> 2638
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail cell-footprint, search, and path-rebuild parity changes the expansion builders' arrival and retry schedule: request 1894 -> 2800, in progress 1895 -> 2937, complete and second base 2638 -> 3722.
 	// pin: accuracy/construction-dozer-action (as above): request 2800 -> 2126, in progress 2937 -> 2127, complete and second base 3722 -> 2869
-	CHECK(requestFrame == 2126);
-	CHECK(inProgressFrame == 2127);
-	CHECK(doneFrame == 2869);
-	CHECK(baseFrame == 2869);
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f, as above): request 2126 -> 1674, in progress 2127 -> 1675, complete and second base 2869 -> 2472
+	CHECK(requestFrame == 1674);
+	CHECK(inProgressFrame == 1675);
+	CHECK(doneFrame == 2472);
+	CHECK(baseFrame == 2472);
 	MESSAGE("EXPANSION target on frame " << chosenFrame << " at (" << chosenAt.x << ", " << chosenAt.y << "); SimpleExpansion on frame " << tacticFrame
 		<< ", its request on " << requestFrame << " (last state " << lastState << ", in progress on " << inProgressFrame << ", complete on " << doneFrame
 		<< "), the second base on " << baseFrame << "; bases " << aiPtr->build.bases.size() << ", tactics started " << aiPtr->brain.tacticsStarted

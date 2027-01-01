@@ -281,7 +281,7 @@ UpdateSleepTime AssaultTransportAIUpdate::update()
 	{
 		commandMembers(*target);
 	}
-	else if (m_isAttackMove && !attackMoveActive()) // retail asks for the AI state 0x21; the port's attack-move is not a state (S-328)
+	else if (m_isAttackMove && !attackMoveActive()) // not in the AI state 0x21
 	{
 		aiAttackMoveToPosition(m_attackMoveGoalPos, CMD_FROM_AI); // RW 0x696266(goal, no limit, 2)
 	}

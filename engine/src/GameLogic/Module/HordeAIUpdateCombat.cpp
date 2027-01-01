@@ -25,6 +25,7 @@
 #include "GameLogic/AI/AIXfer.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/AI/AIAttack.h"
+#include "GameLogic/AI/AIAttackApproach.h"
 #include "GameLogic/AI/AIAttackMelee.h"
 #include "GameLogic/AI/AIEmotionStates.h"
 #include "GameLogic/AI/AIApproachMath.h"
@@ -1027,7 +1028,8 @@ std::unique_ptr<AIStateMachine> HordeAIUpdate::makeHordeAttackMachine(AIAttackSt
 	}
 	else
 	{
-		m->defineState(HORDE_APPROACH, std::make_unique<AIAttackApproachState>(*m, att, false), HORDE_FIRE, MACHINE_DONE_FAILURE);
+		m->defineState(HORDE_APPROACH, std::make_unique<AIAttackApproachState>(*m, att, false), HORDE_FIRE, HORDE_WAIT_AND_LEAVE);
+		m->defineState(HORDE_WAIT_AND_LEAVE, std::make_unique<AIWaitUntilFinishedFiringState>(*m), MACHINE_DONE_FAILURE, MACHINE_DONE_FAILURE);
 		m->defineState(HORDE_FIRE, std::make_unique<AIAttackFireState>(*m, att), HORDE_WAIT, HORDE_APPROACH);
 		m->defineState(HORDE_WAIT, std::make_unique<AIWaitUntilFinishedFiringState>(*m), HORDE_APPROACH, HORDE_APPROACH);
 	}
@@ -1358,13 +1360,7 @@ static bool amoebaAttack(Object &m, Object &victim)
 	{
 		return false;
 	}
-	// RW 0x66D658: a unit already in an attack state only changes its goal object (no restart); otherwise a new attack order. INFERENCE (S-588): the port keeps an
-	// attack on the same victim untouched and restarts it for another victim (no retarget call in this tree)
-	if (ai->isAttacking() && ai->currentVictim() == &victim)
-	{
-		return false;
-	}
-	const bool ok = ai->aiAttackObject(&victim, CMD_FROM_AI);
+	const bool ok = ai->retargetOrAttack(victim, targetFleeing(m, victim)); // RW 0x66D658
 	ai->setLocomotorGoalNone();
 	return ok;
 }
@@ -1778,7 +1774,7 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 					// RW 0x6634BF (this = the member): the edge distance from the cell to obj
 					{
 						const float e = edgeDistance2(p, *m, *obj);
-						score = NumericState::pc24SubD((double)score, SimMath::sqrtd((double)e));
+						score = NumericState::pc24SubD((double)score, SimMath::sqrtPC24((double)e));
 					}
 					const float ox = SimMath::subf32(hp.x, p.x), oy = SimMath::subf32(hp.y, p.y);
 					const float d2 = SimMath::addf32(SimMath::mulf32(oy, oy), SimMath::mulf32(ox, ox));
@@ -1790,7 +1786,7 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 					}
 					if (d2 > SimMath::mulf32(amoeba.m_innerRange, amoeba.m_innerRange))
 					{
-						score = NumericState::pc24SubD((double)score, SimMath::sqrtd((double)d2));
+						score = NumericState::pc24SubD((double)score, SimMath::sqrtPC24((double)d2));
 					}
 					if (best < score)
 					{

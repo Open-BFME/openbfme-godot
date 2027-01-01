@@ -207,8 +207,11 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// update list from their creation (RW 0x85826C, 0x8592BE / BFME2 0x8551B3, 0x856217), and a lair's creature leaves through the middle of its exit's cell (RW 0x8A4156 /
 		// BFME2 0x8A0A8A). With these switched back the old row holds: banner carrier hits 50 -> 42, wolf rider hits 502 -> 496, the last sling hit takes 640 (763), defeat at
 		// frame 2646 (2643). Measured on main 3f294b73e + the change.
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 42 }, { "AngmarTrollSling dealt 1350 taken 640", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 496 } };
+		// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): attacks start by aiming (RW 0x7486FD), attack-moves are the state 0x21 with a fight of their own (RW 0x755798) and every AI machine
+		// draws four times as it is made (RW 0x753755, RW 0x7489B6): banner carrier hits 42 -> 55, wolf rider hits 496 -> 527, the last sling hit takes 641 (640); the scene
+		// still ends in defeat at frame 2651
+		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 55 }, { "AngmarTrollSling dealt 1350 taken 641", 1 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 527 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)

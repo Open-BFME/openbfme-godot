@@ -6,6 +6,7 @@
 #include "CombatTestUtil.h"
 #include "Common/SpecialPower.h"
 #include "Common/GameState.h"
+#include "GameLogic/AI/AIAbilityApproach.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/ExperienceLevels.h"
 #include "GameLogic/Object/ExperienceTracker.h"
@@ -228,7 +229,8 @@ TEST_CASE("hero facing: an out-of-range target is approached before the face com
 	REQUIRE(ability);
 	world.cast(*hero, *victim, false);
 	world.frames(3);
-	CHECK(hero->getAIUpdateInterface()->currentStateId() == (unsigned)AI_MOVE_TO);
+	// pin: accuracy/attack-approach-move-ability: an ability walks to its target in a state of its own (0x3F, RW 0x753755 / 0x741A7B; was the plain move, 1)
+	CHECK(hero->getAIUpdateInterface()->currentStateId() == AI_ABILITY_APPROACH);
 	CHECK(ability->shotsFired() == 0);
 	world.frames(60);
 	CHECK(ability->shotsFired() == 1);

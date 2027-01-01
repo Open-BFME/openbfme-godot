@@ -830,6 +830,19 @@ void GarrisonContain::removeObjectFromGarrisonPoint(Object *obj, int index)
 	--m_pointsInUse;
 }
 
+// RW 0x87B7E3 / BFME2 0x878547
+bool GarrisonContain::calcBestGarrisonPosition(Coord3D &out, const Coord3D &target) const
+{
+	const int condition = findConditionIndex();
+	const int index = findClosestFreeGarrisonPointIndex(condition, &target);
+	if (index == -1)
+	{
+		return false;
+	}
+	out = m_pointPositions[(size_t)condition][(size_t)index];
+	return true;
+}
+
 // RW 0x87B83E
 void GarrisonContain::putObjectAtBestGarrisonPoint(Object *obj, Object *target, const Coord3D *targetPos)
 {

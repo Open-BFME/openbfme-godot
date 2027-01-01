@@ -260,9 +260,11 @@ TEST_CASE("BACKLOG2 S-653: a dead structure that starts its rebuild sends the al
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): cell reservation and exact retail path search change the rebuilt wall's step-off route to 8 moving frames.
 	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out after each castle part, RW 0x8591F4, finds the
 	// citadel it just built, and construct's teleport RW 0x8589C5 sends that citadel idle), so the random spot changes: he walks 9 frames and stops at (1145413632u, 1167111168u) (was 8 and (1144758272u, 1167049728u))
-	CHECK(walked == 9);
-	CHECK(bitsOf(boromir->getPosition()->x) == 1145413632u);
-	CHECK(bitsOf(boromir->getPosition()->y) == 1167111168u);
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): every AI machine starts the four attack machines nested in its states when it is made (RW 0x753755),
+	// and each start draws the idle state's sleep offset (RW 0x7489B6), so the random spot moves: 10 frames (9) to (1145085952, 1167172608) (was 1145413632, 1167111168)
+	CHECK(walked == 10);
+	CHECK(bitsOf(boromir->getPosition()->x) == 1145085952u);
+	CHECK(bitsOf(boromir->getPosition()->y) == 1167172608u);
 	CHECK(bitsOf(start.x) == 1144391642u);
 }
 
@@ -392,9 +394,11 @@ TEST_CASE("BACKLOG2 S-950: the foundation's creation interface clears the pad an
 	// spot before pad creation: Boromir walks 14 frames (was 22) and stops at (1143119872u, 1166701568u).
 	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out after each castle part, RW 0x8591F4, finds the
 	// citadel it just built, and construct's teleport RW 0x8589C5 sends that citadel idle), so the spots here change: he walks 16 frames (14) and stops at (1142628352u, 1166967808u) (1143119872u, 1166701568u)
-	CHECK(walked == 16);
-	CHECK(bitsOf(boromir->getPosition()->x) == 1142628352u);
-	CHECK(bitsOf(boromir->getPosition()->y) == 1166967808u);
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the same draws (RW 0x753755, RW 0x7489B6) move the random exit spot: he walks 31 frames (16) and stops at
+	// (1140995483, 1166639437) (was 1142628352, 1166967808)
+	CHECK(walked == 31);
+	CHECK(bitsOf(boromir->getPosition()->x) == 1140995483u);
+	CHECK(bitsOf(boromir->getPosition()->y) == 1166639437u);
 	logic.random().enableCallLog(false);
 }
 
@@ -734,7 +738,9 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out RW 0x8591F4 finds the citadel just built, the teleport
 	// RW 0x8589C5 sends it idle), so the pad's six draws, the goals and the end positions change; the last hash also holds the plots' first-update flag and the modules that are awake from their
 	// constructor (RW 0x85826C, RW 0x8592BE)
-	CHECK(a.goals == std::vector<std::uint32_t>{ 0x4422B031u, 0x458B59C0u, 0x44031121u, 0x458B9548u, 0x442E6833u, 0x458B3F1Bu });
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the draws of the machines' starts (RW 0x753755, RW 0x7489B6) move the random pad draws, with them the goals,
+	// the positions and the last hash (two runs still match bit for bit)
+	CHECK(a.goals == std::vector<std::uint32_t>{ 0x44205D88u, 0x458B7DADu, 0x442A8630u, 0x458DFF4Du, 0x44200DC4u, 0x458E93D0u });
 	// merge queue q23 (TARGET-1's mood-scan draws with ATTACKPATH-1's attack path and corridor term, measured once on the merged tree, the Mac and the laptop
 	// agreeing): the goals are TARGET-1's, Aragorn ends elsewhere (was 0x4425E21A 0x458D2BBD) and the last hash is 0x165E2BAF (TARGET-1: 0xA0300E3C)
 	// merge queue q26: community #74's spiral (RW 0x6FA2A4) moves Faramir and Aragorn as #74's own port measured (were 0x4422A000 0x458CA400 / 0x44224BB5
@@ -743,7 +749,7 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// 0x44246B33 0x458D5A9A), the goals unchanged; the last hash 0x4BFCBFF6 -> 0x5572D938 (measured at each merge point: LOS-1 alone)
 	// lane PATH-REBUILD (RW 0x767B0E, the found paths bent from the units' facing with their corners rounded): Boromir ends at y 0x458ECE8B (was 0x458ED400),
 	// the goals and the others unchanged
-	CHECK(a.positions == std::vector<std::uint32_t>{ 0x4427A000u, 0x458B6400u, 0x43FA4000u, 0x458CA400u, 0x4422A000u, 0x458C0400u });
+	CHECK(a.positions == std::vector<std::uint32_t>{ 0x442528BBu, 0x458AC517u, 0x442A2000u, 0x458DE400u, 0x441DA000u, 0x458D9400u }); // pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f), as the goals above
 	// merge queue q24: the last hash 0x165E2BAF -> 0x0E2AE1AF, goals and positions unchanged: OFFMAP-1 (RotWK's idle state RW 0x745A64: no ZH frame <= 1 snap, no
 	// pathfinder position update) moves it (bisected: the q24 tree with CAMPUI-1 alone keeps q23's hash); measured once on the merged tree
 	// merge queue q26 (community #73 / #74 with BANNER-1, SIEGE-1 and the rest, measured once on the merged tree): 0x0E2AE1AF -> 0x4BFCBFF6
@@ -818,7 +824,8 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// pin: accuracy/collision-manager: Original mode hashes the collision manager's lists (RW 0xDE4360: its records, dirty list and sorted ends; goals and positions
 	// unchanged, and with the manager's hash left out the old value holds): 0xBF186E3B -> 0x40947E5B (pre-merge); on merged main c118a8217: 0x9B78135A -> 0xD2428727.
 	// pin: accuracy/construction-dozer-action: 0xD2428727 -> 0xC3FC17D1 (the reasons are above, at the goals)
-	CHECK(a.hashes.back() == 0xC3FC17D1u);
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the moved goals above and the new hashed attack, approach and attack-move state fields: 0xC3FC17D1 -> 0x85F0A967
+	CHECK(a.hashes.back() == 0x85F0A967u);
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);
 }

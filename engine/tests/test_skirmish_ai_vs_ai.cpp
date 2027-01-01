@@ -394,7 +394,7 @@ void runVersus(starttest::Shared &s, const NewGameMessage &message, int frames, 
 					" victim " + (v ? v->getTemplate()->getName() : std::string("-"));
 				if (ObjectWeapons *w = const_cast<Object *>(near)->getWeapons())
 				{
-					Object *amt = nu ? nu->attackMoveTarget() : nullptr;
+					Object *amt = nu ? nu->getNextMoodTarget(true, false) : nullptr;
 					float vr = -1.0f;
 					if (const FieldValue *fv = near->getTemplate()->getFinalOverride()->findField("VisionRange"))
 					{
@@ -1004,7 +1004,10 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// 0x85569D, 0x8551B3, 0x854D6C, 0x973D26, 0x95ADE2, RotWK only) move the AIs' play from the first frames on: seed 2 stays open at 9000 with a new table, seed 7 ends with
 	// Mordor's defeat (start position 1) at 4395 (open before), seed 1234 stays open at 9000. In all three games both sides attack, build and destroy. Measured on main
 	// 3f294b73e + the change. Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, 1, 4395 }, Game{ "FactionMordor", "FactionMen", 1234u, -1, -1 } })
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): an attack starts by aiming (RW 0x7486FD / BFME2 0x746D17), the AIs' attack-moves are the state 0x21 with a fight of their own (RW
+	// 0x755798 / BFME2 0x753C8B), a battalion's man keeps his detour (RW 0x66CC8C .. 0x66CCD0) and every AI machine draws as it is made (RW 0x753755): all three games end now, seed 2
+	// with Mordor's defeat (start position 0) at 5165, seed 7 with the Men's (start position 0) at 4408, seed 1234 with Mordor's (start position 0) at 4032. Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 5165 }, Game{ "FactionMen", "FactionMordor", 7u, 0, 4408 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 4032 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1081,16 +1084,13 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: PATHFIND-RECT-SEARCH-UNITS (see above): a new table from the first window on; the game stays open at 9000
 			// pin: accuracy/collision-manager (see above): a new table from the first window on merged main c118a8217; all three games stay open at 9000
 			// pin: accuracy/construction-dozer-action (see above): a new table from the first window on; the game stays open at 9000
+			// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f, see above): a new table from the first window on; the game ends with Mordor's defeat at 5165
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 1 built 78u/7s destroyed 19u/1s] [1 attacks 1 built 40u/7s destroyed 18u/1s]\n"
-		"frame 2000: [0 attacks 2 built 230u/12s destroyed 102u/4s] [1 attacks 4 built 120u/9s destroyed 94u/2s]\n"
-		"frame 3000: [0 attacks 4 built 401u/13s destroyed 165u/6s] [1 attacks 6 built 226u/13s destroyed 278u/3s]\n"
-		"frame 4000: [0 attacks 4 built 519u/18s destroyed 250u/7s] [1 attacks 8 built 298u/16s destroyed 423u/3s]\n"
-		"frame 5000: [0 attacks 7 built 701u/20s destroyed 326u/7s] [1 attacks 10 built 388u/17s destroyed 613u/4s]\n"
-		"frame 6000: [0 attacks 8 built 831u/23s destroyed 438u/10s] [1 attacks 12 built 440u/19s destroyed 767u/7s]\n"
-		"frame 7000: [0 attacks 10 built 965u/24s destroyed 519u/10s] [1 attacks 14 built 522u/21s destroyed 870u/8s]\n"
-		"frame 8000: [0 attacks 12 built 1103u/24s destroyed 596u/10s] [1 attacks 16 built 592u/24s destroyed 998u/8s]\n"
-		"frame 9000: [0 attacks 14 built 1232u/24s destroyed 681u/10s] [1 attacks 18 built 697u/24s destroyed 1166u/8s]\n");
+		"frame 1000: [0 attacks 2 built 90u/8s destroyed 8u/1s] [1 attacks 0 built 90u/8s destroyed 8u/2s]\n"
+		"frame 2000: [0 attacks 3 built 275u/11s destroyed 118u/2s] [1 attacks 2 built 192u/10s destroyed 198u/4s]\n"
+		"frame 3000: [0 attacks 6 built 494u/11s destroyed 226u/2s] [1 attacks 2 built 295u/15s destroyed 466u/6s]\n"
+		"frame 4000: [0 attacks 8 built 628u/15s destroyed 342u/2s] [1 attacks 3 built 417u/16s destroyed 613u/12s]\n"
+		"frame 5000: [0 attacks 9 built 661u/17s destroyed 462u/2s] [1 attacks 4 built 535u/19s destroyed 664u/14s]\n");
 		}
 	}
 }
@@ -1558,7 +1558,7 @@ TEST_CASE("skirmish ai vs ai (S-420): an unfinished structure whose builder is g
 	REQUIRE(ai != nullptr);
 	// lane TARGET-1: the attack-move scan is RotWK's mood scan (RW 0x66844A(1, 0)), which keeps its own cadence (AI + 0x21C): it is made due now
 	ai->setNextMoodCheckTime(logic.getFrame());
-	CHECK(ai->attackMoveTarget() == cage);
+	CHECK(ai->getNextMoodTarget(true, false) == cage);
 }
 
 TEST_CASE("skirmish ai tactics: the waypoint distances carry retail's bases (Flank 600 + Real(0, 400) RW 0x9B4647, Pincer 450 + Real(0, 150) RW 0x9B406C)")

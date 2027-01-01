@@ -431,7 +431,8 @@ void Object::buildModules()
 	{
 		m_body->applyInitialDamageState();
 	}
-	// ZH Object::Object (Object.cpp:593, after the modules): the weapon set of an object that can have a weapon (RW 0x73C191)
+	// the weapon set of an object that can have a weapon (RW 0x73C191): still empty here, its weapons are made in initObject unless a module
+	// changes a weapon set flag before that
 	if (info.canPossiblyHaveAnyWeapon)
 	{
 		m_weapons = std::make_unique<ObjectWeapons>(*this);
@@ -1763,6 +1764,10 @@ void Object::friend_initObject()
 	if (!isKindOfName("PROJECTILE") && !isKindOfName("INERT")) // lane SKIRMISH-VALUE: RW 0x693DDC .. 0x693DFA (template + 0x108 / + 0x110 & 0x2000000)
 	{
 		m_logic.scriptEngine().notifyOfObjectCreationOrDestruction(); // RW 0x603300
+	}
+	if (m_weapons)
+	{
+		m_weapons->initWeapons(); // RW 0x693E0D .. 0x693E79: WeaponSet::updateWeaponSet, then the crush weapons
 	}
 	m_logic.emotions().objectInitialized(*this); // RW 0x693E79 .. 0x693E95 (lane MODULES-2): a SCARY or HERO object joins TheEmotionSystem's list
 	// lane HERO-2: RW 0x693EE8 .. 0x693F06: a CREATE_A_HERO (not while a save game loads, GameLogic + 0x6F) takes its player's Create-a-Hero record (RW 0x61B17D)

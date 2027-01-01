@@ -251,6 +251,7 @@ TEST_CASE("wall rim zone retail: a horde climbs the ladder at Helm's Deep's Deep
 	// climb before arrival and the 15th straggler's explicit-goal detour hits findSimplePath's retail 200-cell cap (RW 0x6F76BD); all 15 cross over on the next order below.
 	// pin: accuracy/construction-dozer-action: a castle makes its parts with the plots' own function, RW 0x858701 / BFME2 0x85569D, whose draws at the game start shift the random stream, so the 15th man takes another line
 	// and is on the wall in time too; with only that switched back he is late again: 14 -> 15
+	// pin: accuracy/attack-approach-move-ability: a member keeps its detour path (RW 0x66CC8C..0x66CCD0) instead of asking for a new one every frame: the 15th gets up in time too (14 before)
 	CHECK(onWall == 15);
 	order(hordeId, moveOrder(*me, along(250.0f, 0.0f)));
 	g.frames(150);

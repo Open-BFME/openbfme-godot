@@ -69,7 +69,7 @@ public:
 	static constexpr bool formationMoveCoheresSpeed(GameEdition edition) { return edition != GameEdition::BFME2_106; }
 	// lane PORT-13: RW 0x774E2F (AIGroup::groupAttackMoveToPosition): with more than one member, AIData AttackMoveUsesFormations (+ 0xBA), a player's order and
 	// AIData UseFormations (+ 0xBD), the group is offered to gatherAndMoveInFormation(pos, CMD_FROM_PLAYER, /*mode=*/1, /*ground=*/true) (no tighten rectangle
-	// check); else, and when that refuses, every unit takes the plain attack-move (groupMoveToPosition + armAttackMove, `maxShots` on the current weapon)
+	// check); else, and when that refuses, every unit that can attack takes the attack-move to the point itself with `maxShots`, any other a plain move
 	void groupAttackMoveToPosition(const Coord3D &pos, int maxShots, CommandSourceType source);
 	// ---- lane BACKLOG-8 r2: the formation march (AIGroupMarch.cpp) ----
 	// RW 0x7747DE (privateGatherAndMoveInFormationToPosition): true when the group took the order (it marched, or every member was invalid)

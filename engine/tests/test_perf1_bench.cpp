@@ -641,6 +641,10 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // 0x8A0A8A): with these three switched back the big battle's old vector holds. The skirmish then still differs at frame 0 by the parts turned by exactly -pi, now pi
 // (RW 0x644FD0 / BFME2 0x638954), and with that switched back too from vector frame 20, where the computer players' builders start to play by the change's other rules.
 // Re-measured on main 3f294b73e + the change with OPENBFME_PERF1_REGEN=1.
+// pin: accuracy/attack-approach-move-ability (both editions' code): moves both vectors from frame 0: every AI machine starts the four attack machines nested in its states as it
+// is made and each start draws the generator (RW 0x753755, RW 0x7489B6 / BFME2 0x751C48, 0x746FD0), and the attack, approach and attack-move states hash their new fields.
+// Later frames also move because an attack starts by aiming (RW 0x7486FD / BFME2 0x746D17), an attack-move is the state 0x21 (RW 0x755798 / BFME2 0x753C8B) and a battalion's
+// member keeps its detour (RW 0x66CC8C .. 0x66CCD0). Re-measured on merged main ef065815f with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
@@ -722,6 +726,8 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // pin: accuracy/construction-dozer-action: two changes each move the vector from frame 0: the plots', castles' and BuildingBehavior's updates are in the scheduler's hashed
 // lists from their creation (RW 0x85826C, 0x8592BE / BFME2 0x8551B3, 0x856217; with the plots' first-update flag), and a lair's troll or drake leaves through the middle of
 // its exit's cell (RW 0x8A4156 / BFME2 0x8A0A8A). With both switched back the old vector holds. Re-measured on main 3f294b73e + the change with OPENBFME_PERF1_REGEN=1.
+// pin: accuracy/attack-approach-move-ability: the AI machines' draws and hashed fields, as above, move the vector from frame 0. Re-measured on merged main ef065815f with
+// OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");

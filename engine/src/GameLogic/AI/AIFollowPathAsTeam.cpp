@@ -89,11 +89,7 @@ AIFollowPathAsTeamState::~AIFollowPathAsTeamState() = default;
 
 std::unique_ptr<AIStateMachine> AIFollowPathAsTeamState::makeAttackMachine()
 {
-	// RW 0x74E083: idle 0 (HuntIdleState), crate 0x27 (not ported, S-1189), attack 10 -> AI_ATTACK_OBJECT; each ends in idle
-	std::unique_ptr<AIStateMachine> m = std::make_unique<AIStateMachine>(ai(), "AIAttackMoveStateMachine");
-	m->defineState(AI_IDLE, makeHuntIdleState(*m), AI_IDLE, AI_IDLE);
-	m->defineState(AI_ATTACK_OBJECT, std::make_unique<AIAttackState>(*m, false, true, false), AI_IDLE, AI_IDLE);
-	return m;
+	return makeAttackThenIdleMachine(ai(), "AIAttackMoveStateMachine");
 }
 
 bool AIFollowPathAsTeamState::attackMachineIdle() const
