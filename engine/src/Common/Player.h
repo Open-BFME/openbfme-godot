@@ -62,7 +62,8 @@ public:
 	}
 
 	int getPlayerIndex() const { return m_index; }
-	// lane HERO-2: the Create-a-Hero build surcharge of the player's slot hero (the record's power cost + 0x134, RW 0x809CA6; -1 = the player has no hero),
+	// lane HERO-2: the Create-a-Hero build surcharge of the player's slot hero (the record's power cost + 0x134, RW 0x809CA6; -1 = the player has no hero, or the
+	// game is BFME2, which never charges it: EconomyEditionRules.h),
 	// set by GameLogic/CreateAHeroSystem.h's CreateAHeroGame::assign and read by BuildAssistant::calcCostToBuild (RW 0x73C2AF .. 0x73C2DA)
 	int getCreateAHeroSurcharge() const { return m_createAHeroSurcharge; }
 	void setCreateAHeroSurcharge(int cost) { m_createAHeroSurcharge = cost; }
