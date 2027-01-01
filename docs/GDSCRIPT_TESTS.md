@@ -348,6 +348,8 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/w3d_fade_test.gd` | Manual only | Rendered RotWK with retail assets. Checks intermediate opacity against both endpoints, AA settings, sorting bounds and return to solid rendering. |
 | `godot/tests/w3d_shader_reuse_test.gd` | `godot/tests/w3d_shader_reuse_test.py` | Dedicated scratch native extension; real material factories, resource identity, sampler/permutation isolation, independent uniforms and owner lifetimes. Headless; no retail assets or GPU required. |
 | `godot/tests/draw_cull_test.gd` | Manual only; no generic pytest runner | GPU rendering and a frame_pre_draw; retail soldier models. |
+| `godot/tests/moving_texture_cull_test.gd` | Manual only; no generic pytest runner | A display (frame_pre_draw); a retail well with running water. Out of view its materials are left alone, in view again they hold what an instancer without culling holds. |
+| `godot/tests/shadow_caster_cull_test.gd` | Manual only; no generic pytest runner | GPU rendering; retail soldier models. The picture is byte for byte the same with and without the shadow casters `W3DInstancer.set_shadow_light_direction` leaves out. |
 | `godot/tests/standing_water_test.gd` | Manual only; no generic pytest runner | Private retail assets and GPU water rendering. |
 | `godot/tests/ini_error_in_extension_test.gd` | Manual only; no generic pytest runner | Private retail assets; a synthetic mod object INI over a retail map. |
 | `godot/tests/map_fog_cleared_test.gd` | Manual only; no generic pytest runner | Private retail assets; the hardware fog of a map ends with its game (`clear_game_data`); headless supported. |

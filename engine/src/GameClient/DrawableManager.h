@@ -84,9 +84,6 @@ public:
 	void setParallelSync(bool on) { m_parallelSync = on; }
 	// below this many slots the parallel part runs as one chunk on the calling thread (default 512; the determinism test sets 0 to cut 64-slot chunks)
 	void setParallelSyncMinimum(size_t slots) { m_parallelSyncMinimum = slots; }
-	// lane PERF-3: fetches the blocks of the drawable `ahead` slots after `i` that a per-drawable loop reads (Common/Prefetch.h), in three steps: the object
-	// at i + 12, its entry array and client modules at i + 8, the draw modules at i + 4 (each step reads only what the previous one fetched)
-	void prefetchAhead(size_t i) const;
 
 	struct Event
 	{
@@ -155,7 +152,15 @@ private:
 	bool m_parallelSync = true;
 	size_t m_parallelSyncMinimum = 512;
 	std::vector<Drawable::SyncPrep> m_syncScratch; ///< lane PERF-3: syncTransforms' per-slot results of the parallel part (kept: no allocation per frame)
-	std::vector<std::uint8_t> m_advancedScratch;   ///< lane PERF-HD: per slot, its animations advanced on the job pool (advance)
+	std::vector<std::uint8_t> m_advancedScratch;   ///< lane PERF-HD: per slot, what the job pool did not finish of advance (AdvanceWork)
+	/// Per slot, what is left for the ordered part of syncTransforms. Most drawables only tell their footstep module that they moved: it is found on the
+	/// job pool, so the ordered part need not go through the drawable for it
+	struct OrderedSync
+	{
+		AnimationSoundClientBehavior *listener = nullptr;
+		bool full = false; ///< more than that: the drawable's own steps
+	};
+	std::vector<OrderedSync> m_orderedScratch;
 	std::vector<std::uint8_t> m_containedScratch;  ///< lane PERF-HD: per slot, its record has a container (found on the job pool before the dependency flags)
 	AnimationSoundModuleManager m_animationSounds; ///< lane AUDIO-4 (before the drawables: their modules leave its lists when they go)
 	ModelConditionAudioLoops m_audioLoops;         ///< before the drawables, as m_animationSounds

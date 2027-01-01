@@ -721,6 +721,55 @@ void Drawable::applyPhysicsXform(const ObjectSnapshot &rec, const RenderInterpol
 	}
 }
 
+bool Drawable::applyPhysicsXformLocal(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose)
+{
+	const LocomotorTemplate *loco = rec.locomotorTemplate;
+	const bool step = !m_services.clientFrame || !m_physicsStepped || *m_services.clientFrame != m_physicsClientFrame;
+	if (loco && step)
+	{
+		switch (loco->m_appearance)
+		{
+		case LOCO_WHEELS_FOUR: // the wheels' bounce draws the client random
+		case LOCO_TREADS:
+		case LOCO_HOVER: // the others read the terrain and the shape cache
+		case LOCO_WINGS:
+		case LOCO_LEGS_FOUR_HUGE:
+		case LOCO_GIANT_BIRD:
+		case LOCO_SHIP:
+			return false;
+		default:
+			break; // calcPhysicsXform has no part for it
+		}
+	}
+	applyPhysicsXform(rec, pose);
+	return true;
+}
+
+bool Drawable::syncStealthLookLocal(const ObjectSnapshot &rec)
+{
+	const bool pulse = rec.stealthLook == StealthLook::LOOK_VISIBLE_FRIENDLY || rec.stealthLook == StealthLook::LOOK_VISIBLE_FRIENDLY_DETECTED;
+	if (m_hasLightDraw || (pulse && rec.stealthParent == INVALID_ID && rec.stealthLook != m_stealth.look))
+	{
+		return false;
+	}
+	syncStealthLook(rec);
+	return true;
+}
+
+bool Drawable::clientStepIsIdle(const Drawable *parent) const
+{
+	if (m_fade.mode != 0)
+	{
+		return false;
+	}
+	if (m_stealthParentId == INVALID_ID)
+	{
+		return StealthLook::atRest(m_stealth);
+	}
+	// the parent of a horde member is not a member itself, so a parent at rest shows the same look before and after its own step
+	return !parent || (parent->m_stealthParentId == INVALID_ID && StealthLook::atRest(parent->m_stealth) && StealthLook::imitates(m_stealth, parent->m_stealth));
+}
+
 namespace
 {
 // rotation part of a x b (row major 3x3)

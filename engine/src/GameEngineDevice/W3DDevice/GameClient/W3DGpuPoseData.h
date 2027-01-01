@@ -121,6 +121,10 @@ class W3DGpuPoseBank
 public:
 	const W3DGpuHierarchyEntry &ensureHierarchy(const HTreeClass &tree);
 	const W3DGpuClipEntry &ensureClip(const HTreeClass &tree, const HAnimClass &anim);
+	// The entries as they are, null when not baked yet. They change nothing, so several threads may ask at once while nobody bakes;
+	// an entry keeps its address.
+	const W3DGpuHierarchyEntry *findHierarchy(const HTreeClass &tree) const;
+	const W3DGpuClipEntry *findClip(const HTreeClass &tree, const HAnimClass &anim) const;
 
 	// Returns true when frame is finite and inside [0, clip.numFrames - 1] (safe for baked integer-frame sampling).
 	static bool frameInRange(const W3DGpuClipEntry &clip, float frame);
