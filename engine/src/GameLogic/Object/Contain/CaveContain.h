@@ -64,6 +64,7 @@ public:
 	// ---- ContainModuleInterface ----
 	const ContainedItemsList *getContainedItemsList() const override;
 	unsigned getContainCount() const override;
+	bool addToContain(Object *obj) override;
 	void removeFromContain(Object *obj) override;
 	bool isValidContainerFor(const Object &obj, bool checkCapacity, bool checkPath) const override;
 	int getContainMax() const override;

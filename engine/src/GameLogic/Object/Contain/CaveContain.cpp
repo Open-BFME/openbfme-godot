@@ -149,6 +149,15 @@ bool CaveContain::isValidContainerFor(const Object &obj, bool checkCapacity, boo
 	return t && t->isValidContainerFor(&obj, checkCapacity, getObject()->logic());
 }
 
+bool CaveContain::addToContain(Object *obj)
+{
+	if (!tracker())
+	{
+		return false;
+	}
+	return OpenContain::addToContain(obj);
+}
+
 void CaveContain::addToContainList(Object *obj)
 {
 	if (TunnelTracker *t = tracker())
@@ -165,6 +174,10 @@ bool CaveContain::isEntryListed(const Object &obj) const
 
 void CaveContain::onContaining(Object *obj, bool wasSelected)
 {
+	if (!isEntryListed(*obj))
+	{
+		return;
+	}
 	OpenContain::onContaining(obj, wasSelected);
 	obj->setDisabled(kDisabledHeld, (UnsignedInt)UPDATE_SLEEP_FOREVER); // RW 0x8695CF
 	recalcNetworkOwner();

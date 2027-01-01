@@ -501,14 +501,22 @@ void BridgeBehavior::createScaffolding()
 		return SimMath::pc24Add(ObjectGeometry::maxHeightAbovePosition(shapes), ObjectGeometry::maxHeightBelowPosition(shapes));
 	};
 	const std::vector<ObjectGeometry::Shape> &pieceShapes = ObjectGeometry::cachedShapesOf(*piece);
+	float pieceMajor = 0.0f, pieceMinor = 0.0f;
+	ObjectGeometry::halfExtents(pieceShapes, pieceMajor, pieceMinor);
 	const float spacing = mulf32(ConstructionSite::geometryBounds(pieceShapes).circle, 2.0f);
 	const float pieceHeight = heightOf(pieceShapes);
 	const float supportHeight = heightOf(ObjectGeometry::cachedShapesOf(*support));
-	// ConstructionSite::geometryBounds enforces a >= 0.01f circle floor (RW 0xAD2860); guard defensively before dividing
-	if (!(spacing > 0.0f))
+	// ConstructionSite::geometryBounds floors an empty or zero-extent shape at 0.01 (RW 0xAD2860), which would otherwise spawn length / 0.02 pieces
+	if (pieceShapes.empty() || !(pieceMajor > 0.0f || pieceMinor > 0.0f) || !(spacing > 0.0f))
 	{
 		logic.reportError("data\\ini\\roads.ini: Bridge " + type->name + ": the scaffold piece '" + type->scaffoldObjectName
 		                  + "' has no width: the bridge gets no scaffolding");
+		return;
+	}
+	if (!(pieceHeight > 0.0f))
+	{
+		logic.reportError("data\\ini\\roads.ini: Bridge " + type->name + ": the scaffold piece '" + type->scaffoldObjectName
+		                  + "' has no height: the bridge gets no scaffolding");
 		return;
 	}
 	if (!(supportHeight > 0.0f))

@@ -930,6 +930,10 @@ TEST_CASE("cave contain: the script action SET_CAVE_INDEX moves a cave between t
 		CHECK(CaveContain::of(*bad)->tracker() == nullptr);
 		CHECK(bad->getContain()->getContainCount() == 0u);
 		CHECK_FALSE(bad->getContain()->isValidContainerFor(*a, true, false));
+		Object *outsider = f.unit("Swordsman", 'A', 680.0f, 200.0f);
+		CHECK_FALSE(bad->getContain()->addToContain(outsider));
+		CHECK(outsider->getContainedBy() == nullptr);
+		CHECK_FALSE(outsider->isDisabledByType(DISABLED_HELD));
 	}
 }
 
@@ -1631,6 +1635,40 @@ TEST_CASE("bridge: a bridge without a roads.ini block still syncs curDamageState
 	CHECK(f.errors()[0] == "data\\ini\\roads.ini: Bridge TestBridge: the scaffold object 'TestBadScaffold' has no BridgeScaffoldBehavior: the bridge gets no scaffolding");
 	span->removeScaffolding();
 	CHECK(f.all("TestBadScaffold").empty());
+
+	// A scaffold piece with no geometry or zero height reports a named error instead of falling back to the 0.01 bounding-circle floor or zero height
+	REQUIRE(f.w
+	            .load("Object TestNoGeomScaffold\n  KindOf = IMMOBILE NO_COLLIDE\n  Behavior = BridgeScaffoldBehavior ModuleTag_Scaf\n  End\nEnd\n"
+	                  "Object TestFlatScaffold\n  KindOf = IMMOBILE NO_COLLIDE\n  Geometry = CYLINDER\n  GeometryMajorRadius = 16\n  GeometryMinorRadius = 16\n"
+	                  "  GeometryHeight = 0\n  Behavior = BridgeScaffoldBehavior ModuleTag_Scaf\n  End\nEnd\n",
+	                INI_LOAD_OVERWRITE, "bad_geom_scaffold.ini")
+	            .empty());
+	{
+		RoadTypeIndex noGeomRoads;
+		REQUIRE(TerrainRoads::scanText("Bridge TestBridge\n  ScaffoldObjectName = TestNoGeomScaffold\n  ScaffoldSupportObjectName = TestSupport\n"
+		                               "  TowerObjectNameFromLeft = TestTower\n  TowerObjectNameFromRight = TestTower\n"
+		                               "  TowerObjectNameToLeft = TestTower\n  TowerObjectNameToRight = TestTower\nEnd\n",
+		    noGeomRoads, &err));
+		f.logic->bridges().setTemplates(noGeomRoads);
+		span->createScaffolding();
+		CHECK_FALSE(span->isScaffoldPresent());
+		CHECK(f.all("TestNoGeomScaffold").empty());
+		REQUIRE(f.errors().size() == 2u);
+		CHECK(f.errors()[1] == "data\\ini\\roads.ini: Bridge TestBridge: the scaffold piece 'TestNoGeomScaffold' has no width: the bridge gets no scaffolding");
+	}
+	{
+		RoadTypeIndex flatRoads;
+		REQUIRE(TerrainRoads::scanText("Bridge TestBridge\n  ScaffoldObjectName = TestFlatScaffold\n  ScaffoldSupportObjectName = TestSupport\n"
+		                               "  TowerObjectNameFromLeft = TestTower\n  TowerObjectNameFromRight = TestTower\n"
+		                               "  TowerObjectNameToLeft = TestTower\n  TowerObjectNameToRight = TestTower\nEnd\n",
+		    flatRoads, &err));
+		f.logic->bridges().setTemplates(flatRoads);
+		span->createScaffolding();
+		CHECK_FALSE(span->isScaffoldPresent());
+		CHECK(f.all("TestFlatScaffold").empty());
+		REQUIRE(f.errors().size() == 3u);
+		CHECK(f.errors()[2] == "data\\ini\\roads.ini: Bridge TestBridge: the scaffold piece 'TestFlatScaffold' has no height: the bridge gets no scaffolding");
+	}
 
 	// A tower template lacking BridgeTowerBehavior/BRIDGE_TOWER or a bridge lacking BridgeBehavior reports a named error instead of silently half-linking
 	REQUIRE(f.w
