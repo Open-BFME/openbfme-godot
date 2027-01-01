@@ -1007,7 +1007,9 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): an attack starts by aiming (RW 0x7486FD / BFME2 0x746D17), the AIs' attack-moves are the state 0x21 with a fight of their own (RW
 	// 0x755798 / BFME2 0x753C8B), a battalion's man keeps his detour (RW 0x66CC8C .. 0x66CCD0) and every AI machine draws as it is made (RW 0x753755): all three games end now, seed 2
 	// with Mordor's defeat (start position 0) at 5165, seed 7 with the Men's (start position 0) at 4408, seed 1234 with Mordor's (start position 0) at 4032. Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 5165 }, Game{ "FactionMen", "FactionMordor", 7u, 0, 4408 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 4032 } })
+	// pin: fix/banner-morph-on-join (a banner carrier is posed for its horde as it joins, RW 0x86BF96, and a reform leaves it in its slot, RW 0x877ED7): the same three
+	// losers, seed 2 at 5365 (5165 before), seed 7 at 3547 (4408), seed 1234 at 3661 (4032). Measured twice on main cf84ff735 + the change. Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 5365 }, Game{ "FactionMen", "FactionMordor", 7u, 0, 3547 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 3661 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1085,12 +1087,13 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: accuracy/collision-manager (see above): a new table from the first window on merged main c118a8217; all three games stay open at 9000
 			// pin: accuracy/construction-dozer-action (see above): a new table from the first window on; the game stays open at 9000
 			// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f, see above): a new table from the first window on; the game ends with Mordor's defeat at 5165
+			// pin: fix/banner-morph-on-join (see above): the same table up to the 3000 window; the game ends with Mordor's defeat at 5365
 			CHECK(run.progress ==
 		"frame 1000: [0 attacks 2 built 90u/8s destroyed 8u/1s] [1 attacks 0 built 90u/8s destroyed 8u/2s]\n"
 		"frame 2000: [0 attacks 3 built 275u/11s destroyed 118u/2s] [1 attacks 2 built 192u/10s destroyed 198u/4s]\n"
 		"frame 3000: [0 attacks 6 built 494u/11s destroyed 226u/2s] [1 attacks 2 built 295u/15s destroyed 466u/6s]\n"
-		"frame 4000: [0 attacks 8 built 628u/15s destroyed 342u/2s] [1 attacks 3 built 417u/16s destroyed 613u/12s]\n"
-		"frame 5000: [0 attacks 9 built 661u/17s destroyed 462u/2s] [1 attacks 4 built 535u/19s destroyed 664u/14s]\n");
+		"frame 4000: [0 attacks 8 built 623u/15s destroyed 336u/2s] [1 attacks 5 built 399u/18s destroyed 588u/8s]\n"
+		"frame 5000: [0 attacks 9 built 757u/15s destroyed 468u/2s] [1 attacks 7 built 513u/21s destroyed 748u/14s]\n");
 		}
 	}
 }
