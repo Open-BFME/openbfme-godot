@@ -96,6 +96,11 @@ OpenContain::OpenContain(Thing *thing, const ModuleData *data, const OpenContain
 
 OpenContain::~OpenContain() = default;
 
+void OpenContain::resetContainEnabled()
+{
+	m_enabled = m_open->m_enabled;
+}
+
 const ObjectStatusMaskType *OpenContain::getObjectStatusOfContained() const
 {
 	return &openData().m_objectStatusOfContained.mask; // RW 0x865C15: data + 0x58

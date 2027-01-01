@@ -22,6 +22,7 @@
 #include "GameLogic/Module/EmotionModules.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/ProductionUpdate.h"
+#include "GameLogic/Module/RadarUpgrade.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameClient/MapChunks.h"
@@ -1471,6 +1472,7 @@ void Object::setDisabled(unsigned type, UnsignedInt untilFrame)
 	{
 		return;
 	}
+	const bool wasDisabled = m_disabled != DISABLEDMASK_NONE; // RW 0x69081F
 	if (type != DISABLED_HELD && !isDisabledByType(type))
 	{
 		pauseAllSpecialPowers(true);
@@ -1481,6 +1483,10 @@ void Object::setDisabled(unsigned type, UnsignedInt untilFrame)
 	if ((type == DISABLED_USER_PARALYZED || type == DISABLED_USER_FROZEN) && !testModelCondition(kParalyzedCondition))
 	{
 		setModelConditionState(kParalyzedCondition, true);
+	}
+	if (!wasDisabled)
+	{
+		RadarUpgrade::onDisabledEdge(*this, true); // RW 0x690A2C
 	}
 }
 
@@ -1503,6 +1509,11 @@ void Object::clearDisabled(unsigned type)
 		setModelConditionState(kParalyzedCondition, false);
 	}
 	checkDisabledStatus(m_logic.getFrame()); // RW 0x69261D
+	if (m_disabled == DISABLEDMASK_NONE)
+	{
+		// RW 0x692622 .. 0x692631. Two types that expire on one frame come here twice (the check above clears the second from inside the first), as in retail
+		RadarUpgrade::onDisabledEdge(*this, false);
+	}
 }
 
 BehaviorModule *Object::findModule(std::string_view className) const

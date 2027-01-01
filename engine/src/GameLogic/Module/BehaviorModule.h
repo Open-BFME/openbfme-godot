@@ -204,6 +204,10 @@ public:
 	// lane IDLE-1: contain vslot 0xB8, asked by the idle mood scan (RW 0x66844A) of the object that owns this contain when that object is itself contained:
 	// false for OpenContain, its plain heirs and HordeContain (RW 0x9188EB), SiegeEngineContain's CrewAllowedToFire (RW 0x87EDA9: data + 0x1A0)
 	virtual bool moodScanWhileContained() const { return false; }
+	// slots 0xFC / 0x100 (asked by GarrisonUpgrade, RW 0x8B9A13 / 0x8B9A8C; BFME2 0x004B5886 / 0x004B58FF): the contain's enabled byte (interface + 0xBE)
+	// takes `enabled` (RW 0x867AB4), or goes back to the data's Enabled (RW 0x86583C). A contain without that byte does nothing
+	virtual void setContainEnabled(bool enabled) { (void)enabled; }
+	virtual void resetContainEnabled() {}
 };
 
 // ZH CreateModuleInterface: onCreate runs for every create module, in list order, after the object's constructor (spec 5.3 step 3;
@@ -226,6 +230,7 @@ public:
 
 class UpgradeMux;
 class ProjectileUpdateInterface;
+class DelayedUpgradeUpdateInterface; // GameLogic/Module/DelayedUpgrade.h
 
 // RW 0x794F69: behavior slot 0x2C returns this interface; its first slot
 // returns SpawnUnitBehavior's UnitName (RW 0x8BC992).
@@ -261,6 +266,9 @@ public:
 	virtual ExitInterface *getExitInterface() { return nullptr; }
 	// lane LUMBER1: slot 0x58 of the +0xC interface: the dock interface of a DockUpdate (Object::getDockUpdateInterface, RW 0x68C383)
 	virtual class DockUpdateInterface *getDockUpdateInterface() { return nullptr; }
+	// slot 0x54 of the +0xC interface: what DelayedUpgrade (RW 0x8B7E34 / BFME2 0x004B3CC2) asks every module for. Every behaviour interface table of both
+	// binaries answers null here (RW 0x851E97 / BFME2 0x000D43D0), DelayedWeaponSetUpgradeUpdate's included (see DelayedUpgrade.h)
+	virtual DelayedUpgradeUpdateInterface *getDelayedUpgradeUpdateInterface() { return nullptr; }
 	// the production queue of a ProductionUpdate (RW 0x68C327 asks for it)
 	virtual ProductionUpdateInterface *getProductionUpdateInterface() { return nullptr; }
 	// lane BUILD-1: the FoundationAIUpdate interface (RW 0x68C3C3 asks every module through slot 38 of its +0xC interface)

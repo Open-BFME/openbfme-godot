@@ -194,6 +194,10 @@ public:
 	// RW 0x691059 / 0x691106 Object::setWeaponSetFlag / clearWeaponSetFlag (GameLogic/WeaponSetToggle.cpp): the flag, the weapon set update, the mapped model
 	// condition and the SWAPPING_TO_WEAPONSET_n special model condition
 	void setWeaponSetFlag(int bit, bool on);
+	// RW 0x68DECA / 0x6911B7 (BFME2 0x0028D86F / 0x00290AC1), a whole mask at once: the flags, then the weapon set update. Unlike the one bit setter the set
+	// touches no model condition; the clear then drops every model condition whose own bit NUMBER is in the mask (retail tests the condition words with the
+	// weapon set bit, without the table RW 0xC16958), kept as it is
+	void setWeaponSetFlags(const WeaponConditionFlags &mask, bool on);
 	bool hasAnyWeapon() const;
 	// ZH Object::getRelationship: this object's team toward the other's (NEUTRAL when either has no team), after RotWK's test for a placed mine
 	// (RW 0x68D7AB): a lit torch or fire arrows make it an ENEMY, its own player's too
@@ -311,8 +315,9 @@ public:
 	// RW 0x6907F1 setDisabledUntil (lane DECOMP-1; BFME2 decomp ObjectScriptStatus.cpp, tier B edited, read in RotWK): nothing when untilFrame <= now; a new
 	// expiry: a type other than HELD that was not set pauses every special power countdown (RW 0x68B961(1): module slot 0x20 -> slot 0x24), the expiry and the bit
 	// are stored, USER_PARALYZED / USER_FROZEN set model condition PARALYZED (529, + 0x14C bit 17) when clear (and notify, RW 0x68B53C); the contain's rider
-	// (slot 0x120) gets the same. The audio of EMP / UNMANNED / UNDERPOWERED and the drawable's tint are the client's; the radar / energy edge RW 0x68BF75 has no
-	// ported consumer. RW 0x692432 (forever) is untilFrame UPDATE_SLEEP_FOREVER (0x3FFFFFFF).
+	// (slot 0x120) gets the same. The audio of EMP / UNMANNED / UNDERPOWERED and the drawable's tint are the client's. The first type to disable
+	// the object, and the last to leave it, run the edge RW 0x68BF75: its radar half is RadarUpgrade::onDisabledEdge, its energy half (EnergyProduction, 0 in all
+	// 2.01 data) has no ported consumer (S-7783). RW 0x692432 (forever) is untilFrame UPDATE_SLEEP_FOREVER (0x3FFFFFFF).
 	void setDisabled(unsigned type, UnsignedInt untilFrame);
 	// RW 0x692443: a set type: other than HELD resumes the countdowns (RW 0x68B961(0)), a rider held forever by it is cleared too, the expiry and the bit go,
 	// USER_PARALYZED / USER_FROZEN clear PARALYZED (and notify), then checkDisabledStatus runs

@@ -476,9 +476,8 @@ std::vector<std::string> Radar::acceptanceStops()
 		"validation difference: retail hands it on), a huge finite one lands in cell 0 as retail's CVTTSS2SI does; the messages reach InGameUI's list, which "
 		"the game does not draw yet (S-283)",
 		"[S-2453] radar gate (RADAR-1): W3DRadar::draw (RW 0x44FE0B) and the radar's clicks draw / work when Player::hasRadar or TheRadar + 0x11; every radar update "
-		"(RW 0x6D8E41, once a client frame) sets + 0x11, the reset clears it: the radar shows from the first client frame of a game. Not ported: Player::hasRadar "
-		"and the RadarUpgrade / RadarUpdate modules (no retail object has one; it never matters while + 0x11 is set), the hidden flag + 0x10 (RW 0x7BCEE2's script "
-		"actions)",
+		"(RW 0x6D8E41, once a client frame) sets + 0x11, the reset clears it: the radar shows from the first client frame of a game. Player::hasRadar is "
+		"ported with RadarUpgrade (no retail object has one; it never matters while + 0x11 is set). Not ported: the hidden flag + 0x10 (RW 0x7BCEE2's script actions)",
 		"[S-2454] radar stealth blink (RADAR-1): RW 0x44DFBA and RW 0x694C0D are ported; not ported: the behaviour modules' slot 0xF0 RW 0x694C0D asks first (a "
 		"module that answers no makes the object not stealthed; which one does was not read)",
 		"[S-2455] radar view box (RADAR-1): INFERENCE: the corners are projected at every draw (retail rebuilds the shape when the zoom or angle changed and moves "
