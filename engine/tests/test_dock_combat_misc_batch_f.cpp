@@ -280,6 +280,19 @@ TEST_CASE("batch F: PropagandaTowerBehavior xfer preserves object order and Repa
 	prop->xfer(save2);
 	CHECK(save2.data() == bytes1);
 
+	// Capture to neutral clears influence and sleeps forever; recapture to player A wakes and rescans (BFME2 RVA 0x00481A6E).
+	Player *neutral = world.logic->players().getNeutralPlayer();
+	Player *playerA = tower->getControllingPlayer();
+	REQUIRE(neutral != nullptr);
+	REQUIRE(playerA != nullptr);
+	prop->onCapture(playerA, neutral);
+	CHECK(prop->insideObjects().empty());
+	CHECK(prop->friend_getNextCallFrame() == (UnsignedInt)UPDATE_SLEEP_FOREVER);
+	prop->onCapture(neutral, playerA);
+	CHECK(prop->friend_getNextCallFrame() != (UnsignedInt)UPDATE_SLEEP_FOREVER);
+	world.frames(3);
+	CHECK(prop->insideObjects().size() == 2u);
+
 	Object *dockObj = world.unit("BatchFRepairDock", 'A', 300.0f, 100.0f);
 	Object *hurt1 = world.unit("BatchFUnit", 'A', 310.0f, 100.0f);
 	Object *hurt2 = world.unit("BatchFUnit", 'A', 320.0f, 100.0f);

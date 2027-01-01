@@ -20,6 +20,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "GameLogic/Weapon.h"
 
 #include <cstddef>
@@ -143,14 +144,8 @@ void MissileUpdate::projectileLaunchAtObjectOrPosition(const Object *victim, con
 	{
 		m_launcherID = launcher->getID();
 	}
+	// Dispatches virtually to MissileUpdate::projectileFireAtObjectOrPosition (BFME2 RVA 0x004A7551 -> 0x0045B936 -> 0x004A7732).
 	BezierProjectileBehavior::projectileLaunchAtObjectOrPosition(victim, victimPos, launcher, wslot, barrel, weapon, warhead);
-	if (victim)
-	{
-		m_targetID = victim->getID();
-	}
-	switchToState(LAUNCH);
-	m_isTrackingTarget = false;
-	m_previousPosition = *getObject()->getPosition();
 }
 
 void MissileUpdate::projectileFireAtObjectOrPosition(const Object *victim, const Coord3D *victimPos)
@@ -161,7 +156,8 @@ void MissileUpdate::projectileFireAtObjectOrPosition(const Object *victim, const
 	m_previousPosition = *getObject()->getPosition();
 }
 
-void MissileUpdate::detonate()
+// Non-virtual missile detonation helper (BFME2 RVA 0x004A7580; BezierProjectileBehavior::detonate at BFME2 RVA 0x0045C026 is non-virtual in retail).
+void MissileUpdate::detonateMissile()
 {
 	if (!m_hasDetonated)
 	{
@@ -199,12 +195,14 @@ void MissileUpdate::attackState()
 	{
 		if (m_data->m_detonateOnNoFuel)
 		{
-			detonate();
+			detonateMissile();
 			return;
 		}
 		// RW 0x008AB182 -> 0x008AABE8 / BFME2 RVA 0x004A7AAC -> 0x004A7512: killExhaust clears exhaust ID.
 		m_exhaustID = 0u;
 	}
+	// RW 0x008AB187..0x008AB1C8 / BFME2 RVA 0x004A7AB1..0x004A7AF2: both retail binaries unconditionally set
+	// m_isTrackingTarget = true once m_noTurnDistanceLeft <= 0 and call airborneTargetGone() if findObjectByID(m_targetID) is null.
 	if (m_noTurnDistanceLeft <= 0.0f)
 	{
 		switchToState(ATTACK);
@@ -224,13 +222,13 @@ void MissileUpdate::killState()
 	{
 		if (m_data->m_detonateOnNoFuel)
 		{
-			detonate();
+			detonateMissile();
 			return;
 		}
 		airborneTargetGone();
 		return;
 	}
-	detonate();
+	detonateMissile();
 	if (m_isTrackingTarget && !getObject()->logic().findObjectByID(m_targetID))
 	{
 		airborneTargetGone();
@@ -349,7 +347,8 @@ void MissileUpdate::xfer(Xfer &x)
 	{
 		x.xferReal(value);
 	}
-	x.xferUnsignedInt(&m_extraBonusFlags);
+	SnapshotXfer::maskWithin(x, m_extraBonusFlags, SnapshotXfer::lowBits(WEAPONBONUS_CONDITION_COUNT), "a missile's extra weapon bonus conditions",
+		"the " + std::to_string(WEAPONBONUS_CONDITION_COUNT) + " conditions");
 	int phase = (int)m_state;
 	x.xferInt(&phase);
 	if (phase < (int)PRELAUNCH || phase > (int)KILL_SELF)

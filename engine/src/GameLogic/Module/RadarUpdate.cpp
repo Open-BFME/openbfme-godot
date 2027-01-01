@@ -59,6 +59,8 @@ std::string RadarUpdate::stopLine()
 	return "[S-7794] RadarUpdate: the radar activation hook for extendRadar (BFME2 0x004A0D0F) has no caller in the current logic runtime";
 }
 
+// RW 0x008A43DB..0x008A442A / BFME2 RVA 0x004A0D0F..0x004A0D5E: one-shot radar extension sets RADAR_EXTENDING,
+// computes m_extendDoneFrame and sets m_radarActive = true without clearing m_extendComplete or RADAR_UPGRADED.
 void RadarUpdate::extendRadar()
 {
 	getObject()->setModelConditionState(CombatNames::modelCondition("RADAR_EXTENDING"), true);
@@ -67,6 +69,7 @@ void RadarUpdate::extendRadar()
 	m_radarActive = true;
 }
 
+// RW 0x008A442B..0x008A4477 / BFME2 RVA 0x004A0D5F..0x004A0DAB.
 UpdateSleepTime RadarUpdate::update()
 {
 	if (m_extendDoneFrame != 0 && !m_extendComplete && getObject()->logic().getFrame() > m_extendDoneFrame)

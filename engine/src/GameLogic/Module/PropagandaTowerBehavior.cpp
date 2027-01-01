@@ -243,12 +243,17 @@ void PropagandaTowerBehavior::removeAllInfluence()
 	m_insideObjects.clear();
 }
 
+// BFME2 RVA 0x00481A6E..0x00481A9B: capture to neutral clears influence and sleeps forever; capture to any other player wakes the tower.
 void PropagandaTowerBehavior::onCapture(Player *, Player *newOwner)
 {
 	if (newOwner && newOwner == getObject()->logic().players().getNeutralPlayer())
 	{
 		removeAllInfluence();
 		setWakeFrame(getObject(), UPDATE_SLEEP_FOREVER);
+	}
+	else
+	{
+		setWakeFrame(getObject(), UPDATE_SLEEP_NONE);
 	}
 }
 

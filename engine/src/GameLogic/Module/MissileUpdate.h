@@ -37,8 +37,7 @@ public:
 	bool projectileIsArmed() const override { return m_isArmed; }
 	ObjectID projectileGetLauncherID() const override { return m_launcherID; }
 	bool projectileHandleCollision(Object *other) override;
-	void projectileFireAtObjectOrPosition(const Object *victim, const Coord3D *victimPos);
-	void detonate();
+	void projectileFireAtObjectOrPosition(const Object *victim, const Coord3D *victimPos) override;
 	void crc(StateHasher &hasher) const override;
 
 	bool trackingTarget() const { return m_isTrackingTarget; }
@@ -61,6 +60,7 @@ private:
 	};
 
 	void switchToState(State state);
+	void detonateMissile();
 	void airborneTargetGone();
 	void attackState();
 	void killState();

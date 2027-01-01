@@ -19,6 +19,7 @@
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/SnapshotXfer.h"
 
 #include <cstddef>
 #include <memory>
@@ -235,8 +236,8 @@ void BattlePlanUpdate::xfer(Xfer &x)
 	x.xferInt(&m_bonuses.searchAndDestroy);
 	x.xferInt(&m_bonuses.holdTheLine);
 	x.xferReal(&m_bonuses.sightRangeScalar);
-	for (std::uint32_t &word : m_bonuses.validKindOf) x.xferUnsignedInt(&word);
-	for (std::uint32_t &word : m_bonuses.invalidKindOf) x.xferUnsignedInt(&word);
+	SnapshotXfer::maskWords(x, m_bonuses.validKindOf, SnapshotXfer::kindOfCount(), "BattlePlanUpdate validKindOf", "the KindOf names");
+	SnapshotXfer::maskWords(x, m_bonuses.invalidKindOf, SnapshotXfer::kindOfCount(), "BattlePlanUpdate invalidKindOf", "the KindOf names");
 	x.xferObjectID(&m_visionObjectID);
 	if (current < 0 || current > (int)BattlePlanStatus::SearchAndDestroy || desired < 0 || desired > (int)BattlePlanStatus::SearchAndDestroy ||
 		affecting < 0 || affecting > (int)BattlePlanStatus::SearchAndDestroy || status < 0 || status > (int)BattlePlanTransition::Packing)
