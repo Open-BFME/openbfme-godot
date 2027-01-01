@@ -35,6 +35,7 @@
 #include "Common/GameEdition.h"
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Module/BehaviorModule.h"
+#include "GameLogic/Module/CollideModule.h"
 #include "GameLogic/Module/UpdateModule.h"
 
 #include <string>
@@ -126,7 +127,7 @@ public:
 	int preLandingRelationshipMask(GameEdition edition) const;
 };
 
-class BezierProjectileBehavior : public UpdateModule, public ProjectileUpdateInterface
+class BezierProjectileBehavior : public UpdateModule, public ProjectileUpdateInterface, public CollideModuleInterface
 {
 public:
 	OBFME_MODULE_XFER(BezierProjectileBehavior) // lane SAVE-4b
@@ -141,6 +142,10 @@ public:
 	ObjectID projectileGetLauncherID() const override { return m_launcherID; }
 	bool projectileHandleCollision(Object *other) override;
 	bool projectileCanCollideWith(const Object *other) const override;
+	// the collide interface (vtable RW 0xC585C8, onCollide RW 0x85E52B), asked by the collision manager only
+	CollideModuleInterface *getContact() override { return this; }
+	void onCollide(Object *other, const Coord3D *loc, const Coord3D *normal) override;
+	bool wouldLikeToCollideWith(const Object &) const override { return false; } // not asked: getCollide does not answer this interface
 	void projectileNowJammed() override;
 	bool projectilePendingPositionOfFrame(unsigned frame, Coord3D &out) const override;
 	ClientInfo projectileClientInfo() const override;

@@ -461,6 +461,7 @@ void BezierProjectileBehavior::projectileFireAtObjectOrPosition(const Object *vi
 	m_currentFlightPathStep = 0;
 	m_fireFrame = obj->logic().getFrame();
 	// lane FLANK-1: an object without KindOf NO_COLLIDE is in RotWK's collision manager (RW 0x68E31F): its contacts reach the collide interface while it flies
+	// (CombatState keeps the list for the Uber profile's own pass)
 	static const unsigned kNoCollide = (unsigned)CombatNames::kindOf("NO_COLLIDE");
 	if (!obj->isKindOf(kNoCollide))
 	{
@@ -833,6 +834,22 @@ bool BezierProjectileBehavior::projectileCanCollideWith(const Object *other) con
 	return ProjectileModules::shouldProjectileCollideWith(logic, *m_warhead, launcher, obj, other, m_victimID);
 }
 
+// RW 0x85E52B: canCollideWith, then handleCollision
+void BezierProjectileBehavior::onCollide(Object *other, const Coord3D *, const Coord3D *)
+{
+	if (m_flightPath.empty() || m_hasDetonated)
+	{
+		return; // not in flight: RW 0x85EF6A refuses the first; a detonated one has no second impact
+	}
+	CombatState::Counters &counters = getObject()->logic().combat().counters();
+	++counters.projectileContacts;
+	if (projectileCanCollideWith(other))
+	{
+		++counters.projectileContactHits;
+		projectileHandleCollision(other);
+	}
+}
+
 // RW 0x85EA5F (lane FLANK-1; BFME2 decomp BezierProjectileBehavior.cpp rva0045B9FB): k = min(path size - 1, the step) (an unsigned compare), the step toward
 // path point max(k - 1, 0) is 0.1 of (that point - the position) (SSE, x, y, z each); while the projectile's shapes at the stepped position still overlap `other`'s
 // (GeometryInfo::CollidesWith = RW 0xAD2CE0 with the projectile's angle and the other's position and angle), at most 13 times, take another step; then one step back
@@ -1157,7 +1174,7 @@ std::vector<std::string> ProjectileModules::stops()
 		"drawable query) and the seed is drawn from the logic random (Weapon.cpp:1749) like retail; the highest terrain along the line is sampled over partition cells of 40 on a 3x3 lattice (ZH "
 		"estimateTerrainExtremesAlongLine; RW's own routine, slot 0x40 of the terrain object RW 0xDE4690, was not read); only the ground layer exists (no bridges)",
 		"[S-363] projectile behaviour: the victim proximity test of RW 0x85F737 is ported as the binary has it (the length of the victim's WORLD position against radius + speed: it only fires near the map "
-		"origin); lane FLANK-1: a flying projectile without KindOf NO_COLLIDE meets the objects its shapes overlap (CombatState::processProjectileContacts, the collision manager row; INFERENCE S-780: "
+		"origin); lane FLANK-1: a flying projectile without KindOf NO_COLLIDE meets the objects its shapes overlap (the collision manager; Enhanced mode: CombatState::processProjectileContacts, INFERENCE S-780: "
 		"the candidates are ThePartitionManager's within its bounding sphere, tested with RW 0xAD2CE0 from the pair's lower ObjectID's side with each object's own shapes (lane SIEGE-1: RW 0xB6D730 / 0xB6D060), in id order, the projectile's collide interface only) through canCollideWith RW 0x85EF6A with the warhead's "
 		"ProjectileCollidesWith RW 0x6CC79C (no sneaky targeting offset, the ground layer only, a BURNED object's nugget walk of RW 0x6CB6EA not ported), the back-off RW 0x85EA5F and the CrushStyle hit "
 		"RW 0x85F85B with the projectile as the source; PreLandingEmotion runs (RW 0x85F31A -> RW 0x68F383); GarrisonHitKill (no 2.01 data), the PostLanding emotion (no 2.01 data) and TumbleRandomly "

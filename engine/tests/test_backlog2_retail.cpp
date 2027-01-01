@@ -785,7 +785,9 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// pin: the ground height and normal in the original's order and precision (RW 0x46A575 / BFME2 0x46AD6A) and standing water only above the ground (RW 0x67DAE6
 	// / BFME2 0x67D77D): 0xBF186E3B -> 0x6DF46E2D, goals and positions unchanged (with both taken out the old value holds; each alone moves it)
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): the exact retail rebuilt path (RW 0x441C56 fast inverse sqrt) and footprint reservations change the mover's hashed node chain: 0x6DF46E2D -> 0x9B78135A (goals and 40-frame endpoint positions stay pinned).
-	CHECK(a.hashes.back() == 0x9B78135Au);
+	// pin: accuracy/collision-manager: Original mode hashes the collision manager's lists (RW 0xDE4360: its records, dirty list and sorted ends; goals and positions
+	// unchanged, and with the manager's hash left out the old value holds): 0xBF186E3B -> 0x40947E5B (pre-merge); on merged main c118a8217: 0x9B78135A -> 0xD2428727.
+	CHECK(a.hashes.back() == 0xD2428727u);
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);
 }

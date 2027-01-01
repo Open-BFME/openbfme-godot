@@ -6,8 +6,8 @@
 // TARGET FACTS (RotWK game.dat, caveat S-001): the collide modules of the registry (mask 16: SquishCollide RW create 0x650D84, HordeMemberCollide 0x650E45, ...) are
 // asked through the +0xC interface slot of a module; SquishCollide::onCollide is RW 0x8BFBAE (`ret 0xC`: other, location, normal).
 // DONOR: ZH Object::onCollide (Object.cpp): every collide module in module order, stopping when the object was destroyed.
-// INFERENCE (stop S-581): the contact pairs come from MOVE-1's overlap pass of the AI units (AIWorld::processCollisions, S-220), not from RW's partition / physics
-// contact (RW 0x62E93B); the location and normal of a contact are not computed (null).
+// Original mode: the pairs, the location and the normal come from the collision manager (CollisionManager.h, RW 0xB6D060). INFERENCE (stop S-581, Enhanced mode only):
+// they come from MOVE-1's overlap pass of the AI units (AIWorld::processCollisions, S-220) and the location and normal are not computed (null).
 
 #pragma once
 

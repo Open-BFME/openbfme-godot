@@ -998,6 +998,8 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// defeat (start position 0) at 3311 (5871). The branch's other rules alone keep the three old games, and with all of them switched back they hold. Measured on
 	// main 51f7c283c + the change. Engine pins, not retail values.
 	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity (RW 0x6F0195 / 0x6F74D0 / 0x6FD1FE / 0x6EF3C3 / 0x441C56) moves all three 30-minute Evendim games; all three stay open at 9000 with active attacks, builds, and combat on both sides. Engine pins, not retail values.
+	// pin: accuracy/collision-manager: RotWK's collision manager (RW 0xDE4360) decides every contact: real shapes (RW 0xAD2CE0), objects without an AI, the horde
+	// objects at crates, the critter emitters' draws (RW 0x8CD297) (re-measured on merged main c118a8217). Engine pins, not retail values.
 	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, -1, -1 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
@@ -1073,16 +1075,17 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: fix/replacement-soldiers (see above): a new table from the first window on; the game stays open at 9000
 			// pin: accuracy/simmath-terrain-geometry (see above): a new table from the first window on; the game stays open at 9000
 			// pin: PATHFIND-RECT-SEARCH-UNITS (see above): a new table from the first window on; the game stays open at 9000
+			// pin: accuracy/collision-manager (see above): a new table from the first window on merged main c118a8217; all three games stay open at 9000
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 2 built 90u/8s destroyed 17u/2s] [1 attacks 0 built 40u/6s destroyed 17u/2s]\n"
-		"frame 2000: [0 attacks 5 built 220u/11s destroyed 61u/5s] [1 attacks 1 built 105u/9s destroyed 72u/3s]\n"
-		"frame 3000: [0 attacks 5 built 350u/14s destroyed 119u/5s] [1 attacks 3 built 196u/12s destroyed 259u/4s]\n"
-		"frame 4000: [0 attacks 6 built 501u/17s destroyed 238u/5s] [1 attacks 4 built 278u/15s destroyed 421u/5s]\n"
-		"frame 5000: [0 attacks 11 built 783u/18s destroyed 328u/6s] [1 attacks 6 built 364u/19s destroyed 726u/5s]\n"
-		"frame 6000: [0 attacks 16 built 1008u/21s destroyed 412u/7s] [1 attacks 10 built 459u/22s destroyed 919u/7s]\n"
-		"frame 7000: [0 attacks 21 built 1211u/23s destroyed 559u/7s] [1 attacks 13 built 586u/25s destroyed 1089u/7s]\n"
-		"frame 8000: [0 attacks 26 built 1294u/24s destroyed 668u/7s] [1 attacks 15 built 696u/25s destroyed 1231u/11s]\n"
-		"frame 9000: [0 attacks 28 built 1450u/27s destroyed 782u/9s] [1 attacks 16 built 821u/28s destroyed 1428u/15s]\n");
+		"frame 1000: [0 attacks 2 built 90u/8s destroyed 22u/2s] [1 attacks 0 built 40u/6s destroyed 17u/1s]\n"
+		"frame 2000: [0 attacks 4 built 293u/11s destroyed 35u/3s] [1 attacks 3 built 115u/9s destroyed 196u/4s]\n"
+		"frame 3000: [0 attacks 5 built 356u/14s destroyed 185u/5s] [1 attacks 5 built 226u/12s destroyed 249u/7s]\n"
+		"frame 4000: [0 attacks 7 built 499u/16s destroyed 257u/6s] [1 attacks 8 built 324u/14s destroyed 415u/7s]\n"
+		"frame 5000: [0 attacks 11 built 608u/18s destroyed 378u/7s] [1 attacks 10 built 429u/15s destroyed 528u/7s]\n"
+		"frame 6000: [0 attacks 15 built 756u/21s destroyed 475u/7s] [1 attacks 13 built 550u/18s destroyed 635u/9s]\n"
+		"frame 7000: [0 attacks 18 built 833u/24s destroyed 655u/11s] [1 attacks 15 built 726u/20s destroyed 765u/10s]\n"
+		"frame 8000: [0 attacks 39 built 982u/25s destroyed 768u/11s] [1 attacks 17 built 842u/23s destroyed 924u/10s]\n"
+		"frame 9000: [0 attacks 43 built 1084u/26s destroyed 930u/11s] [1 attacks 20 built 995u/27s destroyed 985u/10s]\n");
 		}
 	}
 }

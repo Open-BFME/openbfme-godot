@@ -237,8 +237,8 @@ public:
 	// ---- per frame ----
 	// RW 0x6F2364 through AIMoveWorld::processQueues (each engine tick)
 	void processPathfindQueue();
-	// the overlap pass of the collision manager for mobile units: every pair of AI units whose footprints overlap meets in
-	// AIUpdateInterface::onCollide (RW 0x66E233), both ways, in id order (phase 2, RW 0x62E93B)
+	// Enhanced mode only, as the two passes below (Original mode: CollisionManager.h): the overlap pass for mobile units: every pair of AI units whose
+	// footprints overlap meets in AIUpdateInterface::onCollide (RW 0x66E233), both ways, in id order (phase 2, RW 0x62E94E)
 	void processCollisions();
 	// lane MODCOMPAT-MOD1 (S-260 / S-780): RotWK's collision manager also holds the objects without an AI (every object whose KindOf has no NO_COLLIDE and no
 	// HORDE, RW 0x68E31F -> 0xB6C470); the overlap pass above has only the AI units, so the crates (objects with a crate collide, CrateCollide::isCrate) get

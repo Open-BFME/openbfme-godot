@@ -11,6 +11,7 @@
 #include "GameLogic/Module/SalvageCrateCollide.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
+#include "GameLogic/Object/CollisionManager.h"
 #include "GameLogic/Object/PartitionManager.h"
 
 #include "Common/ArchiveFileSystem.h"
@@ -48,10 +49,10 @@ namespace
 const char *const kStopAI =
 	"S-220 AIWorld reads the movement data of a template (Geometry*, FenceWidth, PathfindDiameter, SlopeLimitIndex, CanPathThroughGates, CrusherLevel, CrushableLevel) from the "
 	"raw field slots and LocomotorSet through the real RW parser over the raw blocks; canCrushOrSquish is crusher level above crushable level (RW 0x68D524 not read); the "
-	"collision pass is a circle overlap over a 10-unit grid of the AI units (the partition and collision managers of RW 0x62E93B are not ported, S-142)";
-// lane PHYS-1: what the overlap pass is not (RW's collision manager), noted when the pass meets its first pair
+	"Enhanced mode collision pass is a circle overlap over a 10-unit grid of the AI units (Original mode: CollisionManager.h; the partition's cells are not ported, S-142)";
+// lane PHYS-1: what Enhanced mode's overlap pass is not (RW's collision manager, CollisionManager.h: Original mode), noted when the pass meets its first pair
 const char *const kStopCollisionManager =
-	"[S-780] collision: the contact pairs are a circle overlap of the AI units' bounding circles (RotWK: the collision manager RW 0xDE4360, vtable 0xD0BF08, update "
+	"[S-780] collision, Enhanced mode only: the contact pairs are a circle overlap of the AI units' bounding circles (RotWK: the collision manager RW 0xDE4360, vtable 0xD0BF08, update "
 	"vslot 0x28 RW 0xB6C420 -> 0xB6E6B0: RW 0xB6CF90 walks the contact table (0x493 buckets) and drops the entries of dead endpoints and clears the cached test of an entry "
 	"with a dirty endpoint; RW 0xB6D8A0 is the broad phase (interval endpoints per collidable on up to three axes, a candidate pair table of 0x2B7B buckets, a contact "
 	"entry when every axis overlaps); RW 0xB6D060 walks the contact table: the test vslot 0x20 when the cached result is invalid, then onCollide vslot 0x24 A -> B and "
@@ -873,6 +874,17 @@ void AIWorld::attach()
 	m_hashToken = m_logic.addStateHashContributor([this](StateHasher &h) { crc(h); }, "pathfinder and AI movers", &m_hashRuns);
 	m_logic.installPhaseWork("pathfinderQueue", [this]() { processPathfindQueue(); });
 	m_logic.installPhaseWork("partitionAndCollision", [this]() {
+		if (!m_logic.uber())
+		{
+			if (m_mapReady)
+			{
+				m_logic.collision().update(); // RW 0x62E94E
+			}
+			m_collisionPairs = m_logic.collision().touchingLastUpdate();
+			m_collisionPairsSkipped = 0;
+			return;
+		}
+		// the Uber profile's own passes
 		processCollisions();
 		processCrateContacts(); // lane MODCOMPAT-MOD1: the crates' contacts, after the AI units' pass (S-780)
 		processGateContacts();  // lane GATECOLLIDE-1: the gates' contacts, after the crates' (S-1940)

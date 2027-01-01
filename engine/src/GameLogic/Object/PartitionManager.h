@@ -282,8 +282,9 @@ public:
 	size_t beginHashRuns() const override; ///< lane UBER-MT (Enhanced only; none in a Faithful game): crc's parts for the state hash's jobs
 	void hashRun(size_t run) const override;
 	// lane SAVE-4c: the obfme:Partition block (PartitionManager.cpp). A load reads the state into a pending record; the post-process (after every
-	// block, so the objects exist) rebuilds the entries, the dirty list and every node list in their saved order, each entry linked to its object by id
-	void xfer(class Xfer &x);
+	// block, so the objects exist) rebuilds the entries, the dirty list and every node list in their saved order, each entry linked to its object by id.
+	// True when the collision manager's state follows in the block (version 2)
+	bool xfer(class Xfer &x);
 	void loadPostProcess();
 	static std::vector<std::string> stopLines();
 	// tests: the double-precision pre-reject (surelyBeyond) of the range walk and of getClosestObject on or off; the results are the same either way (not state)

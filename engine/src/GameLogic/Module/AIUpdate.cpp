@@ -987,6 +987,14 @@ void AIUpdateInterface::doMovementCompleteBookkeeping()
 	pf.updatePos(*m_adapter);
 }
 
+void AIUpdateInterface::onCollide(Object *other, const Coord3D *, const Coord3D *)
+{
+	if (AIUpdateInterface *ai = other->getAIUpdateInterface())
+	{
+		onCollide(ai->adapter());
+	}
+}
+
 bool AIUpdateInterface::reactToTransformChange()
 {
 	return m_world->mapReady() && m_world->pathfinder().updatePos(*m_adapter);
