@@ -15,7 +15,7 @@ TEST_CASE("Temporary tree snow accumulates independently and preserves leaf alph
 	CHECK(shader.find("global uniform float wfx_tree_snow;") != std::string::npos);
 	CHECK(shader.find("if (wfx_tree_snow > 0.0)") != std::string::npos);
 	CHECK(shader.find("wfx_blizzard") == std::string::npos);
-	CHECK(shader.find("float cover = wfx_tree_snow * mix(0.055, 0.72,") != std::string::npos);
+	CHECK(shader.find("float cover = min(wfx_tree_snow, v_tree_exposure.w) * mix(0.055, 0.72,") != std::string::npos);
 	CHECK(shader.find("t0.rgb = mix(t0.rgb, max(t0.rgb, winter), cover)") != std::string::npos);
 	CHECK(shader.find("t0.a =") == std::string::npos);
 	key.Tex[0] = false;

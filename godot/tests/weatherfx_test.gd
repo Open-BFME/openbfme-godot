@@ -318,18 +318,20 @@ func _run_all() -> void:
 	fx._process(0.0)
 	check(fx.globals.wfx_tree_gust == gust, "wind toggle rejoins current swirl")
 	check(fx._snow_node.visible and not fx._rain_node.visible and native.layers == 0, "blizzard replaces rain on a clear map")
-	check(is_equal_approx(g(fx, "wfx_blizzard"), 4.5 / 19.0), "terrain and building snow build at 2.25x speed from six seconds")
-	check(transition[1].building_cover == g(fx, "wfx_blizzard"), "buildings start with terrain")
+	check(is_equal_approx(g(fx, "wfx_blizzard"), 4.5 / 38.0), "terrain starts at half the building rate")
+	check(is_equal_approx(transition[1].building_cover, 4.5 / 19.0), "building timing at eight seconds")
 	var emitted: int = fx._snow_emitted
 	var capacity: int = fx._snow_node.multimesh.visible_instance_count
 	for i in 100:
 		fx._process(0.1)
-		check(transition[1].building_cover == g(fx, "wfx_blizzard"), "buildings follow terrain throughout accumulation")
+		var elapsed := 2.0 + (i + 1) * 0.1
+		check(is_equal_approx(transition[1].building_cover, minf(1.0, elapsed * 2.25 / 19.0)), "building cover follows its original curve")
+		check(is_equal_approx(g(fx, "wfx_blizzard"), elapsed * 2.25 / 38.0), "ground builds at half speed")
 		check(is_equal_approx(g(fx, "wfx_tree_snow"), (2.0 + (i + 1) * 0.1) / 18.0), "tree snow accumulates steadily past the terrain peak")
 		if i == 59:
-			check(is_equal_approx(g(fx, "wfx_blizzard"), 18.0 / 19.0), "still accumulating at 14 seconds")
+			check(is_equal_approx(g(fx, "wfx_blizzard"), 18.0 / 38.0), "still accumulating at 14 seconds")
 		if i == 64:
-			check(g(fx, "wfx_blizzard") == 1.0, "terrain and building cover reach full strength by 14.5 seconds")
+			check(transition[1].building_cover == 1.0, "buildings reach full strength by 14.5 seconds")
 		check(fx._snow_emitted > emitted, "full blizzard emits fresh flakes every tenth of a second") # tolerance: fractional frames can emit different integer counts
 		emitted = fx._snow_emitted
 	check(fx._snow_node.multimesh.visible_instance_count == capacity, "continuous snowfall reuses the same slots")
@@ -339,7 +341,9 @@ func _run_all() -> void:
 	check(native.layers == 0 and fx._snow_node.visible and not fx._rain_node.visible, "Low detail keeps snow in place of native rain")
 	fx.detail = 1.0
 	fx._process(0.0)
-	check(g(fx, "wfx_blizzard") == 1.0, "full snow remains after changing detail")
+	check(is_equal_approx(g(fx, "wfx_blizzard"), 12.1 * 2.25 / 38.0), "terrain keeps accumulating after changing detail")
+	fx._process(23.0 - fx._blizzard_age)
+	check(g(fx, "wfx_blizzard") == 1.0, "terrain reaches full cover by 23 seconds")
 	fx._process(24.0 - fx._blizzard_age)
 	check(g(fx, "wfx_tree_snow") == 1.0, "tree mask reaches its capped maximum at 24 seconds")
 	transition[1].state = weather_state("clear")

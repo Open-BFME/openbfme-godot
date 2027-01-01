@@ -12,6 +12,7 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, world_vertex_coords, fog_disabled;
 
+#include "res://shaders/storm_front.gdshaderinc"
 #include "res://shaders/blizzard_eddy.gdshaderinc"
 
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
@@ -148,6 +149,13 @@ void vertex() {
 			float len = drop_length * (0.7 + 0.6 * r2.y);
 			v_alpha = opacity * (drop_width / width) * smoothstep(40.0, 160.0, dist) * under;
 			VERTEX = p + side * (UV.x - 0.5) * width - axis * UV.y * len;
+		}
+		if (storm_age >= 0.0 && storm_clock.z == (snow ? 2.0 : 1.0)) {
+			float delay = storm_delay(vec2(p.x, -p.z));
+			float submitted = storm_density(clamp(storm_clock.y, 0.0, 12.0));
+			if (drop_hash(id + 824.5).y * max(submitted, 0.0001) >= storm_density(delay)) {
+				v_alpha = 0.0;
+			}
 		}
 		if (v_alpha <= 0.0) {
 			VERTEX = vec3(0.0); // nothing to see: no fill cost either

@@ -21,6 +21,9 @@ global uniform float wfx_clouds;    // 0 .. 1 cloud shadow strength
 global uniform vec2 wfx_cloud_offset; // SAGE xy drift of the cloud noise (world units, wrapped by the script)
 global uniform float wfx_flash;     // 0 .. 1 lightning flash
 global uniform float wfx_gloom;     // 0 .. 1 Darkness gloom
+global uniform float wfx_snow_material;
+global uniform sampler2D wfx_snow_base : filter_linear_mipmap, repeat_enable;
+global uniform sampler2D wfx_snow_normal : filter_linear_mipmap, repeat_enable;
 global uniform sampler2D wfx_noise_tex : filter_linear_mipmap, repeat_enable; // a seamless 256 x 256 noise (weather_fx.gd); one fetch per octave
 
 float wfx_hash(vec2 p) {
@@ -59,26 +62,43 @@ float wfx_ripple(vec2 p, float cell, float t) {
 
 // `col` the retail terrain colour (gamma space), `p` the SAGE world point, `n` the SAGE vertex normal, `to_eye` the SAGE direction to the camera,
 // `sun` the SAGE direction toward the sun, `dark` the cloud effect's darkening of the moment (retail's, already in `col`)
-vec3 wfx_terrain(vec3 col, vec3 p, vec3 n, vec3 to_eye, vec3 sun, vec3 dark) {
+#include "res://shaders/storm_front.gdshaderinc"
+vec3 wfx_terrain(vec3 col, vec3 p, vec3 n, vec3 to_eye, vec3 sun, vec3 dark, vec3 ambient, vec3 direct, vec3 tangent_light) {
+	float local_wet = wfx_wet;
+	float local_ripples = wfx_ripples;
+	float local_clouds = wfx_clouds;
+	float local_blizzard = wfx_blizzard;
+	if (storm_clock.z > 0.0) {
+		float delay = storm_delay(p.xy);
+		float shadow = smoothstep(-1.5, 1.5, storm_clock.x - delay) * (1.0 - smoothstep(0.0, 6.0, storm_clock.y - delay));
+		local_clouds *= shadow;
+		col *= 1.0 - 0.09 * local_clouds;
+		if (storm_clock.z == 1.0) {
+			local_wet = min(local_wet, storm_build(delay, 0.0, 25.0, 90.0));
+			local_ripples = min(local_ripples, storm_density(delay));
+		} else {
+			local_blizzard = min(local_blizzard, storm_build(delay, 6.0, 38.0 / 2.25, 15.0));
+		}
+	}
 	float up = clamp(n.z, 0.0, 1.0);
 	float flat_ground = smoothstep(0.8, 0.97, up);
 	vec3 keep = vec3(1.0) - dark; // the scene's light under the cloud effect
-	if (wfx_wet > 0.001) {
+	if (local_wet > 0.001) {
 		float puddle = 0.0;
 		if (flat_ground > 0.0) {
-			puddle = smoothstep(0.56, 0.68, wfx_fbm(p.xy * 0.012)) * flat_ground * smoothstep(0.35, 1.0, wfx_wet);
+			puddle = smoothstep(0.56, 0.68, wfx_fbm(p.xy * 0.012)) * flat_ground * smoothstep(0.35, 1.0, local_wet);
 		}
-		float soak = wfx_wet * (0.55 + 0.45 * flat_ground);
+		float soak = local_wet * (0.55 + 0.45 * flat_ground);
 		col *= mix(1.0, 0.84, soak);
 		col = mix(col, col * 0.65 + vec3(0.07, 0.085, 0.1) * keep, puddle * 0.7);
 		vec3 r = reflect(-sun, n);
 		float glint = pow(max(dot(r, to_eye), 0.0), mix(18.0, 140.0, puddle));
 		float fres = pow(1.0 - clamp(dot(n, to_eye), 0.0, 1.0), 4.0);
-		col += vec3(0.62, 0.67, 0.75) * keep * (glint * (0.12 + 0.55 * puddle) + fres * 0.18 * puddle) * wfx_wet;
-		if (wfx_ripples > 0.001 && puddle > 0.02) {
+		col += vec3(0.62, 0.67, 0.75) * keep * (glint * (0.12 + 0.55 * puddle) + fres * 0.18 * puddle) * local_wet;
+		if (local_ripples > 0.001 && puddle > 0.02) {
 			// rings only in the puddles (on the rest of the ground they were barely visible from the RTS camera and cost ~0.4 ms on a Vega 7 iGPU)
 			float ring = wfx_ripple(p.xy, 9.0, wfx_time);
-			col += vec3(0.55, 0.6, 0.66) * keep * ring * wfx_ripples * puddle * 0.6;
+			col += vec3(0.55, 0.6, 0.66) * keep * ring * local_ripples * puddle * 0.6;
 		}
 	}
 	if (wfx_snow > 0.001) {
@@ -93,20 +113,35 @@ vec3 wfx_terrain(vec3 col, vec3 p, vec3 n, vec3 to_eye, vec3 sun, vec3 dark) {
 		float sparkle = step(0.985, wfx_hash(floor(p.xy * 1.7))) * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 6.0);
 		col = mix(col, snowcol + sparkle * 0.25 * keep, cover * 0.7);
 	}
-	if (wfx_blizzard > 0.0) {
-		// Wind leaves some ground exposed. Preserve shading, fine detail,
-		// and bare steep faces. The water surface uses its own shader.
+	if (local_blizzard > 0.0) {
+		// Wind and slope affect the order of accumulation. At the peak every
+		// terrain fragment uses the full snow material, including steep faces.
 		float drift = wfx_fbm(p.xy * 0.011 + vec2(3.7, 1.2));
-		float drift_mask = smoothstep(0.26, 0.66, drift + 0.38 * (wfx_blizzard - 1.0));
-		float amount = 0.55 * wfx_blizzard * drift_mask * smoothstep(0.60, 0.92, up);
-		float shade = dot(col, vec3(0.299, 0.587, 0.114));
-		vec3 frost = vec3(0.88, 0.94, 1.0) * (0.52 + 0.48 * shade) * keep;
-		col = mix(col, max(col, frost), amount);
+		float drift_mask = smoothstep(0.36, 0.53, drift);
+		float exposure = drift_mask * smoothstep(0.60, 0.92, up);
+		float amount = mix(smoothstep(0.25, 1.0, local_blizzard),
+			smoothstep(0.0, 0.85, local_blizzard), exposure);
+		if (wfx_snow_material > 0.5) {
+			// Keep the same world scale and tangent basis for colour and relief.
+			vec2 uv = p.xy / 160.0;
+			vec3 snow = texture(wfx_snow_base, uv).rgb;
+			vec3 normal = vec3(0.0, 0.0, 1.0);
+#ifndef TERRAIN_LOW
+			vec2 xy = (texture(wfx_snow_normal, uv).rg * 2.0 - 1.0) * 0.55;
+			normal = normalize(vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))));
+#endif
+			vec3 light = ambient + direct * max(0.0, dot(normal, normalize(tangent_light)));
+			col = mix(col, snow * light, amount);
+		} else {
+			float shade = dot(col, vec3(0.299, 0.587, 0.114));
+			vec3 frost = vec3(0.88, 0.94, 1.0) * (0.52 + 0.48 * shade) * keep;
+			col = mix(col, max(col, frost), amount);
+		}
 	}
-	if (wfx_clouds > 0.001) {
+	if (local_clouds > 0.001) {
 		float c = wfx_fbm((p.xy + wfx_cloud_offset) * 0.0011);
 		float shade = smoothstep(0.42, 0.7, c);
-		col *= 1.0 - 0.32 * wfx_clouds * shade;
+		col *= 1.0 - 0.32 * local_clouds * shade;
 	}
 	if (wfx_gloom > 0.001) {
 		float g = wfx_fbm((p.xy + vec2(wfx_cloud_offset.y, -wfx_cloud_offset.x) * 1.6) * 0.0022 + wfx_time * 0.02);

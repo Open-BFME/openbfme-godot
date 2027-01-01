@@ -448,6 +448,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_fx_report"), &GameWorld::get_fx_report);
 	ClassDB::bind_method(D_METHOD("get_weather_report"), &GameWorld::get_weather_report); // lane WEATHER-1
 	ClassDB::bind_method(D_METHOD("get_weather_fx_state"), &GameWorld::get_weather_fx_state); // lane WEATHERFX-1
+	ClassDB::bind_method(D_METHOD("set_storm_front", "axis", "clock", "shade"), &GameWorld::set_storm_front);
 	ClassDB::bind_method(D_METHOD("set_weather_fx_cover", "amount"), &GameWorld::set_weather_fx_cover);
 	ClassDB::bind_method(D_METHOD("set_weather_fx_sway", "scale"), &GameWorld::set_weather_fx_sway);
 	ClassDB::bind_method(D_METHOD("get_weather_fx_ground", "x", "y"), &GameWorld::get_weather_fx_ground);
@@ -2310,7 +2311,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	// The terrain, trees and buildings share the presentation clock, including
 	// thaw. Snowbind can add coverage at its own rate above the weather layer.
 	const float cover = stealthRec && stealthRec->structure && !m_streakWeather && m_weather &&
-		!ghost && !d->isPlacementPhantom() ? m_weather->blizzardCover() : 0.0f;
+		!ghost && !d->isPlacementPhantom() ? m_weather->localCover(shownAt.x, shownAt.y) : 0.0f;
 	const bool blizzard = cover > 0.0f;
 	const bool snowbind = stealthRec && stealthRec->powerSnow && !ghost;
 	const bool snow = snowbind || blizzard;
@@ -3169,6 +3170,10 @@ void GameWorld::advance(double delta)
 	{
 		// lane WEATHER-1: the weather follows the presented frame's TheGlobalWeatherSystem (never the live logic)
 		const std::shared_ptr<const LogicSnapshot> shown = m_game->presentedSnapshot();
+		if (shown && (shown->weatherDelayX || shown->weatherDelayY))
+			m_weather->front = Vector3(shown->weatherDelayX, shown->weatherDelayY, shown->weatherDelayBase);
+		else
+			m_weather->front = Vector3();
 		m_weather->advance(dt, shown ? shown->globalWeather : 0, shown ? &shown->weatherCasterSide : nullptr);
 	}
 	const double tf = nowMs();
@@ -7656,8 +7661,19 @@ Dictionary GameWorld::get_weather_fx_state() const
 {
 	if (!m_weather) return {};
 	Dictionary state = m_weather->fxState();
+	state["front"] = m_weather->front;
 	state["winter_terrain"] = m_streakWeather != 0;
 	return state;
+}
+
+void GameWorld::set_storm_front(Vector3 axis, Vector3 clock, double shade)
+{
+	if (m_weather)
+	{
+		m_weather->frontShade = static_cast<float>(shade);
+		m_weather->snowAxis = axis;
+		m_weather->snowClock = clock;
+	}
 }
 
 void GameWorld::set_weather_fx_cover(double amount)

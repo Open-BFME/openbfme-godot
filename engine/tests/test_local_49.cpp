@@ -104,7 +104,7 @@ TEST_CASE("LOCAL-49 shader: W3DShaderKey::Vegetation uses abs(N.L) for the direc
 	const ShaderVaryings::Result propVaryings = countW3DVaryings(prop);
 	REQUIRE(varyings.ok);
 	REQUIRE(propVaryings.ok);
-	CHECK(hasSubstr(vegCode, "varying vec3 v_tree_exposure;"));
+	CHECK(hasSubstr(vegCode, "varying vec4 v_tree_exposure;"));
 	CHECK(varyings.used == propVaryings.used + 1);
 	// tolerance: the shader must fit the smallest supported GPU varying budget.
 	CHECK(varyings.used <= ShaderVaryings::kMaxVaryings);

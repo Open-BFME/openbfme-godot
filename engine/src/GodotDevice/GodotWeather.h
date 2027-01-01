@@ -13,6 +13,7 @@
 // Never touches the simulation: it reads the presented snapshot's weather only.
 
 #pragma once
+#include <algorithm>
 
 #include "Common/RandomValue.h"
 #include "GameClient/MapChunks.h"
@@ -61,6 +62,15 @@ public:
 
 	bool loaded() const { return m_client.loaded(); }
 	// Presentation only. A blizzard can coat buildings without adding SNOW to their gameplay flags.
+	Vector3 front, snowAxis, snowClock;
+	float frontShade = -1.0f;
+	float localCover(float x, float y) const
+	{
+		if (snowClock.z <= 0 || m_blizzardCover <= 0) return m_blizzardCover;
+		const float delay = std::clamp(float(x * snowAxis.x + y * snowAxis.y + snowAxis.z), 0.f, 12.f);
+		const float amount = std::clamp((float(snowClock.x) - delay - 6.f) * 2.25f / 19.f, 0.f, 1.f);
+		return std::max(0.f, amount - std::max(0.f, float(snowClock.y) - delay) / 15.f);
+	}
 	float blizzardCover() const { return m_blizzardCover; }
 	void setBlizzardCover(float amount) { m_blizzardCover = amount; }
 	const WeatherClient &client() const { return m_client; }

@@ -296,7 +296,8 @@ vec3 terrain_output(vec2 uv0, vec4 vcol) {
 	if (wfx_enabled > 0.5) {
 		// lane WEATHERFX-1: the Enhanced look's weather on the ground (the Original look never runs this: wfx_enabled stays 0)
 		comp = wfx_terrain(comp, v_wfx_pos, normalize(v_wfx_nrm), normalize(v_wfx_eye - v_wfx_pos), normalize(sun_dir_sage),
-			weather_relit ? weather_terrain_dark : vec3(0.0));
+			weather_relit ? weather_terrain_dark : vec3(0.0),
+			(vcol.rgb + 0.5 * lightning_color) * (overbright ? 2.0 : 1.0), sun_color, v_lts);
 	}
 	vec3 cloud = texture(cloud_tex, v_cloud).rgb;
 	vec3 macro = texture(macro_tex, v_macro).rgb;

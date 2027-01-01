@@ -582,6 +582,7 @@ public:
 	Dictionary get_weather_fx_state() const;
 	// lane WEATHERFX-1: the Enhanced look's wind: the vegetation SwayOffsets drawn times `scale` (1 = retail, the default; presentation only)
 	void set_weather_fx_sway(double scale);
+	void set_storm_front(Vector3 axis, Vector3 clock, double shade);
 	void set_weather_fx_cover(double amount);
 	// lane WEATHERFX-1: the ground height at SAGE (x, y) from the map's height map as loaded (GodotWeather::groundHeight): never waits for the logic
 	// worker (get_ground_height reads the live logic), so the Enhanced weather can place its rain, mist and bolts every render frame

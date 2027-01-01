@@ -3098,6 +3098,7 @@ func _install_weather_fx() -> void:
 	_weather_fx.setup(_world, _camera, _audio, _weather_fx_effects, _env.environment if _env != null else null, _sun)
 	if _game_options != null and _game_options.has_method("weather_fx_detail"):
 		_weather_fx.detail = _game_options.weather_fx_detail()
+	_weather_fx.prepare_blizzard_terrain(_fs)
 	add_child(_weather_fx)
 
 

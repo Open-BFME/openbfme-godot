@@ -29,6 +29,7 @@ const RAIN_DROPS := 8000
 const SNOW_FLAKES := 4500
 const BLIZZARD_COVER_START := 6.0
 const BLIZZARD_COVER_PEAK := BLIZZARD_COVER_START + 19.0 / 2.25
+const TERRAIN_COVER_PEAK := BLIZZARD_COVER_START + 2.0 * (BLIZZARD_COVER_PEAK - BLIZZARD_COVER_START)
 const TREE_COVER_PEAK := BLIZZARD_COVER_START + 18.0
 const STORM_CLEAR_TIME := 15.0
 const SNOW_OPACITY := 0.6
@@ -69,7 +70,8 @@ var _cloud_offset := Vector2.ZERO
 var _rain := 0.0       # 0 .. 1 rain falling now (eased)
 var _snow := 0.0       # 0 .. 1 snow falling now (eased)
 var _wet := 0.0
-var _storm_cover := 0.0
+var _building_cover := 0.0
+var _terrain_cover := 0.0
 var _tree_cover := 0.0
 var _cover := 0.0
 var _gloom := 0.0
@@ -91,6 +93,8 @@ var _sun: DirectionalLight3D # the game's sun (game.gd _apply_lighting): a strik
 var _sun_energy := -1.0       # the sun's own energy while a strike brightens it (-1: not brightened)
 var _last_state := {}
 var _noise_tex: ImageTexture
+var _snow_base: ImageTexture
+var _snow_normal: ImageTexture
 var _env: Environment # the game's environment (the snow grade); null: no grade
 var _grade := 0.0     # 0 .. 1 the snow grade in effect
 const AGX_WHITE := 16.29   # Godot's AgX defaults, the Enhanced look's (game_options.gd apply_look sets no other)
@@ -186,10 +190,37 @@ func _particles(count: int, snow: bool) -> MultiMeshInstance3D:
 
 
 ## a shader global, mirrored in `globals` (the renderer cannot be asked for them at run time; tests read the mirror)
+func _read_terrain_texture(fs: RefCounted, path: String) -> ImageTexture:
+	var image := Image.new()
+	if not fs.file_exists(path) or image.load_tga_from_buffer(fs.read_file(path)) != OK:
+		push_warning("Blizzard terrain unavailable at %s. Using frost tint." % path)
+		return null
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
+
+func prepare_blizzard_terrain(fs: RefCounted) -> void:
+	_set_global("wfx_snow_material", 0.0)
+	if not look_enhanced or not _on("snowcover"):
+		return
+	var path := str(ProjectSettings.get_setting("openbfme/weather/blizzard_terrain", ""))
+	if path.is_empty():
+		return
+	_snow_base = _read_terrain_texture(fs, path + ".tga")
+	_snow_normal = _read_terrain_texture(fs, path + "_nrm.tga")
+	if _snow_base != null and _snow_normal != null:
+		_set_global("wfx_snow_base", _snow_base)
+		_set_global("wfx_snow_normal", _snow_normal)
+		_set_global("wfx_snow_material", 1.0)
+
+
 func _set_global(name: String, value: Variant) -> void:
 	globals[name] = value
 	RenderingServer.global_shader_parameter_set(name, value)
-	if name == "wfx_blizzard" and is_instance_valid(_world) and _world.has_method("set_weather_fx_cover"):
+
+
+func _set_building_cover(value: float) -> void:
+	if is_instance_valid(_world) and _world.has_method("set_weather_fx_cover"):
 		_world.set_weather_fx_cover(value)
 
 
@@ -205,8 +236,20 @@ static func share_noise(texture: Texture2D) -> void:
 	noise_sets += 1
 	RenderingServer.global_shader_parameter_set("wfx_noise_tex", texture)
 
+var _front_axis := Vector3.ZERO
+var _front_clock := Vector3.ZERO
+
+func _publish_front(shade := -1.0) -> void:
+	_set_global("storm_axis", _front_axis)
+	_set_global("storm_clock", _front_clock)
+	if is_instance_valid(_world) and _world.has_method("set_storm_front"):
+		_world.set_storm_front(_front_axis, _front_clock if _front_clock.z == 2.0 else Vector3.ZERO, shade)
 
 func _set_globals_off() -> void:
+	_set_building_cover(0.0)
+	_front_axis = Vector3.ZERO
+	_front_clock = Vector3.ZERO
+	_publish_front()
 	_set_global("wfx_tree_gust", Vector4.ZERO)
 	for g in GLOBALS:
 		_set_global(g, Vector2.ZERO if g == "wfx_cloud_offset" else 0.0)
@@ -233,6 +276,7 @@ func _mask_native_rain(mask: bool) -> void:
 
 
 func _exit_tree() -> void:
+	_set_global("wfx_snow_material", 0.0)
 	_mask_native_rain(false)
 	_set_globals_off()
 	_restore_sun()
@@ -318,6 +362,24 @@ func _process(delta: float) -> void:
 	var weather := int(st.weather)
 	var blizzard := bool(st.get("blizzard", false))
 	var raining := (weather == W_RAINY or weather == W_CLOUDYRAINY) and not blizzard
+	var axis: Vector3 = st.get("front", Vector3.ZERO)
+	var kind := 2.0 if blizzard else (1.0 if raining else 0.0)
+	if kind > 0.0 and axis == Vector3.ZERO:
+		_front_clock = Vector3.ZERO
+		_front_axis = Vector3.ZERO
+	elif kind > 0.0 and (kind != _front_clock.z or _front_clock.y >= 0.0 or axis != _front_axis):
+		_front_axis = axis
+		_front_clock = Vector3(0.0, -1.0, kind)
+	elif _front_clock.z > 0.0:
+		_front_clock.x += delta
+		if kind == 0.0:
+			_front_clock.y = maxf(_front_clock.y, 0.0) + delta
+			if _front_clock.y < 12.0:
+				blizzard = _front_clock.z == 2.0
+				raining = _front_clock.z == 1.0
+			elif _front_clock.y > 102.0:
+				_front_axis = Vector3.ZERO
+				_front_clock = Vector3.ZERO
 	var snowing: bool = bool(st.map_snowing) and bool(st.snow_draw) and not raining
 	var dark: Color = st.darkening
 	var darkness := clampf((dark.r + dark.g + dark.b) / 3.0 / 0.35, 0.0, 1.0) if bool(st.cloud_active) and weather == 1 else 0.0
@@ -335,17 +397,26 @@ func _process(delta: float) -> void:
 	_cover = move_toward(_cover, 1.0 if snowing else 0.0, dt / (120.0 if snowing else 150.0))
 	# Preserve map and seasonal snow independently of the temporary spell.
 	if bool(st.get("winter_terrain", false)) or bool(st.map_snowing):
-		_storm_cover = 0.0
+		_terrain_cover = 0.0
+		_building_cover = 0.0
 		_tree_cover = 0.0
 	else:
 		_tree_cover = _accumulate(_tree_cover, blizzard, _blizzard_age, BLIZZARD_COVER_START, TREE_COVER_PEAK, delta)
-		_storm_cover = _accumulate(_storm_cover, blizzard, _blizzard_age, BLIZZARD_COVER_START, BLIZZARD_COVER_PEAK, delta)
+		_terrain_cover = _accumulate(_terrain_cover, blizzard, _blizzard_age, BLIZZARD_COVER_START, TERRAIN_COVER_PEAK, delta)
+		_building_cover = _accumulate(_building_cover, blizzard, _blizzard_age, BLIZZARD_COVER_START, BLIZZARD_COVER_PEAK, delta)
 	_gloom = move_toward(_gloom, darkness, dt / 2.0)
 	_storm = maxf(_rain, _blizzard)
 	var wind2: Vector2 = st.wind
 	var wind := Vector2(wind2.x, -wind2.y) * 30.0 + Vector2(40.0, 25.0) * _storm # Godot x / z units per second
 	_cloud_offset = Vector2(fmod(_cloud_offset.x + dt * (14.0 + 30.0 * _storm), 100000.0), fmod(_cloud_offset.y + dt * (9.0 + 20.0 * _storm), 100000.0))
 	_update_view()
+	var local := 1.0
+	var shade := -1.0
+	if _front_clock.z > 0.0:
+		var delay := _front_axis.dot(Vector3(_look.x, -_look.z, 1.0))
+		shade = smoothstep(-1.0, 5.0, _front_clock.x - delay) * (1.0 - smoothstep(0.0, 7.0, _front_clock.y - delay))
+		local = smoothstep(-1.0, 2.0, _front_clock.x - delay) * (1.0 - smoothstep(0.0, 6.0, _front_clock.y - delay))
+	_publish_front(shade)
 	# lightning: every retail lightning start (the cloud effect's LightningFX) strikes here too
 	var flashes := int(st.flashes)
 	if blizzard:
@@ -357,7 +428,7 @@ func _process(delta: float) -> void:
 	_flashes = flashes
 	# RotWK's cloud effect rolls its lightning only in the dark phase of CLOUDY, whose WeatherData says HasLightning = No ("Bug #9644"), so the
 	# lightning of RAINY (HasLightning = Yes, Freezing Rain) never shows in retail; this look gives that weather the storm its data asks for
-	if raining and bool(st.get("has_lightning", false)) and _on("storm"):
+	if raining and local > 0.5 and bool(st.get("has_lightning", false)) and _on("storm"):
 		if _next_strike < 0.0:
 			_next_strike = _rng.randf_range(2.5, 5.0)
 		_next_strike -= dt
@@ -377,7 +448,7 @@ func _process(delta: float) -> void:
 		tree_gust = Vector4(offset.x, offset.y, 1.0 / _snow_scale, _blizzard)
 	_set_global("wfx_tree_gust", tree_gust)
 	_update_mist(dt, light)
-	_apply_grade(_snow if _on("snow") or _on("snowcover") else 0.0)
+	_apply_grade(_snow * local if _on("snow") or _on("snowcover") else 0.0)
 	share_noise(_noise_tex)
 	_set_global("wfx_enabled", 1.0)
 	_set_global("wfx_time", _time)
@@ -385,14 +456,15 @@ func _process(delta: float) -> void:
 	_set_global("wfx_ripples", _rain if _on("ripples") and _on("wet") else 0.0)
 	_set_global("wfx_snow", maxf(_cover if _on("snowcover") else 0.0, external_snow_cover))
 	_set_global("wfx_tree_snow", _tree_cover if _on("snowcover") else 0.0)
-	_set_global("wfx_blizzard", _storm_cover if _on("snowcover") else 0.0)
+	_set_building_cover(_building_cover if _on("snowcover") else 0.0)
+	_set_global("wfx_blizzard", _terrain_cover if _on("snowcover") else 0.0)
 	_set_global("wfx_clouds", clampf(_storm * 0.45 + _gloom * 0.35, 0.0, 1.0) if _on("clouds") else 0.0)
 	_set_global("wfx_cloud_offset", _cloud_offset)
 	_set_global("wfx_flash", _flash)
 	_set_global("wfx_gloom", _gloom * 0.5 if _on("mist") else 0.0)
 	if _world.has_method("set_weather_fx_sway"):
 		var gust := 0.5 + 0.5 * sin(_time * 0.6) * sin(_time * 0.23 + 1.0)
-		_world.set_weather_fx_sway(1.0 + (_rain * 1.2 + _storm * 0.8) * (0.6 + 0.8 * gust) if _on("wind") else 1.0)
+		_world.set_weather_fx_sway(1.0 + (_rain * 1.2 + _storm * 0.8) * local * (0.6 + 0.8 * gust) if _on("wind") else 1.0)
 
 
 ## the snow grade (readability, the owner 2026-10-29: "the snow kinda washes out the gameplay"): AgX tone mapping compresses a bright snowy

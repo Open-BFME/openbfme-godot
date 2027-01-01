@@ -464,11 +464,11 @@ void GodotWeather::advance(double seconds, int globalWeather, const std::string 
 	const bool storm = casterSide && !casterSide->empty() && globalWeather == WEATHER_TYPE_RAINY;
 	const float step = static_cast<float>(std::clamp(seconds, 0.0, 0.1) / 7.0);
 	m_front = std::clamp(m_front + (storm ? step : -step), 0.0f, 1.0f);
-	if (m_front > 0.0f)
+	if (m_front > 0.0f || frontShade > 0.0f)
 	{
 		const auto &color = m_client.cloud().settings().darkening;
 		const float channels[] = { color.red, color.green, color.blue };
-		const float amount = 0.5f * m_front * m_front * (3.0f - 2.0f * m_front);
+		const float amount = 0.5f * (frontShade >= 0 ? frontShade : m_front * m_front * (3.0f - 2.0f * m_front));
 		for (int i = 0; i < 3; ++i)
 		{
 			const float floor = channels[i] * amount;

@@ -251,9 +251,10 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	{
 		line("#include \"res://shaders/blizzard_eddy.gdshaderinc\"");
 		line("global uniform float wfx_time;");
+		line("#include \"res://shaders/storm_front.gdshaderinc\"");
 		line("global uniform vec4 wfx_tree_gust;");
 		line("global uniform float wfx_tree_snow;");
-		line("varying vec3 v_tree_exposure;");
+		line("varying vec4 v_tree_exposure;");
 	}
 	line("uniform sampler2D w3d_palette : filter_nearest, repeat_disable;");
 	// material colours: classic = the vertex material (defaultw3d.fxo ColorDiffuse + Opacity, ColorAmbient, ColorEmissive,
@@ -498,12 +499,13 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	{
 		// Height above the root and upward exposure stay attached to the
 		// mesh through wind motion. Keep vertical bark darker than the crown.
-		line("\tv_tree_exposure = vec3(0.0);");
+		line("\tfloat delay = storm_clock.z == 2.0 ? storm_delay(vec2(MODEL_MATRIX[3].x, -MODEL_MATRIX[3].z)) : 0.0;");
+		line("\tv_tree_exposure = vec4(0.0);");
 		line("\tif (wfx_tree_snow > 0.0) {");
 		// Anchor irregular patches to the unswayed branch, seeded by the tree's base.
 		line("\t\tfloat seed = dot(MODEL_MATRIX[3].xz, vec2(0.17, 0.31));");
 		line("\t\tfloat patchiness = sin(dot(p, vec3(0.23, 0.14, 0.35)) + seed) * cos(dot(p, vec3(0.11, -0.29, 0.12)) - seed);");
-		line("\t\tv_tree_exposure = vec3((mat3(MODEL_MATRIX) * VERTEX).y, abs((MODEL_NORMAL_MATRIX * NORMAL).y), patchiness);");
+		line("\t\tv_tree_exposure = vec4((mat3(MODEL_MATRIX) * VERTEX).y, abs((MODEL_NORMAL_MATRIX * NORMAL).y), patchiness, storm_clock.z == 2.0 ? storm_build(delay, 6.0, 18.0, 15.0) : 1.0);");
 		line("\t}");
 		// Enhanced-only: sample the same moving vortex at the root for every
 		// vertex. A slight lag and a flexible crown keep the trunk grounded.
@@ -512,7 +514,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\t\tvec3 eddy = blizzard_eddy(point, wfx_time - 0.22);");
 		line("\t\tvec2 bend = vec2(-eddy.y, eddy.x) * (eddy.z * 0.00050);");
 		line("\t\tfloat height = max(0.0, (mat3(MODEL_MATRIX) * VERTEX).y);");
-		line("\t\tbend *= height * smoothstep(0.0, 16.0, height) * wfx_tree_gust.w;");
+		line("\t\tbend *= height * smoothstep(0.0, 16.0, height) * (storm_clock.z == 2.0 ? storm_density(delay) : wfx_tree_gust.w);");
 		line("\t\tVERTEX += inverse(mat3(MODEL_MATRIX)) * vec3(bend.x, 0.0, bend.y);");
 		line("\t}");
 	}
@@ -736,7 +738,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		// The spatial mask is independent of time. A linear ramp keeps the
 		// first half visible and even the most exposed branches retain colour.
 		line("\t\tfloat exposure = 0.48 * crown + 0.27 * up + 0.36 * v_tree_exposure.z + 0.55 * (tone - 0.32);");
-		line("\t\tfloat cover = wfx_tree_snow * mix(0.055, 0.72, smoothstep(0.10, 0.86, exposure));");
+		line("\t\tfloat cover = min(wfx_tree_snow, v_tree_exposure.w) * mix(0.055, 0.72, smoothstep(0.10, 0.86, exposure));");
 		line("\t\tvec3 winter = vec3(0.89, 0.94, 1.0) * (0.52 + 0.48 * tone);");
 		line("\t\tt0.rgb = mix(t0.rgb, max(t0.rgb, winter), cover);");
 		line("\t}");

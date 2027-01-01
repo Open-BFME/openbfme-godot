@@ -48,6 +48,7 @@ theme/default_font_generate_mipmaps=true
 [openbfme]
 
 rendering/soft_particles=true
+weather/blizzard_terrain="art/terrain/tsnow_car15"
 weather/blizzard_side="Angmar"
 weather/blizzard_sound="Amb_WindCold1"
 weather/blizzard_replaced_sound="ThunderStrikesStereo"
@@ -70,6 +71,14 @@ wfx_wet={
 wfx_ripples={
 "type": "float",
 "value": 0.0
+}
+storm_axis={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+storm_clock={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
 }
 wfx_tree_gust={
 "type": "vec4",
@@ -100,6 +109,18 @@ wfx_flash={
 "value": 0.0
 }
 wfx_gloom={
+"type": "float",
+"value": 0.0
+}
+wfx_snow_base={
+"type": "sampler2D",
+"value": ""
+}
+wfx_snow_normal={
+"type": "sampler2D",
+"value": ""
+}
+wfx_snow_material={
 "type": "float",
 "value": 0.0
 }

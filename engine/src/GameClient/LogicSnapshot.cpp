@@ -13,6 +13,7 @@
 #include "Common/ModelState.h"
 #include "Common/Player.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/GlobalWeatherSystem.h"
 #include "GameClient/HudObjects.h"
 #include "GameClient/Radar.h"
@@ -137,7 +138,28 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 	snap->nextObjectId = logic.getNextObjectID();
 	if (logic.uber() && logic.weather().weather() != 0)
 	{
-		if (const Player *caster = logic.weather().maskPlayer()) snap->weatherCasterSide = caster->getSide();
+		if (const Player *caster = logic.weather().maskPlayer())
+		{
+			snap->weatherCasterSide = caster->getSide();
+			const auto *terrain = logic.terrain();
+			const int slot = caster->getMultiplayerStartIndex();
+			const Waypoint *start = terrain && slot >= 0 ? terrain->findWaypointByName("Player_" + std::to_string(slot + 1) + "_Start") : nullptr;
+			float width, height;
+			if (start && terrain->getExtent(0, width, height) && width > 0 && height > 0)
+			{
+				const auto &p = start->location;
+				if (std::min(p.x, width - p.x) <= std::min(p.y, height - p.y))
+				{
+					snap->weatherDelayX = (p.x <= width / 2 ? 12.f : -12.f) / width;
+					snap->weatherDelayBase = p.x <= width / 2 ? 0.f : 12.f;
+				}
+				else
+				{
+					snap->weatherDelayY = (p.y <= height / 2 ? 12.f : -12.f) / height;
+					snap->weatherDelayBase = p.y <= height / 2 ? 0.f : 12.f;
+				}
+			}
+		}
 	}
 	snap->globalWeather = logic.weather().weather(); // lane WEATHER-1: TheGlobalWeatherSystem + 0x10, what the client weather reads (WeatherClient)
 	snap->hashed = hashed;
