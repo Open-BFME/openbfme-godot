@@ -683,6 +683,11 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				if (!cursor && command != GUI_COMMAND_FOUNDATION_CONSTRUCT) return;
 				if (owner == localPlayer && placements.emplace(built, cursor).second)
 					preparePlacement(*built, ownerColor(owner), cursor);
+				// A blizzard reaches other players' construction choices too.
+				// Prepare their winter variants in the actual owner's colours
+				// before a camera pan reveals a newly built structure.
+				if (spellSnow && owner != localPlayer)
+					prepareSnow(built, ownerColor(owner));
 				addBuilding(*built, ownerColor(owner));
 			}, o);
 		}

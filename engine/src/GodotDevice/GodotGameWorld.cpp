@@ -1658,6 +1658,25 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	t0 = nowMs();
 	refresh_shroud(true);
 	refresh_views(0.0);
+	// The initial frustum omits distant structures and units. Prepare the
+	// eligible passes while covered, leaving visibility and budget decisions
+	// to the ordinary per-frame admission path.
+	const double passStart = nowMs();
+	for (const auto &view : m_views)
+	{
+		if (!view.valid || !view.occlusionEligible) continue;
+		for (const auto index : view.occlusionCalls)
+		{
+			const auto &entry = view.entries[index];
+			if (entry.instance < 0 || entry.occlusion != 0) continue;
+			const auto model = m_dynamicModels.find(entry.model);
+			if (model == m_dynamicModels.end() || model->second < 0) continue;
+			dyn->prepare_occlusion(model->second,
+				(view.occlusionEligible & RTS3DSceneOcclusion::ROLE_OCCLUDER) != 0,
+				(view.occlusionEligible & RTS3DSceneOcclusion::ROLE_OCCLUDEE) != 0);
+		}
+	}
+	timings["offscreen_passes_ms"] = timing::elapsedMs(passStart);
 	profile.work = {};
 	dyn->update_now();
 	timings["live_layer_ms"] = timing::elapsedMs(t0);
@@ -2317,10 +2336,10 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	const bool snow = snowbind || blizzard;
 	const float previousSnow = v.snowAmount;
 	v.snowAmount = std::clamp(previousSnow + float(snowbind ? m_snowStep : -m_snowStep), cover, 1.0f);
-	// Leaving full cover must restore the two-texture material even when
-	// the blizzard is still visible or Snowbind just expired.
+	// At full cover the source weight reaches zero. Keep the same mesh,
+	// texture bindings and occlusion passes through the thaw.
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged ||
-		snow != v.powerSnow || ((previousSnow == 1.0f) != (v.snowAmount == 1.0f)) ||
+		snow != v.powerSnow ||
 		(previousSnow > 0.0f && v.snowAmount == 0.0f);
 	v.powerSnow = snow;
 	// lane TINT-1: RW 0x46F75A: the drawable's tint shifts the lights of everything it draws
@@ -2481,7 +2500,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				swappedModel = (!coloredModel.empty() ? coloredModel : ev.rawLowered) + ev.swapSuffix;
 				// Once fully covered, use the same single-texture material as
 				// a winter map. Retain the swap list for the reverse transition.
-				if (ev.spellSwaps && v.snowAmount < 1.0f) swappedModel += "|spell-snow";
+				if (ev.spellSwaps) swappedModel += "|spell-snow";
 			}
 			const std::string &plainModel = !swappedModel.empty() ? swappedModel : !coloredModel.empty() ? coloredModel : shown ? ev.rawLowered : kNoModel;
 			// lane GLOW-1 (S-5231): a draw module with GlowEnabled gets a model of its own (the glow layer is a property of the model's draws), so another
@@ -2530,7 +2549,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 						if (!lighting.empty()) dyn->Set_Build_Lighting(lighting);
 						if (!swappedModel.empty())
 						{
-							dyn->Set_Build_Texture_Swaps(*f.textureSwaps, ev.spellSwaps && v.snowAmount < 1.0f); // taken by the add below (and add_model_colored's)
+							dyn->Set_Build_Texture_Swaps(*f.textureSwaps, bool(ev.spellSwaps)); // taken by the add below (and add_model_colored's)
 						}
 						if (!selModel.empty())
 						{
