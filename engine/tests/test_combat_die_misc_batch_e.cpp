@@ -455,6 +455,7 @@ TEST_CASE("Batch E: BoneFXUpdate spawns OCL at object position deterministically
 				"  End\n"
 				"  Behavior = BoneFXUpdate ModuleTag_BoneUpdate\n"
 				"    PristineOCL1 = Bone:MISSINGBONE OnlyOnce:Yes 0 0 OCL:BatchBoneOCL\n"
+				"    PristineParticleSystem1 = Bone:MISSINGBONE OnlyOnce:Yes 0 0 PSys:None\n"
 				"  End\n"
 				"End\n");
 			REQUIRE_MESSAGE(error.empty(), error);
@@ -464,12 +465,18 @@ TEST_CASE("Batch E: BoneFXUpdate spawns OCL at object position deterministically
 
 	BoneOCLWorld world;
 	REQUIRE(world.logic->combat().launchOffsets() == nullptr);
+	const ThingTemplate *hostTmpl = world.w.things.findTemplate("BoneOCLHost");
+	REQUIRE(hostTmpl != nullptr);
+	const auto *boneData = dynamic_cast<const BoneFXUpdateModuleData *>(nugget(*hostTmpl, "BoneFXUpdate")->data.get());
+	REQUIRE(boneData != nullptr);
+	CHECK(boneData->particles[0][0].name.empty() == true);
 	Object *host = world.unit("BoneOCLHost", 'A', 210.0f, 220.0f);
 	REQUIRE(host != nullptr);
 	for (int phase = 1; phase <= 6; ++phase)
 	{
 		world.logic->update(phase);
 	}
+	CHECK(world.logic->fxEvents().total() == 0u);
 	int spawned = 0;
 	for (Object *obj = world.logic->getFirstObject(); obj; obj = obj->getNextObject())
 	{

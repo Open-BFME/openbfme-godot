@@ -110,7 +110,8 @@ void BoneFXUpdateModuleData::parseEntry(INI *ini, void *instance, void *, const 
 		throw INIException(3, "unexpected BoneFXUpdate effect kind");
 	}
 	entry.name = ini->getNextToken();
-	if (kind == ROW_FX && !FXEventLog::isFXName(entry.name))
+	// RW 0x73A302 (FXList) / RW 0x73AECB (ParticleSystemTemplate): None stores NULL (matches TransitionDamageFX; client stores validate names under S-686).
+	if ((kind == ROW_FX || kind == ROW_PARTICLE) && !FXEventLog::isFXName(entry.name))
 	{
 		entry.name.clear();
 	}

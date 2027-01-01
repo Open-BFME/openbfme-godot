@@ -356,7 +356,7 @@ bool AIUpdateInterface::aiAttackObject(Object *victim, CommandSourceType source,
 	return true;
 }
 
-// BFME2 1.06 0x0026DD89: validate the heal pad, then enter it through the existing command path.
+// RW 0x0066E078 / BFME2 0x0066DD89: validate the heal pad (RW 0x0082C798 / BFME2 0x0081BE93), then enter it (RW 0x0066C5A4 / BFME2 0x0066C347).
 void AIUpdateInterface::aiGetHealed(Object *healDepot, CommandSourceType source)
 {
 	if (ActionManager::canGetHealedAt(getObject(), healDepot, source))
