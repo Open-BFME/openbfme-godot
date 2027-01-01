@@ -169,6 +169,8 @@ void CreateCrateDie::onDie(const Event &event)
 			continue;
 		}
 
+		// RW 0x00888959..0x0088895D (createCrate RW 0x008887D6 / BFME2 0x00885565): retail passes NULL team to ThingFactory::newObject,
+		// then assigns the maker's controlling player's default team afterwards in onDie if ownedByMaker is set.
 		Object *crate = logic.things().newObject(logic, crateTemplate, nullptr, ObjectStatusMaskType{});
 		if (!crate)
 		{
@@ -180,6 +182,8 @@ void CreateCrateDie::onDie(const Event &event)
 		world->adapterFor(*crate).setLayer(objectLayer);
 		if (crateData->ownedByMaker)
 		{
+			// RW 0x00888AFF..0x00888B16 / BFME2 0x0088588E..0x008858A5: retail calls crate->setTeam(maker->getDefaultTeam())
+			// (player + 0x30C in RotWK, + 0x2EC in BFME2) after createCrate returns.
 			const Player *maker = object->getControllingPlayer();
 			if (maker)
 			{
