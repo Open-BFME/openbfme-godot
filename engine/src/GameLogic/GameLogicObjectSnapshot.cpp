@@ -382,6 +382,11 @@ void GameLogic::validateTunnelNetworks(const std::vector<const TunnelTracker *> 
 		{
 			continue;
 		}
+		if (networks[n]->tunnelCount() != networks[n]->tunnelIds().size())
+		{
+			throw XferException(nameOf(n) + " says it has " + std::to_string(networks[n]->tunnelCount()) + " " + kind + "s, but lists "
+			                    + std::to_string(networks[n]->tunnelIds().size()));
+		}
 		for (ObjectID id : networks[n]->tunnelIds())
 		{
 			const Object *t = findObjectByID(id);

@@ -348,17 +348,10 @@ void LogicBridges::xfer(Xfer &x)
 					throw XferException("bridge tower " + std::to_string(towerId) + " is listed twice by the snapshot's bridges");
 				}
 				const Object *towerObj = m_logic.findObjectByID(towerId);
-				if (b.bridgeObjectID != INVALID_ID)
+				if (towerObj && !towerObj->getBodyModule())
 				{
-					if (!towerObj || !towerObj->getBodyModule())
-					{
-						throw XferException("the snapshot's bridge '" + b.templateName + "' names tower " + std::to_string(towerId)
-						                    + ", which is not a tower object with a Body in the snapshot");
-					}
-				}
-				else if (towerObj && !towerObj->getBodyModule())
-				{
-					throw XferException("the snapshot's bridge '" + b.templateName + "' names tower " + std::to_string(towerId) + ", which has no Body");
+					throw XferException("the snapshot's bridge '" + b.templateName + "' names tower " + std::to_string(towerId)
+					                    + ", which is not a tower object with a Body in the snapshot");
 				}
 			}
 		}

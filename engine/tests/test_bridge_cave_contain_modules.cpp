@@ -1693,6 +1693,34 @@ TEST_CASE("bridge: a bridge without a roads.ini block still syncs curDamageState
 		XferLoad l(bad);
 		CHECK_THROWS_WITH_AS(f.logic->bridges().xfer(l), doctest::Contains("is not a tower object with a Body"), XferException);
 	}
+	// A crafted cave TunnelTracker whose m_tunnelCount disagrees with m_tunnelIds.size() is rejected on load
+	{
+		ModuleWorld c;
+		c.built("TestCave", 'A', 200.0f, 700.0f);
+		std::vector<std::uint8_t> bytes;
+		c.logic->gameState().saveBlocks({ "obfme:TunnelTracker" }, bytes);
+		// Tail layout: u32 m_tunnelCount (4) + u32 nemesis (4) + u32 nemesisFrame (4) + empty bridges (5) + empty mineshafts (5) + "SG_EOF" (7) = 29 bytes
+		const size_t countPos = bytes.size() - 29u;
+		REQUIRE(bytes.at(countPos) == 1u);
+		bytes[countPos] = 2u;
+		CHECK_THROWS_WITH_AS(c.logic->gameState().loadBlocks({ "obfme:TunnelTracker" }, bytes),
+			doctest::Contains("says it has 2 caves, but lists 1"), XferException);
+	}
+	// A live bridge whose tower was deleted via destroyObject (NAMED_DELETE) still saves and loads cleanly
+	savedGameGoesOn(
+		[](ModuleWorld &g) {
+			Object *b = g.bridge();
+			g.logic->destroyObject(g.tower(b, BRIDGE_TOWER_FROM_LEFT));
+			g.frames(2);
+		},
+		4,
+		[](ModuleWorld &g) {
+			REQUIRE(g.logic->bridges().size() == 1u);
+			const LogicBridge &lb = g.logic->bridges().bridges().front();
+			CHECK(g.byId(lb.bridgeObjectID) != nullptr);
+			CHECK(g.byId(lb.towerObjectID[BRIDGE_TOWER_FROM_LEFT]) == nullptr);
+			CHECK(g.byId(lb.towerObjectID[BRIDGE_TOWER_TO_RIGHT]) != nullptr);
+		});
 }
 
 TEST_CASE("mineshaft portal: damaged saves fail with named errors and runtime missing waypoints are reported")

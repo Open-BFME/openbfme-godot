@@ -282,7 +282,7 @@ void CaveContain::leaveNetwork()
 	{
 		return;
 	}
-	if (!t->onTunnelDestroyed(*self, self->logic()))
+	if (!t->onTunnelDestroyed(*self, self->logic()) && !t->tunnelIds().empty())
 	{
 		// RW 0x8FA512 .. 0x8FA558: the occupants that entered by this cave count as entered by the first cave left (Object::onContainedBy RW 0x6901AE)
 		Object *first = self->logic().findObjectByID(t->tunnelIds().front());
