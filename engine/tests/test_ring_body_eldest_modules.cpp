@@ -655,11 +655,12 @@ TEST_CASE("ring/body/eldest review regressions: BroadcastStealth TriggeredBy, Oa
 		REQUIRE(oath != nullptr);
 		REQUIRE(oath->findModule("OathbreakerBody") != nullptr);
 		CHECK(oath->findModule("OathbreakerBody")->xferClass() == typeid(OathbreakerBody));
+		const ObjectID oathId = oath->getID();
 		std::vector<std::uint8_t> snapshot;
 		w.logic->gameState().saveBlocks({ "obfme:Objects" }, snapshot);
 		REQUIRE(!snapshot.empty());
 		w.logic->gameState().loadBlocks({ "obfme:Objects" }, snapshot);
-		Object *oathLoaded = w.logic->findObjectByID(oath->getID());
+		Object *oathLoaded = w.logic->findObjectByID(oathId);
 		REQUIRE(oathLoaded != nullptr);
 		CHECK(oathLoaded->getBodyModule()->getHealth() == 100.0f);
 
