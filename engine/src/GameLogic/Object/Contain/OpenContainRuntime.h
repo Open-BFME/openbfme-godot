@@ -35,6 +35,7 @@
 #include <vector>
 
 class AIUpdateInterface;
+class ModuleFactory;
 struct DieMuxData;
 struct OpenContainModuleData;
 
@@ -44,6 +45,7 @@ public:
 	OBFME_MODULE_XFER(OpenContain) // lane SAVE-4b
 	OpenContain(Thing *thing, const ModuleData *data, const OpenContainModuleData &open, const DieMuxData &dieMux);
 	~OpenContain() override;
+	static void registerClass(ModuleFactory &modules);
 
 	// ---- BehaviorModule ----
 	ContainModuleInterface *getContain() override { return this; }

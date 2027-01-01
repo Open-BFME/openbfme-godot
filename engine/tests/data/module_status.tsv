@@ -56,7 +56,7 @@ BannerCarrierUpdate	Behavior	ported
 
 BaseUpgrade	Behavior	ported
 
-BattlePlanUpdate	Behavior	missing
+BattlePlanUpdate	Behavior	ported
 
 BeaconClientUpdate	ClientUpdate	ported
 
@@ -150,7 +150,7 @@ DelayedWeaponSetUpgradeUpdate	Behavior	ported
 
 DeletionUpdate	Behavior	ported
 
-DemoTrapUpdate	Behavior	missing
+DemoTrapUpdate	Behavior	ported
 
 DeployStyleAIUpdate	Behavior	ported
 
@@ -264,7 +264,7 @@ HeroModeSpecialAbilityUpdate	Behavior	ported
 
 HighlanderBody	Behavior	ported
 
-HijackerUpdate	Behavior	missing
+HijackerUpdate	Behavior	ported
 
 HitReactionBehavior	Behavior	ported
 
@@ -326,7 +326,7 @@ MaxHealthUpgrade	Behavior	ported
 
 MineshaftPortalBehaviour	Behavior	missing
 
-MissileUpdate	Behavior	missing
+MissileUpdate	Behavior	ported
 
 ModelConditionAudioLoopClientBehavior	ClientBehavior	ported
 
@@ -340,7 +340,7 @@ MoneyCrateCollide	Behavior	ported
 
 MonitorConditionUpdate	Behavior	ported
 
-MonsterDockUpdate	Behavior	missing
+MonsterDockUpdate	Behavior	ported
 
 NotifyTargetsOfImminentProbableCrushingUpdate	Behavior	ported
 
@@ -358,7 +358,7 @@ OilSpillUpdate	Behavior	ported
 
 OneRingPenaltyUpdate	Behavior	ported
 
-OpenContain	Behavior	missing
+OpenContain	Behavior	ported
 
 PartTheHeavensUpdate	Behavior	ported
 
@@ -390,13 +390,13 @@ ProjectileStreamUpdate	Behavior	ported
 
 ProneUpdate	Behavior	ported
 
-PropagandaTowerBehavior	Behavior	missing
+PropagandaTowerBehavior	Behavior	ported
 
 QueueProductionExitUpdate	Behavior	ported
 
 RadarMarkerClientUpdate	ClientUpdate	missing
 
-RadarUpdate	Behavior	missing
+RadarUpdate	Behavior	ported
 
 RadarUpgrade	Behavior	ported
 
@@ -420,7 +420,7 @@ RefundDie	Behavior	ported
 
 RemoveUpgradeUpgrade	Behavior	ported
 
-RepairDockUpdate	Behavior	missing
+RepairDockUpdate	Behavior	ported
 
 RepairSpecialPower	Behavior	ported
 

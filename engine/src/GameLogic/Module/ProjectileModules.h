@@ -165,8 +165,8 @@ public:
 	int bounceIndex() const { return m_altCurve; }
 	float heightScale() const { return m_heightScale; }
 
-	// RW 0x85EBEE
-	void projectileFireAtObjectOrPosition(const Object *victim, const Coord3D *victimPos);
+	// RW 0x85EBEE / BFME2 RVA 0x0045BB8A (virtual in retail vtable, overridden by MissileUpdate at BFME2 RVA 0x004A7732)
+	virtual void projectileFireAtObjectOrPosition(const Object *victim, const Coord3D *victimPos);
 	// RW 0x85E658: false never happens in the binary (kept for the shape)
 	bool calcFlightPath(bool recalcNumSegments);
 	// RW 0x85F08A
