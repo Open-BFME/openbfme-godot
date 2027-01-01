@@ -115,6 +115,13 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 | combat | a player's orders and the speeds of a group | an attack-move matches them (RW `0x77AAEE`), the next order frees them (RW `0x76FD04`, `0x77A342`) | neither (`0x778584`, `0x778596`, `0x779693`, `0x778608`, `0x777EDB`, `0x777F55`, `0x778A65`) | the same test |
 | combat | a unit near its target and its group's speed (`AIAttackState::leavesGroupSpeedNearTarget`) | a human player's unit leaves it (RW `0x75110F .. 0x7511D7`) | stays at it (`0x74F758`) | `test_attack_approach_move_parity.cpp` |
 | skirmish AI | the attack tactics it draws from (`SkirmishAIEditionRules.h`) | ten, with `FormationAttack`, `PincerAttack` and `FeintAttack` (RW `0x90BE31`) | five, each once (`0x905E5D .. 0x905F6E`); what its siege and base tactics ask is not ported (`S-7940`) | `test_bfme2_combat_weapons_parity.cpp` |
+| modules | a capture ability before its unit is in range (`ModuleEditionRules.h`, as all the module rows without a name) | in use from the start, so a new order or a defection breaks it off (RW `0x851CE3 .. 0x851CFD`) | in use only within range, as any other ability (`0x84EF1B`) | `test_bfme2_modules_special_upgrade_body_edition.cpp` |
+| modules | `AutoHealBehavior`'s `HealOnlyIfNotUnderAttack` on a battalion | stops for a hit on its men (RW `0x855571 .. 0x85559E`) | looks at the battalion object's own body, so hits on the men do not stop it (`0x852519 .. 0x852551`) | the same test |
+| modules | `PlayerHealSpecialPower` used without a target | recharges once more after the heal, also when the power is paused (RW `0x8CC5D2 .. 0x8CC5DC`) | no second recharge (`0x8C81AE .. 0x8C81B4`) | the same test |
+| modules | the object that `ToggleMountedSpecialAbilityUpdate`'s `MountedTemplate` makes | gets the old one's team (RW `0x8B1565 .. 0x8B156D`), target, script name and last order (the last three not ported, `S-861`) | stays in its player's default team (`0x8ADE7D .. 0x8ADEFA`) | the same test |
+| modules | a special power's `UnitCost` | a battalion with too few men is refused, and the men are spent (RW `0x82D622`, `0x82DA19`, `0x82E001`, `0x855042`, `0x85521F`) | no such cost (`0x81CD14`, `0x81D0D1`, `0x81D654`, `0x8521E3`, `0x8522A4`) | the same test |
+| modules | `SpecialAbilityUpdate`'s `TriggerModelCondition` | shown when the unpacking starts (RW `0x853913 .. 0x853927`) | no such step (`0x8508B7`) | the same test |
+| modules | the SNOW or NIGHT look when a modifier list that set it ends on a snowy map or a map at night (`AttributeModifierPool::restoreMapConditions`) | stays (RW `0x8058F9 .. 0x805959`) | goes with the list (`0x803CA8`) | `test_timed_modifiers.cpp` (snow) |
 | client shell | absent GameData `ShellMapOn` | an error (RotWK's data sets it) | GlobalData's constructor default 1 (`0x6369FD`) | `test_bfme2mode0.cpp` |
 | audio | enter-action voice response ids (`AudioEditionRules.h`) | enter `0xB9`, contest `0xBA`, slaughter `0xCB`, deliver ring `0xCC` (RW `0x82CEFB`, picker RW `0x8DEDBB`) | enter `0xAF`, contest `0xB0`, slaughter `0xC1`, deliver ring `0xC2` (`0x81C5F6`, picker `0x8DAAFD`) | `test_bfme2_audio_campaign_edition.cpp`, `test_unit_voice.cpp` |
 | audio | a sound-effect loop refused at its due-time play check | rolls another delay and stays queued (RW `0x461A83`) | drops the request (`0x46236D`) | `test_bfme2_audio_campaign_edition.cpp`, `test_audio3.cpp` |
@@ -193,13 +200,44 @@ vtable slots. The functions the census lists as BFME2-only in this code hold no
 rule of their own: RotWK has the same code under another address, or they are
 getters, constructors and the sizes of name lists.
 
-The audit also read two differences that belong to other systems. They still
-run by RotWK's rules in a BFME2 game:
+The audit also read one difference that belongs to another system. It still
+runs by RotWK's rules in a BFME2 game:
 
-- `PlayerHealSpecialPower` starts its own recharge in RotWK only (RW
-  `0x8CC5D2 .. 0x8CC5DC`, BFME2 `0x8C8198`; special powers);
 - BFME2's own group speed has no band for leaders (BFME2 `0x76DF92`, RW
   `0x77005F`; AI).
+
+### Special powers, upgrades, bodies and other modules
+
+The 172 module classes of the special power, special ability, upgrade, body,
+die, create, damage, emotion, modifier and aura families were compared in both
+`game.dat` files: every virtual function, constructor and field default, and
+what they call, three calls deep. Both games register the same classes, but for
+`SummonReplacementSpecialAbilityUpdate` (the INI row above). The real
+differences are the `modules` rows above, plus two that live in
+`CoreEditionRules.h` under `engine core` (`DamageFilteredCreateObjectDie`
+without a killer and the landing cell check). The three functions that decide
+whether a power may be used (`ActionManager::canDoSpecialPower`, `...AtObject`,
+`...AtLocation`) were compared with them, type by type: they differ only in the
+unit cost and the landing rows.
+
+The census still counts many of these functions as divergent or RotWK-only.
+RotWK has 36 words of upgrade bits (BFME2 32) and 33 command slots (BFME2 32),
+so offsets, sizes and vtable slots differ; and the mapped ranges also hold
+small neighbouring functions and line numbers. `RemoveUpgradeUpgrade` only
+formats an error text in RotWK and drops it. The functions the census lists as
+BFME2-only in this code hold no rule of their own: 654 of 665 have a twin of
+the same shape in RotWK under another address, and the other 11 were read and
+match a RotWK function (or are one of the rows above).
+
+Not rows, because a BFME2 game cannot reach them: the 5 frame limit of
+`BECOME_UNDEAD_ONCE` (RW `0x889141`) and the status `SUMMONING_REPLACEMENT` (RW
+`0x854F10`); BFME2 knows neither name. Two more differences were read and
+belong to the AI. They still run by RotWK's rules, or are not ported:
+
+- `AISpecialPowerUpdate` picks its power in another way (RW `0x8B714F`, BFME2
+  `0x8B303F`);
+- RotWK notes the end of an ability in a record of the unit's team (RW
+  `0x853413 .. 0x853452`, `0x7A1C0D`; BFME2 `0x8502CE` has no such step).
 
 ### Engine core
 
@@ -307,7 +345,9 @@ check, and no game file goes to a hosted runner.
    (`engine/src/Common/IniEditionRules.h`). BFME2's own data uses none of them.
 3. **Real divergences: 573 functions**, ported per subsystem:
    - AI 148
-   - objects / modules 124
+   - objects / modules 124 (**part done**: the special power, upgrade, body, die,
+     create, damage, emotion and aura modules, see the `modules` variants above;
+     the other module families are open)
    - engine core 107 (**done** but the team pool and a lobby rule, `S-7960` and
      `S-7961`; see "Engine core" above)
    - combat 45 (**done** but BFME2's siege and base tactics, `S-7940`; see the

@@ -238,6 +238,7 @@ public:
 	PlayerHealSpecialPower(Thing *thing, const PlayerHealSpecialPowerModuleData *data);
 	const PlayerHealSpecialPowerModuleData *data() const { return m_data; }
 
+	void doSpecialPower(unsigned options) override; // RW 0x8CC5B7 / BFME2 0x8C8198
 	// RW 0x8CC4B4 / 0x8CC37B: the effect of the power at `pos` (see the file comment); returns the number of objects healed
 	int healAt(const Coord3D &pos);
 	// the client / unported parts healAt met (FX shown, OCLs to create): counted, never dropped (S-529)
