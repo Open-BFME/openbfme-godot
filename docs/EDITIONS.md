@@ -85,6 +85,11 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 |---|---|---|---|---|
 | skirmish AI | FarmKillSquad team priority (`SkirmishAIEditionRules.h`) | 500 (RW `0x9BB49D`) | 30 (`0x9AD00B`) | `tools/retail_oracle/test_edition_oracle.py` (both game.dat files) |
 | projectiles | pre-landing scare relationship mask (`BezierProjectileBehaviorModuleData::preLandingRelationshipMask`) | 7, every object (RW `0x85F31A`) | 3 (enemies, neutral), or 7 with `PreLandingEmotionAffectsAllies` (`0x85C2B8 .. 0x85C2D4`) | `test_bfme2mode0.cpp`; the one BFME2 user, `MordorCatapultHumanHeadsProjectile`, says `No` |
+| structures | a produced horde and the building's rally point (`StructureEditionRules.h`, as all the structure rows) | ordered there as soon as its last man is out of the door (RW `0x8A3D23 .. 0x8A3D32`) | stands until its men have walked to their places, then goes; an order given before that wins (`0x8A065C .. 0x8A0665`, `0x89ABEB .. 0x89AC28`) | `test_bfme2_castles_structures_parity.cpp` |
+| structures | `buildObjectNow` of a horde by a builder | completed without its producer, so its men stand at once (RW `0x7979D4 .. 0x797A02`) | completed with its producer: no men from `InitialPayload` (`0x795511`) | the same test |
+| structures | command set slots looked at for a Sell button or an offered unit | 33 (RW `0x793D8E`, `0x7950E2`) | 32 (`0x7919CB`, `0x792C81`) | the same test |
+| structures | the computer's open gate with none of its units near | closes (RW `0x8B4DA6`) | closes only when an enemy is near (`0x8B0C9E`) | the same test |
+| structures | an object put somewhere by `Object::teleportTo` (foundations, production exits) | its AI idles as on a player's order, unless it is leaving a factory (RW `0x696EE3 .. 0x696EF7`) | always as on the AI's own (`0x69668B`) | the same test |
 | hordes | a man who joins a horde takes its rank (`HordeContain::menJoinAtItsRank`) | yes (RW `0x872D50`) | no: only his kind's experience in the horde counts (`0x86FA46` has no such call) | `test_horde_replacement_men.cpp` |
 | client shell | absent GameData `ShellMapOn` | an error (RotWK's data sets it) | GlobalData's constructor default 1 (`0x6369FD`) | `test_bfme2mode0.cpp` |
 | economy | command points in a multiplayer game (`EconomyEditionRules.h`, as all the economy rows) | the multiplayer pair of the player count only for game kind 3; the two player pair for the other kinds; the solo and AI numbers in a War of the Ring battle (RW `0x6A7C86`) | the pair of the live player count in every multiplayer game (`0x6A71BC`) | `test_bfme2_edition_economy_fields.cpp` |
@@ -109,6 +114,17 @@ including the other divergent functions below.
 Under the switch the real client runs a BFME2 skirmish end to end on BFME2
 1.06's archives alone: BFME2's menus, its skirmish lobby, the load screen and
 the game with the HUD. No load error and no client error.
+
+### Castles and structures
+
+Every function the castle, construction, production exit, gate and wall code
+cites was compared in both `game.dat` files. The real differences are the
+`structures` rows above, and one in code that is not ported in either edition:
+the wall between two standing hubs (`S-7910`). The castle, castle member,
+foundation, self-building, rebuild hole, collapse, topple, gate door and wall
+upgrade code behaves the same in both games. The census still counts some of it
+as divergent or RotWK-only, because the mapped ranges also hold small
+neighbouring functions, line numbers or changed struct sizes.
 
 ### The oracle check (deliverable d)
 
@@ -167,7 +183,8 @@ check, and no game file goes to a hosted runner.
    - script engine 35
    - horde 27
    - INI 20
-   - castles 15
+   - castles 15 (**done** but the wall between two hubs, `S-7910`; see the
+     `structures` variants above)
    - economy 8 (**done**, see the variants above)
    - ...
 

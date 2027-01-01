@@ -19,11 +19,13 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/HordeAIUpdate.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
+#include "GameLogic/StructureEditionRules.h"
 #include "Libraries/WWVegas/WWMath/quat.h"
 
 #include <cstddef>
@@ -383,7 +385,7 @@ void QueueProductionExitUpdate::setRallyPoint(const Coord3D *pos)
 	m_rallyPointExists = true;
 }
 
-// RW 0x8A3BF8
+// RW 0x8A3BF8 / BFME2 0x8A0547
 void QueueProductionExitUpdate::releaseLastExit()
 {
 	Object *producer = getObject();
@@ -408,7 +410,8 @@ void QueueProductionExitUpdate::releaseLastExit()
 	Player *pl = producer->getControllingPlayer();
 	const bool bfme1 = producer->getTemplate() && producer->getTemplate()->bfme1Data();
 	const bool c = pl != nullptr && (pl->getPlayerType() == PLAYER_HUMAN || (!bfme1 && logic.skirmishAI().findAI(pl->getPlayerIndex()) != nullptr));
-	if (!(c && !m_data->m_useReturnToFormation))
+	const bool returned = !(c && !m_data->m_useReturnToFormation);
+	if (returned)
 	{
 		AICommand cmd;
 		cmd.type = AICMD_HORDE_RETURN_TO_FORMATION;
@@ -420,6 +423,16 @@ void QueueProductionExitUpdate::releaseLastExit()
 	{
 		return;
 	}
+	if (!StructureEditionRules::hordeMarchesToRallyAtOnce(logic.edition()))
+	{
+		// BFME2 0x8A065C .. 0x8A0665: the point is only stored in the horde (slot 0x244). HordeAIUpdate::update takes it; a horde object with another AI never does
+		if (HordeAIUpdate *hordeAI = dynamic_cast<HordeAIUpdate *>(host->getAIUpdateInterface()))
+		{
+			hordeAI->storeRallyPoint(m_rallyPoint, !returned);
+		}
+		return;
+	}
+	// RW 0x8A3D23 .. 0x8A3D32, after the same store (RW 0x8A3D1D), which that order makes idle (HordeAIUpdate.h)
 	if (hasAIModule(*host))
 	{
 		AICommand cmd;

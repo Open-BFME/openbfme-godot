@@ -1955,6 +1955,13 @@ void HordeAIUpdate::crc(StateHasher &h) const
 	h.addU64(m_contactRefreshes);
 	h.addBool(m_newTarget);
 	h.addU64(m_swarmTicks);
+	if (m_hasStoredRally) // only a BFME2 1.06 building stores one (QueueProductionExitUpdate::releaseLastExit): RotWK's hash is unchanged
+	{
+		h.addBool(m_rallyAfterWalk);
+		h.addFloat(m_storedRally.x);
+		h.addFloat(m_storedRally.y);
+		h.addFloat(m_storedRally.z);
+	}
 }
 
 const char *HordeAIUpdate::squishStopLine()
