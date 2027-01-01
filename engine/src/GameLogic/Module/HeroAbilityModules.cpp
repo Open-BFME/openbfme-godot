@@ -30,6 +30,7 @@
 #include "Common/SpecialPower.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
+#include "GameLogic/CoreEditionRules.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/AI/AIEmotionStates.h"
@@ -494,6 +495,10 @@ void DamageFilteredCreateObjectDie::onDie(const DieModuleInterface::Event &event
 	if (m_data->m_instantType == event.damageSubType) // RW 0x8892E9
 	{
 		Object *src = logic.findObjectByID(event.sourceId);
+		if (!src && !CoreEditionRules::instantDeathRemovesBodyWithoutKiller(logic.edition()))
+		{
+			return; // BFME2 0x886066
+		}
 		if (src && src->friend_allowUndeadKill(event.damageSubType, logic.getFrame())) // RW 0x889141
 		{
 			create(src);

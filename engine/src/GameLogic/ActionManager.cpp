@@ -11,6 +11,7 @@
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Combat/CombatQueries.h"
+#include "GameLogic/CoreEditionRules.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -237,7 +238,8 @@ bool moduleAllows(Object &obj, SpecialPowerModuleInterface &m, const SpecialPowe
 	return true;
 }
 
-// TheTerrainLogic vslots 0x50 (isCliffCell) / 0x58 (ImpassabilityToPlayers plane, MAP-1's planeA) at the location (fld / fstp of the floats: exact)
+// TheTerrainLogic vslots 0x50 (isCliffCell) / 0x58 (ImpassabilityToPlayers plane, MAP-1's planeA) at the location (fld / fstp of the floats: exact); BFME2 asks
+// the first one only (CoreEditionRules.h)
 bool cliffOrImpassable(GameLogic &logic, const Coord3D &loc)
 {
 	const PathfindTerrain *terrain = terrainOf(logic);
@@ -245,7 +247,8 @@ bool cliffOrImpassable(GameLogic &logic, const Coord3D &loc)
 	{
 		throw std::logic_error("ActionManager RW 0x82E184: the game has no terrain");
 	}
-	return terrain->isCliffCell(loc.x, loc.y) || terrain->impassableToPlayers(loc.x, loc.y);
+	return terrain->isCliffCell(loc.x, loc.y) ||
+		(CoreEditionRules::powerAvoidsCellsImpassableToPlayers(logic.edition()) && terrain->impassableToPlayers(loc.x, loc.y));
 }
 
 // RW 0x82E913's table (types 10 .. 0x9E)
@@ -874,7 +877,7 @@ bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialP
 			return false;
 		}
 	}
-	// RW 0x82E184: 0x38, 0x41 and 0x8C: no cliff and no ImpassabilityToPlayers cell at the location
+	// RW 0x82E184 / BFME2 0x81D78A: 0x38, 0x41 and 0x8C: no cliff and, in RotWK, no ImpassabilityToPlayers cell at the location
 	if ((type == 0x38 || type == 0x41 || type == 0x8C) && cliffOrImpassable(logic, loc))
 	{
 		return false;

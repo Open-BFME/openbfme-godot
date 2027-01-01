@@ -47,6 +47,7 @@
 #include "GameLogic/Module/ConstructionModules.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/ExperienceWorld.h"
+#include "GameLogic/CoreEditionRules.h"
 #include "GameLogic/CreateAHeroSystem.h"
 #include "GameLogic/GlobalWeatherSystem.h"
 #include "GameLogic/Object/AttributeModifierPool.h"
@@ -2157,7 +2158,13 @@ GameLogic::Report GameLogic::report() const
 			r.stops.push_back(u);
 		}
 	}
-	for (const std::string &u : m_random.unverified())
+	for (const std::string &u : CoreEditionRules::stopLines(m_edition)) // S-7960, S-7961
+	{
+		r.stops.push_back(u);
+	}
+	// BFME2 1.06's generator is read in its clean game.dat (CoreEditionRules.h): S-080 stays for the games whose generator is open
+	const bool randomProven = CoreEditionRules::logicRandomIsProven(m_edition, m_random.algorithm());
+	for (const std::string &u : randomProven ? std::vector<std::string>() : m_random.unverified())
 	{
 		r.stops.push_back("[S-080] logic RNG (" + std::string(m_random.algorithm() == RandomAlgorithm::ZH_CarryChain ? "ZH carry chain" : "RotWK game.dat LCG") + " selected explicitly): " + u);
 	}
