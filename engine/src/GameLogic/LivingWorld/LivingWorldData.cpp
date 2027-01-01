@@ -260,6 +260,14 @@ void parseBuildingNugget(INI *ini, void *instance, void *, const void *)
 
 // ---- LivingWorldBuilding (RW 0xC1A6A8) ----
 thread_local const LivingWorldStores *t_parsingStores = nullptr;
+struct ParsingStoresScope
+{
+	explicit ParsingStoresScope(const LivingWorldStores *stores) : saved(t_parsingStores) { t_parsingStores = stores; }
+	~ParsingStoresScope() { t_parsingStores = saved; }
+	ParsingStoresScope(const ParsingStoresScope &) = delete;
+	ParsingStoresScope &operator=(const ParsingStoresScope &) = delete;
+	const LivingWorldStores *const saved;
+};
 
 // AvailableTo (RW 0x6E398A): every token must name a LivingWorldPlayerTemplate (RW 0x83089F), "Unknown Living World player type %s"
 void parseAvailableTo(INI *ini, void *, void *store, const void *)
@@ -677,9 +685,110 @@ void parseAct(INI *ini, void *instance, void *, const void *)
 	ini->initFromINI(&a, kActFields);
 	static_cast<Campaign *>(instance)->acts.push_back(std::move(a));
 }
+
+// ---- AddPlayer (RW 0x6E309A / BFME2 0x6E1D22) ----
+#define CP(m) (int)offsetof(CampaignPlayer, m)
+const FieldParse kCampaignPlayerFields[] = { // RW 0xC1AE70 / BFME2 0xC049D8
+	{ "PlayerTemplate", INI::parseAsciiString, nullptr, CP(playerTemplate) },
+	{ "AITemplate", INI::parseAsciiString, nullptr, CP(aiTemplate) },
+	{ "BaseRegion", INI::parseAsciiString, nullptr, CP(baseRegion) },
+	{ "MP_SlotColorIndex", INI::parseInt, nullptr, CP(slotColorIndex) },
+	{ "IsDumb", INI::parseBool, nullptr, CP(isDumb) },
+	{ "TeamNumber", INI::parseInt, nullptr, CP(teamNumber) },
+	{ "LWHandicap", INI::parseInt, nullptr, CP(handicap) },
+	{ nullptr, nullptr, nullptr, 0 }
+};
+#undef CP
+// the template stores' lookup (RW 0x83089F / BFME2 0x6E18C3) compares exact names (RW 0x4065AA / BFME2 0x4069D6)
+template <class T>
+bool hasExactName(const std::vector<T> &store, const std::string &name)
+{
+	return std::any_of(store.begin(), store.end(), [&](const T &t) { return t.name == name; });
+}
+void parseAddPlayer(INI *ini, void *instance, void *, const void *)
+{
+	CampaignPlayer player;
+	const char *name = ini->getNextTokenOrNull();
+	if (!name || !*name)
+	{
+		throw INIException(3, "ParseLivingWorldPlayer::No name specified."); // RW 0xC1AEF0
+	}
+	player.uniqueName = name;
+	ini->initFromINI(&player, kCampaignPlayerFields);
+	if (!t_parsingStores)
+	{
+		throw INIException(5, "AddPlayer %s: no Living World stores are being parsed", player.uniqueName.c_str());
+	}
+	// retail leaves the player out without a word: a PlayerTemplate no store entry has (RW 0x6E3124), or, unless IsDumb, such an AITemplate (RW 0x6E313C)
+	if (!hasExactName(t_parsingStores->playerTemplates, player.playerTemplate) || (!player.isDumb && !hasExactName(t_parsingStores->aiTemplates, player.aiTemplate)))
+	{
+		return;
+	}
+	// LivingWorldCampaign::AddPlayer (RW 0x933D18 / BFME2 0x92D394): a name the campaign already has is left out too
+	std::vector<CampaignPlayer> &players = static_cast<Campaign *>(instance)->players;
+	if (std::none_of(players.begin(), players.end(), [&](const CampaignPlayer &p) { return p.uniqueName == player.uniqueName; }))
+	{
+		players.push_back(player);
+	}
+}
+
+// ---- Tutorial (RW 0x7FAA42 / BFME2 0x7F9258) ----
+const char *const kTutorialTaskNames[] = { "EndPhase", "ZoomScroll", "BuildBarracks", "TrainUnit", "MergeGarrison", "MoveHeroArmyToRegion",
+	"OpenDetailsPanel", "SelectBattle", "EnableAutoResolveButtonAndWaitForCompletion", "RetreatArmies", "ScriptedArmyMove", "ScriptedDelay", "EndTutorial",
+	"INVALID", nullptr };
+const char *const kTutorialPhaseNames[] = { "Planning", "MoveArmies", "ResolveBattles", "FakePhaseOne", "PlanRetreats", "RetreatArmies", "Complete", nullptr };
+const FieldParse kTutorialTaskFields[] = { // RW 0xC4D870 / BFME2 0xC373D8
+	{ "Task", INI::parseIndexList, kTutorialTaskNames, (int)offsetof(TutorialTask, task) },
+	{ "Params", INI::parseAsciiStringVector, nullptr, (int)offsetof(TutorialTask, params) },
+	{ "Text", INI::parseAsciiString, nullptr, (int)offsetof(TutorialTask, text) },
+	{ nullptr, nullptr, nullptr, 0 }
+};
+void parseTutorialTask(INI *ini, void *instance, void *, const void *)
+{
+	auto task = std::make_unique<TutorialTask>();
+	ini->initFromINI(task.get(), kTutorialTaskFields);
+	static_cast<TutorialSession *>(instance)->task = std::move(task);
+}
+const FieldParse kTutorialSessionFields[] = { // RW 0xC4D900 / BFME2 0xC37468
+	{ "Audio", INI::parseAsciiString, nullptr, (int)offsetof(TutorialSession, audio) }, // RW 0x73B217 audio name (not validated here, S-1322)
+	{ "Text", INI::parseAsciiString, nullptr, (int)offsetof(TutorialSession, text) },
+	{ "ClearPreviousText", INI::parseBool, nullptr, (int)offsetof(TutorialSession, clearPreviousText) },
+	{ "TaskAfterAudio", parseTutorialTask, nullptr, 0 },
+	{ nullptr, nullptr, nullptr, 0 }
+};
+void parseTutorialSession(INI *ini, void *instance, void *, const void *)
+{
+	TutorialSession session;
+	ini->initFromINI(&session, kTutorialSessionFields);
+	static_cast<TutorialPhase *>(instance)->sessions.push_back(std::move(session));
+}
+const FieldParse kTutorialPhaseFields[] = { { "Session", parseTutorialSession, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } }; // RW 0xC4D984 / BFME2 0xC374EC
+void parseTutorialPhase(INI *ini, void *instance, void *, const void *)
+{
+	TutorialPhase phase;
+	phase.phase = INI::scanIndexList(ini->getNextQuotedAsciiString().c_str(), kTutorialPhaseNames);
+	ini->initFromINI(&phase, kTutorialPhaseFields);
+	static_cast<TutorialTurn *>(instance)->phases.push_back(std::move(phase));
+}
+const FieldParse kTutorialTurnFields[] = { { "Phase", parseTutorialPhase, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } }; // RW 0xC4D9AC / BFME2 0xC37514
+void parseTutorialTurn(INI *ini, void *instance, void *, const void *)
+{
+	TutorialTurn turn;
+	turn.turn = ini->scanInt(ini->getNextQuotedAsciiString().c_str());
+	ini->initFromINI(&turn, kTutorialTurnFields);
+	static_cast<Tutorial *>(instance)->turns.push_back(std::move(turn));
+}
+const FieldParse kTutorialFields[] = { { "Turn", parseTutorialTurn, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } }; // RW 0xC4D9F8 / BFME2 0xC37560
+void parseTutorial(INI *ini, void *instance, void *, const void *)
+{
+	auto tutorial = std::make_unique<Tutorial>();
+	ini->initFromINI(tutorial.get(), kTutorialFields);
+	static_cast<Campaign *>(instance)->tutorial = std::move(tutorial);
+}
+
 #define CF(m) (int)offsetof(Campaign, m)
 const FieldParse kCampaignFields[] = {
-	{ "AddPlayer", parseUnported, "AddPlayer", 0 }, // RW 0x6E309A
+	{ "AddPlayer", parseAddPlayer, nullptr, 0 },
 	{ "LocalPlayer", INI::parseAsciiString, nullptr, CF(localPlayer) },
 	{ "Act", parseAct, nullptr, 0 },
 	{ "SecondsPerReinforcement", INI::parseInt, nullptr, CF(secondsPerReinforcement) },
@@ -689,7 +798,7 @@ const FieldParse kCampaignFields[] = {
 	{ "ScriptHolder", INI::parseAsciiString, nullptr, CF(scriptHolder) },
 	{ "LivingWorldVictoryType", parseVictoryType, nullptr, 0 },
 	{ "Scenario", parseScenario, nullptr, 0 },
-	{ "Tutorial", parseUnported, "Tutorial", 0 }, // RW 0x7FAA42
+	{ "Tutorial", parseTutorial, nullptr, 0 },
 	{ "StartingCashRTS", INI::parseUnsignedInt, nullptr, CF(startingCashRTS) },
 	{ "StartingCashRTSWithFort", INI::parseUnsignedInt, nullptr, CF(startingCashRTSWithFort) },
 	{ "InitialRevivalCostMultiplier", INI::parseReal, nullptr, CF(initialRevivalCostMultiplier) },
@@ -955,6 +1064,16 @@ const char *const *buildingTypeNames()
 	return kBuildingTypeNames;
 }
 
+const char *const *tutorialTaskNames()
+{
+	return kTutorialTaskNames;
+}
+
+const char *const *tutorialPhaseNames()
+{
+	return kTutorialPhaseNames;
+}
+
 void throwUnportedField(INI *ini, const char *field)
 {
 	(void)ini;
@@ -1148,18 +1267,8 @@ void LivingWorldStores::parseBuilding(INI *ini)
 	{
 		throw INIException(8, "LivingWorldBuilding '%s' has already been defined. Cannot redefine", b.name.c_str()); // RW 0xC1AA38
 	}
-	const LivingWorldStores *saved = t_parsingStores;
-	t_parsingStores = this;
-	try
-	{
-		ini->initFromINI(&b, kBuildingFields);
-	}
-	catch (...)
-	{
-		t_parsingStores = saved;
-		throw;
-	}
-	t_parsingStores = saved;
+	const ParsingStoresScope scope(this);
+	ini->initFromINI(&b, kBuildingFields);
 	buildings.push_back(b);
 }
 
@@ -1188,6 +1297,7 @@ void LivingWorldStores::parseCampaign(INI *ini)
 	}
 	auto c = std::make_unique<Campaign>();
 	c->name = name;
+	const ParsingStoresScope scope(this);
 	ini->initFromINI(c.get(), kCampaignFields);
 	campaigns.push_back(std::move(c));
 }
@@ -1285,7 +1395,7 @@ std::vector<const Campaign *> LivingWorldStores::scenarios() const
 	std::vector<const Campaign *> out;
 	for (const auto &c : campaigns)
 	{
-		if (c->scenario)
+		if (c->isSelectable())
 		{
 			out.push_back(c.get());
 		}

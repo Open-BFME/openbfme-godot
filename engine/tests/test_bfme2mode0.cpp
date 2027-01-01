@@ -102,12 +102,11 @@ std::string dirOf(const std::string &path)
 
 // every INI load error of BFME2 1.06 alone, "<file>: <the message's first line>" (the named list of docs/EDITIONS.md). Empty since BFME2 1.06's
 // BezierProjectileBehavior row PreLandingEmotionAffectsAllies (BFME2 table 0xC41B58, dropped from RotWK's 0xC58368) is a BFME2 row
-// (ProjectileModules.cpp kBezierBfme2Rows): before it, evilfactionsubobjects.ini stopped at line 1590 and its 53 later templates were undefined
+// (ProjectileModules.cpp kBezierBfme2Rows): before it, evilfactionsubobjects.ini stopped at line 1590 and its 53 later templates were undefined. RiskCampaign.ini's
+// AddPlayer and Tutorial (BFME2 0x6E1D22, 0x7F9258) were the last rows without a parser (LivingWorldData.cpp; docs/EDITIONS.md)
 const std::set<std::string> &namedIniErrors()
 {
-	// merge queue q34: the War of the Ring branch's Living World parser reads BFME2 1.06's RiskCampaign.ini, whose AddPlayer row (RW 0x6E309A's table)
-	// is one of S-1321's unported rows (docs/EDITIONS.md)
-	static const std::set<std::string> named = { "Data\\INI\\Campaigns\\RiskCampaign.ini: [S-1321] Living World field 'AddPlayer' is not ported (its retail parser was not read)" };
+	static const std::set<std::string> named;
 	return named;
 }
 } // namespace

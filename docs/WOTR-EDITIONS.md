@@ -389,7 +389,7 @@ These are the retail differences that matter if retail saves are ever read.
 | Setup screens | differ a lot. `SkirmishStrategic.big` is 7,402 B in BFME2 and 289,312 B in RotWK; `Skirmish.big` is 1,166,184 B and 43,888 B. `LanStrategic` and `OnlineStrategic` changed too. BFME2's strategic setup layout was not read. | same |
 | Score screen | BFME2 has a `scorescreen.big` that RotWK lacks. Our port's WotR score screen is RotWK's TimeLine type 6. Which screen BFME2's WotR end uses is **not verified**. `LivingWorldScoreKeeper` is identical (A). | archives; S-1334 |
 | Strategic HUD data rows | RotWK-only treasury and siege/support rows (3.4) | `strategichud.ini` |
-| Tutorial | BFME2 includes `WOTRTutorial.inc`; RotWK comments it out. The tutorial code (`LivingWorldTutorial`) is present and identical in both (A) and is not ported. | `riskcampaign.ini`; RW 0x7F9CE2.. = B2 0x3F841D.. |
+| Tutorial | BFME2 includes `WOTRTutorial.inc`; RotWK comments it out. The tutorial code (`LivingWorldTutorial`) is present and identical in both (A). Its data (`AddPlayer`, `Tutorial`) is read; playing it is not ported (S-7880). | `riskcampaign.ini`; RW 0x7F9CE2.. = B2 0x3F841D.. |
 
 
 **More differing functions (census 2026-10-29), 1.** B2 is an rva; byte sizes are RotWK vs BFME2.

@@ -55,7 +55,7 @@ const std::vector<std::string> &stopLines()
 {
 	static const std::vector<std::string> lines = {
 		"[S-1320] the presentation blocks LivingWorldObject, LivingWorldSound and LivingWorldAnimObject are consumed by recording stubs, not parsed; StrategicHUD is parsed (its StatsDisplay, DynamicAutoResolveDialog and TypeImages rows follow the retail data)",
-		"[S-1321] unported Living World rows (RegionBonus, MapMatchPlayerWorldToMap, DelayCarryoverSpawningOf, the OnEnter / OnVictory upgrades, the Act scripting rows, Tutorial, AddPlayer, EyeTower) stop the parse",
+		"[S-1321] unported Living World rows (RegionBonus, MapMatchPlayerWorldToMap, DelayCarryoverSpawningOf, the OnEnter / OnVictory upgrades, the Act scripting rows, EyeTower) stop the parse",
 		"[S-1322] presentation fields are kept unvalidated (audio and Eva event names, icon Shadow / AnimMode) and the region effect curves are consumed",
 		"[S-1323] AutoResolve data: the Leadership Affects parser is inferred; the object AutoResolve rows are read from the raw template rows (S-071)",
 		"[S-1324] moves cost retail's path (1 friendly step, 2 other; garrison 1, hero army 2) and crossing hostile armies are repelled; a human's retreat order in phase 4 (WOTR2 milestone 6; a heroless army goes to the first friendly region: inferred); phase 3 and allied award disputes are not ported",
@@ -77,6 +77,7 @@ const std::vector<std::string> &stopLines()
 		"[S-1340] a LAN War of the Ring is saved from its map (every peer writes its copy, GameState mode 6) and resumed from the LAN lobby's Load Game; a joiner without the copy, a copy that differs or a saved human's open seat refuses the start by name (stricter than retail); Load is disabled in network games as in retail (RW 0x921F83)",
 		"[S-1341] closed: a hung LAN peer that resumes after the others dropped it learns it was dropped (MPDROP-3: the DISCONNECTPLAYER is resent until acknowledged) and runs no further frame (MPDROP-2: LockstepDriver::acquire hands out none once Network::quitRequested(); the strategic session the same)",
 		"[S-1342] a War of the Ring battle with more sides than its map's start positions is refused by the battle start (retail's third-side placement RW 0x62D7EA is not read); a LAN war's vote auto-resolves it instead",
+		"[S-7880] BFME2's scripted War of the Ring tutorial campaign (AddPlayer, Tutorial) is read and kept but cannot be played: no setup screen offers it, as in retail, and its start is refused",
 	};
 	return lines;
 }
@@ -129,6 +130,11 @@ bool LivingWorldLogic::start(const GameSetup &setup, std::string *error)
 	if (!m_campaign || !m_campaign->scenario)
 	{
 		setError(error, "no LivingWorldCampaign with a Scenario named '" + setup.campaign + "'");
+		return false;
+	}
+	if (!m_campaign->isSelectable()) // RW 0x7B9551: no setup screen offers it
+	{
+		setError(error, "[S-7880] the scripted campaign '" + setup.campaign + "' (its AddPlayer players and its tutorial) is read but not playable");
 		return false;
 	}
 	const Scenario &sc = *m_campaign->scenario;
