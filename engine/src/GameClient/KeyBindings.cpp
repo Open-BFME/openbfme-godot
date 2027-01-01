@@ -7,9 +7,11 @@
 #include "Common/BfmeGame.h"
 #include "Common/INI.h"
 #include "Common/PathIO.h"
+#include "GameClient/MessageStream/HotKey.h"
 #include "GameClient/MessageStream/MetaEvent.h"
 
 #include <cctype>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -467,6 +469,105 @@ std::vector<KeyBindings::Row> KeyBindings::rows() const
 		out.push_back(r);
 	}
 	return out;
+}
+
+std::vector<KeyBindings::HotKeyConflict> KeyBindings::hotKeyConflicts(
+	const std::vector<HotKeyTranslator::Entry> &entries, std::function<char32_t(int)> layoutCharOf) const
+{
+	// Mirrors HotKeyTranslator::find / translate (RW 0x75AEFA): within each exact case, the first registration stands for the key
+	// (Hidden passes over that case; Disabled is kept only if neither case has an Enabled entry).
+	auto resolveExact = [](const std::vector<HotKeyTranslator::Entry> &list, char32_t target,
+							const HotKeyTranslator::Entry *&disabledEntry) -> const HotKeyTranslator::Entry * {
+		for (const HotKeyTranslator::Entry &e : list)
+		{
+			if (e.key != target)
+			{
+				continue;
+			}
+			if (e.availability == HotKeyTranslator::Availability::Hidden)
+			{
+				return nullptr;
+			}
+			if (e.availability == HotKeyTranslator::Availability::Disabled)
+			{
+				if (!disabledEntry)
+				{
+					disabledEntry = &e;
+				}
+				return nullptr;
+			}
+			return &e;
+		}
+		return nullptr;
+	};
+
+	std::vector<HotKeyConflict> out;
+	for (int a = 0; a < ActionCount; ++a)
+	{
+		const Action action = (Action)a;
+		const Binding &b = m_bindings[a];
+		if (b.key == KEY_NONE || b == defaultBinding(action))
+		{
+			continue;
+		}
+		// HotKeyTranslator accepts no-modifier and Shift-only presses, refusing Ctrl and Alt (RW 0x75B0E1).
+		// Held camera actions fire whatever modifier is down, so they always overlap; press actions overlap only without Ctrl/Alt.
+		if (!isHeld(action) && (b.modState & (MOD_CTRL | MOD_ALT)) != 0)
+		{
+			continue;
+		}
+		char32_t ch = layoutCharOf ? layoutCharOf(b.key) : 0;
+		if (ch == 0)
+		{
+			ch = HotKeyTranslator::usCharOf(b.key);
+		}
+		if (ch == 0)
+		{
+			continue;
+		}
+		const char32_t lower = (char32_t)std::towlower((wint_t)ch);
+		const char32_t upper = (char32_t)std::towupper((wint_t)ch);
+		const HotKeyTranslator::Entry *disabledEntry = nullptr;
+		const HotKeyTranslator::Entry *matched = resolveExact(entries, lower, disabledEntry);
+		if (!matched && upper != lower)
+		{
+			matched = resolveExact(entries, upper, disabledEntry);
+		}
+		if (!matched)
+		{
+			matched = disabledEntry;
+		}
+		if (matched)
+		{
+			HotKeyConflict c;
+			c.action = action;
+			c.hotkey = matched->key;
+			c.slot = matched->slot;
+			c.inPalantir = matched->inPalantir;
+			out.push_back(c);
+		}
+	}
+	return out;
+}
+
+std::string KeyBindings::hotKeyConflictMessage(const HotKeyConflict &conflict, const Binding &binding)
+{
+	std::string msg = std::string(actionName(conflict.action)) + " = " + bindingText(binding) + ": conflicts with active command button hotkey '";
+	if (conflict.hotkey >= 0x20 && conflict.hotkey < 0x7F)
+	{
+		msg.push_back((char)conflict.hotkey);
+	}
+	else
+	{
+		msg += "?";
+	}
+	msg += "'";
+	if (conflict.slot >= 0)
+	{
+		msg += conflict.inPalantir ? " (palantir slot " : " (slot ";
+		msg += std::to_string(conflict.slot) + ")";
+	}
+	return msg;
 }
 
 bool KeyBindings::loadForGame(ArchiveFileSystem &fs, const std::string &path, KeyBindings &keys, std::string *error)

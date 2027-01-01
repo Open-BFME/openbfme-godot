@@ -33,11 +33,15 @@
 // Every refused line is reported (messages()); none is a silent default, and a file that cannot be read is reported too. A missing file is no error.
 // lane KEYBIND-3: the OpenBFME screen's Controls tab lists these bindings under the CommandMap's hot keys (rows(), loadForGame: GodotAptPlayer
 // get_command_map), read only like the hot keys.
-// Not covered yet (issue #259): the ping wheel's key (Options.ini OpenBFMEPingKey), the
-// conflict check against the selection's command button hotkeys (HotKeyTranslator: they change with the selection) and editing the bindings in the Controls tab.
+// lane KEYBIND-4 (issue #259; not retail): KeyBindings::hotKeyConflicts checks non-default bindings against the active (non-Hidden) command button
+// hotkeys in HotKeyTranslator (which handles no-modifier and Shift-only letter/digit presses, refusing Ctrl and Alt, RW 0x75B0E1).
+// Not covered yet (issue #259): the ping wheel's key (Options.ini OpenBFMEPingKey) and editing the bindings in the Controls tab.
 
 #pragma once
 
+#include "GameClient/MessageStream/HotKey.h"
+
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -82,6 +86,15 @@ public:
 		bool changed = false;   ///< the binding is not the default
 	};
 
+	// lane KEYBIND-4: a non-default binding whose key and modifiers overlap an active (non-Hidden) command button hotkey in HotKeyTranslator
+	struct HotKeyConflict
+	{
+		Action action = CameraScrollUp;
+		char32_t hotkey = 0; ///< the matching HotKeyTranslator::Entry::key (character after '&')
+		int slot = -1;       ///< HotKeyTranslator::Entry::slot (-1 for non-command-bar entries)
+		bool inPalantir = false;
+	};
+
 	static constexpr const char *kFileName = "OpenBFMEKeys.ini";
 	// lane KEYBIND-2: the Pause key's DirectInput scan code (DIK_PAUSE, dinput.h), named KEY_PAUSE in this file only (the CommandMap has no name for it)
 	static constexpr int kKeyPause = 0xC5;
@@ -123,6 +136,17 @@ public:
 	int refusedCount() const { return m_refused; }
 	// lane KEYBIND-3: every action in Action order with its binding now
 	std::vector<Row> rows() const;
+	// lane KEYBIND-4: non-default bindings that overlap an active (non-Hidden) command button hotkey (in Action order, at most one per action).
+	// Mirrors HotKeyTranslator::translate: `layoutCharOf` maps a DirectInput scan code to the active keyboard layout's character (e.g. AZERTY/QWERTZ);
+	// when null or returning 0, falls back to HotKeyTranslator::usCharOf (US QWERTY layout). Resolution checks lower case before upper case, with the
+	// first registration per exact case standing for that key (RW 0x75AEFA).
+	std::vector<HotKeyConflict> hotKeyConflicts(
+		const std::vector<HotKeyTranslator::Entry> &entries, std::function<char32_t(int)> layoutCharOf = nullptr) const;
+	std::vector<HotKeyConflict> hotKeyConflicts(const HotKeyTranslator &hotKeys, std::function<char32_t(int)> layoutCharOf = nullptr) const
+	{
+		return hotKeyConflicts(hotKeys.entries(), std::move(layoutCharOf));
+	}
+	static std::string hotKeyConflictMessage(const HotKeyConflict &conflict, const Binding &binding);
 	// lane KEYBIND-3: the bindings the game will use: the CommandMap the HUD loads read from `fs` (Data\INI\CommandMap.ini, then CommandMap.ini except
 	// on BFME1 data: GodotInGameHud attach, ListCommandMap), then the file at `path` over `keys` against it (load). False + *error when the CommandMap
 	// does not load (`keys` unchanged); a refused line is one of keys.messages() and returns true.

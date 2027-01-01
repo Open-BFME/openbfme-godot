@@ -65,6 +65,11 @@ public:
 	// keys follow, now and after attachCamera; the defaults until set
 	void setKeyBindings(const KeyBindings &keys);
 	const KeyBindings &keyBindings() const { return m_keys; }
+	// lane KEYBIND-4 (issue #259; not retail): non-default bindings overlapping the current selection's active command button hotkeys
+	std::vector<KeyBindings::HotKeyConflict> hotKeyConflicts(std::function<char32_t(int)> layoutCharOf = nullptr) const
+	{
+		return m_keys.hotKeyConflicts(m_hotKey, std::move(layoutCharOf));
+	}
 	LookAtTranslator *lookAt() { return m_lookAt.get(); }
 	// One client frame of the camera (30 a second, RW 0x64849E: the LookAt tick, then the view's update). `nowMs` is the clock of the edge scroll ramp.
 	void cameraFrame(unsigned nowMs, bool gamePaused = false);
