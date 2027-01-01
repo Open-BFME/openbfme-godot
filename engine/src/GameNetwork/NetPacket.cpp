@@ -354,6 +354,7 @@ void NetPacket::writeGameInfo(NetByteWriter &w, const SkirmishGameInfo &g, bool 
 		w.wstr(s.name);
 		w.u8(s.accepted ? 1 : 0);
 		w.u8(s.hasMap ? 1 : 0);
+		w.u8(s.isPreorder ? 1 : 0);
 		w.i32(s.color);
 		w.i32(s.startPos);
 		w.i32(s.playerTemplate);
@@ -433,6 +434,7 @@ bool NetPacket::readGameInfo(NetByteReader &r, SkirmishGameInfo &g, std::string 
 		s.name = r.wstr();
 		s.accepted = r.flag();
 		s.hasMap = r.flag();
+		s.isPreorder = r.flag();
 		s.color = r.i32();
 		s.startPos = r.i32();
 		s.playerTemplate = r.i32();

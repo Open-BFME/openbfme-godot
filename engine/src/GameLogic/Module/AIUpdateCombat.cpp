@@ -2,6 +2,7 @@
 // AIUpdateInterface, lane COMBAT-1 part: the attack commands, the victim, the mood scan, death. See GameLogic/Module/AIUpdate.h and GameLogic/AI/AIAttack.h.
 
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/ActionManager.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 
 #include "Common/GameCommon.h"
@@ -353,6 +354,15 @@ bool AIUpdateInterface::aiAttackObject(Object *victim, CommandSourceType source,
 	}
 	wakeUpNow();
 	return true;
+}
+
+// BFME2 1.06 0x0026DD89: validate the heal pad, then enter it through the existing command path.
+void AIUpdateInterface::aiGetHealed(Object *healDepot, CommandSourceType source)
+{
+	if (ActionManager::canGetHealedAt(getObject(), healDepot, source))
+	{
+		aiEnter(healDepot, source);
+	}
 }
 
 bool AIUpdateInterface::aiForceAttackObject(Object *victim, CommandSourceType source, int maxShotsToFire)

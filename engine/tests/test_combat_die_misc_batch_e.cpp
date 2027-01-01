@@ -1,0 +1,347 @@
+// OpenBFME unit tests for the eleven Batch E modules and their shared prerequisites.
+
+#include "doctest.h"
+
+#include "CombatTestUtil.h"
+#include "ObjectTestUtil.h"
+
+#include "Common/Thing/ThingTemplate.h"
+#include "Common/StateHash.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
+#include "GameLogic/CrateSystem.h"
+#include "LogicTestUtil.h"
+#include "GameLogic/ObjectCreationList.h"
+#include "GameLogic/Module/AssistedTargetingUpdate.h"
+#include "GameLogic/Module/AutoFindHealingUpdate.h"
+#include "GameLogic/Module/BoneFXUpdate.h"
+#include "GameLogic/Module/CallHelpOnDamage.h"
+#include "GameLogic/Module/CreateCrateDie.h"
+#include "GameLogic/Module/FloatUpdate.h"
+#include "GameLogic/Module/HeightDieUpdate.h"
+#include "GameLogic/Module/LogicModules.h"
+#include "GameLogic/Module/RadiusDecalUpdate.h"
+#include "GameLogic/Module/SpecialPowerCompletionDie.h"
+#include "GameNetwork/NetPacket.h"
+
+#include <array>
+#include <string>
+
+namespace
+{
+struct BatchEWorld : objtest::World
+{
+	BatchEWorld() { LogicModules::registerAll(modules); }
+};
+
+const ThingTemplate::Nugget *nugget(const ThingTemplate &thing, const std::string &name)
+{
+	for (const ThingTemplate::Nugget &entry : thing.behaviorModules().nuggets())
+	{
+		if (entry.name == name)
+		{
+			return &entry;
+		}
+	}
+	return nullptr;
+}
+} // namespace
+
+TEST_CASE("Batch E: all eleven non-Horde modules have registered runtimes")
+{
+	BatchEWorld world;
+	const std::array<const char *, 11> names = { "AssistedTargetingUpdate", "AutoFindHealingUpdate", "BoneFXDamage", "BoneFXUpdate", "CallHelpOnDamage",
+		"CreateCrateDie", "FloatUpdate", "HeightDieUpdate", "PreorderCreate", "RadiusDecalUpdate", "SpecialPowerCompletionDie" };
+	for (const char *name : names)
+	{
+		const ModuleFactory::ModuleTemplate *module = world.modules.findModuleTemplate(name, MODULETYPE_BEHAVIOR);
+		REQUIRE(module != nullptr);
+		CHECK(module->portedModule == true);
+	}
+	const ModuleFactory::ModuleTemplate *horde = world.modules.findModuleTemplate("HordeTransportContainDamage", MODULETYPE_BEHAVIOR);
+	REQUIRE(horde != nullptr);
+	CHECK(horde->portedModule == false);
+}
+
+TEST_CASE("Batch E: module field tables parse and CrateData overrides preserve their base")
+{
+	BatchEWorld world;
+	const std::string error = world.load(R"ini(
+CrateData DefaultCrate
+  CreationChance = 0.25
+  CrateObject = DefaultDrop 1.0
+  KillerScience = None
+End
+CrateData BatchCrate
+  CreationChance = 0.75
+  VeterancyLevel = VETERAN
+  KilledByType = INFANTRY
+  CrateObject = BatchDrop 1.0
+End
+Object BatchEFields
+  Behavior = AssistedTargetingUpdate ModuleTag_Assisted
+    AssistingClipSize = 3
+    AssistingWeaponSlot = PRIMARY
+    LaserFromAssisted = BatchLaserFrom
+    LaserToTarget = BatchLaserTo
+  End
+  Behavior = AutoFindHealingUpdate ModuleTag_Healing
+    ScanRate = 600
+    ScanRange = 240
+    NeverHeal = 0.6
+    AlwaysHeal = 0.2
+  End
+  Behavior = BoneFXDamage ModuleTag_BoneDamage
+  End
+  Behavior = BoneFXUpdate ModuleTag_BoneUpdate
+    PristineFXList1 = Bone:ROOT OnlyOnce:Yes 0 0 FXList:BatchDamageFX
+    DamagedFXList1 = Bone:ROOT OnlyOnce:Yes 0 0 FXList:BatchDamageFX
+    DamageFXTypes = -SLASH
+  End
+  Behavior = CallHelpOnDamage ModuleTag_CallHelp
+    DamageTypes = -SLASH
+    CallRadius = 180
+    CallDelay = 600
+    MoveToAttacker = Yes
+  End
+  Behavior = CreateCrateDie ModuleTag_CrateDie
+    CrateData = BatchCrate
+  End
+  Behavior = FloatUpdate ModuleTag_Float
+    Enabled = No
+  End
+  Behavior = HeightDieUpdate ModuleTag_HeightDie
+    TargetHeight = 24
+    TargetHeightIncludesStructures = Yes
+    OnlyWhenMovingDown = Yes
+    DestroyAttachedParticlesAtHeight = 12
+    SnapToGroundOnDeath = Yes
+    InitialDelay = 600
+  End
+  Behavior = PreorderCreate ModuleTag_Preorder
+  End
+  Behavior = RadiusDecalUpdate ModuleTag_Radius
+  End
+  Behavior = SpecialPowerCompletionDie ModuleTag_PowerDie
+    SpecialPowerTemplate = BatchPower
+  End
+End
+Object BatchEDefaults
+  Behavior = AssistedTargetingUpdate ModuleTag_Assisted
+  End
+  Behavior = FloatUpdate ModuleTag_Float
+  End
+End
+)ini");
+	REQUIRE_MESSAGE(error.empty(), error);
+
+	const ThingTemplate *thing = world.get("BatchEFields");
+	REQUIRE(thing != nullptr);
+	const auto *assisted = dynamic_cast<const AssistedTargetingUpdateModuleData *>(nugget(*thing, "AssistedTargetingUpdate")->data.get());
+	REQUIRE(assisted != nullptr);
+	CHECK(assisted->m_clipSize == 3);
+	CHECK(assisted->m_weaponSlot == 0);
+	CHECK(assisted->m_laserFromAssisted == "BatchLaserFrom");
+	CHECK(assisted->m_laserToTarget == "BatchLaserTo");
+
+	const auto *healing = dynamic_cast<const AutoFindHealingUpdateModuleData *>(nugget(*thing, "AutoFindHealingUpdate")->data.get());
+	REQUIRE(healing != nullptr);
+	CHECK(healing->m_scanFrames == 3);
+	CHECK(healing->m_scanRange == 240.0f);
+	CHECK(healing->m_neverHeal == 0.6f);
+	CHECK(healing->m_alwaysHeal == 0.2f);
+
+	const auto *bone = dynamic_cast<const BoneFXUpdateModuleData *>(nugget(*thing, "BoneFXUpdate")->data.get());
+	REQUIRE(bone != nullptr);
+	CHECK(bone->fx[BODY_PRISTINE][0].bone == "ROOT");
+	CHECK(bone->fx[BODY_DAMAGED][0].bone == "ROOT");
+	CHECK(bone->fx[BODY_DAMAGED][0].onlyOnce == true);
+	CHECK(bone->damageFXTypes == (0xFFFFFFFFu & ~(1u << 1)));
+
+	const auto *callHelp = dynamic_cast<const CallHelpOnDamageModuleData *>(nugget(*thing, "CallHelpOnDamage")->data.get());
+	REQUIRE(callHelp != nullptr);
+	CHECK(callHelp->m_damageTypes == (0xFFFFFFFFu & ~(1u << 1)));
+	CHECK(callHelp->m_radius == 180.0f);
+	CHECK(callHelp->m_delay == 3);
+	CHECK(callHelp->m_moveToAttacker == true);
+
+	const auto *crateDie = dynamic_cast<const CreateCrateDieModuleData *>(nugget(*thing, "CreateCrateDie")->data.get());
+	REQUIRE(crateDie != nullptr);
+	REQUIRE(crateDie->m_crateNames.size() == 1);
+	CHECK(crateDie->m_crateNames[0] == "BatchCrate");
+
+	const auto *floating = dynamic_cast<const FloatUpdateModuleData *>(nugget(*thing, "FloatUpdate")->data.get());
+	REQUIRE(floating != nullptr);
+	CHECK(floating->m_enabled == false);
+	const ThingTemplate *defaulted = world.get("BatchEDefaults");
+	REQUIRE(defaulted != nullptr);
+	const auto *assistedDefaults = dynamic_cast<const AssistedTargetingUpdateModuleData *>(nugget(*defaulted, "AssistedTargetingUpdate")->data.get());
+	REQUIRE(assistedDefaults != nullptr);
+	CHECK(assistedDefaults->m_clipSize == 1);
+	CHECK(assistedDefaults->m_weaponSlot == 0);
+	const auto *floatDefaults = dynamic_cast<const FloatUpdateModuleData *>(nugget(*defaulted, "FloatUpdate")->data.get());
+	REQUIRE(floatDefaults != nullptr);
+	CHECK(floatDefaults->m_enabled == false);
+
+	const auto *height = dynamic_cast<const HeightDieUpdateModuleData *>(nugget(*thing, "HeightDieUpdate")->data.get());
+	REQUIRE(height != nullptr);
+	CHECK(height->m_targetHeight == 24.0f);
+	CHECK(height->m_targetHeightIncludesStructures == true);
+	CHECK(height->m_onlyWhenMovingDown == true);
+	CHECK(height->m_destroyAttachedParticlesAtHeight == 12.0f);
+	CHECK(height->m_snapToGroundOnDeath == true);
+	CHECK(height->m_initialDelay == 3);
+
+	const auto *powerDie = dynamic_cast<const SpecialPowerCompletionDieModuleData *>(nugget(*thing, "SpecialPowerCompletionDie")->data.get());
+	REQUIRE(powerDie != nullptr);
+	CHECK(powerDie->m_specialPowerName == "BatchPower");
+
+	const CrateTemplateData *base = world.things.crates().find("BatchCrate");
+	REQUIRE(base != nullptr);
+	CHECK(world.things.crates().find("batchcrate") == base);
+	CHECK(base->creationChance == 0.75f);
+	CHECK(base->veterancyLevel == 1);
+	REQUIRE(base->possibleCrates.size() == 2);
+	CHECK(base->possibleCrates[0].crateName == "DefaultDrop");
+	CHECK(base->possibleCrates[0].chance == 1.0f);
+	CHECK(base->possibleCrates[1].crateName == "BatchDrop");
+	CHECK(base->possibleCrates[1].chance == 1.0f);
+	const CrateTemplateData *defaultCrate = world.things.crates().find("DefaultCrate");
+	REQUIRE(defaultCrate != nullptr);
+	CHECK(defaultCrate->veterancyLevel == 5);
+
+	const std::string continuedError = world.load("CrateData BatchCrate\n  CreationChance = 0.5\nEnd\n", INI_LOAD_MULTIFILE, "additional.ini");
+	REQUIRE_MESSAGE(continuedError.empty(), continuedError);
+	const CrateTemplateData *continued = world.things.crates().find("BatchCrate");
+	REQUIRE(continued != nullptr);
+	CHECK(continued->creationChance == 0.5f);
+	REQUIRE(continued->possibleCrates.size() == 2);
+	CHECK(continued->possibleCrates[1].crateName == "BatchDrop");
+
+	const std::string overrideError = world.load("CrateData BatchCrate\n  OwnedByMaker = Yes\nEnd\n", INI_LOAD_CREATE_OVERRIDES, "map.ini");
+	REQUIRE_MESSAGE(overrideError.empty(), overrideError);
+	const CrateTemplateData *overridden = world.things.crates().find("BatchCrate");
+	REQUIRE(overridden != nullptr);
+	CHECK(overridden->creationChance == 0.5f);
+	CHECK(overridden->ownedByMaker == true);
+	REQUIRE(overridden->possibleCrates.size() == 2);
+	const std::string childOverrideError = world.load("CrateData BatchCrate\n  OwnedByMaker = No\nEnd\n", INI_LOAD_CHILD_OBJECT, "child.ini");
+	REQUIRE_MESSAGE(childOverrideError.empty(), childOverrideError);
+	const CrateTemplateData *childOverridden = world.things.crates().find("BatchCrate");
+	REQUIRE(childOverridden != nullptr);
+	CHECK(childOverridden->creationChance == 0.5f);
+	CHECK(childOverridden->ownedByMaker == false);
+	REQUIRE(childOverridden->possibleCrates.size() == 2);
+	world.things.crates().reset();
+	const CrateTemplateData *reset = world.things.crates().find("BatchCrate");
+	REQUIRE(reset != nullptr);
+	CHECK(reset->creationChance == 0.5f);
+	CHECK(reset->ownedByMaker == false);
+	REQUIRE(reset->possibleCrates.size() == 2);
+	const std::string childFirstError = world.load("CrateData ChildFirst\n  OwnedByMaker = Yes\nEnd\n", INI_LOAD_CHILD_OBJECT, "child-first.ini");
+	REQUIRE_MESSAGE(childFirstError.empty(), childFirstError);
+	REQUIRE(world.things.crates().find("ChildFirst") != nullptr);
+	world.things.crates().reset();
+	const CrateTemplateData *childFirst = world.things.crates().find("childfirst");
+	REQUIRE(childFirst != nullptr);
+	CHECK(childFirst->ownedByMaker == true);
+}
+
+TEST_CASE("Batch E: OCL Attack dispatches its position command and radius decal to their modules")
+{
+	struct OCLWorld : combattest::CombatWorld
+	{
+		ObjectCreationListStore store{ w.keys };
+		ObjectCreationListStore *savedStore = TheObjectCreationListStore;
+		OCLWorld()
+		{
+			TheObjectCreationListStore = &store;
+			RadiusDecalUpdate::registerClass(w.modules);
+			w.fx.env.blocks.registerBlock("ObjectCreationList", [](INI *ini) { ObjectCreationListStore::parseObjectCreationListDefinitionGlobal(ini); });
+			std::string error = w.load("ObjectCreationList BatchAttack\n  Attack\n    NumberOfShots = 2\n    WeaponSlot = SECONDARY\n    DeliveryDecal = BatchDecal\n    DeliveryDecalRadius = 64\n  End\nEnd\n");
+			REQUIRE_MESSAGE(error.empty(), error);
+			error = w.load("Object BatchAttackSource\n  KindOf = INFANTRY CAN_ATTACK SELECTABLE\n  Geometry = CYLINDER\n  GeometryMajorRadius = 8\n  GeometryMinorRadius = 8\n  GeometryHeight = 20\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n  Behavior = AIUpdateInterface ModuleTag_AI\n  End\n  Behavior = RadiusDecalUpdate ModuleTag_Radius\n  End\nEnd\n");
+			REQUIRE_MESSAGE(error.empty(), error);
+		}
+		~OCLWorld() { TheObjectCreationListStore = savedStore; }
+	};
+
+	OCLWorld world;
+	const ObjectCreationList *list = world.store.findObjectCreationList("BatchAttack");
+	REQUIRE(list != nullptr);
+	REQUIRE(list->nuggets().size() == 1);
+	const OCLNugget &attack = list->nuggets()[0];
+	CHECK(attack.kind == OCLNugget::ATTACK);
+	CHECK(attack.numberOfShots == 2);
+	CHECK(attack.weaponSlot == 1);
+	CHECK(attack.deliveryDecal == "BatchDecal");
+	CHECK(attack.deliveryDecalRadius == 64.0f);
+
+	Object *source = world.unit("BatchAttackSource", 'A', 200.0f, 200.0f);
+	REQUIRE(source != nullptr);
+	REQUIRE(source->getControllingPlayer() != nullptr);
+	REQUIRE(dynamic_cast<RadiusDecalUpdate *>(source->findModule("RadiusDecalUpdate")) != nullptr);
+	const Coord3D destination{ 300.0f, 240.0f, 0.0f };
+	CHECK(list->create(*world.logic, source, *source->getPosition(), &destination).empty());
+	CHECK(list->m_unportedUses == 0);
+	bool sawRadiusStop = false;
+	for (const std::string &stop : world.logic->report().stops)
+	{
+		sawRadiusStop = sawRadiusStop || stop.find("[S-7796] RadiusDecalUpdate:") == 0;
+	}
+	CHECK(sawRadiusStop == true);
+}
+
+TEST_CASE("Batch E: preorder entitlement survives the GameInfo setup wire")
+{
+	SkirmishGameInfo setup;
+	setup.slots[0].state = SLOT_PLAYER;
+	setup.slots[0].isPreorder = true;
+	NetByteWriter writer;
+	NetPacket::writeGameInfo(writer, setup);
+
+	SkirmishGameInfo decoded;
+	std::string error;
+	NetByteReader reader(writer.data());
+	REQUIRE_MESSAGE(NetPacket::readGameInfo(reader, decoded, &error), error);
+	CHECK(reader.atEnd());
+	CHECK(decoded.slots[0].isPreorder == true);
+	CHECK(decoded.slots[1].isPreorder == false);
+}
+
+TEST_CASE("Batch E: preorder entitlement survives player snapshots and affects the state hash")
+{
+	logictest::LogicWorld world;
+	Player *player = world.players.findPlayerWithName("Alice");
+	REQUIRE(player != nullptr);
+	StateHasher initialHasher;
+	player->crc(initialHasher);
+	const std::uint32_t initialHash = initialHasher.value();
+
+	XferSave oldSave;
+	player->xfer(oldSave, world.teams);
+	REQUIRE_FALSE(oldSave.data().empty());
+	CHECK(oldSave.data()[0] == 2);
+	player->setPlayerPreorder(true);
+	XferLoad oldLoad(oldSave.data());
+	player->xfer(oldLoad, world.teams);
+	CHECK(player->didPlayerPreorder() == false);
+
+	player->setPlayerPreorder(true);
+	StateHasher preorderHasher;
+	player->crc(preorderHasher);
+	CHECK(preorderHasher.value() != initialHash);
+	XferSave preorderSave;
+	player->xfer(preorderSave, world.teams);
+	REQUIRE_FALSE(preorderSave.data().empty());
+	CHECK(preorderSave.data()[0] == 8);
+	CHECK(preorderSave.data().back() == 1);
+
+	player->setPlayerPreorder(false);
+	XferLoad preorderLoad(preorderSave.data());
+	player->xfer(preorderLoad, world.teams);
+	CHECK(player->didPlayerPreorder() == true);
+	XferSave roundTrip;
+	player->xfer(roundTrip, world.teams);
+	CHECK(roundTrip.data() == preorderSave.data());
+}

@@ -179,6 +179,10 @@ void ScriptEngine::reset()
 	{
 		l.clear();
 	}
+	for (std::vector<TriggeredSpecialPower> &l : m_completedSpecialPowers)
+	{
+		l.clear();
+	}
 	for (auto &m : m_objectCounts) // LOCAL-94: DONOR BFME2 0x00209ABE (ScriptEngine::reset clears the 20 m_objectCounts maps at RW + 0x1A264)
 	{
 		m.clear();
@@ -2580,6 +2584,20 @@ void ScriptEngine::crc(StateHasher &h) const
 			}
 		}
 	}
+	for (size_t i = 0; i < m_completedSpecialPowers.size(); ++i)
+	{
+		const std::vector<TriggeredSpecialPower> &l = m_completedSpecialPowers[i];
+		if (!l.empty())
+		{
+			h.addU32(0x5B8u | ((std::uint32_t)i << 12));
+			h.addU32((std::uint32_t)l.size());
+			for (const TriggeredSpecialPower &e : l)
+			{
+				h.addU32(e.nameCrc);
+				h.addU32(e.source);
+			}
+		}
+	}
 	for (size_t i = 0; i < m_objectCounts.size(); ++i) // LOCAL-94: RW + 0x1A264, hashed once a player has an entry
 	{
 		const auto &m = m_objectCounts[i];
@@ -2820,6 +2838,38 @@ bool ScriptEngine::isUpgradeCompleted(int playerIndex, const std::string &name, 
 			if (remove)
 			{
 				l.erase(it); // RW 0x702055
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+void ScriptEngine::notifyOfCompletedSpecialPower(int playerIndex, const std::string &name, ObjectID source)
+{
+	if (playerIndex < 0 || playerIndex >= kSpecialPowerListPlayers)
+	{
+		note("[S-1180] a special power completed by a player index outside the script engine's 20 lists is not recorded");
+		return;
+	}
+	m_completedSpecialPowers[(size_t)playerIndex].push_back({ specialPowerNameCrc(name), source });
+}
+
+bool ScriptEngine::isSpecialPowerCompleted(int playerIndex, const std::string &name, bool remove, ObjectID source)
+{
+	if (playerIndex < 0 || playerIndex >= kSpecialPowerListPlayers)
+	{
+		return false;
+	}
+	std::vector<TriggeredSpecialPower> &list = m_completedSpecialPowers[(size_t)playerIndex];
+	const std::uint32_t crc = specialPowerNameCrc(name);
+	for (auto it = list.begin(); it != list.end(); ++it)
+	{
+		if (it->nameCrc == crc && (source == INVALID_ID || source == it->source))
+		{
+			if (remove)
+			{
+				list.erase(it);
 			}
 			return true;
 		}

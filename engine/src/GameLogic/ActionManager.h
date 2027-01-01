@@ -117,4 +117,6 @@ std::vector<std::string> stopLines();
 // lane COMBINE-1: RW 0x82C254 canCombine(a, b, source) (GameLogic/AI/AICombineState.cpp): the source is not read; a and b given, their hordes (RW 0x693A1A(0))
 // differ; with a horde for a only, a's horde contain answers HordeContain::canCombineWith (slot 0x70, RW 0x871D41) for b, else b's horde contain for a
 bool canCombine(Object *a, Object *b, CommandSourceType source);
+// BFME2 1.06 0x0041BE93; RotWK's corresponding object-action gate (edition-paired with BFME2).
+bool canGetHealedAt(const Object *obj, const Object *healDest, CommandSourceType source);
 } // namespace ActionManager

@@ -105,7 +105,8 @@ public:
 	// 9: MTU-safe LAN message fragmentation (LANMessageType::FRAGMENT, <= 1,200 bytes on the wire)
 	// 10 (EDITION-1): JOIN_DENY names the host's game edition after the reason. OpenBFME's own field: Zero Hour's denial (LANAPI.h LANMessage
 	// GameNotJoined) holds the game's name, the two addresses and the reason, RET_CRC_MISMATCH for another exe or INI
-	static constexpr std::uint8_t kProtocolVersion = 10;
+	// 11 (Batch E): GameInfo slot snapshots carry the preorder entitlement used by PreorderCreate.
+	static constexpr std::uint8_t kProtocolVersion = 11;
 	static constexpr size_t kMaxWireDatagramBytes = 1200; ///< MTU-safe UDP datagram budget (also below macOS's 9,216-byte maxdgram default)
 	enum ReturnType // ZH LANAPIInterface::ReturnType
 	{

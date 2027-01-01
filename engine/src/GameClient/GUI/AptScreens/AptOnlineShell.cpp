@@ -2032,18 +2032,20 @@ bool AptOnlineShell::stageSavedWar(const SkirmishGameInfo &saved, const std::vec
 	m_savedSeats = seats;
 	m_client->setSetup(info);
 	const auto &host = info.slots[0];
-	m_client->setOwnSlot(host.playerTemplate, host.color, host.startPos, host.teamNumber, host.handicap);
+	m_client->setOwnSlot(host.playerTemplate, host.color, host.startPos, host.teamNumber, host.handicap, host.isPreorder);
 	for (int s = 1; s < info.serializedSlotCount(); ++s)
 	{
 		const auto &slot = info.slots[s];
 		if (slot.isHuman())
 		{
 			// A scenario that originally allowed only the host can leave this seat closed. A saved player must be able to reclaim it.
-			m_client->setOtherSlot(s, SLOT_OPEN, slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, u"");
+			m_client->setOtherSlot(s, SLOT_OPEN, slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, u"", slot.isPreorder);
 		}
 		else
+		{
 			m_client->setOtherSlot(s, slot.state == SLOT_OPEN ? SLOT_CLOSED : slot.state,
-				slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, slot.name);
+				slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, slot.name, slot.isPreorder);
+		}
 	}
 	return true;
 }
@@ -2730,7 +2732,7 @@ void AptOnlineShell::lobbyChanged()
 		}
 		if (i == m_client->localSlot())
 		{
-			m_client->setOwnSlot(a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap); // lane ONLINEMENU-1: the handicap too (S-4552)
+			m_client->setOwnSlot(a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap, a.isPreorder); // lane ONLINEMENU-1: the handicap too (S-4552)
 		}
 		else if (m_client->amIHost() && !b.isHuman())
 		{
@@ -2738,7 +2740,7 @@ void AptOnlineShell::lobbyChanged()
 			{
 				continue; // a player's place is taken by a join, never set
 			}
-			m_client->setOtherSlot(i, a.state, a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap);
+			m_client->setOtherSlot(i, a.state, a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap, a.name, a.isPreorder);
 		}
 	}
 }
