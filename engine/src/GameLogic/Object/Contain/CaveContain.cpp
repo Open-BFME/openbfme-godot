@@ -109,6 +109,12 @@ void CaveContain::tryToSetCaveIndex(int newIndex)
 {
 	Object *self = getObject();
 	CaveSystem &caves = self->logic().caves();
+	if ((unsigned)newIndex > CaveSystem::kMaxIndex)
+	{
+		self->logic().reportError("CaveContain of " + self->getTemplate()->getName() + ": the cave index " + std::to_string(newIndex) + " is not 0 .. " +
+			std::to_string(CaveSystem::kMaxIndex) + ": keeping cave index " + std::to_string(m_caveIndex));
+		return;
+	}
 	if (!caves.canSwitchIndexToIndex((unsigned)m_caveIndex, (unsigned)newIndex))
 	{
 		return;

@@ -924,9 +924,15 @@ TEST_CASE("cave contain: the script action SET_CAVE_INDEX moves a cave between t
 		setIndex(2);
 		CHECK(cave->caveIndex() == 0); // someone is in the new one
 		CHECK(f.errors().empty());
-		Object *bad = f.built("TestCaveBadIndex", 'A', 700.0f, 200.0f);
+		setIndex(-1);
+		CHECK(cave->caveIndex() == 0);
+		REQUIRE(cave->tracker() != nullptr);
+		CHECK(cave->tracker()->tunnelIds() == std::list<ObjectID>{ north->getID() });
 		REQUIRE(f.errors().size() == 1);
-		CHECK(f.errors()[0] == "CaveContain of TestCaveBadIndex: the cave index -1 is not 0 .. 65534: the cave has no network (retail runs out of memory)");
+		CHECK(f.errors()[0] == "CaveContain of TestCave: the cave index -1 is not 0 .. 65534: keeping cave index 0");
+		Object *bad = f.built("TestCaveBadIndex", 'A', 700.0f, 200.0f);
+		REQUIRE(f.errors().size() == 2);
+		CHECK(f.errors()[1] == "CaveContain of TestCaveBadIndex: the cave index -1 is not 0 .. 65534: the cave has no network (retail runs out of memory)");
 		CHECK(CaveContain::of(*bad)->tracker() == nullptr);
 		CHECK(bad->getContain()->getContainCount() == 0u);
 		CHECK_FALSE(bad->getContain()->isValidContainerFor(*a, true, false));
