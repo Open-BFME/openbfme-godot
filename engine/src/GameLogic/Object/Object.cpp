@@ -57,6 +57,7 @@
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Combat/WeaponDelivery.h"
+#include "GameLogic/CoreEditionRules.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/EconomyEditionRules.h"
@@ -1139,6 +1140,10 @@ void Object::defect(Object *newOwner, bool permanent)
 		c->onDefect(newOwner, permanent); // vslot 0x108
 	}
 	updateUpgradeModules(); // RW 0x6936FE
+	if (!CoreEditionRules::defectClearsAttackState(m_logic.edition()))
+	{
+		return; // BFME2 0x698A9C
+	}
 	for (int bit : { 37, 38, 39 }) // + 0x110 bits 5 .. 7
 	{
 		if (testModelCondition(bit))
@@ -1790,12 +1795,13 @@ void Object::friend_initObject()
 	if (Player *owner = getControllingPlayer(); owner && m_logic.economy().isMultiplayerGame())
 	{
 		static const char *const kHandicapKinds[] = { "STRUCTURE", "FS_POWER", "FS_FACTORY", "FS_BASE_DEFENSE", "FS_TECHNOLOGY", "FS_CASH_PRODUCER", "INFANTRY",
-			"CAVALRY", "MONSTER", "MACHINE", "HERO", "SHIP" };
+			"CAVALRY", "MONSTER", "MACHINE", "HERO" };
 		bool kind = false;
 		for (const char *k : kHandicapKinds)
 		{
 			kind = kind || isKindOfName(k);
 		}
+		kind = kind || (CoreEditionRules::handicapAppliesToShips(m_logic.edition()) && isKindOfName("SHIP"));
 		const int n = -owner->getHandicap(); // neg eax (RW 0x6940E4); the handicap is one of the lobby values (no overflow)
 		if (kind && n > 0 && n <= 100 && n % 5 == 0)
 		{
