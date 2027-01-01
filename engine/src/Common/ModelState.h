@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // ModelConditionFlags: the model condition bit set of the RotWK 2.01 binary. Port of ZH GameEngine/Include/Common/ModelState.h
 // (ModelConditionFlags = BitFlags<MODELCONDITION_COUNT>, ModelConditionFlags::getBitNames) with the RotWK bit-name table.

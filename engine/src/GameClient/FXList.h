@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // FXList: the `FXList <Name> ... End` INI block of RotWK (TheFXListStore) with every nugget type the binary registers,
 // and the dispatcher (FXList::doFXPos / doFXObj) that plays them. Port of ZH GameEngine/Source/GameClient/FXList.cpp
@@ -140,7 +141,7 @@ public:
 	// drawables
 	virtual bool boneWorldMatrix(const FXObject &obj, const std::string &boneName, Matrix3D &out) = 0; ///< RW 0x672b5b
 	virtual std::vector<FXBoneTransform> boneWorldTransforms(const FXObject &obj, const std::string &boneName, int startIndex, int maxBones) = 0; ///< RW 0x672aee
-	virtual void tintDrawable(const FXObject &obj, const RGBColor &color, unsigned preMs, unsigned postMs, unsigned sustainMs, float frequency, float amplitude) = 0;
+	virtual void tintDrawable(const FXObject &obj, const RGBColor &color, unsigned preFrames, unsigned postFrames, unsigned sustainFrames, float frequency, float amplitude) = 0;
 	virtual void attachModel(const FXObject &obj, const std::string &model, bool randomRotate, int expireFrames) = 0;
 	virtual void addBuff(const FXObject &obj, int buffType, const std::string *thingTemplate, int lifeFrames, const RGBColor &color, float extrusion) = 0;
 	virtual void removeBuff(const FXObject &obj, int buffType) = 0;
@@ -149,7 +150,9 @@ public:
 	virtual void createRayEffect(const Coord3D &a, const Coord3D &b, const std::string &thingTemplate) = 0;
 	virtual void cursorParticles(const std::string &anim2D, unsigned burstCount, const GameClientRandomVariable &life, const GameClientRandomVariable &systemLife,
 		const GameClientRandomVariable &driftX, const GameClientRandomVariable &driftY) = 0;
-	virtual void laser(const std::string &laserTemplate, const Coord3D *a, const Coord3D *b, bool backwards, const FXObject *from, const FXObject *to) = 0;
+	// RW 0x5DFC5A .. 0x5DFD13 / 0x5DFD55 .. 0x5DFE2E: a drawable of the template, its LaserUpdate (none: nothing) initialised between the drawables of `parent` and
+	// `secondary` when there is a secondary object (`start` and `end` are null then), else from `start` to `end`
+	virtual void laser(const std::string &laserTemplate, const FXObject *parent, const Coord3D *start, const Coord3D *end, const FXObject *secondary) = 0;
 	virtual int weather() const = 0; ///< RW TheWritableGlobalData +0x138 (0 NORMAL, 1 SNOWY)
 };
 
@@ -393,13 +396,16 @@ struct LaserFXNugget : FXNugget // RW 0x15c
 	const FieldParse *fieldParse() const override;
 	void doFXPos(FXServices &s, const Coord3D *pos, const Matrix3D *mtx, float speed, const Coord3D *secondary) const override;
 	void doFXObj(FXServices &s, const FXObject *primary, const FXObject *secondary) const override;
+
+private:
+	void fallback(FXServices &s, const FXObject *parent, const Coord3D &pos) const;
 };
 
 struct TintDrawableFXNugget : FXNugget // RW 0x168
 {
 	TintDrawableFXNugget() : FXNugget(FX_NUGGET_TINT_DRAWABLE) {}
 	RGBColor m_color{ 1.0f, 1.0f, 1.0f };
-	unsigned m_preColorTime = 2000, m_postColorTime = 2000, m_sustainedColorTime = 1000; ///< raw ms, no conversion
+	unsigned m_preColorTime = 2000, m_postColorTime = 2000, m_sustainedColorTime = 1000; ///< client frames: read as plain numbers (RW 0xBF3408: 0x42ECB2, not the duration parser 0x73A429) and handed on as they are (RW 0x5E0148)
 	float m_frequency = 1.0f, m_amplitude = 1.0f;
 	const FieldParse *fieldParse() const override;
 	void doFXPos(FXServices &, const Coord3D *, const Matrix3D *, float, const Coord3D *) const override {}

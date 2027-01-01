@@ -352,7 +352,7 @@ The live report's `unported_modules` (objects alive at the end of the run) of ei
 | 220 | AttributeModifierPoolUpdate | Behavior | 1 | 1 | ported |
 | 221 | BaseUpgrade | Behavior | 1 | 2 | missing |
 | 222 | BeaconClientUpdate | ClientUpdate | 1 | 1 | ported |
-| 223 | BridgeBehavior | Behavior | 1 | 1 | missing |
+| 223 | BridgeBehavior | Behavior | 1 | 1 | ported |
 | 224 | CivilianSpawnUpdate | Behavior | 1 | 1 | missing |
 | 225 | CritterEmitterUpdate | Behavior | 1 | 1 | ported |
 | 226 | DamageFieldUpdate | Behavior | 1 | 1 | missing |
@@ -362,7 +362,7 @@ The live report's `unported_modules` (objects alive at the end of the run) of ei
 | 230 | DynamicShroudClearingRangeUpdate | Behavior | 1 | 1 | missing |
 | 231 | FadeAndDieOrnamentUpdate | Behavior | 1 | 1 | missing |
 | 232 | HordeSiegeEngineContain | Behavior | 1 | 1 | ported |
-| 233 | HordeWorkerAIUpdate | Behavior | 1 | 1 | base AI |
+| 233 | HordeWorkerAIUpdate | Behavior | 1 | 1 | ported |
 | 234 | PartTheHeavensUpdate | Behavior | 1 | 1 | missing |
 | 235 | ProjectileStreamUpdate | Behavior | 1 | 1 | missing |
 | 236 | SalvageCrateCollide | Behavior | 1 | 1 | ported |

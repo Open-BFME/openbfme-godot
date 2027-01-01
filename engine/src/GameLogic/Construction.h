@@ -10,16 +10,20 @@
 //     * refused (null) when an argument is missing or the plot is destroyed (status bit 0), and, unless `instant`, when the plot's CastleMemberBehavior already records
 //       an occupant (RW 0x79A09D);
 //     * the object: newObject(tmpl, the owner's default team, empty status mask) (RW 0x6D165E), producer = the plot (RW 0x68B6A1);
-//     * the angle: with KindOf FACE_AWAY_FROM_CASTLE_KEEP the direction from the castle keep to the plot (atan2) plus PlacementViewAngle; else with NEED_BASE_FOUNDATION
-//       PlacementViewAngle plus the plot's own orientation;
+//     * the angle: with KindOf FACE_AWAY_FROM_CASTLE_KEEP the direction from the castle keep to the plot (atan2, normalised) plus PlacementViewAngle, unless the castle
+//       has DisableStructureRotation; else with NEED_BASE_FOUNDATION PlacementViewAngle plus the plot's own orientation;
 //     * not instant, NEED_BASE_FOUNDATION and not BASE_FOUNDATION: construction percent 0.0 (RW 0x858924), status UNDER_CONSTRUCTION (RW 0x62684D), model conditions
 //       clearAndSet(clear AWAITING_CONSTRUCTION, set PARTIALLY_CONSTRUCTED | ACTIVELY_BEING_CONSTRUCTED) (RW 0x68D607);
 //     * the plot's BuildVariation 1 / 2 sets BUILD_VARIATION_ONE / TWO on the new object;
-//     * setPosition, setOrientation, the pathfinder map (RW 0x6E85E9, unless WALK_ON_TOP_OF_WALL), Player::onStructureCreated (RW 0x6AAF3B);
-//     * instant: the under-construction status clears and the percent is -1; otherwise, when the plot and the new object both have a CastleMemberBehavior (lane
-//       BACKLOG2, RW 0x858AB3), the player pays calcCostToBuild(tmpl, owner, plot) (RW 0x73C25F, money RW 0x7B17EF,
-//       the score RW 0x79DFC2) and the object keeps the price paid (RW + 0x33C); the plot's castle member fields are copied to the new object's (RW 0x858ADE);
-//       an instant build then runs onBuildComplete (RW 0x68D252).
+//     * the object is out of the world (RW 0x68C18F) from its creation until it stands at its place: teleportTo (RW 0x696E63), setOrientation, teleportTo again, then
+//       back in the world (RW 0x68E31F) and Player::onStructureCreated (RW 0x6AAF3B);
+//     * instant: the under-construction status clears, the percent is -1 and the object enters the pathfinder map (RW 0x6E85E9);
+//     * onMapPlacement (RW 0x694692), then the pathfinder map unless WALK_ON_TOP_OF_WALL;
+//     * when the plot and the new object both have a CastleMemberBehavior the plot's keep and castle ids are copied to the new object's (RW 0x858ADC .. 0x858AE5), and
+//       a build that is not instant is paid (lane BACKLOG2): calcCostToBuild(tmpl, owner, plot) (RW 0x73C25F, money RW 0x7B17EF, the score RW 0x79DFC2), the object
+//       keeps the price paid (RW + 0x33C);
+//     * the plot's upgrades are added to the object's (RW 0x68CC6C) and its upgrade modules updated (RW 0x6936FE); an instant build runs onBuildComplete (RW 0x68D252).
+//   BFME2 1.06 0x85569D does the same in the same order. A castle makes its members with the same function, itself as the plot (constructOnFoundation).
 //   BuildAssistant slot 0x38 for any other builder with no AI path builds the object at once (RW 0x7978A1 ff): newObject with the status mask 4 (UNDER_CONSTRUCTION)
 //   when the template is a STRUCTURE, producer, position, orientation, the pathfinder map, Player::onStructureCreated + onStructureConstructionComplete (RW 0x6AAF3B /
 //   0x6AA72B), onBuildComplete.
@@ -39,6 +43,7 @@
 #include <string>
 #include <vector>
 
+class FoundationAIUpdate;
 class GameLogic;
 class Object;
 class Player;
@@ -59,6 +64,9 @@ void completeConstruction(Object &structure, Object *builder);
 // RW 0x858701: a plot makes a building (see the file comment). `instant` builds it complete at once. Null when refused (reasons go to GameLogic::reportError for the
 // ones that are not the plain "plot busy / no money" refusals).
 Object *constructOnPlot(Object &plot, const ThingTemplate &what, const Coord3D &pos, float angle, Player &owner, bool instant);
+// the part of RW 0x858701 a castle runs for its layout's members too (RW 0x7987EE -> 0x859198 / BFME2 0x796311 -> 0x856134, the castle as the foundation): the
+// structure is made, placed and told to its player, without the port's refusals, occupancy and presentation of a plot
+Object *constructOnFoundation(Object &plot, const FoundationAIUpdate &foundation, const ThingTemplate &what, const Coord3D &pos, float angle, Player &owner, bool instant);
 
 // DozerAIUpdate::construct (the builder's vslot 0x1F8, RW 0x797796 for a DOZER builder; slot 0x64 RW 0x88D272): the structure is made as an inert phantom (PENDING_CONSTRUCTION,
 // PHANTOM_STRUCTURE, effectively dead, out of the world) with the builder as producer, the owner pays the price now; null when refused. lane FBSIM-1

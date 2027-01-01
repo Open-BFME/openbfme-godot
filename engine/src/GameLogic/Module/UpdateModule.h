@@ -37,6 +37,9 @@ public:
 
 	UpdateModuleInterface *getUpdate() override { return this; }
 	UpdateModule *asUpdateModule() override { return this; }
+	// OpenBFME: a class that had no update when an older save was written answers true once such a save's module is loaded; the scheduler then places it
+	// behind the saved modules (GameLogic::xferScheduler) instead of refusing the save
+	virtual bool joinsScheduleOfOldSave() const { return false; }
 
 	// ZH UpdateModule::getUpdatePhase: "you should really never specify anything other than PHASE_NORMAL"
 	virtual SleepyUpdatePhase getUpdatePhase() const { return PHASE_NORMAL; }
@@ -49,6 +52,13 @@ public:
 	// conditions, and the AutoReloadWhenIdle reload), so the scheduler keeps the pooled pass when it is awake; the pass recomputes a WeaponStatusHelper
 	// entry whose object's tracker already ran in the pass (ObjectWeapons::firingTrackerRanOn)
 	virtual bool isFiringTrackerHelper() const { return false; }
+	// lane UBER-MT (Enhanced only, GameLogic/ParallelUpdate.h): the read-only part of the update due this frame (a scan, a target search), called on the logic job
+	// pool before the list's pass. It reads the world as it is then, writes only into this module, draws no random number and makes no object; update() takes
+	// what it kept when it is of this frame, and does the work itself when there is none. A module that has one answers preparesUpdate
+	virtual bool preparesUpdate() const { return false; }
+	virtual void prepareUpdate() {}
+	// lane UBER-MT: the pass comes to this module soon: asks the cache for what update reads first of the module's parts (a hint: it changes nothing)
+	virtual void prefetchUpdate() const {}
 
 	// ---- the scheduler's fields (friend_ functions: for GameLogic only) --------------------------------------------------
 	UnsignedInt friend_getNextCallFrame() const { return m_nextCallFrame; }

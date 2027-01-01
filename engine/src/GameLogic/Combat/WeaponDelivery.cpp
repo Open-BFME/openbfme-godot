@@ -10,6 +10,7 @@
 #include "Common/Player.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Combat/CombatState.h"
@@ -18,11 +19,13 @@
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/AssistedTargetingUpdate.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/ProjectileModules.h"
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/ParallelUpdate.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Module/HordeAIUpdate.h"
 #include "GameLogic/Module/ProjectileModules.h"
@@ -52,6 +55,14 @@
 
 namespace
 {
+float assistanceDistanceSquared(const Coord3D &a, const Coord3D &b)
+{
+	const float dx = SimMath::subf32(a.x, b.x);
+	const float dy = SimMath::subf32(a.y, b.y);
+	const float dz = SimMath::subf32(a.z, b.z);
+	return SimMath::addf32(SimMath::addf32(SimMath::mulf32(dx, dx), SimMath::mulf32(dy, dy)), SimMath::mulf32(dz, dz));
+}
+
 const char *const kWeaponCpp = "Weapon.cpp"; // the retail file string (RW 0xC18320): the call log keys on the line numbers
 
 // the NuggetDamageHost of one (source, victim) pair
@@ -83,6 +94,7 @@ public:
 	bool victimFlankedBySource() override { return m_source && m_victim && HordeFlank::isFlankedBy(*m_victim, *m_source); }
 	bool sourceFlankedByVictim() override { return m_source && m_victim && HordeFlank::isFlankedBy(*m_source, *m_victim); }
 	bool weaponSourceIsVictim() override { return m_source && m_source == m_victim; }
+	bool suicideWeaponKillsItsShooter() override { return CombatEditionRules::suicideWeaponKillsItsShooter(m_logic.edition()); }
 	std::uint32_t sourcePlayerMask() override
 	{
 		const Player *p = m_source ? m_source->getControllingPlayer() : nullptr;
@@ -306,8 +318,7 @@ bool applyToVictim(GameLogic &logic, ObjectID sourceId, const DamageNugget &nugg
 // moves 3, RW 0xA3AEB0, the 3D bounding sphere — unless the radius (already max(1, Radius), RW 0x90DF0C .. 0x90DF1F) is at least 10.0 (RW 0xBD83D8) and
 // the source object (RW 0x449681) is not a BIG_MONSTER (template + 0x11D bit 3, KindOf 171) that is also a TRANSPORT (+ 0x10A bit 5, KindOf 21) and has a
 // contain (Object + 0x258 not null): then RW 0x90DF75 moves 4, RW 0xA3C7D0, the object's own shapes against a sphere of that radius (PartitionManager).
-// The modes are RW's own numbering (the index into table RW 0xDBDAF8, read from the image); the port's enum keeps ZH's, which swaps modes 1 and 2, so
-// mode 1 (the 2D bounding circle) is FROM_BOUNDINGSPHERE_2D here and mode 3 is FROM_BOUNDINGSPHERE_3D.
+// The modes are the index into table RW 0xDBDAF8 (read from the image), which are DistanceCalculationType's values.
 // INFERENCE: retail dereferences the source at RW 0x90DF57 / 0x90DF6C with no null test; the port's nugget can arrive with a dead or absent source (a
 // warhead whose launcher is gone), the three conditions cannot hold then, so the branch is the one RW takes when they fail (4). Nothing depends on that
 // choice: slot 1 (RW 0x90E855) refuses every victim when the source object is gone, so such a delivery damages nobody either way.
@@ -372,7 +383,33 @@ void radiusDamage(GameLogic &logic, ObjectID sourceId, const DamageNugget &nugge
 	{
 		++*unported; // the cone reads the source's position (+0x38): a sourceless arc is not ported
 	}
-	for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+	// enhanced-only (lane UBER-MT): the list walk asks every object of the game for its distance; Enhanced asks the job pool for the registered objects that may
+	// be near and meets those, in the same order and by the same tests, then the objects the hits themselves added to the list's end. An object in the world that
+	// the partition does not hold (a projectile in flight, GameLogic::partitionEnter) is not met, as in RotWK, whose hits ask the partition
+	std::vector<Object *> selected;
+	std::size_t nextSelected = 0;
+	Object *const tail = logic.uber() ? logic.getLastObject() : nullptr;
+	if (tail)
+	{
+		logic.parallelUpdate().nearObjects(areaShape == FROM_GEOMETRY_OVERLAP ? FROM_BOUNDINGSPHERE_2D : areaShape, center, radius, selected);
+	}
+	const auto following = [&](Object *o) -> Object * {
+		if (!tail)
+		{
+			return o ? o->getNextObject() : logic.getFirstObject();
+		}
+		if (nextSelected < selected.size())
+		{
+			return selected[nextSelected++];
+		}
+		if (nextSelected == selected.size())
+		{
+			++nextSelected;
+			return tail->getNextObject();
+		}
+		return o->getNextObject();
+	};
+	for (Object *o = following(nullptr); o; o = following(o))
 	{
 		if (o->isKindOf((unsigned)k.inert) || o->isKindOf((unsigned)k.unattackable) || o->isDestroyed() || o->isEffectivelyDead() || !o->isInWorld())
 		{
@@ -455,7 +492,7 @@ int kindIndex(const char *name)
 
 // RW 0x910070 shouldDeliver(source, victim): no TREE (template + 0x113 bit 6) or STRUCTURE (+ 0x108 bit 7); a HORDE (+ 0x114 bit 13) only with AffectHordes; not
 // shockwave-proof (RW 0x68E16A(cyclonic)); ShockwaveResistance * 0.2 (RW 0xD9F61C, SSE) below ShockWaveAmount, or cyclonic and SHIP; not contained, unless by a HORDE
-// and without AffectHordes; alive: not OnlyWhenJustDied, then the base test RW 0x90D77C; dead: the body (+ 0x25C) slot 0x44 (ActiveBody's last damage frame + 0xAC) at
+// and without AffectHordes (RotWK's row, off in BFME2 1.06: CombatEditionRules::nuggetsCanReachHordes); alive: not OnlyWhenJustDied, then the base test RW 0x90D77C; dead: the body (+ 0x25C) slot 0x44 (ActiveBody's last damage frame + 0xAC) at
 // least TheGameLogic's frame (+ 0x40), then the base test
 bool shouldDeliver(GameLogic &logic, const MetaImpactNugget &n, const WeaponTemplate &w, const Object *source, Object *victim)
 {
@@ -464,7 +501,8 @@ bool shouldDeliver(GameLogic &logic, const MetaImpactNugget &n, const WeaponTemp
 	{
 		return false;
 	}
-	if (victim->isKindOf((unsigned)kTree) || victim->isKindOf((unsigned)kStructure) || (!n.m_affectHordes && victim->isKindOf((unsigned)kHorde)))
+	const bool affectHordes = n.m_affectHordes && CombatEditionRules::nuggetsCanReachHordes(logic.edition());
+	if (victim->isKindOf((unsigned)kTree) || victim->isKindOf((unsigned)kStructure) || (!affectHordes && victim->isKindOf((unsigned)kHorde)))
 	{
 		return false;
 	}
@@ -480,7 +518,7 @@ bool shouldDeliver(GameLogic &logic, const MetaImpactNugget &n, const WeaponTemp
 	}
 	if (const Object *c = victim->getContainedBy())
 	{
-		if (!c->isKindOf((unsigned)kHorde) || n.m_affectHordes)
+		if (!c->isKindOf((unsigned)kHorde) || affectHordes)
 		{
 			return false;
 		}
@@ -668,14 +706,14 @@ void arcApply(GameLogic &logic, const MetaImpactNugget &n, ObjectID sourceId, Ob
 	apply(logic, n, sourceId, victim);
 }
 
-// RW 0x9108EE (slot 6): the objects within max(ShockWaveRadius, 1.0) of `pos` (ThePartitionManager RW 0xA39340: FROM_BOUNDINGSPHERE_3D, a cyclone FROM_CENTER_3D; the
+// RW 0x9108EE (slot 6): the objects within max(ShockWaveRadius, 1.0) of `pos` (ThePartitionManager RW 0xA39340: FROM_BOUNDINGSPHERE_3D, a cyclone FROM_BOUNDINGSPHERE_2D; the
 // filter RW 0x797EAC rejects INERT; ITER_FASTEST), each through slot 1; a HORDE's members (its horde interface's list, RW 0x68C866 -> slot 0x108) first, then the horde
 void deliverAt(GameLogic &logic, const MetaImpactNugget &n, const WeaponTemplate &w, ObjectID sourceId, const Coord3D &pos)
 {
 	static const int kInert = kindIndex("INERT"), kHorde = kindIndex("HORDE");
 	const float radius = 1.0f > n.m_shockWaveRadius ? 1.0f : n.m_shockWaveRadius;
 	PartitionFilterFn notInert([](Object &o) { return !o.isKindOf((unsigned)kInert); });
-	const DistanceCalculationType dc = n.m_cyclonicFactor != 0.0f ? FROM_CENTER_3D : FROM_BOUNDINGSPHERE_3D;
+	const DistanceCalculationType dc = n.m_cyclonicFactor != 0.0f ? FROM_BOUNDINGSPHERE_2D : FROM_BOUNDINGSPHERE_3D;
 	std::vector<ObjectID> ids;
 	for (const PartitionHit &hit : logic.partition().iterateObjectsInRange(pos, radius, dc, { &notInert }, ITER_FASTEST))
 	{
@@ -781,7 +819,7 @@ bool outsideSourceArc(float arc, const Object *source, const Object &victim)
 // slot 6 RW 0x90EE10, the apply RW 0x90EAF9). `sourceId` stands for RW's source argument (its + 8 is all the nugget reads of it). ----
 namespace AttributeModifier
 {
-// RW 0x90EAF9 (source, victim): with AffectHordeMembers (+ 0x160) a HORDE (template + 0x115 bit 5) with a contain first passes every member (its contain's list,
+// RW 0x90EAF9 (source, victim): with AffectHordeMembers (+ 0x160; RotWK only, CombatEditionRules::nuggetsCanReachHordes) a HORDE (template + 0x115 bit 5) with a contain first passes every member (its contain's list,
 // slot 0x118) through this same function; then DamageArc (+ 0x154) below pi (RW 0xBDD388) with a source keeps a victim whose direction from the source lies
 // within the arc around the source's x axis (matrix + 8 / + 0x18 / + 0x28); then a named list (+ 0x148) is added for its own duration (RW 0x68F1A8(name, -1)) and,
 // when the victim has its AttributeModifierPoolUpdate (RW 0x68C4A6) and the list a positive Duration (TheAttributeModifierStore RW 0x614470 / 0x614495),
@@ -790,7 +828,7 @@ void apply(GameLogic &logic, const AttributeModifierNugget &n, ObjectID sourceId
 {
 	static const int kHorde = MetaImpact::kindIndex("HORDE");
 	Object *source = sourceId != INVALID_ID ? logic.findObjectByID(sourceId) : nullptr;
-	if (n.m_affectHordeMembers && victim.isKindOf((unsigned)kHorde) && victim.getContain())
+	if (n.m_affectHordeMembers && CombatEditionRules::nuggetsCanReachHordes(logic.edition()) && victim.isKindOf((unsigned)kHorde) && victim.getContain())
 	{
 		std::vector<ObjectID> members;
 		for (Object *m : *victim.getContain()->getContainedItemsList())
@@ -888,13 +926,13 @@ void deliver(GameLogic &logic, const AttributeModifierNugget &n, const WeaponTem
 // AttributeModifierNugget's, read in RotWK) ----
 namespace Paralyze
 {
-// RW 0x90F0E8: a victim with status IGNORE_PARALYZE_NUGGET (101, RW 0x44DDEC) no; the base test RW 0x90D77C; a victim with model condition BURNINGDEATH
+// RW 0x90F0E8: a victim with status IGNORE_PARALYZE_NUGGET (101, RW 0x44DDEC; RotWK only, CombatEditionRules::paralyzeHasAnImmunityStatus) no; the base test RW 0x90D77C; a victim with model condition BURNINGDEATH
 // (544, RW 0x46E918) no
 bool applicable(GameLogic &logic, const ParalyzeNugget &n, const WeaponTemplate &w, const Object *source, Object &victim)
 {
 	static const int kIgnore = CombatNames::status("IGNORE_PARALYZE_NUGGET");
 	static const int kBurningDeath = CombatNames::modelCondition("BURNINGDEATH");
-	if (kIgnore >= 0 && victim.testStatus((unsigned)kIgnore))
+	if (CombatEditionRules::paralyzeHasAnImmunityStatus(logic.edition()) && kIgnore >= 0 && victim.testStatus((unsigned)kIgnore))
 	{
 		return false;
 	}
@@ -905,7 +943,8 @@ bool applicable(GameLogic &logic, const ParalyzeNugget &n, const WeaponTemplate 
 	return !victim.testModelCondition(kBurningDeath);
 }
 
-// RW 0x90F177 (source, victim): with AffectHordeMembers (+ 0x159) a HORDE with a contain first passes every member here; the source-axis arc (+ 0x150); then
+// RW 0x90F177 (source, victim): with AffectHordeMembers (+ 0x159) a HORDE with a contain first passes every member here (this and FreezeAnimation are RotWK's
+// alone: CombatEditionRules); the source-axis arc (+ 0x150); then
 // setDisabledUntil(FreezeAnimation (+ 0x158) ? USER_FROZEN : USER_PARALYZED, now + Duration (+ 0x14C)) (RW 0x6907F1), ParalyzeFX (+ 0x154) on the victim
 // (RW 0x4B1B5A); a garrisonable contain (slot 0x10) orders every occupant with an AI out: a HORDE aiHordeExit(victim, 0) (RW 0x775AFB), anything not held in
 // a horde (RW 0x6939DF) aiExit(victim, 0) (RW 0x7716C1)
@@ -913,7 +952,7 @@ void apply(GameLogic &logic, const ParalyzeNugget &n, ObjectID sourceId, Object 
 {
 	static const int kHorde = MetaImpact::kindIndex("HORDE");
 	Object *source = sourceId != INVALID_ID ? logic.findObjectByID(sourceId) : nullptr;
-	if (n.m_affectHordeMembers && victim.isKindOf((unsigned)kHorde) && victim.getContain())
+	if (n.m_affectHordeMembers && CombatEditionRules::nuggetsCanReachHordes(logic.edition()) && victim.isKindOf((unsigned)kHorde) && victim.getContain())
 	{
 		std::vector<ObjectID> members;
 		for (Object *m : *victim.getContain()->getContainedItemsList())
@@ -932,7 +971,8 @@ void apply(GameLogic &logic, const ParalyzeNugget &n, ObjectID sourceId, Object 
 	{
 		return;
 	}
-	victim.setDisabled(n.m_freezeAnimation ? DISABLED_USER_FROZEN : DISABLED_USER_PARALYZED, logic.getFrame() + n.m_duration);
+	const bool freeze = n.m_freezeAnimation && CombatEditionRules::paralyzeCanFreezeTheAnimation(logic.edition());
+	victim.setDisabled(freeze ? DISABLED_USER_FROZEN : DISABLED_USER_PARALYZED, logic.getFrame() + n.m_duration);
 	if (FXEventLog::isFXName(n.m_paralyzeFX))
 	{
 		logic.fxEvents().emit(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "ParalyzeNugget ParalyzeFX", logic.getFrame(), n.m_paralyzeFX, victim));
@@ -1212,7 +1252,7 @@ void emotionTo(GameLogic &logic, const EmotionWeaponNugget &n, const WeaponTempl
 
 // ---- LuaEventNugget (vtable RW 0xC7BE28: slots 1 and 2 RW 0x8470FA = true, slot 5 RW 0x911E83, slot 6 RW 0x911EDC) ----
 // RW 0x911EDC (slot 6): TheLuaScriptEvents' FindEvent of the name's key (RW 0x49F474 -> 0x735388); with an event and the source object: the objects within Radius
-// (+ 0x14C, no minimum) of `pos` (RW 0xA39340: FROM_CENTER_3D, ITER_SORTED_NEAR_TO_FAR) passing PartitionFilterRelationship (RW 0xC11DC0, flag 0: the source's
+// (+ 0x14C, no minimum) of `pos` (RW 0xA39340: FROM_BOUNDINGSPHERE_2D, ITER_SORTED_NEAR_TO_FAR) passing PartitionFilterRelationship (RW 0xC11DC0, flag 0: the source's
 // relationship to the object in the mask SendToEnemies 1 | SendToNeutral 2 | SendToAllies 4), each not effectively dead at its turn (+ 0x458 bit 0), get the event
 // (RW 0x735F53) with argument 0 = the source (kind 3 at + 0x18, the id at + 0x10)
 void luaEventAt(GameLogic &logic, const LuaEventNugget &n, ObjectID sourceId, const Coord3D &pos)
@@ -1231,7 +1271,7 @@ void luaEventAt(GameLogic &logic, const LuaEventNugget &n, ObjectID sourceId, co
 	PartitionFilterFn relationship([source, mask](Object &o) { return (mask & (1 << (int)source->getRelationship(o))) != 0; });
 	LuaEventArgs args;
 	args.arg[0] = LuaEventArg::makeObject((int)sourceId);
-	for (ObjectID id : idsInRange(logic, pos, n.m_radius, FROM_CENTER_3D, { &relationship }, ITER_SORTED_NEAR_TO_FAR))
+	for (ObjectID id : idsInRange(logic, pos, n.m_radius, FROM_BOUNDINGSPHERE_2D, { &relationship }, ITER_SORTED_NEAR_TO_FAR))
 	{
 		Object *o = logic.findObjectByID(id);
 		if (o && !o->isEffectivelyDead())
@@ -1596,6 +1636,40 @@ bool deliver(GameLogic &logic, const WeaponNugget &n, const WeaponTemplate &w, O
 bool WeaponNuggetUpgradeAllows(const WeaponNugget &n, const Object *source)
 {
 	return upgradeTest(n, source);
+}
+
+bool WeaponTemplateDealsDamageType(const WeaponTemplate &t, int damageType, const Object *source)
+{
+	if (t.m_damageType == damageType) // + 0x58
+	{
+		return true;
+	}
+	if (!source)
+	{
+		return false;
+	}
+	for (const std::shared_ptr<WeaponNugget> &n : t.m_nuggets)
+	{
+		if (!n || !upgradeTest(*n, source)) // RW 0x90D6F5
+		{
+			continue;
+		}
+		const DamageNugget *damage = dynamic_cast<const DamageNugget *>(n.get()); // vslots 0x1C and 0x28
+		if (damage && damage->m_damageType == damageType) // + 0x178
+		{
+			return true;
+		}
+		if (n->kind() == NUGGET_PROJECTILE) // vslot 0x2C: only ProjectileNugget has a warhead
+		{
+			const std::string &name = static_cast<const ProjectileNugget &>(*n).m_warheadTemplateName;
+			const WeaponTemplate *warhead = TheWeaponStore ? TheWeaponStore->findWeaponTemplate(name) : nullptr;
+			if (warhead && WeaponTemplateDealsDamageType(*warhead, damageType, source))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 
@@ -2178,16 +2252,16 @@ Coord3D ObjectWeaponDelivery::scatterTargetPos(Object *victim, Coord3D pos)
 			dx = SimMath::mulf32(dx, inv);
 			dy = SimMath::mulf32(dy, inv);
 		}
-		const float base = (float)SimMath::atan2d(dy, dx);
-		const float half = 1.5707964f; // RW 0xBD89D0
-		angle = rng.getValueReal(SimMath::subf32(base, half), SimMath::addf32(base, half), kWeaponCpp, 1639);
+		const double base = SimMath::atan2d(dy, dx); // stays in the register
+		const double half = (double)1.5707964f;      // RW 0xBD89D0
+		angle = rng.getValueReal(SimMath::pc24SubD(base, half), SimMath::pc24AddD(base, half), kWeaponCpp, 1639);
 	}
 	else
 	{
 		angle = rng.getValueReal(0.0f, 6.28318548f, kWeaponCpp, 1643); // RW 0xBDD38C
 	}
-	pos.x = SimMath::addf32(pos.x, SimMath::mulf32((float)SimMath::cosd(angle), radius));
-	pos.y = SimMath::addf32(pos.y, SimMath::mulf32((float)SimMath::sind(angle), radius));
+	pos.x = SimMath::addf32(pos.x, SimMath::pc24MulD(SimMath::cosd(angle), (double)radius));
+	pos.y = SimMath::addf32(pos.y, SimMath::pc24MulD(SimMath::sind(angle), (double)radius));
 	if (victim)
 	{
 		static const unsigned kMine = (unsigned)CombatNames::kindOf("MINE");
@@ -2209,8 +2283,7 @@ Coord3D ObjectWeaponDelivery::scatterTargetPos(Object *victim, Coord3D pos)
 // RW 0x6CB85A(out, source, victim, flag 1), the aim query of the fire FX block (lane FX-2 review). TARGET FACTS: RW 0x6CB81A first asks the victim for the
 // weapon's PreferredTargetBone (+0x90): a non-empty name found exactly once among the victim drawable's pristine bones (RW 0x68C5AF -> 0x672A73, then
 // 0x70BCE7 to world) is the answer with no draw; otherwise GameLogicRandomValue(0, 0xBC614E = 12345678) is drawn (Weapon.cpp:1749, RW 0x6CB8C2..0x6CB8D3)
-// and handed as the seed to RW 0x690BD2, the victim geometry's contact point. The contact point is stop S-362's approximation (the geometry centre, the seed
-// unused) exactly as BezierProjectileBehavior::aimPosition has it. The bone answer comes from the launch bone provider (template data and logic state);
+// and handed as the seed to RW 0x690BD2, the victim geometry's contact point. The bone answer comes from the launch bone provider (template data and logic state);
 // without one (a GameLogic without the W3D assets) no bone is found.
 Coord3D ObjectWeaponDelivery::fireFXAimPosition(const Object &victim)
 {
@@ -2221,9 +2294,8 @@ Coord3D ObjectWeaponDelivery::fireFXAimPosition(const Object &victim)
 		return bone;
 	}
 	const int seed = logic.random().getValue(0, 12345678, kWeaponCpp, 1749);
-	(void)seed; // RW 0x690BD2's aim point choice (S-362)
-	Coord3D aim = *victim.getPosition();
-	aim.z = SimMath::addf32(aim.z, SimMath::mulf32(CombatQueries::geometry(victim).height, 0.5f));
+	Coord3D aim;
+	ObjectGeometry::worldspaceBestContactPoint(victim, *m_source->getPosition(), "", ObjectGeometry::CONTACT_SEEDED, false, aim, seed);
 	return aim;
 }
 
@@ -2269,7 +2341,33 @@ void ObjectWeaponDelivery::fireProjectileDetonation(const WeaponBonus &bonus, co
 	DeliverNuggets(logic, m_source->getID(), *m_weapon, bonus, victim, &target.victimPosition, true, &logic.combat().counters().unportedNuggets);
 }
 
-// RW 0x6CAB32 processRequestAssistance: RequestAssistRange (retail data: a few weapons) asks allies to help; the AI lane's reaction is not ported (S-325)
-void ObjectWeaponDelivery::requestAssistance(const WeaponShotTarget &)
+// RequestAssistRange dispatch: RW 0x006CAB32 / BFME2 0x006C9DF5.
+void ObjectWeaponDelivery::requestAssistance(const WeaponShotTarget &target)
 {
+	Object *victim = target.hasVictim ? m_source->logic().findObjectByID(target.victimID) : nullptr;
+	Player *owner = m_source->getControllingPlayer();
+	const float range = m_weapon->m_requestAssistRange;
+	if (!owner || !victim || range == 0.0f)
+	{
+		return;
+	}
+	GameLogic &logic = m_source->logic();
+	const float radius = range < 0.0f ? SimMath::subf32(0.0f, range) : range;
+	const float rangeSquared = SimMath::mulf32(range, range);
+	const PartitionHits hits = logic.partition().iterateObjectsInRange(*m_source->getPosition(), radius, FROM_CENTER_2D, {}, ITER_FASTEST);
+	for (const PartitionHit &hit : hits)
+	{
+		Object *helper = hit.object;
+		if (helper == m_source || helper->getControllingPlayer() != owner ||
+		    !ObjectFilterMatch::isEquivalentTo(helper->getTemplate(), m_source->getTemplate()) ||
+		    assistanceDistanceSquared(*helper->getPosition(), *m_source->getPosition()) > rangeSquared)
+		{
+			continue;
+		}
+		auto *assist = dynamic_cast<AssistedTargetingUpdate *>(helper->findModule("AssistedTargetingUpdate"));
+		if (assist && assist->isFreeToAssist())
+		{
+			assist->assistAttack(m_source, victim);
+		}
+	}
 }

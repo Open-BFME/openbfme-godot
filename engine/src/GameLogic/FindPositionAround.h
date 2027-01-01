@@ -23,7 +23,7 @@
 //       - the pathfinder cell (RW 0x6EAD90 -> getCell RW 0x5E2EF2): no cell, or a cell of type 5, fails;
 //       - without FPF_IGNORE_WATER (1): w = TheTerrainLogic vslot 0x4C (isUnderwater, RW 0x67DAE6); with FPF_WATER_ONLY (2) it fails unless w on the ground layer,
 //         and (with or without it) w on the ground layer fails;
-//       - without FPF_IGNORE_ALL_OBJECTS (4): ThePartitionManager's objects within 5.5 (RW 0xC114E8) of the spot, distance type 1 (FROM_CENTER_3D), through the
+//       - without FPF_IGNORE_ALL_OBJECTS (4): ThePartitionManager's objects within 5.5 (RW 0xC114E8) of the spot, distance type 1 (FROM_BOUNDINGSPHERE_2D), through the
 //         filter "its geometry overlaps a SPHERE of radius 5 / height 5 (RW 0x450429 with RW 0xBDAE58) at the spot turned by `angle`" (RW 0x67C5F3, vtable
 //         RW 0xC112C8 -> 0x66139C -> RW 0xAD2CE0); ignoreObject is skipped; with a relationshipObject the flags 8 / 0x10 / 0x20 / 0x40 skip allied-or-neutral
 //         (relationship != ENEMIES, RW 0x68D7AB) / enemy INFANTRY-or-CAVALRY resp. STRUCTURE objects; sourceToPathToDest is skipped; any other object fails;

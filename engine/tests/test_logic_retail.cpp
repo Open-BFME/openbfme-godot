@@ -87,6 +87,9 @@ bool haveWorld()
 
 std::string lowered(const std::string &s) { return AsciiStringUtil::lowered(s); }
 
+// the men 70 of the 91 hordes of map good celduin start without: the map places them with objectInitialHealth 25, 50 or 75 (HordeContain::removeInitialLosses)
+constexpr size_t kCelduinLostMen = 436;
+
 struct RunStats
 {
 	std::string map;
@@ -100,6 +103,7 @@ struct RunStats
 	std::vector<std::uint32_t> hashes;   // at frames 0, 100, 200, 300
 	GameLogic::Report report;
 	std::vector<std::string> playerErrors, slotErrors;
+	size_t lostMen = 0;                  // the men the map's weakened hordes start without
 	size_t positionChecked = 0, positionMismatch = 0, memberStatusMissing = 0, memberNotContained = 0, memberTeamMismatch = 0, randomOffsetHordes = 0;
 	double loopSeconds = 0, framesSeconds = 0, hashMillis = 0;
 	bool schedulerConsistent = true;
@@ -270,6 +274,11 @@ void fullRun(const std::string &mapName, const SkirmishSetup &setup, std::vector
 			continue;
 		}
 		++statsOut.hordeModules;
+		auto it = staticMembers.find(statsOut.loop.objectIndices[k]);
+		// a horde the map weakened lost the first of its men (HordeContain::removeInitialLosses); the static classification has them all
+		const size_t payload = it == staticMembers.end() ? 0 : it->second.size();
+		const size_t lost = payload * (size_t)(100 - map.chunks.objects.at(statsOut.loop.objectIndices[k]).m_properties.getInt("objectInitialHealth")) / 100;
+		statsOut.lostMen += lost;
 		const bool randomOffset = hc->hasRandomOffset();
 		statsOut.randomOffsetHordes += randomOffset ? 1 : 0;
 		for (const Object *m : *hc->getContainedItemsList())
@@ -278,12 +287,11 @@ void fullRun(const std::string &mapName, const SkirmishSetup &setup, std::vector
 			statsOut.memberStatusMissing += m->testStatus((unsigned)ObjectTemplateInfoBuilder::objectStatusIndex("HORDE_MEMBER")) ? 0 : 1;
 			statsOut.memberTeamMismatch += m->getTeam() == horde->getTeam() ? 0 : 1;
 		}
-		auto it = staticMembers.find(statsOut.loop.objectIndices[k]);
 		if (randomOffset || it == staticMembers.end())
 		{
 			continue;
 		}
-		size_t si = 0;
+		size_t si = lost;
 		for (const Object *m : *hc->getContainedItemsList())
 		{
 			if (hc->getMemberSlot(m) < 0 || si >= it->second.size())
@@ -362,10 +370,10 @@ void checkRun(const RunStats &a, const RunStats &b, const std::vector<std::uint3
 	CHECK(a.loop.errors.empty());
 	CHECK(a.loop.created == a.classifiedObjects);
 	CHECK(a.loop.created > 50);
-	// the members: the static path places members on slots; the live horde also makes the ones that found no slot (the whole payload)
-	CHECK(a.loop.contained == a.classifiedMembers + a.classifiedUnplaced);
+	// the members: the static path places members on slots; the live horde also makes the ones that found no slot (the whole payload), less the map's losses
+	CHECK(a.loop.contained + a.lostMen == a.classifiedMembers + a.classifiedUnplaced);
 	CHECK(a.loop.hordes == a.classifiedHordes);
-	CHECK(a.liveObjects == a.loop.created + a.loop.contained);
+	CHECK(a.liveObjects == a.loop.created + a.loop.contained + a.lostMen); // the lost men go with the first frame
 	CHECK(a.hordeModules == a.loop.hordes);
 	CHECK(a.memberNotContained == 0);
 	CHECK(a.memberStatusMissing == 0);
@@ -438,8 +446,9 @@ TEST_CASE("logic retail: hordes create their members as live objects on their fo
 	fullRun(b.map, SkirmishSetup(), h2, b);
 	printStats(a);
 	CHECK(a.loop.hordes == 91);                              // MAPOBJ-1: 91 hordes
-	CHECK(a.loop.contained == 1461 + a.classifiedUnplaced);  // 1461 placed members (+ any unplaced)
-	CHECK(a.positionChecked > 300);                          // the members of the hordes without RandomOffset
+	CHECK(a.loop.contained + a.lostMen == 1461 + a.classifiedUnplaced); // 1461 placed members (+ any unplaced)
+	CHECK(a.lostMen == kCelduinLostMen);
+	CHECK(a.positionChecked == 273);                         // the members of the hordes without RandomOffset
 	CHECK(a.randomOffsetHordes + 0 <= a.loop.hordes);
 	std::printf("  info: %zu of %zu hordes have RandomOffset (their members are not compared by position); %zu members compared\n", a.randomOffsetHordes, a.loop.hordes, a.positionChecked);
 	checkRun(a, b, h1, h2);
@@ -518,6 +527,15 @@ TEST_CASE("logic retail: live drawables show the same models as MAPOBJ-1's stati
 	auto drawableOf = [&drawables](const Object *o) { return drawables.findByObject(o->getID()); };
 	CHECK(loop.errors.empty());
 	CHECK(logic.getObjectCount() == staticFullDrawables);
+	std::set<DrawableID> lostMen; // the men the map's weakened hordes start without: objects until the first frame's end
+	for (const Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+	{
+		if (o->isDestroyed())
+		{
+			lostMen.insert(drawableOf(o)->getID());
+		}
+	}
+	CHECK(lostMen.size() == kCelduinLostMen);
 
 	// every live object has a drawable (the retail objects of this map all have draw modules); the drawable ids count in creation order.
 	// COMBAT-2: a map object placed with a low initial health has the model conditions of its damage state (DAMAGED / REALLYDAMAGED / RUBBLE) and is drawn with its damaged model
@@ -673,8 +691,10 @@ TEST_CASE("logic retail: live drawables show the same models as MAPOBJ-1's stati
 		const std::vector<DrawableManager::Event> pending = drawables.takeEvents();
 		for (const DrawableManager::Event &e : pending)
 		{
-			CHECK(e.created);
+			const bool lost = !e.created && lostMen.erase(e.id) == 1;
+			CHECK((e.created || lost));
 		}
+		CHECK(lostMen.empty());
 	}
 	// lane FACT-A: the unpacked castles keep making objects for a few frames (the Mordor wall catapult pads' ObjectCreationUpgrade chain, RW 0x8B8464: the free
 	// MordorFortressCatapult two frames after the pad completes); run until a frame creates nothing, so the deletion below is measured alone
@@ -831,6 +851,7 @@ TEST_CASE("logic retail: a live map load makes exactly one creation draw per obj
 	GameLogic &logic = game.logic();
 	const size_t objects = logic.getObjectCount();
 	REQUIRE(objects > 1000);
+	const size_t created = objects + kCelduinLostMen; // the lost men were made too, and left with the first frame
 	const LiveGame::Report rep = game.report();
 
 	// ONE creation path: every object drew GetGameLogicRandomValue(1, 999, "GameLogic.cpp", 0x19A7) exactly once and no other call of
@@ -849,31 +870,59 @@ TEST_CASE("logic retail: a live map load makes exactly one creation draw per obj
 		}
 	}
 	CHECK(otherDraws999 == 0);
-	REQUIRE(creationDraws.size() == objects);
-	CHECK(rep.scripting.creations == objects);
-	CHECK(rep.drawables.created == objects);
+	REQUIRE(creationDraws.size() == created);
+	CHECK(rep.scripting.creations == created);
+	CHECK(rep.drawables.created == created);
 	CHECK(rep.logic.creationsWithoutDispatch == 0);
-	// each object's seed is one of those draws and each draw is one object's (a horde draws after its members: its onCreate makes them first, so the
-	// order is not the id order)
+	// each object's seed is one of those draws; the lost men had the others
 	std::multiset<int> seeds;
 	for (const Object *obj = logic.getFirstObject(); obj; obj = obj->getNextObject())
 	{
 		seeds.insert(obj->getCreationSeed());
 	}
-	CHECK(seeds == std::multiset<int>(creationDraws.begin(), creationDraws.end()));
+	std::sort(creationDraws.begin(), creationDraws.end());
+	CHECK(seeds.size() == objects);
+	CHECK(std::includes(creationDraws.begin(), creationDraws.end(), seeds.begin(), seeds.end()));
 	// the stop S-147 is narrowed, not closed, and says what went through the one path
 	bool s147 = false;
 	for (const std::string &l : rep.stops)
 	{
-		s147 = s147 || l.rfind("[S-147] live creation path: " + std::to_string(objects) + " objects", 0) == 0;
+		s147 = s147 || l.rfind("[S-147] live creation path: " + std::to_string(created) + " objects", 0) == 0;
 	}
 	CHECK(s147);
 
 	// OnCreated ran: the handlers of the AILuaEventsList hid FireArowTip on every full object the classification says has such a handler (archers and
-	// the members of archer hordes), through LuaGameHost::drawableShowSubObject -> Drawable -> the draw module's script state
+	// the members of archer hordes), through LuaGameHost::drawableShowSubObject -> Drawable -> the draw module's script state. The map's fire arrow upgrades
+	// (objectUpgradesList) show it again on the archers that have one
 	const auto expectIt = game.classified().report.creationHookHides.find("firearowtip");
 	REQUIRE(expectIt != game.classified().report.creationHookHides.end());
-	size_t hidden = 0, hiddenMembers = 0;
+	std::set<std::string> handled; // the templates with such a handler
+	size_t placedArchers = 0;
+	for (const MapObjectDrawable &d : game.classified().drawables)
+	{
+		const bool handler = (d.fate == MAPOBJ_OBJECT || d.fate == MAPOBJ_OBJECT_BRIDGE)
+			&& std::any_of(d.info->creationHooks.begin(), d.info->creationHooks.end(), [](const MapCreationHook &h) {
+				   return std::any_of(h.permanentHides.begin(), h.permanentHides.end(), [](const std::string &n) { return AsciiStringUtil::compareNoCase(n, "FireArowTip") == 0; });
+			   });
+		placedArchers += handler ? 1 : 0;
+		if (handler)
+		{
+			handled.insert(d.info->name);
+		}
+	}
+	CHECK(placedArchers == expectIt->second);
+	auto hasFireArrows = [](const Object &o) {
+		for (int bit = 0; bit < (int)UpgradeMaskType::BITS; ++bit)
+		{
+			const UpgradeTemplate *u = o.getUpgradeMask().test((unsigned)bit) ? TheUpgradeCenter->findUpgradeByMaskBit(bit) : nullptr;
+			if (u && u->getUpgradeName().find("FireArrows") != std::string::npos)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	size_t hidden = 0, hiddenMembers = 0, burning = 0;
 	for (const Object *obj = logic.getFirstObject(); obj; obj = obj->getNextObject())
 	{
 		bool has = false;
@@ -890,13 +939,16 @@ TEST_CASE("logic retail: a live map load makes exactly one creation draw per obj
 				has = has || AsciiStringUtil::compareNoCase(dot == std::string::npos ? h : h.substr(dot + 1), "FireArowTip") == 0;
 			}
 		}
+		const bool archer = handled.count(obj->getTemplate()->getName()) == 1, fire = hasFireArrows(*obj);
+		CHECK_MESSAGE(has == (archer && !fire), obj->getTemplate()->getName());
+		burning += archer && fire ? 1 : 0;
 		if (has)
 		{
 			++hidden;
 			hiddenMembers += obj->getContainedBy() != nullptr ? 1 : 0;
 		}
 	}
-	CHECK(hidden == expectIt->second);
+	CHECK(burning == 147); // the archers of the hordes the map gives fire arrows
 	CHECK(hidden > 0);
 	CHECK(hiddenMembers > 0); // a horde member (its template has the handler, its contain is its horde)
 	CHECK(rep.scripting.creationHookObjects > 0);
@@ -912,8 +964,8 @@ TEST_CASE("logic retail: a live map load makes exactly one creation draw per obj
 		std::printf("  info: handler %s: %zu\n", kv.first.c_str(), kv.second);
 	}
 	CHECK(rep.errors.empty());
-	std::printf("  info: live creation path: %zu objects, %zu creation draws, %zu with an event list, %zu OnCreated handlers ran, FireArowTip hidden on %zu objects (%zu horde members)\n", objects,
-		creationDraws.size(), rep.scripting.creationListObjects, rep.scripting.creationHookObjects, hidden, hiddenMembers);
+	std::printf("  info: live creation path: %zu objects, %zu creation draws, %zu with an event list, %zu OnCreated handlers ran, FireArowTip hidden on %zu objects (%zu horde members), shown on %zu with fire arrows\n", objects,
+		creationDraws.size(), rep.scripting.creationListObjects, rep.scripting.creationHookObjects, hidden, hiddenMembers, burning);
 }
 
 TEST_CASE("logic retail: the GameData / AIData / MultiplayerSettings values the object layer reads come from the install")

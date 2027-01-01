@@ -272,9 +272,7 @@ void SlavedUpdate::moveTo(Coord3D pos, bool idleFirst)
 	}
 	else
 	{
-		// RW 0x696266: AI command 15 (ZH AICMD_ATTACKMOVE_TO_POSITION) with CMD_FROM_AI: COMBAT-1's attack-move (S-328)
-		ai->aiMoveToPosition(pos, CMD_FROM_AI);
-		ai->armAttackMove(ai->stateMachine().goalPosition(), CMD_FROM_AI);
+		ai->aiAttackMoveToPosition(pos, CMD_FROM_AI); // RW 0x696266
 	}
 	++stats().guardMoves;
 }

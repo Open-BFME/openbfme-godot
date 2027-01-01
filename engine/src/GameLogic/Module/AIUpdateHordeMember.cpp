@@ -309,13 +309,15 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 		}
 		// RW 0x66CC42 .. 0x66CCE7: from a valid cell, a step RW 0x6F1B3E refuses drops the path, puts the member on its layer (AdjustLayer RW 0x6F0741, the call
 		// RW 0x66CCB4; lane WALL-4) and asks RW 0x6F74D0
-		if (m_world->mapReady() && m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(), adapter().getLayer(), &start) &&
+		if (m_world->mapReady() && m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(false), adapter().getLayer(), &start) &&
 			!m_mover->stepValid(start, target))
 		{
-			m_mover->destroyPath();
+			// RW 0x66CC8C .. 0x66CCA3 and 0x66CCD0 (BFME2: the same code in 0x66C4EB) write only the path pointer (AI + 0x140): the goal stays type 4, so the
+			// horde's next order (RW 0x662934 / BFME2 0x662C53) keeps the detour. destroyPath / setPath would clear the goal too, and the member would step forward and back for ever.
+			m_mover->replacePath(nullptr);
 			setLayer(m_world->pathfinder().adjustLayer(adapter(), adapter().getLayer()));
 			Path *p = m_mover->pathReachingGoal(start);
-			m_mover->setPath(p);
+			m_mover->replacePath(p);
 			if (!p)
 			{
 				target = goalPos;
@@ -358,7 +360,7 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 		Path *still = m_mover->path();
 		if (!(still && still->lastAheadHasNext()))
 		{
-			m_mover->destroyPath(); // RW 0x66CDDA .. 0x66CDF2
+			m_mover->replacePath(nullptr); // RW 0x66CDDA .. 0x66CDF2: the path pointer only, the goal stays
 		}
 		return 1;
 	}
@@ -403,7 +405,7 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 		}
 	}
 	if (!(goal == AIGOAL_EXPLICIT_WITH_PATH && m_mover->path()) && m_world->mapReady() &&
-		m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(), adapter().getLayer(), &target))
+		m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(false), adapter().getLayer(), &target))
 	{
 		// RW 0x66D02F .. 0x66D0D7 (lane WALL-4 read it in full): TheTerrainLogic's height at the member's layer (vslot 0x1C: a wall top's, a ramp's, the terrain
 		// on the ground). Below it: up onto it (x87 fcompi). On a ramp less than 20 (RW 0xBDBC6C) above it: 9 (RW 0xC10438) lower, not below it (SSE). A ground

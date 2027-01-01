@@ -4,29 +4,26 @@ OpenBFME
 OpenBFME is licensed under the GNU General Public License version 3 (see LICENSE).
 
 Parts of engine/ are translated from the source code of Command & Conquer Generals
-Zero Hour, (c) 2001-2003 Electronic Arts Inc., released by Electronic Arts under the
-GNU GPL v3 with the additional terms reproduced below. Those parts keep the original
-SAGE class and file names so they can be compared with their source:
+Zero Hour, (c) 2001-2003 Electronic Arts Inc., released by Electronic Arts
+("Copyright 2025 Electronic Arts Inc.") under the GNU GPL v3 with the additional terms
+reproduced below. They are all over engine/src and keep the original SAGE class and file
+names, so they can be compared with their source in GeneralsMD/Code/. A file with such
+parts says so at its head:
 
-  engine/src/Common/GameCommon.h, AsciiString.*, ArchiveFile*.h, ArchiveFileSystem.h
-  engine/src/Common/System/ArchiveFile.cpp, ArchiveFileSystem.cpp
-      <- GeneralsMD/Code/GameEngine/{Include,Source}/Common/...
-  engine/src/GameEngineDevice/Win32Device/Common/Win32BIGFile*, Win32BIGFileSystem*
-      <- GeneralsMD/Code/GameEngineDevice/.../Win32Device/Common/...
-  engine/src/Libraries/WWVegas/WWLib/chunkio.*
-  engine/src/Libraries/WWVegas/WWMath/matrix3d.h
-  engine/src/Libraries/WWVegas/WW3D2/w3d_file.h, htree.*, hlod.*, meshmdl.h,
-      meshmdlio.cpp, assetmgr.*
-      <- GeneralsMD/Code/Libraries/Source/WWVegas/...
+  Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc.
 
-BFME-specific behaviour (5 Hz logic, BIG4 archives, archive load order) follows the
-Open-BFME-1 decompilation (https://github.com/Open-BFME/Open-BFME-1); the citing
-comments name the exact files.
+Where only a class's header (.h) has this line, it is for the .cpp files of that class too.
 
-This is a modified version of that program. It is not the original program and is
-not affiliated with or endorsed by Electronic Arts. The Battle for Middle-earth and
-Command & Conquer are trademarks of their respective owners. No game assets are
-included; the game reads the files of your own retail install.
+Behaviour that is BFME's own (5 Hz logic, BIG4 archives, archive load order and more)
+follows the decompilations Open-BFME-1 (https://github.com/Open-BFME/Open-BFME-1) and
+BFME2-Rebuild (https://github.com/Open-BFME/BFME2-Rebuild) and the games' own programs; the
+citing comments name the exact files and addresses.
+
+This is a modified version of that program, changed since 2026; the repository's history
+has every change with its date. It is not the original program and is not affiliated with
+or endorsed by Electronic Arts. The Battle for Middle-earth and Command & Conquer are
+trademarks of their respective owners. No game assets are included; the game reads the
+files of your own retail install.
 
 Third-party code: engine/thirdparty/godot-cpp (MIT, Godot Engine contributors),
 engine/thirdparty/doctest (MIT, Viktor Kirilov), engine/thirdparty/lua-4.0.1 (Lua 4.0.1,

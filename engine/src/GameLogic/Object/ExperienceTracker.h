@@ -76,6 +76,12 @@ public:
 	void resetBaseToRank();                                                ///< RW 0x79D764
 	void reset();                                                          ///< RW 0x79DA66
 	void restoreBaseRank(int rank) { setBaseRank(rank); }                  ///< lane HERO-1: RW 0x79D745 called by the revive (RW 0x781574)
+	// RW 0x79D1C2 (BFME2 0x79ACA4): the scalar and the experience of `other`, as they are; no level check
+	void copyExperienceFrom(const ExperienceTracker &other)
+	{
+		m_scalar = other.m_scalar;
+		m_experience = other.m_experience;
+	}
 	void setExperienceSink(ObjectID sink) { m_sink = sink; }
 	void setExperienceScalar(float scalar) { m_scalar = scalar; }
 	void setLevelCap(int cap) { m_levelCap = cap; }

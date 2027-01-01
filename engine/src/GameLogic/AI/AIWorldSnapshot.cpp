@@ -63,6 +63,7 @@ void AIWorld::xferBody(Xfer &x)
 		}
 	}
 	m_pathfinder->xfer(x);
+	m_searchViewsTo = 0; // lane UBER-MT
 	// the pathfinder views' layers (a view exists from the object's first pathfinder use; a view the snapshot does not name is on the ground): read and
 	// checked (an object of the game, named once, a layer 0 .. LAYER_LAST: the wall layers reach 0x40, lane WALL-1) before any layer changes
 	std::vector<std::pair<ObjectID, PathfindLayerEnum>> views;

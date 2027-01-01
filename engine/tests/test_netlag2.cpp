@@ -246,3 +246,105 @@ TEST_CASE("netlag2 run-ahead topology (Sol r1): a router 125 ms from two players
 	CHECK(adaptive.errors == 0);
 	CHECK(fixed2.errors == 0);
 }
+
+TEST_CASE("netlag2 late frames in a burst: two within five seconds send the FRAMEINFO at once instead of holding it for early orders, until ten "
+		  "seconds after the last one, whatever the run-ahead; a single late frame changes nothing")
+{
+	int runAhead = 1;
+	SUBCASE("run-ahead 1")
+	{
+	}
+	SUBCASE("run-ahead 2")
+	{
+		runAhead = 2;
+	}
+	std::uint64_t now = 1000;
+	std::array<UDP, 2> sockets;
+	std::array<std::unique_ptr<Transport>, 2> transports;
+	std::array<std::unique_ptr<Network>, 2> nets;
+	std::array<CommandList, 2> pending;
+	std::string error;
+	for (UDP &s : sockets)
+	{
+		REQUIRE_MESSAGE(s.bind(0x7F000001u, 0, &error), error);
+	}
+	for (int i = 0; i < 2; ++i)
+	{
+		transports[(size_t)i] = std::make_unique<Transport>(sockets[(size_t)i], i, Transport::Options());
+		transports[(size_t)i]->setClock([&now] { return now; });
+		transports[(size_t)i]->setPeer(1 - i, sockets[(size_t)(1 - i)].localAddress());
+		NetworkConfig c;
+		c.localSlot = i;
+		c.runAhead = runAhead;
+		c.adaptiveRunAhead = true;
+		c.crcInterval = 0;
+		c.disconnectPath = false;
+		c.slotPlayerIndex[0] = 3;
+		c.slotPlayerIndex[1] = 4;
+		nets[(size_t)i] = std::make_unique<Network>(c, *transports[(size_t)i]);
+		nets[(size_t)i]->setClock([&now] { return now; });
+		nets[(size_t)i]->sendLoadComplete();
+	}
+	UnsignedInt frame = 0;
+	// runs `frames` frames 200 ms apart; whether, 100 ms before the last one was due, peer 1 had everything for the
+	// newest frame that can be announced by then (the last one at run-ahead 1, the one after it at 2)
+	auto run = [&](int frames) {
+		bool early = false;
+		for (int n = 0; n < frames; ++n)
+		{
+			const std::uint64_t due = now + 200;
+			for (; now < due; now += 5)
+			{
+				for (int i = 0; i < 2; ++i)
+				{
+					nets[(size_t)i]->setFrameDue(frame, (std::uint32_t)(due - now));
+					nets[(size_t)i]->update(frame, pending[(size_t)i]);
+				}
+				NetSleepMilliseconds(0); // let loopback deliver
+				if (now + 100 == due)
+				{
+					early = nets[1]->isFrameReady(frame + (UnsignedInt)runAhead - 1);
+				}
+			}
+			REQUIRE(onlinetest::waitUntil([&] {
+				for (int i = 0; i < 2; ++i)
+				{
+					nets[(size_t)i]->setFrameDue(frame, 0);
+					nets[(size_t)i]->update(frame, pending[(size_t)i]);
+				}
+				return nets[0]->allLoaded() && nets[1]->allLoaded() && nets[0]->isFrameReady(frame) && nets[1]->isFrameReady(frame);
+			}));
+			for (int i = 0; i < 2; ++i)
+			{
+				CommandList out;
+				nets[(size_t)i]->relayCommands(frame, out);
+			}
+			++frame;
+		}
+		return early;
+	};
+	auto late = [&](std::uint32_t ms) {
+		nets[0]->noteFrameWait(ms);
+		nets[1]->noteFrameWait(ms);
+	};
+	auto burst = [&] { return nets[0]->lateBurst(); };
+	CHECK_FALSE(run(40)); // held back for early orders
+	CHECK_FALSE(burst());
+	late(300);
+	run(30); // six seconds
+	late(49);
+	CHECK_FALSE(burst()); // too short to count
+	late(300);
+	CHECK_FALSE(burst()); // the first one is too long ago
+	run(5);
+	late(300);
+	CHECK(burst());
+	CHECK(run(3)); // sent as soon as the frame before it ran
+	run(40);
+	CHECK(burst()); // 8.6 s
+	run(10);
+	CHECK_FALSE(burst()); // over
+	CHECK_FALSE(run(3));
+	CHECK(nets[0]->errors().empty());
+	CHECK(nets[1]->errors().empty());
+}

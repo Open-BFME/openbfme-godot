@@ -131,28 +131,28 @@ TEST_CASE("STARTRANGE-1: RW 0x68F430, the box distance: inside 0, off the ends (
 	REQUIRE(chunk);
 	// inside the box: 0 (RW 0x68F52C)
 	Object *in = f.w.unit("RangeKnife", 'A', 320.0f, 305.0f);
-	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *in) == 0.0f);
+	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *chunk->getPosition(), *in, *in->getPosition()) == 0.0f);
 	// off an end: 100 along X, extent 30 (major), radius 10: (100 - 40)^2
 	Object *end = f.w.unit("RangeKnife", 'A', 400.0f, 300.0f);
-	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *end) == 3600.0f);
+	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *chunk->getPosition(), *end, *end->getPosition()) == 3600.0f);
 	// off a long side: 50 along Y, extent 10 (minor), radius 10: (50 - 20)^2
 	Object *side = f.w.unit("RangeKnife", 'A', 310.0f, 250.0f);
-	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *side) == 900.0f);
+	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *chunk->getPosition(), *side, *side->getPosition()) == 900.0f);
 	// touching (the distance is not above 0): 0
 	Object *touch = f.w.unit("RangeKnife", 'A', 340.0f, 300.0f);
-	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *touch) == 0.0f);
+	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *chunk->getPosition(), *touch, *touch->getPosition()) == 0.0f);
 	// off a corner (100, 100): the extent is the box projected on the normalised direction, |30 nx| + |10 ny| = 40 / sqrt 2;
 	// (sqrt(20000) - (40 / sqrt 2 + 10))^2 = 10637.3...
 	Object *corner = f.w.unit("RangeKnife", 'A', 400.0f, 400.0f);
-	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *corner) == doctest::Approx(10637.26).epsilon(1e-5)); // tolerance: x87 PC24 / Inv_Sqrt rounding of the closed form
+	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *chunk->getPosition(), *corner, *corner->getPosition()) == doctest::Approx(10637.26).epsilon(1e-5)); // tolerance: x87 PC24 / Inv_Sqrt rounding of the closed form
 	// shape 0's offset (X 20) moves the box's centre (RW 0xAD14F0) to 620, and the half size + 0x24 (RW 0xAD2860) is the larger of the local box's
 	// hi.x (20 + 30) and -lo.x (10): 50. 100 along X: (100 - (50 + 10))^2
 	Object *offset = f.w.unit("RangeTestOffsetChunk", 'B', 600.0f, 300.0f);
 	Object *offEnd = f.w.unit("RangeKnife", 'A', 720.0f, 300.0f);
-	CHECK(CombatQueries::boxDistanceSquared2D(*offset, *offEnd) == 1600.0f);
+	CHECK(CombatQueries::boxDistanceSquared2D(*offset, *offset->getPosition(), *offEnd, *offEnd->getPosition()) == 1600.0f);
 	// turned a quarter: the long axis lies along world Y, so 100 along world X is off a long side: (100 - 20)^2
 	chunk->setOrientation(1.5707964f);
-	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *end) == doctest::Approx(6400.0f).epsilon(1e-6)); // tolerance: the turned basis' cos(pi/2) is not exactly 0
+	CHECK(CombatQueries::boxDistanceSquared2D(*chunk, *chunk->getPosition(), *end, *end->getPosition()) == doctest::Approx(6400.0f).epsilon(1e-6)); // tolerance: the turned basis' cos(pi/2) is not exactly 0
 }
 
 TEST_CASE("STARTRANGE-1: RW 0x85212D, a CHUNK_VENDOR target is in start range by the box distance (RW 0x8513FD), any other by the edge distance (RW 0x66352C)")

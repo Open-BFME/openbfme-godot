@@ -16,6 +16,7 @@
 
 #include "Common/RandomValue.h"
 #include "GameClient/MapChunks.h"
+#include "GameEngineDevice/W3DDevice/GameClient/TerrainLightScale.h"
 #include "GameEngineDevice/W3DDevice/GameClient/WorldHeightMap.h"
 #include "GameClient/WeatherClient.h"
 #include "GameEngineDevice/W3DDevice/GameClient/W3DObjectLighting.h"
@@ -48,9 +49,10 @@ public:
 
 	// The map's weather (WeatherClient::load) under `parent` (the snow node "Weather"); `terrainRoot` holds the terrain materials (terrain.gdshader).
 	// `lighting` the map's GlobalLighting (the terrain vertex lights and the object light environment of its time of day); `extent` TerrainLogic's.
-	// `randomAlgorithm` the client generator (W3DClientRandom: the caller names it, S-093). false + *error (the weather stays off).
+	// `randomAlgorithm` the client generator (W3DClientRandom: the caller names it, S-093). `lod` the game's detail tier: the lights it applies again are
+	// scaled as the terrain's and the objects' own (TerrainLightScale, stop S-033). false + *error (the weather stays off).
 	bool load(Node3D *parent, ArchiveFileSystem &fs, const std::string &mapDir, const WorldHeightMap &heightMap, const GlobalLightingData *lighting, FXPlayer *fx,
-		Node3D *terrainRoot, RandomAlgorithm randomAlgorithm, WeatherSettingStore::SoundValidator validSound,
+		Node3D *terrainRoot, RandomAlgorithm randomAlgorithm, WeatherSettingStore::SoundValidator validSound, const TerrainLightScale::Lod &lod,
 		std::string *error);
 	// One render frame: `seconds` of game time (0 while paused), the logic's weather of the presented frame
 	void advance(double seconds, int globalWeather);
@@ -97,6 +99,7 @@ private:
 	std::vector<TerrainMat> m_terrainMats;
 	bool m_haveLighting = false;
 	GlobalLightingData m_lighting;
+	TerrainLightScale::Scales m_lightScales;
 	W3DObjectLighting m_objectLighting;
 	bool m_objectLightingOk = false;
 	bool m_lightApplied = false; ///< the last applied frame had an effect (the base lights must be restored once it ends)

@@ -55,6 +55,8 @@ void accumulate(ThreatRecord &r, int category, float v);
 double counterValue(ThreatRecord &a, int category, float v);
 // RW 0x7EDC2F(this = a, b): a's total minus b's categories through the counter table RW 0x7ED963 (consumes a's categories), as the x87 register holds it
 double counterDifference(ThreatRecord &a, const ThreatRecord &b, float *aTotal, float *sumOut);
+// RW 0x7EDAED: the category with the most in the record, the first of equal ones; 0 when the total is 0
+int strongestCategory(const ThreatRecord &r);
 // RW 0x7EE057 + 0x7EE166: the summed record of the players whose relationship from `owner` is ENEMIES (mode 0) or ALLIES (mode 1)
 ThreatRecord scanSum(GameLogic &logic, const Coord3D &position, float radius, bool noStructures, const Player &owner, int mode);
 // RW 0x7EE166's sum half alone (the records are already scanned): out = 0, then element-wise + record i for every player i (0 .. 19) whose relationship from

@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // See RandomValue.h for the target / donor facts. Port of ZH RandomValue.cpp with the RotWK
 // game.dat generator (RW 0x6D315D / 0x6D31D4) selectable; stop S-080.

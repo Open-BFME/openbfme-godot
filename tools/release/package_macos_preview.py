@@ -15,6 +15,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
@@ -778,8 +779,9 @@ def package(
 
         archive_path = out / f"{stem}.zip"
         repeat_path = work / "repeat.zip"
-        make_archive.zip_file(package_dir, archive_path, epoch)
-        make_archive.zip_file(package_dir, repeat_path, epoch)
+        with ThreadPoolExecutor(max_workers=2) as pool:   # both archives at the same time (zlib lets the other thread run)
+            for written in [pool.submit(make_archive.zip_file, package_dir, path, epoch) for path in (archive_path, repeat_path)]:
+                written.result()
         if archive_path.read_bytes() != repeat_path.read_bytes():
             fail("the Mac ZIP is not byte-for-byte reproducible")
         audit(archive_path, release=True, platform=platform, forbidden_prefixes=forbidden_prefixes)

@@ -29,6 +29,7 @@ const RAIN_DROPS := 8000
 const SNOW_FLAKES := 4500
 const SNOW_OPACITY := 0.6
 const SNOW_GUST := 1.0
+const RENDER_PRIORITY := 48 # BatchOrder::kWeatherPriority (ParticleDraw.h): over the particles drawn at once, under the sorted ones
 const WeatherBox := preload("res://scripts/weather_box.gd")
 # the logic's weather (GlobalWeatherSystem, WeatherData order RW 0xC22CF8)
 const W_NONE := 0
@@ -107,6 +108,7 @@ func setup(world: Node3D, camera: Camera3D, audio: Node = null, only: PackedStri
 	_mist_node.mesh = plane
 	var mm := ShaderMaterial.new()
 	mm.shader = load("res://shaders/weather_mist.gdshader")
+	mm.render_priority = RENDER_PRIORITY
 	_mist_node.material_override = mm
 	_mist_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_mist_node.visible = false
@@ -119,6 +121,7 @@ func setup(world: Node3D, camera: Camera3D, audio: Node = null, only: PackedStri
 	_bolt_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_bolt_mat.no_depth_test = false
 	_bolt_mat.vertex_color_use_as_albedo = true
+	_bolt_mat.render_priority = RENDER_PRIORITY
 	_bolt.material_override = _bolt_mat
 	_bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_bolt.visible = false
@@ -155,6 +158,7 @@ func _particles(count: int, snow: bool) -> MultiMeshInstance3D:
 	node.multimesh = mm
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/weather_rain.gdshader")
+	mat.render_priority = RENDER_PRIORITY
 	mat.set_shader_parameter("snow", snow)
 	if snow:
 		mat.set_shader_parameter("fall_speed", 38.0)
@@ -171,6 +175,19 @@ func _particles(count: int, snow: bool) -> MultiMeshInstance3D:
 func _set_global(name: String, value: Variant) -> void:
 	globals[name] = value
 	RenderingServer.global_shader_parameter_set(name, value)
+
+
+## the shaders' noise texture, handed to the renderer only when it is another one. Setting a sampler global makes Godot build every material that reads it
+## again, and with them the draw records of every model and ground tile in the scene, also when the texture is the same: a quarter of the render thread's
+## time in Enhanced mode, whatever the weather. One memory for the whole game: the Christmas mod shares the global
+static var _noise_set := RID()
+static var noise_sets := 0 # how often the renderer got one (tests)
+static func share_noise(texture: Texture2D) -> void:
+	if texture.get_rid() == _noise_set:
+		return
+	_noise_set = texture.get_rid()
+	noise_sets += 1
+	RenderingServer.global_shader_parameter_set("wfx_noise_tex", texture)
 
 
 func _set_globals_off() -> void:
@@ -270,7 +287,7 @@ func _process(delta: float) -> void:
 	_update_snow(dt, wind, light)
 	_update_mist(dt, light)
 	_apply_grade(_snow if _on("snow") or _on("snowcover") else 0.0)
-	_set_global("wfx_noise_tex", _noise_tex)
+	share_noise(_noise_tex)
 	_set_global("wfx_enabled", 1.0)
 	_set_global("wfx_time", _time)
 	_set_global("wfx_wet", _wet if _on("wet") else 0.0)

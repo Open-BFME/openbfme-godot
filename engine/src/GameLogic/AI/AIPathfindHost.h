@@ -325,6 +325,9 @@ public:
 	virtual void onPathsLostPortals() const {}
 	// lane WALL-2 (the snapshot load): the unit filter of the portal waypoints `owner` makes (its DynamicPortalBehaviour's ObjectFilter); none: no filter
 	virtual std::function<bool(const PathfindObject &)> portalFilterOf(PathfindObjectID owner) const { (void)owner; return {}; }
+	// lane UBER-MT (Enhanced only): serial, before a batch of searches runs on the logic job pool: after it findObjectByID and the objects' answers fill
+	// nothing on first use, so several threads may ask at once
+	virtual void prepareParallelSearches() const {}
 };
 
 // The cell-sampling view of TheTerrainLogic. Coordinates are world units (the pathfinder passes cell corners).

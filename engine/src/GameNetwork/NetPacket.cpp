@@ -333,7 +333,7 @@ std::unique_ptr<GameMessage> NetPacket::readGameMessage(NetByteReader &r, std::s
 	return m;
 }
 
-void NetPacket::writeGameInfo(NetByteWriter &w, const SkirmishGameInfo &g, bool warFields, bool scaleCpField)
+void NetPacket::writeGameInfo(NetByteWriter &w, const SkirmishGameInfo &g, bool warFields, bool scaleCpField, bool slotPreorder)
 {
 	bool extended = g.mapStartCount != LEGACY_MAX_SLOTS;
 	for (int i = LEGACY_MAX_SLOTS; i < MAX_SLOTS; ++i)
@@ -400,10 +400,17 @@ void NetPacket::writeGameInfo(NetByteWriter &w, const SkirmishGameInfo &g, bool 
 	{
 		w.u8(g.scaleCommandPoints ? 1 : 0); // OpenBFME rule: Command Point Scaling
 	}
+	if (slotPreorder)
+	{
+		for (int i = 0; i < count; ++i)
+		{
+			w.u8(g.slots[i].isPreorder ? 1 : 0); // LANAPI 11+ / LANLobby 16+ / replay 15+: PreorderCreate entitlement
+		}
+	}
 }
 
 bool NetPacket::readGameInfo(NetByteReader &r, SkirmishGameInfo &g, std::string *error, bool profileOptionalAtEnd, bool slotHandicaps, bool cheatField,
-	bool warFields, bool scaleCpField)
+	bool warFields, bool scaleCpField, bool slotPreorder)
 {
 	g = SkirmishGameInfo();
 	const std::int32_t firstState = r.i32();
@@ -497,6 +504,13 @@ bool NetPacket::readGameInfo(NetByteReader &r, SkirmishGameInfo &g, std::string 
 	{
 		g.scaleCommandPoints = r.flag();
 	}
+	if (slotPreorder && !handicapsAbsent)
+	{
+		for (int i = 0; i < count; ++i)
+		{
+			g.slots[i].isPreorder = r.flag();
+		}
+	}
 	if (r.failed())
 	{
 		return failWith(error, r.badFlag() ? "GameInfo with a flag that is not 0 / 1" : "truncated GameInfo");
@@ -587,15 +601,15 @@ bool NetPacket::readGameInfo(NetByteReader &r, SkirmishGameInfo &g, std::string 
 	return true;
 }
 
-void NetPacket::writeNewGameMessage(NetByteWriter &w, const NewGameMessage &m, bool warFields, bool scaleCpField)
+void NetPacket::writeNewGameMessage(NetByteWriter &w, const NewGameMessage &m, bool warFields, bool scaleCpField, bool slotPreorder)
 {
 	w.u8(m.mode == NewGameMode::Skirmish ? 1 : 0);
 	w.i32(m.difficulty);
 	w.i32(m.rankPoints);
-	writeGameInfo(w, m.game, warFields, scaleCpField);
+	writeGameInfo(w, m.game, warFields, scaleCpField, slotPreorder);
 }
 
-bool NetPacket::readNewGameMessage(NetByteReader &r, NewGameMessage &m, std::string *error, bool slotHandicaps, bool cheatField, bool warFields, bool scaleCpField)
+bool NetPacket::readNewGameMessage(NetByteReader &r, NewGameMessage &m, std::string *error, bool slotHandicaps, bool cheatField, bool warFields, bool scaleCpField, bool slotPreorder)
 {
 	const std::uint8_t mode = r.u8();
 	if (mode > 1)
@@ -605,7 +619,7 @@ bool NetPacket::readNewGameMessage(NetByteReader &r, NewGameMessage &m, std::str
 	m.mode = mode ? NewGameMode::Skirmish : NewGameMode::SinglePlayer;
 	m.difficulty = r.i32();
 	m.rankPoints = r.i32();
-	return readGameInfo(r, m.game, error, false, slotHandicaps, cheatField, warFields, scaleCpField);
+	return readGameInfo(r, m.game, error, false, slotHandicaps, cheatField, warFields, scaleCpField, slotPreorder);
 }
 
 std::vector<std::uint8_t> NetPacket::encodeCommand(const NetCommandMsg &c, std::string *error, MessageFamily family)

@@ -16,6 +16,7 @@
 #include "GameClient/FXList.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Object/CollisionManager.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/SnapshotXfer.h"
@@ -131,6 +132,7 @@ UpdateSleepTime CritterEmitterUpdate::update()
 	if (m_collided)
 	{
 		obj->friend_setOutOfCollisionManager(true); // RW 0xB6C480: TheCollisionManager removes the object
+		obj->logic().collision().unRegisterObject(*obj);
 		m_collided = false;
 		m_inManagerSinceCreation = false;
 		return (UpdateSleepTime)m_data->m_reloadTime; // data + 0x20
@@ -138,6 +140,7 @@ UpdateSleepTime CritterEmitterUpdate::update()
 	if (!m_inManagerSinceCreation)
 	{
 		obj->friend_setOutOfCollisionManager(false); // RW 0xB6C470: added when it has no record
+		obj->logic().collision().registerObject(*obj);
 	}
 	return UPDATE_SLEEP_NONE; // RW returns 1
 }

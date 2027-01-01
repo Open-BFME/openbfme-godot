@@ -57,6 +57,10 @@ const CommandSet *commandSetOf(const Object &obj)
 	return TheCommandStore && !name.empty() ? TheCommandStore->findCommandSet(name) : nullptr;
 }
 
+// what makes the ghost of a new building red
+constexpr unsigned kGhostRules =
+	LLF_TERRAIN_RESTRICTIONS | LLF_CLEAR_PATH | LLF_NO_OBJECT_OVERLAP | LLF_USE_QUICK_PATHFIND | LLF_UNREAD_0x10 | LLF_IGNORE_FOGGED | LLF_PENDING_STRUCTURES;
+
 const FormationAssistant *formations()
 {
 	const RetailObjectWorld *world = RetailObjectWorld::currentContext();
@@ -927,6 +931,14 @@ AIActuator::Result AIActuator::press(const Units &units, int slot, const Target 
 	}
 }
 
+bool AIActuator::siteIsLegal(ObjectID builder, const ThingTemplate &what, const Target &target) const
+{
+	Object *with = mine(builder);
+	Coord3D where;
+	return with && target.hasPlace && std::isfinite(target.angle) && place(target.place.x, target.place.y, where)
+		&& BuildPlacement::isLocationLegalToBuild(m_logic, where, *what.getFinalOverride(), target.angle, kGhostRules, with, nullptr) == LBC_OK;
+}
+
 // PlaceEventTranslator::leftClick
 AIActuator::Result AIActuator::pressBuild(const Units &units, Object &builder, const CommandButton &b, const Target &target)
 {
@@ -962,8 +974,7 @@ AIActuator::Result AIActuator::pressBuild(const Units &units, Object &builder, c
 		send(m);
 		return Result::Sent;
 	}
-	const unsigned rules = LLF_TERRAIN_RESTRICTIONS | LLF_CLEAR_PATH | LLF_NO_OBJECT_OVERLAP | LLF_USE_QUICK_PATHFIND | LLF_UNREAD_0x10 | LLF_IGNORE_FOGGED | LLF_PENDING_STRUCTURES;
-	if (BuildPlacement::isLocationLegalToBuild(m_logic, where, final, target.angle, rules, &builder, nullptr) != LBC_OK)
+	if (BuildPlacement::isLocationLegalToBuild(m_logic, where, final, target.angle, kGhostRules, &builder, nullptr) != LBC_OK)
 	{
 		return Result::BadPlace;
 	}
@@ -1033,8 +1044,8 @@ AIActuator::Result AIActuator::pressPower(const Units &units, const CommandButto
 	{
 		return Result::BadPlace;
 	}
-	if (!anyone([&](Object &source, bool &unported) {
-			return contextOnly ? ActionManager::canDoSpecialPower(source, power) : ActionManager::canDoSpecialPowerAtLocation(source, where, power, b.m_options, &unported);
+	if (!anyone([&](Object &source, bool &) {
+			return contextOnly ? ActionManager::canDoSpecialPower(source, power) : ActionManager::canDoSpecialPowerAtLocation(source, where, power, b.m_options);
 		}))
 	{
 		return Result::BadPlace;
@@ -1291,13 +1302,12 @@ AIActuator::Result AIActuator::castSpell(int slot, const Target &target)
 		return Result::Sent;
 	}
 	Coord3D where;
-	bool unported = false;
 	if (!target.hasPlace)
 	{
 		return Result::BadTarget;
 	}
 	if (!place(target.place.x, target.place.y, where)
-		|| (!ActionManager::canDoSpecialPowerAtLocation(*book, where, found->power, found->button->m_options, &unported) && !unported))
+		|| !ActionManager::canDoSpecialPowerAtLocation(*book, where, found->power, found->button->m_options))
 	{
 		return Result::BadPlace;
 	}

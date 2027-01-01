@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDebrisDraw.cpp",
+  "reason": "Client-only W3DDebrisDraw state and animation selection; does not mutate simulation state or consume simulation RNG"
+ }
+]

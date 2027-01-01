@@ -4,9 +4,12 @@
 #include "Common/Thing/KindOfTokens.h"
 
 #include "Common/AsciiString.h"
+#include "Common/INIException.h"
+#include "Common/IniEditionRules.h"
 #include "Common/ModEngineFeatures.h"
 
 #include <algorithm>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -129,7 +132,7 @@ void KindOfTokens::parse(const RawTokens &raw, std::array<std::uint32_t, 7> &mas
 		const bool minus = !t.empty() && t[0] == '-';
 		const std::string name = (plus || minus) ? t.substr(1) : t;
 		const int bit = indexOf(name);
-		if (bit < 0)
+		if (bit < 0 || !IniEditionRules::loadHasListName(names()[0], names()[bit]))
 		{
 			error = "unknown KindOf name '" + name + "'";
 			return true;
@@ -200,6 +203,72 @@ void KindOfTokens::parse(const RawTokens &raw, std::array<std::uint32_t, 7> &mas
 		if (!handle(t))
 		{
 			return;
+		}
+	}
+}
+
+void KindOfTokens::checkLoadEdition(const RawTokens &raw)
+{
+	if (IniEditionRules::loadEdition() != GameEdition::BFME2_106)
+	{
+		return; // every name is in the list
+	}
+	// Mirror KindOfTokens::parse and BFME2 0x656499 -> 0x655D58:
+	// - NONE stops the macro's remaining words (when inside a macro) or the whole line (when plain);
+	// - tokens are validated left-to-right against BFME2's list (BFME2 0x42BCAB), so an earlier unknown token throws before any later RotWK-only kind.
+	auto checkWord = [](const std::string &word) -> bool {
+		if (AsciiStringUtil::compareNoCase(word, "NONE") == 0)
+		{
+			return false;
+		}
+		const bool plusOrMinus = !word.empty() && (word[0] == '+' || word[0] == '-');
+		const std::string name = plusOrMinus ? word.substr(1) : word;
+		const int bit = indexOf(name);
+		if (bit < 0)
+		{
+			throw INIException(3, "Token '%s' is not a valid member of the index list", name.c_str());
+		}
+		if (!IniEditionRules::loadHasListName(names()[0], names()[bit]))
+		{
+			throw INIException(3, "Token '%s' is not a valid member of the index list", names()[bit]);
+		}
+		return true;
+	};
+	for (size_t i = 0; i < raw.tokens.size(); ++i)
+	{
+		const std::string &t = raw.tokens[i];
+		if (t == "=")
+		{
+			continue;
+		}
+		const bool isMacro = i < raw.macros.size() && raw.macros[i].isMacro;
+		if (isMacro)
+		{
+			const std::string &value = raw.macros[i].value;
+			size_t pos = 0;
+			while (pos < value.size())
+			{
+				const size_t b = value.find_first_not_of(" \n\r\t", pos);
+				if (b == std::string::npos)
+				{
+					break;
+				}
+				size_t e = value.find_first_of(" \n\r\t", b);
+				if (e == std::string::npos)
+				{
+					e = value.size();
+				}
+				pos = e;
+				if (!checkWord(value.substr(b, e - b)))
+				{
+					break; // NONE inside a macro stops this macro's words only; the line continues (BFME2 0x65650D)
+				}
+			}
+			continue;
+		}
+		if (!checkWord(t))
+		{
+			return; // plain NONE ends the KindOf row (BFME2 0x656559)
 		}
 	}
 }

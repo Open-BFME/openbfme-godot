@@ -15,6 +15,9 @@
 constexpr int W3D_PALETTE_WIDTH_LOG2 = 10;
 constexpr int W3D_PALETTE_WIDTH = 1 << W3D_PALETTE_WIDTH_LOG2;
 constexpr int W3D_PALETTE_TEXELS_PER_PIVOT = 3;
+// lane TINT-1: the palette's first row holds the colours of the tinted instances (GameClient/TintEnvelope.h) instead of pivots. INSTANCE_CUSTOM.y is the
+// instance's fade (0 .. 1) + 2 * its texel in that row; 0: no tint
+constexpr int W3D_TINT_SLOTS = W3D_PALETTE_WIDTH;
 
 // The compile-time shape of one material. Equal keys share one Shader.
 struct W3DShaderKey
@@ -91,9 +94,22 @@ struct W3DShaderKey
 	// Vegetation.fx (RW 0x4E6753, 0x4E699E, 0x4E9BD5; DONOR BFME2 Rva000E6D94AllocateBuffers.cpp): W3DTreeBuffer and W3DShrubBuffer shade both sides of
 	// foliage with abs(N.L) for the three directional lights, add no specular and ignore the VertexMaterial colours (vegetation.fxo vs_1_1 blobs 6 / 7)
 	bool Vegetation = false;
+	// The map's client-only layer (trees, shrubs, props) under the local player's shroud: the pixel's shroud texel (w3d_shroud_tex /
+	// w3d_shroud_rect, W3DInstancer::set_object_shroud_texels) times the fogged colour. Vegetation.fx multiplies colour and alpha itself (vegetation.fxo ps_2_0
+	// `mul r0, r1, r0`, r1 = ShroudSampler); a prop gets the shroud material pass over its pixels (RW 0x4EE041). Set by W3DMaterialFactory::Set_Object_Shroud
+	bool ObjectShroud = false;
+	// A DRAWABLE particle's render object (RenderObjectDraw, RW 0x964C00; GameClient/ParticleRenderObject.h): the instance replaces one value of every
+	// VertexMaterial, carried in INSTANCE_CUSTOM.z (W3D_Pack_Particle_Material). Classic surfaces only
+	bool ParticleMaterial = false;
 
 	std::string Id() const;
 };
+
+// INSTANCE_CUSTOM.z of a ParticleMaterial surface: 0 the material as authored; 0.25 .. 0.75 the opacity 0 .. 1 (RW 0x50E244); 1 + the packed 8 bit colour
+// (W3D_Pack_House_Color, exact in a float) the diffuse (RW 0x50E413), the same negated the emissive (RW 0x50E040). The effect saturates each value.
+// Retail sets the floats; the 8 bit steps of the colour are the port's, as fine as the display's
+enum class W3DParticleMaterial { Authored, Diffuse, Opacity, Emissive };
+float W3D_Pack_Particle_Material(W3DParticleMaterial what, float r, float g, float b, float opacity);
 
 // The packed instance team colour of INSTANCE_CUSTOM.z: 0 = none, else 1 + (r << 16 | g << 8 | b) with 8 bit sRGB channels (every value up
 // to 2^24 is exact in a float).
@@ -118,6 +134,13 @@ constexpr int W3D_OCCLUSION_STENCIL_DONE = 1;
 // the marks before the colours
 constexpr int W3D_OCCLUSION_PRIORITY_MARK = -128;
 constexpr int W3D_OCCLUSION_PRIORITY_COLOR = -127;
+// the floors (W3D_Apply_Floor_State): drawn with the terrain (RW 0x4E2F6C), so before every blended mesh (SortLevel 31 gets -124)
+constexpr int W3D_FLOOR_PRIORITY = -125;
+
+// A W3DFloorDraw's ground plate: W3DFloorBuffer (RW 0x4E53D3; BFME2 0x4E5AAD) keeps only the mesh's vertices and its texture and draws them with the
+// terrain effect (terrain.fxo technique Default, rendering mode 3, RW 0x4E5639, the same in BFME2 0x4E5D13), so the blend, depth and alpha test of the mesh's own shader have no say: SRCALPHA / INVSRCALPHA by the
+// texture's alpha, no depth writes, no alpha test, stage 0 clamped, fogged toward the fog colour. The light stays the objects' (stop S-4974)
+void W3D_Apply_Floor_State(W3DShaderKey &key);
 
 enum class W3DSamplerPolicy { Anisotropic, Metal16 };
 

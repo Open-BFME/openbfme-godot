@@ -9,7 +9,13 @@ var game: Node
 var lw: RefCounted           # LivingWorldGame (the static map data)
 var data := {}
 var built_campaign := ""
-var prepare_after_ms := -1
+# Each slice finishes a whole mesh before yielding. The instancer's shared
+# texture cache and the physics bodies stay on the main thread.
+const PREVIEW_BUDGET_US := 6000
+signal prepare_frame
+var requested := false
+var preparing := false
+var map_failed := false
 var map_ready := true
 var regions: Array = []
 var fills := {}              # region index -> MeshInstance3D (LMR_Fill: the pick bodies)
@@ -25,6 +31,7 @@ var pressed_button := -1
 
 func init(game_node: Node) -> void:
 	game = game_node
+	set_process(false)
 	layer = 1 # over the shell's movie (its map frame is an opaque panel), under every other overlay; the rectangle is the LivingWorld clip's
 	name = "WotrSetupPreview"
 	view = TextureRect.new()
@@ -37,31 +44,65 @@ func init(game_node: Node) -> void:
 	add_child(view)
 
 
-# The promo and campaign selector share a single terrain model. Give the
-# promo time to open before submitting the terrain to its own hidden viewport.
 func prepare_setup() -> void:
-	if vp == null:
-		prepare_after_ms = Time.get_ticks_msec() + 550
+	map_failed = false # Retry a failed map only on a new War of the Ring request.
+	requested = true
+
+
+func _process(_delta: float) -> void:
+	# A battle can start while the preview is hidden and no longer ticked.
+	if game._state != game.State.MENU:
+		set_process(false)
+		return
+	prepare_frame.emit()
+
+
+# Start once, even if Continue or a second scenario arrives mid-build. Only
+# tick publishes a finished preview, after checking the current campaign.
+func _prepare(campaign: String) -> void:
+	preparing = true
+	set_process(true)
+	if vp == null and not await _prepare_map():
+		map_failed = true
+		requested = false
+		if vp != null:
+			vp.queue_free()
+			vp = null
+	elif not campaign.is_empty():
+		await _build(campaign)
+	preparing = false
+	set_process(false)
 
 
 ## game.gd's frame: show the preview while the strategic setup's LivingWorld gadget is on screen
 func tick() -> void:
-	var st: Dictionary = game._shell.strategic_setup({"kind": "state"})
-	if prepare_after_ms >= 0:
-		if st.get("visible", false) or not game._shell.shell_stack().has("Skirmish.apt"):
-			prepare_after_ms = -1
-		elif Time.get_ticks_msec() >= prepare_after_ms:
-			prepare_after_ms = -1
-			if vp == null and _prepare_map():
-				lw.apply_map_lighting()
-	if not st.get("found", false) or not st.get("visible", false):
+	if map_failed or game._state != game.State.MENU:
 		if view.visible:
 			_set_preview_visible(false)
 			_set_hover(-1)
+		set_process(false)
+		return
+	var st: Dictionary = game._shell.strategic_setup({"kind": "state"})
+	var shown := bool(st.get("found", false)) and bool(st.get("visible", false))
+	if requested and not game._shell.shell_stack().has("Skirmish.apt"):
+		requested = false
+	if not shown and view.visible:
+		_set_preview_visible(false)
+		_set_hover(-1)
+	if preparing:
+		# Leaving during a slice pauses work until the next strategic visit.
+		set_process(shown or requested)
+		return
+	if not shown:
+		if requested and vp == null:
+			_prepare("")
 		return
 	if region_fx == null or st.region_campaign != built_campaign:
-		if not _build(str(st.region_campaign)):
-			return
+		if view.visible:
+			_set_preview_visible(false)
+			_set_hover(-1)
+		_prepare(str(st.region_campaign))
+		return
 	var r: Dictionary = st.rect
 	# the gadget's rectangle is in the shell's stage coordinates; the overlay is in window pixels
 	var lo: Vector2 = game._shell.stage_to_window(Vector2(r.x, r.y))
@@ -108,6 +149,7 @@ func _prepare_map() -> bool:
 			push_error("WotR preview: " + str(data.get("error", "")))
 			lw = null
 			return false
+	await prepare_frame
 	vp = SubViewport.new()
 	vp.own_world_3d = false
 	vp.world_3d = World3D.new() # the preview's own scene and physics space (the strategic map's world stays apart)
@@ -126,23 +168,43 @@ func _prepare_map() -> bool:
 	var mi: Dictionary = data.map_info
 	var instancer: Node3D = ClassDB.instantiate("W3DInstancer")
 	vp.add_child(instancer)
-	instancer.setup(game._fs)
+	var setup: Dictionary = instancer.setup(game._fs)
+	if not setup.ok:
+		push_error("WotR preview: " + str(setup.errors))
+		return false
+	var index := 0
+	var deadline := Time.get_ticks_usec() + PREVIEW_BUDGET_US
+	while true:
+		index = instancer.prepare_model_mesh(mi.map_object, index)
+		if index <= 0:
+			break
+		if Time.get_ticks_usec() >= deadline:
+			await prepare_frame
+			deadline = Time.get_ticks_usec() + PREVIEW_BUDGET_US
+	if index < 0:
+		push_error("WotR preview: " + str(instancer.get_errors()))
+		return false
+	await prepare_frame
 	var model: int = instancer.add_model(mi.map_object)
-	if model >= 0:
-		var rep: Dictionary = instancer.get_model_report(model)
-		var inst: int = instancer.add_instance(model, Transform3D.IDENTITY)
-		var hidden := PackedStringArray()
-		var cloud_border := str(mi.get("cloud_border_sub_object", "")).to_upper()
-		var text_layer := str(mi.get("text_layer_sub_object", "")).to_upper()
-		for so in rep.sub_objects:
-			var sub := str(so.name).to_upper()
-			# as the strategic map (wotr.gd _build_map, S-1335): the IMPASSABLE overlays and the border cloud are hidden; the preview also leaves out
-			# TextLayerSubObject ("text plane": the names and the territory lines), which retail's setup preview does not show (the owner's RotWK 2.01
-			# screenshot) [presentation; the preview mode's own rule was not read]
-			if sub.contains("IMPASSABLE") or sub.ends_with(".PLANE03") or (not cloud_border.is_empty() and sub.get_slice(".", 1) == cloud_border) \
-					or (not text_layer.is_empty() and sub.get_slice(".", 1) == text_layer):
-				hidden.append(str(so.name))
-		instancer.set_instance_hidden_subobjects(inst, hidden)
+	if model < 0:
+		return false # add_model reports the failed model.
+	var rep: Dictionary = instancer.get_model_report(model)
+	var inst: int = instancer.add_instance(model, Transform3D.IDENTITY)
+	if inst < 0:
+		push_error("WotR preview: " + str(instancer.get_errors()))
+		return false
+	var hidden := PackedStringArray()
+	var cloud_border := str(mi.get("cloud_border_sub_object", "")).to_upper()
+	var text_layer := str(mi.get("text_layer_sub_object", "")).to_upper()
+	for so in rep.sub_objects:
+		var sub := str(so.name).to_upper()
+		# as the strategic map (wotr.gd _build_map, S-1335): the IMPASSABLE overlays and the border cloud are hidden; the preview also leaves out
+		# TextLayerSubObject ("text plane": the names and the territory lines), which retail's setup preview does not show (the owner's RotWK 2.01
+		# screenshot) [presentation; the preview mode's own rule was not read]
+		if sub.contains("IMPASSABLE") or sub.ends_with(".PLANE03") or (not cloud_border.is_empty() and sub.get_slice(".", 1) == cloud_border) \
+				or (not text_layer.is_empty() and sub.get_slice(".", 1) == text_layer):
+			hidden.append(str(so.name))
+	instancer.set_instance_hidden_subobjects(inst, hidden)
 	cam = Camera3D.new()
 	cam.fov = 45
 	cam.near = 5.0
@@ -151,15 +213,14 @@ func _prepare_map() -> bool:
 	cam.current = true
 	_frame_camera()
 	view.texture = vp.get_texture()
+	lw.apply_map_lighting()
 	map_ready = false
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	RenderingServer.frame_post_draw.connect(_map_drawn, CONNECT_ONE_SHOT)
 	return true
 
 
-func _build(campaign_name: String) -> bool:
-	if vp == null and not _prepare_map():
-		return false
+func _build(campaign_name: String) -> void:
 	# Only the region overlays and hit shapes depend on the campaign.
 	if region_fx != null:
 		vp.remove_child(region_fx)
@@ -173,13 +234,14 @@ func _build(campaign_name: String) -> bool:
 	var fx: Dictionary = data.region_effects[0] if data.region_effects.size() > 0 else {}
 	region_fx = preload("res://scripts/wotr_region_fx.gd").new()
 	vp.add_child(region_fx)
-	region_fx.build(game._fs, regions, fx)
+	for kind in region_fx.MODELS:
+		await prepare_frame
+		region_fx.build(game._fs, regions, fx, [kind])
 	shell_start_color = fx.get("shell_start_color", Color(0.95, 0.95, 0.95))
-	_bind_fills(region_fx.fill_meshes())
+	await _bind_fills(region_fx.fill_meshes())
 	_frame_camera()
 	built_campaign = campaign_name
 	applied_key = ""
-	return true
 
 
 var map_bounds := AABB()
@@ -206,7 +268,11 @@ func _frame_camera() -> void:
 func _bind_fills(fill_meshes: Dictionary) -> void:
 	fills = fill_meshes
 	var first := true
+	var deadline := Time.get_ticks_usec() + PREVIEW_BUDGET_US
 	for i in fills.keys():
+		if Time.get_ticks_usec() >= deadline:
+			await prepare_frame
+			deadline = Time.get_ticks_usec() + PREVIEW_BUDGET_US
 		var mesh: MeshInstance3D = fills[i]
 		var body := StaticBody3D.new()
 		body.set_meta("region", i)
@@ -221,20 +287,24 @@ func _bind_fills(fill_meshes: Dictionary) -> void:
 
 func _color(ci: int) -> Color:
 	var colors: Array = data.get("colors", [])
+	if ci == -1:
+		return Color.WHITE # a random colour: MultiplayerSettings' own definition (RW 0x78385B, + 0x84), white in every colour (RW 0x783136)
 	if ci < 0 or ci >= colors.size():
-		return shell_start_color # a random colour: LivingWorldRegionEffects' ShellStartPositionColor ("start positions when shown in the shell")
+		return Color(0.5, 0.5, 0.5) # no definition: RW 0x975E04's default
 	var rgb: int = int(colors[ci].living_world)
 	if rgb == 0:
 		rgb = int(colors[ci].rgb)
 	return Color8((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
 
 
-## a held start region: FilledOwnershipEffect and HomeRegionHighlight in the holder's colour (RW 0x9770CF, the colour from RW 0x975E04); a free selectable
-## region under the mouse: the fill in the next slot's colour (region + 0x160 == -1: RW 0x975C3A's slot)
+## the regions a slot starts with: FilledOwnershipEffect in its colour, HomeRegionHighlight too for the home region (RW 0x9770CF, the colour from RW
+## 0x975E04); the free regions under the mouse (RW 0x7EFFFD): the fill in the next slot's colour (region + 0x160 == -1: RW 0x975C3A's slot)
 var applied_key := ""
 
 func _apply_colors(st: Dictionary) -> void:
-	var key := JSON.stringify([st.holders, hover, st.next_slot, st.next_color])
+	var free_starts: Array = st.get("free_starts", [])
+	var hover_regions: Array = st.get("hover_regions", [])
+	var key := JSON.stringify([st.holders, free_starts, hover_regions, st.next_slot, st.next_color])
 	if key == applied_key:
 		return
 	applied_key = key
@@ -244,11 +314,14 @@ func _apply_colors(st: Dictionary) -> void:
 	for h in st.holders:
 		held[int(h.region)] = true
 		var c := _color(int(h.color))
-		region_fx.set_region(int(h.region), c, c, none) # RegionSelectionEffect (LMR_Edge) has LoadInShell = No
-	if hover >= 0 and not held.has(hover) and int(st.next_slot) >= 0:
-		var sel: Array = st.get("selectable", [])
-		if hover < sel.size() and sel[hover]:
-			region_fx.set_region(hover, _color(int(st.next_color)), none, none)
+		region_fx.set_region(int(h.region), c, c if h.home else none, none) # RegionSelectionEffect (LMR_Edge) has LoadInShell = No
+	# issue #761: the start regions nobody holds yet are ringed in ShellStartPositionColor (RW 0x977292), the one under the mouse too
+	for r in free_starts:
+		region_fx.set_region(int(r), none, shell_start_color, none)
+	if int(st.next_slot) >= 0:
+		for r in hover_regions:
+			if not held.has(int(r)):
+				region_fx.set_region(int(r), _color(int(st.next_color)), shell_start_color if free_starts.has(r) else none, none)
 
 
 func pick(local: Vector2) -> int:

@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Module types, interface masks and ModuleData, ported from ZH Include/Common/Module.h with the
 // RotWK registry facts (RW = RotWK game.dat, caveat S-001).
@@ -206,6 +207,9 @@ public:
 	virtual void reactToTransformChange(const Coord3D * /*oldPos*/, float /*oldAngle*/) {}
 	// the drawable's model conditions were flushed (RotWK's list at Drawable + 0x158, RW 0x67449C; the draw modules have their own path): `flags` the whole set
 	virtual void replaceModelConditionState(const ModelConditionFlags & /*flags*/) {}
+	// RotWK ClientBehavior vslots 17 / 18 (RW 0x672ED1 / 0x672F0D): the local player selected the drawable / it left the selection or its object died
+	virtual void createSelectionFeedback() {}
+	virtual void removeSelectionFeedback() {}
 
 private:
 	Drawable *m_drawable;

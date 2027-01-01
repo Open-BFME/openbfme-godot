@@ -159,9 +159,10 @@ void ScriptEngine::xfer(Xfer &x)
 	// Version 10 (review of PR #553) appends NAMED_SET_TOPPLE_DIRECTION's points (RW + 0x1A598), written only once the list has an entry (every other
 	// snapshot keeps its earlier version and bytes); an older snapshot's engine kept no such list (the action was unported), so it loads with none.
 	// Version 11 (SET_TEAM_REFERENCE) appends the team references (RW + 0x191C4), written only once one exists (S-7771: retail's own transfer of
-	// that map does not round-trip).
+	// that map does not round-trip). Version 12 appends SpecialPowerCompletionDie's completed-power script records.
 	const bool hasObjectCounts = std::any_of(m_objectCounts.begin(), m_objectCounts.end(), [](const auto &m) { return !m.empty(); });
-	XferVersion v{ 2, (std::uint8_t)(loading || !m_teamReferences.empty() ? 11 : !m_toppleDirections.empty() ? 10 : !m_lastEvaEventPositions.empty() ? 9 : hasObjectCounts ? 8 :
+	const bool hasCompletedSpecialPowers = std::any_of(m_completedSpecialPowers.begin(), m_completedSpecialPowers.end(), [](const auto &l) { return !l.empty(); });
+	XferVersion v{ 2, (std::uint8_t)(loading || hasCompletedSpecialPowers ? 12 : !m_teamReferences.empty() ? 11 : !m_toppleDirections.empty() ? 10 : !m_lastEvaEventPositions.empty() ? 9 : hasObjectCounts ? 8 :
 		!m_namedMapReveals.empty() ? 7 : m_attackPriorities.edited() ? 6 : 5) };
 	x.xferVersion(v);
 	bool loaded = loading ? false : m_loaded;
@@ -475,6 +476,24 @@ void ScriptEngine::xfer(Xfer &x)
 			}
 		}
 	}
+	std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers> loadedCompletedSpecialPowers;
+	auto &completedSpecialPowers = loading ? loadedCompletedSpecialPowers : m_completedSpecialPowers;
+	if (v.current >= 12)
+	{
+		for (std::vector<TriggeredSpecialPower> &l : completedSpecialPowers)
+		{
+			x.xferVectorSize(l, 4 + 4);
+			for (TriggeredSpecialPower &e : l)
+			{
+				x.xferUnsignedInt(&e.nameCrc);
+				x.xferObjectID(&e.source);
+				if (loading && e.source != INVALID_ID && e.source >= m_logic.getNextObjectID() && !GameLogic::isTreeObjectID(e.source))
+				{
+					throw XferException("script engine: a completed special power names the object " + std::to_string(e.source) + ", which this game never made");
+				}
+			}
+		}
+	}
 	// lane BFME2CAMP1 (version 6): the edited attack priority table (AttackPriorityStore::saved: every entry but the default, in order; its targets by name)
 	bool priorities = loading ? false : m_attackPriorities.edited();
 	auto loadedPriorities = std::make_shared<std::vector<AttackPriorityStore::SavedEntry>>();
@@ -721,10 +740,10 @@ void ScriptEngine::xfer(Xfer &x)
 		std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers>, std::map<std::pair<std::string, std::string>, ObjectID>,
 		std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers>, std::vector<NamedMapReveal>,
 		std::array<std::map<std::uint32_t, std::int32_t>, kSpecialPowerListPlayers>, std::map<std::uint32_t, Coord3D>, std::vector<ToppleDirection>,
-		std::map<std::pair<std::string, std::string>, std::uint32_t>>>(std::move(tree),
+		std::map<std::pair<std::string, std::string>, std::uint32_t>, std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers>>>(std::move(tree),
 		std::move(loadedGeneric), std::move(loadedCounters), std::move(loadedFlags), std::move(loadedLists), std::move(loadedNamed), std::move(loadedSequential),
 		loadedQueues, std::move(loadedTimers), std::move(loadedTriggered), std::move(loadedReferences), std::move(loadedUpgrades), std::move(loadedReveals),
-		std::move(loadedObjectCounts), std::move(loadedEvaPositions), std::move(loadedToppleDirections), std::move(loadedTeamReferences));
+		std::move(loadedObjectCounts), std::move(loadedEvaPositions), std::move(loadedToppleDirections), std::move(loadedTeamReferences), std::move(loadedCompletedSpecialPowers));
 	m_pendingTeams.clear();
 	for (const auto &chain : std::get<6>(*staged))
 	{
@@ -767,6 +786,7 @@ void ScriptEngine::xfer(Xfer &x)
 		m_lastEvaEventPositions = std::move(std::get<14>(*staged));  // LOCAL-94
 		m_toppleDirections = std::move(std::get<15>(*staged));       // version 10: the snapshot's list replaces the session's (empty before version 10)
 		m_teamReferences = std::move(std::get<16>(*staged));        // SET_TEAM_REFERENCE
+		m_completedSpecialPowers = std::move(std::get<17>(*staged)); // version 12: completed special power notifications
 		if (priorities) // lane BFME2CAMP1: the table checked above (every name a template of this game)
 		{
 			m_attackPriorities.restore(*loadedPriorities, nullptr);

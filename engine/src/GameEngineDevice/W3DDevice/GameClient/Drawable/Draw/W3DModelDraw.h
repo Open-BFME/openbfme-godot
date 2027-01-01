@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Draw module data of the RotWK 2.01 W3D draw modules, parsed from INI: W3DScriptedModelDraw, W3DHordeModelDraw and
 // W3DDefaultDraw, with their ModelConditionState / AnimationState / TransitionState / IdleAnimationState blocks.

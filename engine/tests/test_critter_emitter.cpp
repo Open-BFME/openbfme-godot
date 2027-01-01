@@ -21,6 +21,7 @@
 #include "GameLogic/EconomySettings.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/CritterEmitterUpdate.h"
+#include "GameLogic/Object/CollisionManager.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/Object/RetailObjectWorld.h"
@@ -187,8 +188,9 @@ TEST_CASE("critter emitter: a contact emits once (logic random FX and OCL picks)
 	CHECK(e->isOutOfCollisionManager());
 	CHECK_FALSE(c->collided());
 	CHECK_FALSE(c->inManagerSinceCreation());
-	f.ai->processCollisions();
-	CHECK(f.ai->collisionPairsLastFrame() <= 1); // tolerance: the two Walkers may touch each other (the OCL places its one); never the emitter
+	f.logic->collision().update();
+	CHECK_FALSE(f.logic->collision().isRegistered(*e));
+	CHECK(f.logic->collision().touchingLastUpdate() <= 1); // tolerance: the two Walkers may touch each other (the OCL places its one); never the emitter
 	f.frames(1);
 	CHECK(c->emissions() == 1); // the walkers still stand on it: nothing while it is out (ReloadTime 5 frames)
 	CHECK(e->isOutOfCollisionManager());

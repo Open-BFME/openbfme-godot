@@ -42,7 +42,7 @@ public:
 		bool inPalantir = false;
 		Availability availability = Availability::Hidden;
 		std::function<bool()> run; ///< lane UI-4: an action of its own (the hero bar's NonCommand_* keys) instead of a command bar button
-		bool onPress = false; // Client shortcut: the builder key acts on the first down, ordinary commands on release.
+		bool onPress = false; // Builder selection and attack-move targeting act on the first down. Other commands use release.
 	};
 
 	explicit HotKeyTranslator(HudContext &ctx) : m_ctx(ctx) {}

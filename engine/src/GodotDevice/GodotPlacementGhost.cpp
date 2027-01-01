@@ -330,7 +330,7 @@ void PlacementGhostRenderer::drawIcon(size_t i, PlacementIcons::Icon &icon, Icon
 				ev.hidden = std::move(names);
 			}
 		}
-		view.inst->set_instance_opacity(ev.instance, d.drawOpacity()); // 0.45 (RW 0xC12408)
+		view.inst->set_instance_opacity(ev.instance, d.drawOpacity() * e.draw->animationOpacity()); // 0.45 (RW 0xC12408)
 	}
 	view.instances = instances;
 	const uint64_t tu = Time::get_singleton()->get_ticks_usec();
@@ -434,8 +434,12 @@ void PlacementGhostRenderer::applyTint(IconView &view, const Color &tint)
 	{
 		if (GeometryInstance3D *g = Object::cast_to<GeometryInstance3D>(nodes[n]))
 		{
-			if (Variant(g->get_instance_shader_parameter("w3d_tint")) != Variant(t))
+			// the node remembers what it was given: reading the parameter back asks the RenderingServer, which waits for the render thread, once a node and
+			// frame while a building is being placed
+			static const StringName applied("placement_tint");
+			if (!g->has_meta(applied) || Vector3(g->get_meta(applied)) != t)
 			{
+				g->set_meta(applied, t);
 				g->set_instance_shader_parameter("w3d_tint", t);
 			}
 		}
@@ -720,6 +724,8 @@ Dictionary PlacementGhostRenderer::state() const
 	Array formation;
 	for(const auto &slot:m_formationSlots) {
 		Dictionary item;item["id"]=(int64_t)slot.object;item["x"]=slot.position.x;item["y"]=slot.position.y;item["angle"]=slot.angle;
+		PackedVector2Array figures;for(const auto &f:slot.figures)figures.push_back(Vector2(f.x,f.y));
+		item["figures"]=figures;
 		formation.push_back(item);
 	}
 	s["formation_slots"]=formation;
@@ -811,7 +817,10 @@ void PlacementGhostRenderer::updateFormation(LiveGame &game, const InGameUI &ui,
  for(const auto &slot:ui.formationSlots) {
   auto *object=game.logic().findObjectByID(slot.object);
   auto *horde=object?dynamic_cast<HordeContain *>(object->getContain()):nullptr;
-  if(horde) {
+  if(!slot.figures.empty()) { // a battle line: where the soldiers will stand, which is not how they stand now
+   const float c=std::cos(slot.angle),s=std::sin(slot.angle);
+   for(const auto &f:slot.figures)add(slot.preview,slot.position.x+f.x*c-f.y*s,slot.position.y+f.x*s+f.y*c,slot.angle+1.5707964f);
+  } else if(horde) {
    const auto positions=FormationAssistant::rankOffsets(*object);
    const auto center=FormationAssistant::rankCenter(*object);
    const float c=std::cos(slot.angle),s=std::sin(slot.angle);

@@ -496,7 +496,9 @@ TEST_CASE("summon1 OCL: a created structure owns its footprint at its final plac
 	REQUIRE(cell);
 	CHECK(cell->isObstaclePresent(made[0]->getID()));
 	// Secondary facing changes orientation without registering the footprint again.
-	const Coord3D alongX{515, 505, 0}, alongY{505, 515, 0};
+	// pin: accuracy/attack-approach-move-ability: the structure stands at a drawn angle, and the source's AI machine draws four times as it is made (RW 0x753755, RW 0x7489B6): angle
+	// 2.58672 (3.11966 before), so a cell of the long side that the secondary facing would not cover is now (515, 495) (it was (515, 505))
+	const Coord3D alongX{515, 495, 0}, alongY{505, 515, 0};
 	CHECK(f.ai->pathfinder().getCell(LAYER_GROUND, &alongX)->isObstaclePresent(made[0]->getID()));
 	CHECK_FALSE(f.ai->pathfinder().getCell(LAYER_GROUND, &alongY)->isObstaclePresent(made[0]->getID()));
 	const Coord3D origin{0, 0, 0};

@@ -405,6 +405,7 @@ TEST_CASE("play4 heroes retail: every faction's heroes, recruited from the fortr
 				CHECK_FALSE(own.noted3804);
 				CHECK_FALSE(ord.noted3804);
 				const bool drogoth = hero == "Drogoth";
+				const bool witchKing = hero == "MordorWitchKingOnFellBeast";
 				// Engine-scene pin, not a retail oracle. Both the first-leg quick path and
 				// per-tick goal publication move QueueProductionExitUpdate's Moria goblin
 				// spawns (RW 0x8A3DD5 -> 0x87C9B8 -> state 7); the flying heroes themselves
@@ -412,11 +413,13 @@ TEST_CASE("play4 heroes retail: every faction's heroes, recruited from the fortr
 				// Merge queue q38 (measured once on the merged tree and at each merge point; #172 keeps it): with LOCODIST-1 a GIANT_BIRD locomotor's distance
 				// to the goal is 0 (RW 0x664127), so Drogoth, on his own, strikes the horde once (825 health, 11 of 20 killed); the fell beasts stay passive
 				// pin: merge queue q72 (measured once on the merged tree and at each merge point, from #481's on: the Wild citadel's DamageFieldUpdate is ported and, until Razor Spines is bought, updates every frame as retail's does (RW 0x8949FD; the unported shell slept), which moves the update order of the 4-AI scene): Drogoth on his own strikes nothing, takes nothing (1 strike, 825 health, 11 of 20 killed before)
-				CHECK(own.shots == 0u);
+				// pin: accuracy/construction-dozer-action (see the ordered fights below): Drogoth on his own strikes once, 825 health, 11 of 20 killed (nothing before)
+				CHECK(own.shots == (drogoth ? 1u : 0u));
 				// pin: merge queue q64 (measured once on the merged tree and at each merge point: #334's builders turn to face the site before they build or repair, RW 0x88DD3E / 0x88DA7A, so every AI build starts a few frames later and the AI game moves; #341 keeps it, FIRINGTRACKER-1 alone keeps its own lane values): Drogoth on his own takes 975 health, 13 of 20 killed (825, 11)
 				// pin: lane SPAWNUNIT-1 (measured on the lane's tree: SpawnUnitBehavior's update is ported and wakes every 5 frames as retail's does (RW 0x8BC9B0; the unported shell slept forever), so every citadel with the module moves the update order and the 4-AI play): Drogoth on his own takes 825 health, 11 of 20 killed (975, 13)
-				CHECK(own.lost == 0.0f);
-				CHECK(own.membersKilled == 0u);
+				// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): Drogoth on his own takes 675 health, 9 of 20 killed (825, 11 before)
+				CHECK(own.lost == (drogoth ? 675.0f : 0.0f));
+				CHECK(own.membersKilled == (drogoth ? 9u : 0u));
 				// lane BACKLOG4: 3 strikes (4 before): the hero's creation uses the teleport form (RW 0x7814CF: RW 0x696E63(pos, 0)), which idles the new
 				// hero's AI and wakes it; the fight's damage and kills are unchanged (measured with and without that call)
 				// lane STEALTHFLY1: 2 strikes (3 before): recruited from the fortress, Drogoth leaves along its production exit path in the bird's own follow
@@ -439,7 +442,6 @@ TEST_CASE("play4 heroes retail: every faction's heroes, recruited from the fortr
 				// strikes, 1350 health, 17 killed (before: no strike, 450 health, 5 killed); Drogoth has no GrabWeapon and is unchanged
 				// merge queue q55 (measured at each merge point, from #319's on): the giant bird's swoop takes its victim's contact point through getBestContactPoint
 				// mode 1 (RW 0x76B6FF .. 0x76B721): the Witch-king's 6 strikes take 1500 health and kill 19 of 20 (1350, 17 before); the others are unchanged
-				const bool witchKing = hero == "MordorWitchKingOnFellBeast";
 				// pin: merge queue q64 (as above): ordered, Drogoth 4 strikes (3); Khamul and Morgomir 5 strikes, 1500 health, 20 of 20 killed (1425, 19); the
 				// Witch-king 6 strikes, 1350 health, 17 killed (1500, 19)
 				// pin: merge queue q66 (measured once on the merged tree and at each merge point; #338's idle stance countdown, RW 0x7553AB / 0x743864: a Battle / HoldGround / Porcupine unit idle after a fight or a move guards where it stands again, moves the AI game, #363 keeps it): ordered, Khamul and Morgomir 4 strikes (5), 1500 health, 20 of 20 killed; Drogoth and the Witch-king unchanged
@@ -451,9 +453,17 @@ TEST_CASE("play4 heroes retail: every faction's heroes, recruited from the fortr
 				// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b)
 				// moves the scene: ordered, Khamul and Morgomir 6 strikes (4), 1500 health, 19 of 20 killed (20); the Witch-king 6 strikes, 1425 health (1500), 18 killed
 				// (19); Drogoth unchanged
+				// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity moves the hero battle scene: ordered, Khamul and Morgomir 5 strikes (6), 1500 health, 20 of 20 killed (19); the Witch-king 6 strikes, 1125 health (1425), 14 killed (18); Drogoth unchanged
+				// pin: accuracy/construction-dozer-action: the scene's computer opponent builds and plays while the hero is recruited, so the change's castle, plot and builder rules
+				// (RW 0x858701, 0x85826C, 0x8592BE, 0x8A4156, 0x857DEA, 0x97DCC4 / BFME2 0x85569D, 0x8551B3, 0x856217, 0x8A0A8A, 0x854D6C, 0x973D26) move the random stream the fights
+				// draw from; the heroes' own rules are untouched, and with the change's rules switched back the old values hold: ordered, the Witch-king strikes 5 times as the other
+				// fell beasts do (6), 1500 health (1125), 20 of 20 killed (14); the others unchanged
+				// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): every AI machine draws four times as it is made (RW 0x753755, RW 0x7489B6) and the scene's attacks start by aiming (RW 0x7486FD),
+				// so the scene plays differently: ordered, Drogoth 4 strikes (1500 health, 20 killed); Khamul and Morgomir 6 strikes (5), 1425 health (1500), 18 killed (20); the
+				// Witch-king 6 strikes (5), 1275 health (1500), 16 killed (20)
 				CHECK(ord.shots == (drogoth ? 4u : 6u));
-				CHECK(ord.lost == (witchKing ? 1425.0f : 1500.0f));
-				CHECK(ord.membersKilled == (drogoth ? 20u : witchKing ? 18u : 19u));
+				CHECK(ord.lost == (drogoth ? 1500.0f : witchKing ? 1275.0f : 1425.0f));
+				CHECK(ord.membersKilled == (drogoth ? 20u : witchKing ? 16u : 18u));
 				continue;
 			}
 			CHECK(own.walked > 600.0f);
@@ -668,8 +678,16 @@ TEST_CASE("attack1 heroes retail: the mounted Witch-king and Mouth of Sauron, or
 	// 0.404912 (2.50206), with CRUSHER_LEVEL -1 4 swings taking 1500 from 13.8644 (1425 from 12.1546); the Mouth of Sauron 7 shots, 7 killed (8, 8; 150 in the
 	// crush run, 225 before), 5 swings (75 / 375), nearest 4.88839 (4.54298), with CRUSHER_LEVEL -1 5 swings taking 375 from 65.333 (22.8834). The duels, the hit
 	// sizes and the blocking are unchanged. Engine pins, not retail values.
-	for (const Case &c : { Case{ "FactionAngmar", "AngmarWitchking", 7u, 18u, 225.0f, { 800.0f, 112.0f }, 4u, 375.0f, 1125.0f, { { 1500.0f, 800.0f }, { 700.0f, 700.0f } }, 0, -1, 4u, 1500.0f, 13.8644f, 0.404912f },
-			 Case{ "FactionMordor", "MordorMouthOfSauron", 7u, 7u, 150.0f, { 640.0f, 320.0f }, 5u, 75.0f, 375.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 5u, 375.0f, 65.333f, 4.88839f } })
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity (RW 0x6F0195 / 0x6F74D0 / 0x6FD1FE / 0x6EF3C3 / 0x441C56) moves the scene: the Witch-king 5 shots, all 5 swings of his mace (the first took 450, all 1500 outside the run, nothing in a crush run as in q29..q41), 20 killed (18), nearest 3.64441 (0.404912), with CRUSHER_LEVEL -1 5 swings taking 1500 from 21.1477 (4 from 13.8644); the Mouth of Sauron 6 shots, 6 killed (7, 7; 150 in the crush run), 4 swings (75 / 300; 5, 75 / 375 before), nearest 4.43659 (4.88839), with CRUSHER_LEVEL -1 4 swings taking 300 from 48.9708 (5 taking 375 from 65.333). The duels, the hit sizes and the blocking are unchanged. Engine pins, not retail values.
+	// pin: accuracy/collision-manager: two units meet when their real shapes touch (RW 0xAD2CE0), not their flat circles; on merged main c118a8217 the Mouth of Sauron with CRUSHER_LEVEL -1 reaches nearest 27.1533 (48.9708 before); all other values, the Witch-king, the duels, the hit sizes and the blocking are unchanged.
+	// pin: accuracy/construction-dozer-action (the computer opponent's play, as above): the Witch-king 4 shots (5), 18 killed (20), 1350 health (1500), nearest 14.131 (3.64441); lowered
+	// 4 shots (5), 1350 health (1500), nearest 14.8933 (21.1477). The Mouth of Sauron: nearest 4.56905 (4.43659); lowered 3 shots (4), 225 health (300), nearest 19.5327 (27.1533)
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the heroes' attacks start by aiming (RW 0x7486FD) and every AI machine draws four times as it is made (RW 0x753755, RW 0x7489B6):
+	// the Witch-king 7 shots, 4 swings of his mace (the first took 375, 1275 outside the run) and 3 CrushWeapon deliveries, nearest 0.519489, with CRUSHER_LEVEL -1 5 swings taking 1500 from 6.9361;
+	// the Mouth of Sauron 7 shots, 7 killed, 6 swings (75 / 450) and one CrushWeapon delivery after the run (nothing falls in the run itself), nearest 18.0462, with CRUSHER_LEVEL -1 6 swings taking 450 from 55.1575.
+	// The duels, the hit sizes and the blocking are unchanged. Engine pins, not retail values.
+	for (const Case &c : { Case{ "FactionAngmar", "AngmarWitchking", 7u, 20u, 0.0f, { 800.0f, 112.0f }, 4u, 375.0f, 1275.0f, { { 1500.0f, 800.0f }, { 700.0f, 700.0f } }, 0, -1, 5u, 1500.0f, 6.9361f, 0.519489f },
+			 Case{ "FactionMordor", "MordorMouthOfSauron", 7u, 7u, 0.0f, { 640.0f, 320.0f }, 6u, 75.0f, 450.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 6u, 450.0f, 55.1575f, 18.0462f } })
 	{
 		INFO(std::string(c.hero));
 		const ThingTemplate *tt = s->world->things().findTemplate(c.hero);

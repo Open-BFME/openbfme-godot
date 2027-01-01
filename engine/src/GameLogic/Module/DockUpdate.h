@@ -119,6 +119,8 @@ public:
 
 protected:
 	void xferDockUpdate(Xfer &x); // RW 0x99248C
+	void resetDockState();        // the constructor's state (RW 0x99230C): a snapshot older than the dock's port loads it
+	static bool usesAirborneLocomotor(const Object &obj); // Object::isUsingAirborneLocomotor RW 0x68BEED (BFME2 0x68B81E)
 
 private:
 	void loadDockPositions();                                           // RW 0x99187C

@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLaserDraw.cpp",
+  "reason": "Client-only W3DLaserDraw view of LaserUpdate endpoints and width; does not mutate simulation state or consume simulation RNG"
+ }
+]

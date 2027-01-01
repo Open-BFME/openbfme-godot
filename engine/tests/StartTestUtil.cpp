@@ -9,9 +9,9 @@ namespace starttest
 namespace
 {
 // loads a fixture world; false when the install variables are unset
-bool load(Shared &s)
+bool load(Shared &s, bool bfme2 = false)
 {
-	s.mount = retailtest::pureMount();
+	s.mount = bfme2 ? retailtest::bfme2Mount() : retailtest::pureMount();
 	if (s.mount && s.mount->fs)
 	{
 		s.world = std::make_unique<RetailObjectWorld>(*s.mount->fs);
@@ -38,6 +38,19 @@ Shared *shared()
 	{
 		built = true;
 		available = load(s);
+	}
+	return available ? &s : nullptr;
+}
+
+Shared *bfme2Shared()
+{
+	static Shared s;
+	static bool built = false;
+	static bool available = false;
+	if (!built)
+	{
+		built = true;
+		available = load(s, true);
 	}
 	return available ? &s : nullptr;
 }

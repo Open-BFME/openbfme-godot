@@ -61,21 +61,36 @@ read only there), so it has no effect in 2.01.
 | 1 | `AnimationLOD` | VeryLow .. UltraHigh | + 0x1788 | stop S-3402 |
 | 2 | `EffectsLOD` | VeryLow .. UltraHigh | + 0x1778; MaxParticleCount (+ 0xAC8) and the two particle priorities (+ 0x17A0 / + 0x17A4) of that preset; UseHeatEffects = >= 2 (+ 0x25) | particle cap and priorities applied (FX player); at VeryLow / Low neither the map's colour grade nor the glow pass is drawn (W3DView draw, RW 0x48789F; stop S-5231); heat effects stop S-3402 (no smudge pass, S-194) |
 | 3 | `ShadowLOD` | Off .. UltraHigh | decals = 1..2, volumes = 2, shadow mapping = >= 3 (+ 0x60 / 61 / 62) | directional volume shadow maps: Medium and High a 2048 atlas, UltraHigh 4096 (each of the four cascades gets RotWK's MapSize, at least 2048 at UltraHigh); Off/Low disable maps; retail decals/stencil parity remains S-3402 |
-| 4 | `TerrainLOD` | Low .. High | normal map >= 2, distance textures and ShowProps >= 1 (+ 0x49 / 4A / 1C), tank tracks of preset Low / Medium / High | stop S-3402 |
+| 4 | `TerrainLOD` | Low .. High | normal map >= 2, distance textures and ShowProps >= 1 (+ 0x49 / 4A / 1C), tank tracks of preset Low / Medium / High | applied from the next game: terrain.fx's technique (normal map, clouds, macro texture), the map's light scale and the props; distance textures and tank tracks stop S-3402 |
 | 5 | `WaterLOD` | Low .. UltraHigh | + 0x1784; + 0x5E = >= 2; soft water edge >= 1 (+ 0x84) | stop S-3402 |
 | 6 | `TextureQualityLOD` | Low .. High | TextureReductionFactor 2 / 1 / 0 (RW 0x517540) | applied: W3D textures lose mip levels (models loaded afterwards; retail reloads at once: S-3402) |
-| 7 | `ShaderLOD` | Low .. UltraHigh | [RW 0xD9B058]; ShaderMaterialReplacement >= 2 | stop S-3402 |
+| 7 | `ShaderLOD` | Low .. UltraHigh | [RW 0xD9B058]; ShaderMaterialReplacement >= 2 | applied from the next game: the classic materials' DefaultW3D.fx replacement and the object light scale (< 2, S-033); the FX materials' lower techniques stop S-3402 |
 | 8 | `DecalLOD` | Off .. High | + 0x9A5 = > 0, + 0x9A7 = < 2; Off forces every health bar (+ 0x9BE) | health bars applied; the decal style stop S-3402 |
 
-The six rows marked stop S-3402 are greyed on the advanced page and take no
-click (the screen finds each row by the label it binds, APT:AdvancedOption<i>);
-their saved values and the presets still carry them. The three usable rows act
-in part:
+The rows marked only stop S-3402 (Model, Animation and Water Detail) are
+greyed on the advanced page and take no click (the screen finds each row by the
+label it binds, APT:AdvancedOption<i>); their saved values and the presets still
+carry them. The usable rows act in part:
 
 - **VFX Detail (EffectsLOD):** the particle cap and the two particle priorities
   take effect at once in a game, and at Very Low / Low the map's colour grade
   and the glow pass (the GlowEffect block) are not drawn, as in retail (stop
   S-5231); the heat effects it also turns on are not drawn (no smudge pass).
+- **Terrain Detail (TerrainLOD):** the technique of terrain.fx the ground and
+  the roads of the next game are drawn with (`GameWorld.set_detail_tiers`,
+  `TerrainLightScale::techniqueInputs`). High is `Default`; Medium is
+  `Default_M`, without the normal map and its specular; Low is `Default_L`,
+  also without the clouds and the macro texture, and there the map's own light
+  scale applies (S-033). From Medium up the props (W3DPropDraw) are drawn. The
+  distance-dependent textures and the tank tracks are not drawn at any level.
+- **Shader Detail (ShaderLOD):** from High up the classic materials are drawn
+  as DefaultW3D.fx surfaces, below as fixed-function ones (S-6021); below High
+  the map's light scale applies to the objects' lights (S-033). Both from the
+  next game. The FX materials keep their High technique at every level.
+- **BFME1:** its `StaticGameLOD` levels have no terrain technique or shader row
+  (it has `UsePixelShaders`, `UseLightMap` and its own `ShowProps`, read and not
+  drawn: S-3402), so Terrain and Shader Detail stay at their full tier there and
+  the props are always drawn.
 - **Texture Quality:** the texture reduction applies to the models loaded
   after the change, so it shows from the next game (or map) loaded; retail
   reloads the textures at once.
@@ -122,7 +137,7 @@ disables its Graphics list there; the online rows are enabled only when the onli
 | EAX3, High Audio Quality | Audio | retail (greyed: S-1913, S-2481) | `UseEAX3`, `AudioLOD` (kept) |
 | Mute in the background, Output device | Audio | OpenBFME | `OpenBFMEMuteUnfocused`, `OpenBFMEAudioDevice` |
 | Scroll Speed | Camera | retail | `ScrollFactor` |
-| Edge scrolling, Rotation speed, Max zoom-out, Free camera, Invert drag scrolling, Keep the mouse in the window | Camera | OpenBFME | `OpenBFME*` |
+| Edge scrolling, Rotation speed, Max zoom-out, Free camera, Invert drag scrolling, Battle lines, Keep the mouse in the window | Camera | OpenBFME | `OpenBFME*` |
 | Show All Health Bars | Interface | retail | `AllHealthBars` |
 | Health bars, Show the game clock, Interface scale | Interface | OpenBFME | `OpenBFMEHealthBars`, `OpenBFMEGameClock`, `OpenBFMEUIScale` |
 | Alternate mouse setup | Interface | retail key, OpenBFME row (RotWK 2.01's screen has no box for it) | `AlternateMouseSetup` |
@@ -168,7 +183,7 @@ a later translation; the hover-text lane HOVER-1 can find both there).
 The pairing of a row with a TOOLTIP:Options/tooltip<x> text is an inference (S-4670): RotWK 2.01's movie has tooltip areas only for EAX3, High
 Audio Quality and Send Delay, but its string file still carries BFME2's texts for the others.
 
-Proof: `workspace/rebuild/proof/OPTS-5/` (each tab at 2560 x 1440 and 1280 x 800, the main menu's and the in-game entry points).
+Proof captures: each tab at 2560 x 1440 and 1280 x 800, the main menu's and the in-game entry points.
 
 ## OpenBFME's screen (not retail)
 
@@ -224,6 +239,7 @@ another profile). Tabs:
 | | Max zoom-out: Original (1x), 1.5x, 2x, 2.5x, 3x retail's highest camera (ZOOM-1, stop S-3501) | `OpenBFMEMaxZoomOut` | 2.5 |
 | | Free camera: up to the map's size (Ctrl+Z in a game) | `OpenBFMEFreeCamera` | no |
 | | Invert drag scrolling | `OpenBFMEInvertDragScroll` | no |
+| | Battle lines (Enhanced, experimental; `docs/BATTLE-LINES.md`) | `OpenBFMEBattleLines` | no |
 | | Keep the mouse inside the window (in a game) | `OpenBFMEConfineMouse` | no |
 | Interface | Health bars: selected (retail) / selected and damaged / always (all players: every unit and building, infantry and cavalry included) | `OpenBFMEHealthBars` | retail |
 | | Health bars on infantry and cavalry too | `AllHealthBars` (retail) | no |
@@ -380,24 +396,13 @@ movie's difficulty choice, and its Easy / Medium / Hard button sends
 0x91AFAF) to `campaign_flow.gd`. RotWK has no Continue Campaign button;
 you continue a campaign from Load Game (its auto-saves).
 
-BFME2's 1.06 `MainMenu.apt` (the BFME2 style) has no Angmar buttons; OpenBFME
-adds them (lane BFME2CAMP1, an OpenBFME addition): while the Solo Play list is
-open, copies of its Good Campaign row named `Expansion1Campaign` ("ANGMAR
-CAMPAIGN") and `BonusCampaign` ("EPILOGUE", disabled until the bonus unlock as
-in RotWK) sit between Good Campaign and Load Game, the list's frame stretched to
-hold them; they open the movie's own difficulty choice, which sends RotWK's
-`AptMainMenu::Expansion1Campaign` / `BonusCampaign` (`AptMainMenu.h`
-`ExtraRows`). BFME2's own Good / Evil campaign buttons
-show in the BFME2 style (lane BFME2CAMP1 turned `game.gd`'s
-`BFME2_CAMPAIGNS` on) and start `GOOD_CAMPAIGN` / `EVIL_CAMPAIGN` with the
-chosen difficulty, as RotWK's own unregistered starters do (RW 0x91AF46 /
-0x91AF69 -> RW 0x91BE05 / 0x91BDA6). Those campaigns come from BFME2's
-legend's `LinearCampaign.ini`, which OpenBFME loads after RotWK's campaigns
-(an OpenBFME addition: RotWK's legend names only
-`LinearCampaignExpansion1.ini`). They play with RotWK 2.01's rules and data.
-With the switch off, or with data that has no such campaign,
-`game.gd.start_bfme2_campaign(alignment, difficulty)` shows the main menu's
-"not available" box instead.
+Campaign rows follow the mounted edition's campaign legend. BFME2 1.06 loads
+`GOOD_CAMPAIGN` and `EVIL_CAMPAIGN` from its own `LinearCampaign.ini` and runs
+them with BFME2 1.06 rules. RotWK 2.01 loads Angmar and its bonus from
+`LinearCampaignExpansion1.ini`. When a player selects the other menu skin,
+OpenBFME adds rows for campaigns present in the mounted edition; missing
+campaign records never appear or start. BFME1's Living World campaigns remain
+separate.
 
 ### Checks
 
@@ -419,11 +424,11 @@ saved choice to run the walk.
 
 ## Earlier proof
 
-Lane UI-6: `workspace/rebuild/proof/UI-6/widescreen-<size>-<original|wider>.png`
-(1920 x 1080, 2560 x 1080, 3440 x 1440, 5120 x 1440), the radar's view box at
+Lane UI-6: widescreen proof captures at 1920 x 1080, 2560 x 1080, 3440 x 1440,
+and 5120 x 1440, the radar's view box at
 2560 x 1080 in both, and the menus, the lobby and the game at 21:9 and 32:9.
 
-`workspace/rebuild/proof/OPTS-3/<size>/` at 1280 x 720, 1920 x 1080, 2560 x 1440
+OPTS-3 proof captures at 1280 x 720, 1920 x 1080, 2560 x 1440
 and 3840 x 2160: `before-*` (the OPTS-2 tree, 709942a6) and `after-*` of every
 tab and of the retail basic and custom settings pages, plus a zoomed pair at
 2560 x 1440. A retail screenshot cannot be taken on the build machines; the
@@ -432,6 +437,6 @@ and `tests/opts2_test.gd` drive the page by its gadgets and real clicks;
 `test_fb7_menus.cpp` "opts3" checks the button's place, the page's gadgets and
 events, and the bottom bar.
 
-ZOOM-1: `workspace/rebuild/proof/ZOOM-1/` (the same spot at 1x .. 3x, the map's
+ZOOM-1 proof captures (the same spot at 1x .. 3x, the map's
 edge and Umbar's sea before / after the shroud border, the health bars retail /
 Always).

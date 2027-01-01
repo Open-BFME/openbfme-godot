@@ -32,6 +32,8 @@ public:
 
 	const Coord3D *getPosition() const { return &m_position; }
 	float getOrientation() const { return m_angle; }
+	// RW 0x70B9E0: (fcos, fsin) of the orientation, each stored as a float; not the transform's X axis, whose products round differently once a unit turned
+	Coord2D getUnitDirectionVector2D() const;
 	// row-major 3x3, columns X, Y, Z
 	const float *getBasis() const { return m_basis; }
 

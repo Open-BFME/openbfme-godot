@@ -335,8 +335,8 @@ TEST_CASE("cbhunt: ActionManager::canDoSpecialPowerAtObject (RW 0x82D925): the g
 	CHECK_FALSE(unported);
 	knifeMutable->m_type = savedType;
 	const std::vector<std::string> lines = ActionManager::stopLines();
-	REQUIRE(lines.size() == 5);
-	CHECK(lines[4].rfind("[S-7140]", 0) == 0);
+	REQUIRE(lines.size() == 4);
+	CHECK(lines[3].rfind("[S-7140]", 0) == 0);
 }
 
 TEST_CASE("cbhunt: the snapshot (RW 0x898B7C's fields) round-trips and a load finds the button again in the command set")

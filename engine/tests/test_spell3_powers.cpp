@@ -76,6 +76,7 @@ struct Spell3Game
 		std::string err;
 		REQUIRE_MESSAGE(GameLogicSettingsLoader::load(*s.mount->fs, logic->settings(), &err), err);
 		REQUIRE_MESSAGE(EconomySettings::load(*s.mount->fs, logic->economy().settings(), &err), err); // GameData's money values (as LiveGame loads them)
+		REQUIRE_MESSAGE(ProductionSettings::load(*s.mount->fs, logic->productionSettings(), &err), err); // the Citadel's parts build with GameData's build times (RW 0x856736)
 		logic->castleTemplates().setLoader(CastleTemplateStore::fileSystemLoader(*s.mount->fs)); // the castle layouts (Bases.big), as LiveGame installs them
 		logic->random().seedRandom(31);
 		dispatch = std::make_unique<GameLogicDispatch>(*logic);
@@ -220,6 +221,45 @@ TEST_CASE("SPELL-3 retail: Flood (terrain-moving): FloodUpdate makes its seven w
 		g.logic->runLogicFrame();
 	}
 	CHECK(g.logic->findObjectByID(floodId) == nullptr);
+}
+
+TEST_CASE("SPELL-3 retail: the game can be saved in every frame of a Flood, also while its killed members are still there")
+{
+	OPENBFME_REQUIRE_START(shared);
+	auto ctx = shared->world->enterContext();
+	Spell3Game g(*shared, "FactionElves", "ElvenCitadel");
+	g.castAt(g.grant("SpellBookFlood"), Coord3D{ 3000.0f, 3000.0f, 0.0f });
+	const OCLSpecialPower *ocl = oclOf(g, TheSpecialPowerStore->findSpecialPowerTemplate("SpellBookFlood"));
+	REQUIRE(ocl);
+	REQUIRE(ocl->created().size() == 1u);
+	const ObjectID floodId = ocl->created().front();
+	auto beyondTheEnd = [&] { // members that are dying and count on
+		const Object *flood = g.logic->findObjectByID(floodId);
+		REQUIRE(flood);
+		const FloodUpdate *update = dynamic_cast<const FloodUpdate *>(flood->findModule("FloodUpdate"));
+		REQUIRE(update);
+		int many = 0;
+		for (const FloodUpdate::Record &r : update->records())
+		{
+			many += r.index > (int)r.path.size() ? 1 : 0;
+		}
+		return many;
+	};
+	std::vector<std::uint8_t> saved;
+	std::string error;
+	int frames = 0;
+	while (beyondTheEnd() != 7 && frames < 45) // DeletionUpdate removes the flood after 50
+	{
+		g.logic->runLogicFrame();
+		++frames;
+		REQUIRE_MESSAGE(g.logic->saveSnapshot(saved, &error), "frame " << frames << ": " << error);
+	}
+	CHECK(beyondTheEnd() == 7);
+	const std::uint32_t hash = g.logic->computeStateHash();
+	g.logic->runLogicFrame();
+	REQUIRE_MESSAGE(g.logic->loadSnapshot(saved, &error), error);
+	CHECK(beyondTheEnd() == 7);
+	CHECK(g.logic->computeStateHash() == hash);
 }
 
 TEST_CASE("SPELL-3 retail: two identical Flood casts hash alike, frame by frame")

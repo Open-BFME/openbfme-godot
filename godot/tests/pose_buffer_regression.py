@@ -5,7 +5,9 @@ First configure/build the uninstrumented extension in a NEW output directory wit
 -DOPENBFME_GODOT_BIN=<private output>, at most -j2. This runner NEVER invokes Ninja:
 it snapshots that build's link inputs, then recompiles only the instancer in scratch.
 Both variants receive identical test-only fixture transport and resource diagnostics.
-The baseline instancer is read directly from --baseline-ref, without algorithm edits.
+The baseline instancer is read directly from --baseline-ref, without algorithm edits; it must
+still compile against this checkout's other files. Without a baseline only the scripts' own
+checks and the negative controls run.
 Requires verified ROTWK_INSTALL/BFME2_INSTALL mounts for normal setup/housecolor.ini;
 missing environment is SKIP (77), invalid mounts/parses fail. No retail bytes in Git.
 """
@@ -64,7 +66,9 @@ def instrument(source, header, adapter, candidate):
     source = replace_once(source, 'void W3DInstancer::write_buffers()\n{', '''void W3DInstancer::write_buffers()
 {
 	for (auto &m : Models) for (auto &d : m->Draws) d.BufferWritten = false;''')
-    source = replace_once(source, 'd.MM->set_buffer(d.Buffer);', 'd.BufferWritten = true;\n\t\t\td.MM->set_buffer(d.Buffer);')
+    levels = 'PackedLevels' in header  # a draw item with lighter versions of its mesh: one MultiMesh per version
+    upload = 'mm->set_buffer(level == 0 ? d.Buffer : d.Lighter[level - 1].Buffer);' if levels else 'd.MM->set_buffer(d.Buffer);'
+    source = replace_once(source, upload, 'd.BufferWritten = true;\n\t\t\t' + upload)
     getter = '''Vector3 W3DInstancer::test_bone_position(int64_t instance, int bone) const
 {
 	::Matrix3D xf;
@@ -101,27 +105,49 @@ Array W3DInstancer::get_draw_buffers() const
 	d.submitted.resize(d.Buffer.size());''')
         source = replace_once(source, 'd.Packed.push_back(id);', '''fill(inst, d.prepared.ptrw() + d.Packed.size() * 16);
 		d.Packed.push_back(id);''')
-        source = replace_once(source, 'd.MM->set_visible_instance_count(count);', '''d.MM->set_visible_instance_count(count);
+        read = '''
 	if (fading) d.BufferWritten = true;
 	const PackedFloat32Array solid = d.MM->get_buffer();
 	int a = 0, b = 0;
 	for (size_t n = 0; n < d.Packed.size(); ++n)
 	{
 		float *target = d.submitted.ptrw() + n * 16;
-		if (d.Mesh->HasOpaque && d.prepared[n * 16 + 13] < 1.0f)
+		if (d.Mesh->HasOpaque && std::fmod(d.prepared[n * 16 + 13], 2.0f) < 1.0f) // fade + 2 * tint slot
 		{
 			const auto copy = d.FadeNodes[b++]->get_multimesh()->get_buffer();
 			std::memcpy(target, copy.ptr(), 16 * sizeof(float));
 		}
 		else std::memcpy(target, solid.ptr() + a++ * 16, 16 * sizeof(float));
-	}''')
+	}'''
+        count = 'd.MM->get_visible_instance_count()'
+        if 'kSolidFade' in source:
+            read = replace_once(read, '2.0f) < 1.0f)', '2.0f) < kSolidFade)')
+        if levels:
+            read = replace_once(read, 'const PackedFloat32Array solid = d.MM->get_buffer();\n\tint a = 0, b = 0;', '''PackedFloat32Array solid[W3D_MODEL_LEVELS];
+	solid[0] = d.MM->get_buffer();
+	for (int level = 1; level < W3D_MODEL_LEVELS; ++level)
+		if (d.Lighter[level - 1].Node) solid[level] = d.Lighter[level - 1].MM->get_buffer();
+	int a[W3D_MODEL_LEVELS] = {}, b = 0;''')
+            read = replace_once(read, 'std::memcpy(target, solid.ptr() + a++ * 16, 16 * sizeof(float));', '''
+		{
+			const int level = d.PackedLevels[n] - 1;
+			std::memcpy(target, solid[level].ptr() + a[level]++ * 16, 16 * sizeof(float));
+		}''')
+            # a version that shows another number of instances than were packed for it: no record compares equal
+            read += '''
+	for (int level = 0; level < W3D_MODEL_LEVELS; ++level)
+		if (level == 0 || d.Lighter[level - 1].Node)
+			if ((level == 0 ? d.MM : d.Lighter[level - 1].MM)->get_visible_instance_count() != a[level]) d.submitted.fill(NAN);'''
+            count = 'drawn_solid(d)'
+        # after every MultiMesh of the draw item has its buffer and count
+        source = replace_once(source, '\td.PackedEpoch = culling ? InViewEpoch : 0;', read[1:] + '\n\td.PackedEpoch = culling ? InViewEpoch : 0;')
         getter = replace_once(getter, 'item["buffer"] = d.Buffer;', '''item["buffer"] = d.prepared;
-		int count = d.MM->get_visible_instance_count();
+		int count = DRAWN;
 		for (auto *node : d.FadeNodes) if (node->is_visible()) ++count;
 		Dictionary resource;
 		resource["buffer"] = d.submitted;
 		resource["visible_instance_count"] = count;
-		item["resource"] = resource;''')
+		item["resource"] = resource;''').replace('DRAWN', count)
     source = replace_once(source, 'Dictionary W3DInstancer::get_stats() const', getter + 'Dictionary W3DInstancer::get_stats() const')
     stats = '''
 	int64_t drawWrites = 0, bytes = 0;
@@ -150,10 +176,36 @@ Array W3DInstancer::get_draw_buffers() const
     return source, header
 
 
+def break_candidate(code, variant):
+    """The negative controls: the current instancer with one rule taken out."""
+    if variant == 'no-consumed-cache':
+        # Reproduce rejected cache lifecycle: a property rewrite consumes A without updating its comparison cache.
+        begin = code.index('\t\t\t\t// Cache every consumed pose')
+        end = code.index('\t\t\t\tif (!inst.HiddenSubs', begin)
+        code = code[:begin] + code[end:]
+        marker = '\tPoseEvaluations = (int)(CpuStaleScratch.size() + GpuStaleScratch.size());'
+        update_cache = '''
+	for (size_t i : StaleScratch)
+	{
+		auto &inst = Instances[i];
+		const auto &m = *Models[(size_t)inst.Model];
+		for (size_t k = 0; k < m.Draws.size(); ++k)
+		{
+			const size_t bone = (size_t)m.Draws[k].Sub->BoneIndex;
+			inst.DrawPoseState[k] = std::make_pair(inst.Pose.IsVisible[bone], inst.Pose.PivotFade[bone]);
+		}
+	}
+'''
+        code = replace_once(code, marker, update_cache + marker)
+    if variant == 'no-query-consumption':
+        code = replace_once(code, 'if (consumeQueries && !m.BuffersDirty)', 'if (false && consumeQueries && !m.BuffersDirty)')
+    return code
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-dir', type=Path, required=True)
-    parser.add_argument('--baseline-ref', required=True, help='verified public main commit')
+    parser.add_argument('--baseline-ref', help='verified public main commit whose instancer still compiles in this checkout; without it only this checkout is tested')
     parser.add_argument('--scratch', type=Path, required=True, help='new, nonexistent output directory')
     parser.add_argument('--godot', type=Path, required=True)
     parser.add_argument('--negative-controls', action='store_true', help='also compile two deliberately broken candidate variants')
@@ -200,9 +252,11 @@ def main():
              for x in shlex.split(fields['LINK_FLAGS'])]
     (scratch / 'link-input-hashes.json').write_text(json.dumps(hashes, indent=2))
     current_cpp, current_h = (ROOT / CPP).read_text(), (ROOT / HEADER).read_text()
-    baseline = subprocess.check_output(['git', 'rev-parse', args.baseline_ref + '^{commit}'], cwd=ROOT, text=True).strip()
-    old_cpp = subprocess.check_output(['git', 'show', baseline + ':' + CPP], cwd=ROOT, text=True)
-    old_h = subprocess.check_output(['git', 'show', baseline + ':' + HEADER], cwd=ROOT, text=True)
+    baseline, old_cpp, old_h = None, '', ''
+    if args.baseline_ref:
+        baseline = subprocess.check_output(['git', 'rev-parse', args.baseline_ref + '^{commit}'], cwd=ROOT, text=True).strip()
+        old_cpp = subprocess.check_output(['git', 'show', baseline + ':' + CPP], cwd=ROOT, text=True)
+        old_h = subprocess.check_output(['git', 'show', baseline + ':' + HEADER], cwd=ROOT, text=True)
     adapter = scratch / 'PoseBufferFixtureSource.h'
     shutil.copyfile(ROOT / 'godot/tests/PoseBufferFixtureSource.h', adapter)
     source_hashes = {str(p.relative_to(ROOT)): sha(p) for p in [ROOT / CPP, ROOT / HEADER] + list((ROOT / 'godot/tests').glob('*pose_buffer*')) if p.is_file()}
@@ -216,27 +270,7 @@ def main():
         header = folder / 'source' / HEADER
         source.parent.mkdir(parents=True)
         code, declarations = (old_cpp, old_h) if variant == 'baseline' else (current_cpp, current_h)
-        if variant == 'no-consumed-cache':
-            # Reproduce rejected cache lifecycle: a property rewrite consumes A without updating its comparison cache.
-            begin = code.index('\t\t\t\t// Cache every consumed pose')
-            end = code.index('\t\t\t\tif (!inst.HiddenSubs', begin)
-            code = code[:begin] + code[end:]
-            marker = '\tPoseEvaluations = (int)StaleScratch.size();'
-            update_cache = '''
-	for (size_t i : StaleScratch)
-	{
-		auto &inst = Instances[i];
-		const auto &m = *Models[(size_t)inst.Model];
-		for (size_t k = 0; k < m.Draws.size(); ++k)
-		{
-			const size_t bone = (size_t)m.Draws[k].Sub->BoneIndex;
-			inst.DrawPoseState[k] = std::make_pair(inst.Pose.IsVisible[bone], inst.Pose.PivotFade[bone]);
-		}
-	}
-'''
-            code = replace_once(code, marker, update_cache + marker)
-        if variant == 'no-query-consumption':
-            code = replace_once(code, 'if (consumeQueries && !m.BuffersDirty)', 'if (false && consumeQueries && !m.BuffersDirty)')
+        code = break_candidate(code, variant)
         code, declarations = instrument(code, declarations, adapter, variant != 'baseline')
         source.write_text(code)
         header.write_text(declarations)
@@ -253,7 +287,7 @@ def main():
         print(variant, sha(library), flush=True)
         return library
 
-    names = ['baseline', 'fixed'] + (['no-consumed-cache', 'no-query-consumption'] if args.negative_controls else [])
+    names = (['baseline'] if baseline else []) + ['fixed'] + (['no-consumed-cache', 'no-query-consumption'] if args.negative_controls else [])
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         variants = dict(zip(names, pool.map(build_variant, names)))
     fixture = scratch / 'fixture'
@@ -298,28 +332,28 @@ def main():
             output = run([str(args.godot.resolve()), '--headless', '--path', str(project), '--script', 'res://perf3_cull_test.gd'], folder, 'retail-cull', env)
             print(output[-100:], flush=True)
     counts = {}
-    for script in SCRIPTS:
+    for script in SCRIPTS if baseline else []:
         before = json.loads((scratch / 'baseline' / (script + '.json')).read_text())
         after = json.loads((scratch / 'fixed' / (script + '.json')).read_text())
         if before != after:
             different = [a[0] for a, b in zip(before, after) if a != b]
             raise RuntimeError(f'{script}: exact resource/palette differential failed: {different}')
         counts[script] = len(after)
-    submissions = {v: {row[0]: row[1:] for row in json.loads((scratch / v / 'pose_buffer_test.json.submissions.json').read_text())} for v in ['baseline', 'fixed']}
+    submissions = {v: {row[0]: row[1:] for row in json.loads((scratch / v / 'pose_buffer_test.json.submissions.json').read_text())} for v in variants if not v.startswith('no-')}
     for label, before, after in [('clock_bone_only', [2, 5, 1280], [1, 1, 256]),
                                  ('army_stationary_bones', [1, 2, 12800], [0, 0, 0]),
                                  ('army_bones_spare_capacity', [1, 2, 19200], [0, 0, 0])]:
-        if submissions['baseline'][label] != before or submissions['fixed'][label] != after:
+        if (baseline and submissions['baseline'][label] != before) or submissions['fixed'][label] != after:
             raise RuntimeError(f'unexpected actual submissions for {label}')
     for name, digest in hashes.items():
         if sha(Path(name)) != digest:
             raise RuntimeError(f'input build changed during validation: {name}')
-    result = {'baseline_ref': baseline, 'baseline_instancer_sha256': hashlib.sha256(old_cpp.encode()).hexdigest(),
-              'baseline_header_sha256': hashlib.sha256(old_h.encode()).hexdigest(), 'identical_snapshots': counts, 'negative_controls': negative_results,
+    result = {'baseline_ref': baseline, 'baseline_instancer_sha256': hashlib.sha256(old_cpp.encode()).hexdigest() if baseline else None,
+              'baseline_header_sha256': hashlib.sha256(old_h.encode()).hexdigest() if baseline else None, 'identical_snapshots': counts, 'negative_controls': negative_results,
               'artifacts': {v: {'path': str(p), 'sha256': sha(p)} for v, p in variants.items()},
               'note': 'Diagnostic relinks reuse the explicitly hashed input build dependencies; only the instancer is rebuilt. Headless dummy CPU/API evidence, no GPU or timing acceptance.'}
     (scratch / 'result.json').write_text(json.dumps(result, indent=2))
-    print('PASS', json.dumps(counts), flush=True)
+    print('PASS', json.dumps(counts) if baseline else 'without a baseline', flush=True)
     return 0
 
 

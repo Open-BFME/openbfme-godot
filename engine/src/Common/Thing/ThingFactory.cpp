@@ -2,6 +2,9 @@
 // ThingFactory and the object field adapters. See ThingFactory.h for the RotWK addresses.
 
 #include "Common/Thing/ThingFactory.h"
+#include "Common/INIException.h"
+#include "Common/IniLoadProgress.h"
+#include "Common/Thing/KindOfTokens.h"
 
 #include "GameLogic/ThingCombatSets.h"
 
@@ -92,7 +95,20 @@ ThingFactory::ThingFactory(NameKeyGenerator &keys, ModuleFactory &modules, const
 	buildTables(bfme1);
 }
 
-ThingFactory::~ThingFactory() = default;
+ThingFactory::~ThingFactory()
+{
+	// Restart discards thousands of parsed templates before the first INI
+	// can load. Give the loading overlay a chance to repaint between batches.
+	if (IniLoadProgress::active())
+	{
+		unsigned count = 0;
+		for (auto &entry : m_arena)
+		{
+			entry.reset();
+			if (++count % 32 == 0) IniLoadProgress::update();
+		}
+	}
+}
 
 // lane EDAINMAPS-3: a process-wide counter, so two factories (or one destroyed and another made at its address) never share a generation
 void ThingFactory::bumpNameGeneration()
@@ -267,6 +283,7 @@ ThingTemplate *ThingFactory::newOverride(ThingTemplate *thingTemplate)
 
 void ThingFactory::reset()
 {
+	m_crates.reset();
 	// ZH ThingFactory.cpp:209-238: drop override chains and templates that exist only for the last map
 	bumpNameGeneration(); // lane EDAINMAPS-3: names, override chains and templates go away
 	std::vector<ThingTemplate *> keep;
@@ -380,6 +397,7 @@ void ThingFactory::parseObjectDefinition(INI *ini, const std::string &name, cons
 
 void ThingFactory::registerBlocks(INIBlockRegistry &registry)
 {
+	m_crates.registerBlock(registry); // CrateData is read for CreateCrateDie (BFME2 0x0035CFEA)
 	// B1 Source/Common/INI/INIObject.cpp: the three headers all end in parseObjectDefinition
 	registry.registerBlock("Object", [this](INI *ini) {
 		const std::string name = ini->getNextToken();
@@ -616,6 +634,7 @@ void ThingFactory::parseField(INI *ini, void *instance, void *, const void *user
 		// lane BUILD-3: the KindOf rows in order (a ChildObject's +X / -X edits the copied set)
 		if (b->name == "KindOf")
 		{
+			KindOfTokens::checkLoadEdition(raw);
 			tt->friend_noteKindOfRow(raw);
 		}
 		// AUDIO-2: the voice rows (RW 0x73ACEF) carry an Eva id that `+SOUND:` keeps (ThingTemplate::voiceEvaEvent)

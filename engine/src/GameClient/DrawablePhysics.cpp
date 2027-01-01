@@ -715,54 +715,134 @@ void Drawable::applyPhysicsXform(const ObjectSnapshot &rec, const RenderInterpol
 	}
 	if (m_hasPhysicsXform)
 	{
-		const PhysicsXformInfo &info = m_lastPhysicsInfo;
-
-		Matrix3D mtx;
-		float baseBasis[9];
-		resolvePoseBasis(pose, baseBasis);
-		for (int r = 0; r < 3; ++r)
-		{
-			for (int c = 0; c < 3; ++c)
-			{
-				mtx.Row[r][c] = baseBasis[r * 3 + c];
-			}
-		}
-		mtx.Row[0][3] = pose.position.x;
-		mtx.Row[1][3] = pose.position.y;
-		mtx.Row[2][3] = pose.position.z;
-
-		// Retail RW 0x67BE90 (donor BFME2 0x0027BB65):
-		// Translate Z, Rotate Y (pitch), Rotate X (-roll), Rotate Z (yaw)
-		mtx.Translate(Vector3(0.0f, 0.0f, info.m_totalZ));
-		mtx.Rotate_Y(info.m_totalPitch);
-		mtx.Rotate_X(-info.m_totalRoll);
-		mtx.Rotate_Z(info.m_totalYaw);
-
-		for (int r = 0; r < 3; ++r)
-		{
-			for (int c = 0; c < 3; ++c)
-			{
-				m_presentationBasis[r * 3 + c] = mtx.Row[r][c];
-			}
-		}
-		m_presentationPosition.x = mtx.Row[0][3];
-		m_presentationPosition.y = mtx.Row[1][3];
-		m_presentationPosition.z = mtx.Row[2][3];
+		resolvePoseBasis(pose, m_physicsBaseBasis);
+		m_physicsBasePosition = pose.position;
+		composePhysicsPose();
 	}
+}
+
+bool Drawable::applyPhysicsXformLocal(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose)
+{
+	const LocomotorTemplate *loco = rec.locomotorTemplate;
+	const bool step = !m_services.clientFrame || !m_physicsStepped || *m_services.clientFrame != m_physicsClientFrame;
+	if (loco && step)
+	{
+		switch (loco->m_appearance)
+		{
+		case LOCO_WHEELS_FOUR: // the wheels' bounce draws the client random
+		case LOCO_TREADS:
+		case LOCO_HOVER: // the others read the terrain and the shape cache
+		case LOCO_WINGS:
+		case LOCO_LEGS_FOUR_HUGE:
+		case LOCO_GIANT_BIRD:
+		case LOCO_SHIP:
+			return false;
+		default:
+			break; // calcPhysicsXform has no part for it
+		}
+	}
+	applyPhysicsXform(rec, pose);
+	return true;
+}
+
+bool Drawable::syncStealthLookLocal(const ObjectSnapshot &rec)
+{
+	const bool pulse = rec.stealthLook == StealthLook::LOOK_VISIBLE_FRIENDLY || rec.stealthLook == StealthLook::LOOK_VISIBLE_FRIENDLY_DETECTED;
+	if (m_hasLightDraw || (pulse && rec.stealthParent == INVALID_ID && rec.stealthLook != m_stealth.look))
+	{
+		return false;
+	}
+	syncStealthLook(rec);
+	return true;
+}
+
+bool Drawable::clientStepIsIdle(const Drawable *parent) const
+{
+	if (m_fade.mode != 0)
+	{
+		return false;
+	}
+	if (m_stealthParentId == INVALID_ID)
+	{
+		return StealthLook::atRest(m_stealth);
+	}
+	// the parent of a horde member is not a member itself, so a parent at rest shows the same look before and after its own step
+	return !parent || (parent->m_stealthParentId == INVALID_ID && StealthLook::atRest(parent->m_stealth) && StealthLook::imitates(m_stealth, parent->m_stealth));
+}
+
+namespace
+{
+// rotation part of a x b (row major 3x3)
+void multiplyBasis(const float a[9], const Matrix3D &b, float out[9])
+{
+	for (int r = 0; r < 3; ++r)
+	{
+		for (int c = 0; c < 3; ++c)
+		{
+			out[r * 3 + c] = a[r * 3 + 0] * b.Row[0][c] + a[r * 3 + 1] * b.Row[1][c] + a[r * 3 + 2] * b.Row[2][c];
+		}
+	}
+}
+} // namespace
+
+void Drawable::composePhysicsPose()
+{
+	const PhysicsXformInfo &info = m_lastPhysicsInfo;
+	float base[9];
+	if (m_hasSwayXform)
+	{
+		multiplyBasis(m_physicsBaseBasis, m_swayMatrix, base);
+	}
+	else
+	{
+		std::memcpy(base, m_physicsBaseBasis, sizeof(base));
+	}
+	Matrix3D mtx;
+	for (int r = 0; r < 3; ++r)
+	{
+		for (int c = 0; c < 3; ++c)
+		{
+			mtx.Row[r][c] = base[r * 3 + c];
+		}
+	}
+	mtx.Row[0][3] = m_physicsBasePosition.x;
+	mtx.Row[1][3] = m_physicsBasePosition.y;
+	mtx.Row[2][3] = m_physicsBasePosition.z;
+
+	// Retail RW 0x67BE90 (donor BFME2 0x0027BB65):
+	// Translate Z, Rotate Y (pitch), Rotate X (-roll), Rotate Z (yaw)
+	mtx.Translate(Vector3(0.0f, 0.0f, info.m_totalZ));
+	mtx.Rotate_Y(info.m_totalPitch);
+	mtx.Rotate_X(-info.m_totalRoll);
+	mtx.Rotate_Z(info.m_totalYaw);
+
+	for (int r = 0; r < 3; ++r)
+	{
+		for (int c = 0; c < 3; ++c)
+		{
+			m_presentationBasis[r * 3 + c] = mtx.Row[r][c];
+		}
+	}
+	m_presentationPosition.x = mtx.Row[0][3];
+	m_presentationPosition.y = mtx.Row[1][3];
+	m_presentationPosition.z = mtx.Row[2][3];
 }
 
 void Drawable::getPresentationPose(float outBasis[9], Coord3D &outPos) const
 {
 	if (m_hasPhysicsXform)
 	{
-		std::memcpy(outBasis, m_presentationBasis, sizeof(m_presentationBasis));
+		std::memcpy(outBasis, m_presentationBasis, sizeof(m_presentationBasis)); // the sway is under the physics part (composePhysicsPose)
 		outPos = m_presentationPosition;
+		return;
 	}
-	else
+	outPos = *getPosition();
+	if (m_hasSwayXform)
 	{
-		std::memcpy(outBasis, getBasis(), sizeof(float) * 9);
-		outPos = *getPosition();
+		multiplyBasis(getBasis(), m_swayMatrix, outBasis); // the interpolated pose x Drawable::m_instance
+		return;
 	}
+	std::memcpy(outBasis, getBasis(), sizeof(float) * 9);
 }
 
 Coord3D Drawable::getPresentationPosition() const
@@ -792,6 +872,7 @@ void DrawableManager::advanceClientFrame(double elapsedMs)
 		m_clientClockMs -= kClientTickMs;
 		++clientTicks;
 		++m_clientFrame;
+		stepTints(); // lane TINT-1
 	}
 	if (clientTicks >= 8 || m_clientClockMs < 0.0)
 	{

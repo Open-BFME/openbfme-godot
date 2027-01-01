@@ -85,6 +85,9 @@ public:
 	unsigned createdCount() const { return m_created; }
 	void crc(StateHasher &hasher) const override;
 
+protected:
+	void resetCreatedCount() { m_created = 0; }
+
 private:
 	const CreateObjectDieModuleData *m_data;
 	unsigned m_created = 0;
