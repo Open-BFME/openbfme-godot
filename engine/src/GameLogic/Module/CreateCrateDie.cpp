@@ -84,6 +84,8 @@ void CreateCrateDie::onDie(const Event &event)
 		const CrateTemplateData *crateData = logic.things().crates().find(crateDataName);
 		if (!crateData)
 		{
+			// RW 0x00888A95..0x00888A9E / BFME2 0x008857C4..0x008857CD skips missing CrateData; surface a named diagnostic (REVIEW rule 2).
+			logic.reportError("CreateCrateDie: unknown CrateData '" + crateDataName + "'");
 			continue;
 		}
 		if (!(logic.random().getValueReal(0.0f, 1.0f, "CreateCrateDie.cpp", 112) < crateData->creationChance))
@@ -116,9 +118,15 @@ void CreateCrateDie::onDie(const Event &event)
 				break;
 			}
 		}
-		const ThingTemplate *crateTemplate = crateName ? logic.things().findTemplate(*crateName) : nullptr;
+		if (!crateName)
+		{
+			continue;
+		}
+		const ThingTemplate *crateTemplate = logic.things().findTemplate(*crateName);
 		if (!crateTemplate)
 		{
+			// RW 0x0088886D..0x00888877 returns nullptr on an unknown crate ThingTemplate; surface a named diagnostic (REVIEW rule 2).
+			logic.reportError("CreateCrateDie: unknown CrateObject template '" + *crateName + "'");
 			continue;
 		}
 

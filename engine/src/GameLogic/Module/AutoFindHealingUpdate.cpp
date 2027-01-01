@@ -71,6 +71,9 @@ UpdateSleepTime AutoFindHealingUpdate::update()
 
 	AIUpdateInterface *ai = object->getAIUpdateInterface();
 	BodyModuleInterface *body = object->getBodyModule();
+	// RW 0x00898999..0x00898A2C / BFME2 0x0089520B..0x0089529F: retail parses AlwaysHeal (+0x14, BFME2 field table 0x00C4EC68)
+	// for INI compatibility, but update() intentionally tests only body->getHealth() > body->getMaxHealth() * m_neverHeal (+0x10)
+	// and ai->isIdle() (vtable +0x1B8); m_alwaysHeal is never read in either retail binary.
 	if (!ai || !body || body->getHealth() > SimMath::mulf32(body->getMaxHealth(), m_data->m_neverHeal) || !ai->isIdle())
 	{
 		return UPDATE_SLEEP_NONE;

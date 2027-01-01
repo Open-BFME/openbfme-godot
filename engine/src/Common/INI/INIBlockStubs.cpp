@@ -24,7 +24,7 @@ const std::vector<std::string> &RotwkBlockKeywords()
 		"AutoResolveBody", "AutoResolveCombatChain", "AutoResolveHandicapLevel", "AutoResolveLeadership",
 		"AutoResolveReinforcementSchedule", "AutoResolveWeapon", "AwardSystem", "BannerType", "BenchProfile",
 		"Bridge", "ChildObject", "CloudBreakEffect", "CloudEffect", "CommandButton", "CommandMap", "CommandSet",
-		"ControlBarResizer", "ControlBarScheme", "CreateAHeroSystem", "CrowdResponse", "DamageFX",
+		"ControlBarResizer", "ControlBarScheme", "CrateData", "CreateAHeroSystem", "CrowdResponse", "DamageFX",
 		"DebugCommandMap", "DialogEvent", "DrawGroupInfo", "DynamicGameLOD", "EmotionNugget",
 		"EvaEventForwardReference", "ExperienceLevel", "ExperienceScalarTable", "FXList", "FXParticleSystem",
 		"FactionVictoryData", "Fire", "FireEffect", "FireLogicSystem", "FontDefaultSettings", "FontSubstitution",

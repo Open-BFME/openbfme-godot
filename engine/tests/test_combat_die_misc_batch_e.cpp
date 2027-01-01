@@ -5,6 +5,7 @@
 #include "CombatTestUtil.h"
 #include "ObjectTestUtil.h"
 
+#include "Common/Recorder.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
@@ -22,6 +23,7 @@
 #include "GameLogic/Module/LogicModules.h"
 #include "GameLogic/Module/RadiusDecalUpdate.h"
 #include "GameLogic/Module/SpecialPowerCompletionDie.h"
+#include "GameNetwork/LANLobby.h"
 #include "GameNetwork/NetPacket.h"
 
 #include <array>
@@ -292,21 +294,125 @@ TEST_CASE("Batch E: OCL Attack dispatches its position command and radius decal 
 	CHECK(sawRadiusStop == true);
 }
 
-TEST_CASE("Batch E: preorder entitlement survives the GameInfo setup wire")
+TEST_CASE("Batch E: preorder entitlement survives versioned GameInfo, LANLobby START, and Replay headers")
 {
 	SkirmishGameInfo setup;
+	setup.mapName = "maps/test/test.map";
 	setup.slots[0].state = SLOT_PLAYER;
+	setup.slots[0].name = u"Host";
 	setup.slots[0].isPreorder = true;
-	NetByteWriter writer;
-	NetPacket::writeGameInfo(writer, setup);
+	setup.slots[1].state = SLOT_EASY_AI;
+	setup.slots[1].name = u"AI";
 
-	SkirmishGameInfo decoded;
-	std::string error;
-	NetByteReader reader(writer.data());
-	REQUIRE_MESSAGE(NetPacket::readGameInfo(reader, decoded, &error), error);
-	CHECK(reader.atEnd());
-	CHECK(decoded.slots[0].isPreorder == true);
-	CHECK(decoded.slots[1].isPreorder == false);
+	// Legacy GameInfo (slotPreorder = false) omits preorder bytes and decodes isPreorder as false.
+	{
+		NetByteWriter legacyWriter;
+		NetPacket::writeGameInfo(legacyWriter, setup, false, false, false);
+		SkirmishGameInfo legacyDecoded;
+		std::string error;
+		NetByteReader legacyReader(legacyWriter.data());
+		REQUIRE_MESSAGE(NetPacket::readGameInfo(legacyReader, legacyDecoded, &error, false, true, true, false, false, false), error);
+		CHECK(legacyReader.atEnd());
+		CHECK(legacyDecoded.slots[0].isPreorder == false);
+		CHECK(legacyDecoded.slots[1].isPreorder == false);
+	}
+
+	// Versioned GameInfo (slotPreorder = true) preserves preorder flags.
+	{
+		NetByteWriter writer;
+		NetPacket::writeGameInfo(writer, setup, true, true, true);
+		SkirmishGameInfo decoded;
+		std::string error;
+		NetByteReader reader(writer.data());
+		REQUIRE_MESSAGE(NetPacket::readGameInfo(reader, decoded, &error, false, true, true, true, true, true), error);
+		CHECK(reader.atEnd());
+		CHECK(decoded.slots[0].isPreorder == true);
+		CHECK(decoded.slots[1].isPreorder == false);
+	}
+
+	// LANLobby START v16 preserves preorder flags.
+	{
+		LobbyStart start;
+		start.game.game = setup;
+		start.networkSlot[0] = true;
+		const std::vector<std::uint8_t> bytes = LANLobby::encodeStart(start);
+		CHECK(bytes[3] == 16);
+		LobbyStart out;
+		std::string error;
+		REQUIRE_MESSAGE(LANLobby::decodeStart(bytes, out, &error), error);
+		CHECK(out.game.game.slots[0].isPreorder == true);
+		CHECK(out.game.game.slots[1].isPreorder == false);
+	}
+
+	// Replay header writes v11 when no slot has preorder and v15 when a slot has preorder.
+	{
+		ReplayHeader h;
+		h.profile = ProfileIdentity::fromText("test profile\n");
+		h.game.game = setup;
+		h.recordingSlot = 0;
+		h.game.game.slots[0].isPreorder = false;
+		ReplayWriter wOff;
+		wOff.setKeepCopy(true);
+		std::string error;
+		REQUIRE_MESSAGE(wOff.open("", h, &error), error);
+		wOff.recordHash(0, 7);
+		std::vector<std::uint8_t> bytesOff;
+		REQUIRE_MESSAGE(wOff.logUpTo(0, 7, bytesOff, &error), error);
+		CHECK(bytesOff[8] == 11);
+		ReplayFile parsedOff;
+		REQUIRE_MESSAGE(ReplayFile::parse(bytesOff, parsedOff, &error), error);
+		CHECK(parsedOff.header.game.game.slots[0].isPreorder == false);
+
+		h.game.game.slots[0].isPreorder = true;
+		ReplayWriter wOn;
+		wOn.setKeepCopy(true);
+		REQUIRE_MESSAGE(wOn.open("", h, &error), error);
+		wOn.recordHash(0, 7);
+		std::vector<std::uint8_t> bytesOn;
+		REQUIRE_MESSAGE(wOn.logUpTo(0, 7, bytesOn, &error), error);
+		CHECK(bytesOn[8] == 15);
+		ReplayFile parsedOn;
+		REQUIRE_MESSAGE(ReplayFile::parse(bytesOn, parsedOn, &error), error);
+		CHECK(parsedOn.header.game.game.slots[0].isPreorder == true);
+		CHECK(parsedOn.header.game.game.slots[1].isPreorder == false);
+	}
+}
+
+TEST_CASE("Batch E: CreateCrateDie reports named errors on unknown CrateData and unknown CrateObject templates")
+{
+	combattest::CombatWorld world;
+	std::string error = world.w.load(
+		"CrateData MissingTemplateCrate\n"
+		"  CreationChance = 1.0\n"
+		"  CrateObject = NoSuchCrateTemplate 1.0\n"
+		"End\n"
+		"Object CrateErrorVictim\n"
+		"  KindOf = INFANTRY\n"
+		"  Geometry = CYLINDER\n"
+		"  GeometryMajorRadius = 5\n"
+		"  GeometryMinorRadius = 5\n"
+		"  GeometryHeight = 10\n"
+		"  Body = ActiveBody ModuleTag_Body\n"
+		"    MaxHealth = 10\n"
+		"  End\n"
+		"  Behavior = CreateCrateDie ModuleTag_Die\n"
+		"    CrateData = NoSuchCrateData\n"
+		"    CrateData = MissingTemplateCrate\n"
+		"  End\n"
+		"End\n");
+	REQUIRE_MESSAGE(error.empty(), error);
+	Object *victim = world.unit("CrateErrorVictim", 'A', 200.0f, 200.0f);
+	REQUIRE(victim != nullptr);
+	victim->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+	bool sawUnknownData = false;
+	bool sawUnknownTemplate = false;
+	for (const std::string &err : world.logic->report().errors)
+	{
+		sawUnknownData = sawUnknownData || err == "CreateCrateDie: unknown CrateData 'NoSuchCrateData'";
+		sawUnknownTemplate = sawUnknownTemplate || err == "CreateCrateDie: unknown CrateObject template 'NoSuchCrateTemplate'";
+	}
+	CHECK(sawUnknownData == true);
+	CHECK(sawUnknownTemplate == true);
 }
 
 TEST_CASE("Batch E: preorder entitlement survives player snapshots and affects the state hash")

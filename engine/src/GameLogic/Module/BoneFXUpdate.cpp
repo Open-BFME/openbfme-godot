@@ -18,6 +18,7 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectCreationList.h"
+#include "GameLogic/SimMath.h"
 #include "GameLogic/SnapshotXfer.h"
 
 #include <cstddef>
@@ -175,9 +176,9 @@ void BoneFXUpdate::initTimes()
 		const BoneFXEntry &fx = m_data->fx[state][i];
 		const BoneFXEntry &ocl = m_data->ocl[state][i];
 		const BoneFXEntry &particle = m_data->particles[state][i];
-		m_nextFXFrames[state][i] = fx.name.empty() ? -1 : now + (std::int32_t)nextLogicDelay(getObject()->logic(), fx);
-		m_nextOCLFrames[state][i] = ocl.name.empty() ? -1 : now + (std::int32_t)nextLogicDelay(getObject()->logic(), ocl);
-		m_nextParticleFrames[state][i] = particle.name.empty() ? -1 : now + (std::int32_t)particle.minDelayFrames;
+		m_nextFXFrames[state][i] = fx.name.empty() ? -1 : now + SimMath::truncToInt32(nextLogicDelay(getObject()->logic(), fx));
+		m_nextOCLFrames[state][i] = ocl.name.empty() ? -1 : now + SimMath::truncToInt32(nextLogicDelay(getObject()->logic(), ocl));
+		m_nextParticleFrames[state][i] = particle.name.empty() ? -1 : now + SimMath::truncToInt32(particle.minDelayFrames);
 	}
 }
 
@@ -246,7 +247,7 @@ UpdateSleepTime BoneFXUpdate::update()
 					object->logic().fxEvents().emit(event);
 				}
 			}
-			m_nextFXFrames[state][i] = fx.onlyOnce ? -1 : now + (std::int32_t)nextLogicDelay(object->logic(), fx);
+			m_nextFXFrames[state][i] = fx.onlyOnce ? -1 : now + SimMath::truncToInt32(nextLogicDelay(object->logic(), fx));
 		}
 		const BoneFXEntry &ocl = m_data->ocl[state][i];
 		if (m_nextOCLFrames[state][i] >= 0 && m_nextOCLFrames[state][i] <= now)
@@ -264,7 +265,7 @@ UpdateSleepTime BoneFXUpdate::update()
 					}
 				}
 			}
-			m_nextOCLFrames[state][i] = ocl.onlyOnce ? -1 : now + (std::int32_t)nextLogicDelay(object->logic(), ocl);
+			m_nextOCLFrames[state][i] = ocl.onlyOnce ? -1 : now + SimMath::truncToInt32(nextLogicDelay(object->logic(), ocl));
 		}
 		const BoneFXEntry &particle = m_data->particles[state][i];
 		if (m_nextParticleFrames[state][i] >= 0 && m_nextParticleFrames[state][i] <= now)
@@ -282,7 +283,7 @@ UpdateSleepTime BoneFXUpdate::update()
 					object->logic().fxEvents().emit(event);
 				}
 			}
-			m_nextParticleFrames[state][i] = particle.onlyOnce ? -1 : now + (std::int32_t)particle.minDelayFrames;
+			m_nextParticleFrames[state][i] = particle.onlyOnce ? -1 : now + SimMath::truncToInt32(particle.minDelayFrames);
 		}
 	}
 	return UPDATE_SLEEP_NONE;

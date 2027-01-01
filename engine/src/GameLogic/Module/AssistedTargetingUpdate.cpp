@@ -53,11 +53,14 @@ AssistedTargetingUpdate::AssistedTargetingUpdate(Thing *thing, const AssistedTar
 
 bool AssistedTargetingUpdate::isFreeToAssist() const
 {
+	// RW 0x0088A1AE / BFME2 0x00886EFD: retail checks only isAbleToAttack() (RW 0x691269),
+	// getCurrentWeapon() != nullptr (RW 0x68B58C), and weapon->getStatus() == WEAPON_READY_TO_FIRE (RW 0x6CDCE7).
+	// It does not fetch AIUpdateInterface or test isIdle(); assistAttack (RW 0x0088A2C1 / BFME2 0x00887010)
+	// gates on getAIUpdateInterface() != nullptr before issuing the attack order.
 	Object *object = getObject();
 	ObjectWeapons *weapons = object ? object->getWeapons() : nullptr;
-	AIUpdateInterface *ai = object ? object->getAIUpdateInterface() : nullptr;
 	Weapon *weapon = weapons ? weapons->currentWeapon() : nullptr;
-	return object && object->isAbleToAttack() && ai && weapon && weapons->weaponStatus(*weapon) == WEAPON_READY_TO_FIRE;
+	return object && object->isAbleToAttack() && weapon && weapons->weaponStatus(*weapon) == WEAPON_READY_TO_FIRE;
 }
 
 void AssistedTargetingUpdate::assistAttack(Object *requester, Object *victim)
