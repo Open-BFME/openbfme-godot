@@ -164,7 +164,9 @@ std::uint32_t BoneFXUpdate::particleSlot(int state, int index) const
 	{
 		++moduleIndex;
 	}
-	return moduleIndex * (std::uint32_t)(BODYDAMAGETYPE_COUNT * 8 * 3) + (std::uint32_t)(state * 8 + index);
+	// Disjoint high-bit tag from TransitionDamageFX's 48*index + 0..47 slot namespace so an object carrying
+	// both modules never collides on LiveFX's (ObjectID, slot) particle-system map.
+	return 0x40000000u | (moduleIndex * (std::uint32_t)(BODYDAMAGETYPE_COUNT * 8) + (std::uint32_t)(state * 8 + index));
 }
 
 void BoneFXUpdate::initTimes()
