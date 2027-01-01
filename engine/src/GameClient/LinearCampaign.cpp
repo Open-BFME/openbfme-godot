@@ -109,6 +109,19 @@ const LinearCampaign *LinearCampaignManager::find(const std::string &name) const
 	return nullptr;
 }
 
+std::vector<std::string> LinearCampaignManager::availableNames() const
+{
+	std::vector<std::string> names;
+	for (const LinearCampaign &c : m_campaigns)
+	{
+		if (CampaignEditionRules::campaignBelongsToEdition(m_edition, c.sourceEdition))
+		{
+			names.push_back(c.name);
+		}
+	}
+	return names;
+}
+
 std::vector<std::string> LinearCampaignManager::stopLines()
 {
 	return {

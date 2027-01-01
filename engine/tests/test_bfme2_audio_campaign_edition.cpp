@@ -5,6 +5,7 @@
 
 #include "Common/Audio/AudioEditionRules.h"
 #include "Common/GameEdition.h"
+#include "Common/INI.h"
 #include "GameClient/CampaignEditionRules.h"
 #include "GameClient/LinearCampaign.h"
 #include "GameLogic/CampaignCarryoverEditionRules.h"
@@ -56,6 +57,27 @@ TEST_CASE("campaign edition rules: only same-edition records are visible, includ
 	CHECK_FALSE(campaignBelongsToEdition(std::nullopt, GameEdition::BFME2_106));
 	CHECK_FALSE(campaignBelongsToEdition(GameEdition::RotWK201, std::nullopt));
 	CHECK_FALSE(campaignBelongsToEdition(GameEdition::BFME2_106, std::nullopt));
+
+	// Value-owned availableNames() filters by m_edition and survives LinearCampaignManager destruction.
+	std::vector<std::string> snapshot;
+	{
+		LinearCampaignManager mgr;
+		INIEnvironment env;
+		mgr.registerBlock(env.blocks);
+		LinearCampaignManager *prev = TheLinearCampaignManager;
+		TheLinearCampaignManager = &mgr;
+		INI ini(env);
+		const std::string text = "LinearCampaign GOOD_CAMPAIGN\nEnd\nLinearCampaign EVIL_CAMPAIGN\nEnd\n";
+		const std::vector<std::uint8_t> bytes(text.begin(), text.end());
+		mgr.setEdition(GameEdition::BFME2_106);
+		ini.loadMemory("Data\\INI\\bfme2_campaigns.ini", bytes, INI_LOAD_OVERWRITE);
+		TheLinearCampaignManager = prev;
+		snapshot = mgr.availableNames();
+		CHECK(snapshot == std::vector<std::string>{ "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" });
+		mgr.setEdition(GameEdition::RotWK201);
+		CHECK(mgr.availableNames().empty());
+	}
+	CHECK(snapshot == std::vector<std::string>{ "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" });
 }
 
 TEST_CASE("campaign carryover edition rules: persistent upgrade scan matches each retail edition")
@@ -93,4 +115,5 @@ TEST_CASE("campaign edition rules: BFME2 1.06 loads Good/Evil only from its own 
 	CHECK(campaigns.find("EVIL_CAMPAIGN") == &campaigns.campaigns()[1]);
 	CHECK(campaigns.find("ANGMAR_CAMPAIGN") == nullptr);
 	CHECK(campaigns.find("ANGMAR_BONUS_CAMPAIGN") == nullptr);
+	CHECK(campaigns.availableNames() == std::vector<std::string>{ "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" });
 }

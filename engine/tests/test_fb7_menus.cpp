@@ -3324,6 +3324,39 @@ TEST_CASE("edition1 menu retail: RotWK's native Solo Play list does not gain BFM
 	REQUIRE(menu);
 	CHECK_FALSE(menu->extraRows().installed);
 }
+
+TEST_CASE("edition1 menu retail: cross-edition skins install extra campaign rows from ShellEnvironment's owned snapshot after LinearCampaignManager is gone")
+{
+	OPENBFME_REQUIRE_RETAIL(mount);
+	retailtest::Mount *bfme2 = retailtest::bfme2Mount();
+	REQUIRE(bfme2);
+	REQUIRE_MESSAGE(bfme2->fs, bfme2->error);
+	AptRetail bfme2Only{ *bfme2->fs };
+	// RotWK skin showing BFME2 campaigns from a value-owned snapshot (immune to RetailObjectWorld::reloadState)
+	{
+		ShellFx fx(mount, "");
+		fx.environment.availableLinearCampaigns = { "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" };
+		SoloPlay sp = openSoloPlay(fx);
+		REQUIRE(sp.rows["GoodCampaign"]);
+		REQUIRE(sp.rows["EvilCampaign"]);
+		auto *menu = dynamic_cast<AptMainMenu *>(fx.shell->top());
+		REQUIRE(menu);
+		CHECK(menu->extraRows().installed);
+		CHECK(menu->extraRows().movie == "rotwk");
+	}
+	// BFME2 skin showing RotWK campaigns from a value-owned snapshot
+	{
+		ShellFx fx(bfme2Only, "");
+		fx.environment.availableLinearCampaigns = { "ANGMAR_CAMPAIGN", "ANGMAR_BONUS_CAMPAIGN" };
+		SoloPlay sp = openSoloPlay(fx);
+		REQUIRE(sp.rows["Expansion1Campaign"]);
+		REQUIRE(sp.rows["BonusCampaign"]);
+		auto *menu = dynamic_cast<AptMainMenu *>(fx.shell->top());
+		REQUIRE(menu);
+		CHECK(menu->extraRows().installed);
+		CHECK(menu->extraRows().movie == "bfme2");
+	}
+}
 // Both menu styles: moving between their native Solo Play rows keeps the list open; leaving still closes it.
 TEST_CASE("solo hover retail: moving between every native Solo Play row keeps the list open; leaving still closes it (both styles and channels)")
 {
@@ -3451,10 +3484,11 @@ TEST_CASE("solo click retail: a campaign from the expanded list returns through 
 			ShellFx fx(*movie, "");
 			fx.environment.warOfTheRingOffered = strategic;
 			SoloPlay sp = openSoloPlay(fx);
-			REQUIRE(sp.rows["Expansion1Campaign"]);
+			const char *campaignRow = movie == &mount ? "Expansion1Campaign" : "GoodCampaign";
+			REQUIRE(sp.rows[campaignRow]);
 			CHECK(sp.rows["WarOfTheRing"]->globallyVisible() == strategic);
 			fx.services.requests.clear();
-			clickButton(fx, firstButtonUnder(sp.rows["Expansion1Campaign"]));
+			clickButton(fx, firstButtonUnder(sp.rows[campaignRow]));
 			fx.tick(60);
 			AptSpriteInst *root = fx.wm->apt().level(fx.shell->top()->level());
 			REQUIRE(findClip(root, "LevelOfDifficulty.Easy"));
@@ -3495,16 +3529,22 @@ TEST_CASE("stableqa1 menu retail: a Stable build hides War of the Ring's Solo Pl
 		ShellFx stable(*movie, "");
 		stable.environment.warOfTheRingOffered = false;
 		SoloPlay sp = openSoloPlay(stable);
-		for (const auto &kv : sp.rows)
+		const std::vector<const char *> nativeRows = movie == &mount
+			? std::vector<const char *>{ "Skirmish", "WarOfTheRing", "Expansion1Campaign", "BonusCampaign", "LoadGame" }
+			: std::vector<const char *>{ "Skirmish", "WarOfTheRing", "EvilCampaign", "GoodCampaign", "LoadGame" };
+		for (const char *name : nativeRows)
 		{
-			REQUIRE_MESSAGE(kv.second, kv.first);
-			REQUIRE_MESSAGE(np.rows[kv.first], kv.first);
+			REQUIRE_MESSAGE(sp.rows[name], name);
+			REQUIRE_MESSAGE(np.rows[name], name);
 		}
 		CHECK(np.rows["WarOfTheRing"]->globallyVisible());
 		CHECK_FALSE(sp.rows["WarOfTheRing"]->globallyVisible());
 		CHECK(sp.rows["Skirmish"]->globallyVisible());
 		CHECK(sp.rows["Skirmish"]->matrix.ty == np.rows["WarOfTheRing"]->matrix.ty);
-		for (const char *same : { "EvilCampaign", "GoodCampaign", "Expansion1Campaign", "BonusCampaign", "LoadGame" })
+		const std::vector<const char *> unchanged = movie == &mount
+			? std::vector<const char *>{ "Expansion1Campaign", "BonusCampaign", "LoadGame" }
+			: std::vector<const char *>{ "EvilCampaign", "GoodCampaign", "LoadGame" };
+		for (const char *same : unchanged)
 			CHECK_MESSAGE(sp.rows[same]->matrix.ty == np.rows[same]->matrix.ty, same);
 		stable.wm->fscommand("AptMainMenu::WarOfTheRing", "");
 		stable.tick(5);

@@ -12,7 +12,7 @@
 #include "GameClient/GUI/ShellServices.h"
 #include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/Credits.h"
-#include "GameClient/LinearCampaign.h"
+#include "Common/AsciiString.h"
 #include "Common/INIException.h"
 #include "Common/ArchiveFileSystem.h"
 #include "Common/BfmeGame.h"
@@ -333,6 +333,21 @@ bool parentYBounds(AptCharacterInst &c, const AptMatrix &m, float &y0, float &y1
 	}
 	return y1 > y0;
 }
+bool hasLinearCampaign(const ShellEnvironment *env, const char *name)
+{
+	if (!env || !name)
+	{
+		return false;
+	}
+	for (const std::string &available : env->availableLinearCampaigns)
+	{
+		if (AsciiStringUtil::compareNoCase(available, name) == 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
 } // namespace
 
 void AptMainMenu::updateExtraRows()
@@ -351,7 +366,7 @@ void AptMainMenu::updateExtraRows()
 			plan = &p;
 		}
 	}
-	if (!m_extraRows.installed)
+	if (!plan)
 	{
 		for (const ListPlan &p : kPlans)
 		{
@@ -362,14 +377,14 @@ void AptMainMenu::updateExtraRows()
 				plan = &p;
 			}
 		}
-		if (!plan)
-		{
-			return;
-		}
-		if (!m_env || !m_env->linearCampaigns || !m_env->linearCampaigns->find(plan->campaigns[0]) || !m_env->linearCampaigns->find(plan->campaigns[1]))
-		{
-			return; // the selected skin's extra rows exist only when this edition loaded both campaign records
-		}
+	}
+	if (!plan)
+	{
+		return;
+	}
+	const bool wantAdded = hasLinearCampaign(m_env, plan->campaigns[0]) && hasLinearCampaign(m_env, plan->campaigns[1]);
+	if (wantAdded && !m_extraRows.installed)
+	{
 		for (const char *side : plan->names)
 		{
 			const std::string name = std::string(side) + "Button"; // the row's click calls _root[<row name> + "Button"]()
@@ -388,7 +403,8 @@ void AptMainMenu::updateExtraRows()
 		m_extraRows.movie = plan->movie;
 		moved.clear();
 	}
-	if (!plan)
+	const bool hideWar = warOfTheRingHidden();
+	if (!wantAdded && !hideWar)
 	{
 		return;
 	}
@@ -442,40 +458,43 @@ void AptMainMenu::updateExtraRows()
 	{
 		return;
 	}
-	for (int i = 0; i < 2; ++i)
+	if (wantAdded)
 	{
-		if (added[i])
+		for (int i = 0; i < 2; ++i)
 		{
-			continue;
+			if (added[i])
+			{
+				continue;
+			}
+			if (!windows().apt().duplicateClip(nav, AptValue::object(source), AptValue::string(plan->names[i]), AptValue::integer(kExtraRowDepth + i), &added[i]) ||
+				!added[i])
+			{
+				windows().note("main-menu-extra-row", std::string("the Solo Play row ") + plan->names[i] + " could not be made (duplicateMovieClip of SoloPlayNav." +
+														  plan->source + ")");
+				added[i] = nullptr;
+				continue;
+			}
+			added[i]->setMember("buttonName", AptValue::string(plan->labels[i]));
+			AptValue closeParent; // RotWK's rows close the list on a click (OnButtonClick reads it); duplicateMovieClip copies no variable
+			if (source->getMember("closeParent", closeParent))
+			{
+				added[i]->setMember("closeParent", closeParent);
+			}
+			++m_extraRows.rowsAdded;
 		}
-		if (!windows().apt().duplicateClip(nav, AptValue::object(source), AptValue::string(plan->names[i]), AptValue::integer(kExtraRowDepth + i), &added[i]) ||
-			!added[i])
-		{
-			windows().note("main-menu-extra-row", std::string("the Solo Play row ") + plan->names[i] + " could not be made (duplicateMovieClip of SoloPlayNav." +
-													  plan->source + ")");
-			added[i] = nullptr;
-			continue;
-		}
-		added[i]->setMember("buttonName", AptValue::string(plan->labels[i]));
-		AptValue closeParent; // RotWK's rows close the list on a click (OnButtonClick reads it); duplicateMovieClip copies no variable
-		if (source->getMember("closeParent", closeParent))
-		{
-			added[i]->setMember("closeParent", closeParent);
-		}
-		++m_extraRows.rowsAdded;
 	}
-	// lane STABLEQA-1: a Stable build hides War of the Ring's row (both movies list it above the insertion row); the rows above it move up one place
-	// fewer, so they close its gap, and the list grows by one row instead of two
-	AptCharacterInst *hidden = warOfTheRingHidden() ? nav->childByName("WarOfTheRing") : nullptr;
+	// lane STABLEQA-1: a Stable build hides War of the Ring's row (both movies list it above the insertion row); the rows above it move down one place
+	// (or up one place fewer when extra rows are added) so they close its gap, and the frame grows/shrinks by (added - hidden) rows
+	AptCharacterInst *hidden = hideWar ? nav->childByName("WarOfTheRing") : nullptr;
 	hidden = isRow(hidden) && baseOf(moved, *hidden).ty < belowBase.ty ? hidden : nullptr;
 	const float hiddenTy = hidden ? baseOf(moved, *hidden).ty : 0.0f;
-	const float grow = (hidden ? 1.0f : 2.0f) * step;
+	const float grow = (float)((wantAdded ? 2 : 0) - (hidden ? 1 : 0)) * step;
 	if (hidden && hidden->visible)
 	{
 		hidden->visible = false;
 		windows().apt().markVisualDirty();
 	}
-	// the rows above the insertion row move up two places
+	// shift native rows above the insertion point / hidden row
 	float rowsTop = 0;
 	bool haveRowsTop = false;
 	for (AptCharacterInst *c : nav->children())
@@ -491,47 +510,51 @@ void AptMainMenu::updateExtraRows()
 			rowsTop = haveRowsTop ? std::min(rowsTop, y0) : y0;
 			haveRowsTop = true;
 		}
-		if (base.ty < belowBase.ty)
+		const int shiftRows = (wantAdded && base.ty < belowBase.ty ? 2 : 0) - (hidden && base.ty < hiddenTy ? 1 : 0);
+		if (shiftRows != 0)
 		{
 			AptMatrix to = base;
-			to.ty = base.ty + ((hidden && base.ty < hiddenTy) ? 1.0f : 2.0f) * step;
+			to.ty = base.ty + (float)shiftRows * step;
 			write(moved, *c, base, to);
 		}
 	}
-	for (int i = 0; i < 2; ++i)
+	if (wantAdded)
 	{
-		if (!added[i])
+		for (int i = 0; i < 2; ++i)
 		{
-			continue;
+			if (!added[i])
+			{
+				continue;
+			}
+			AptMatrix to = sourceBase;
+			to.ty = belowBase.ty + (float)(i + 1) * step;
+			const bool colorChanged = !std::equal(added[i]->color.mul, added[i]->color.mul + 4, source->color.mul) ||
+				!std::equal(added[i]->color.add, added[i]->color.add + 4, source->color.add);
+			if (!sameMatrix(added[i]->matrix, to) || added[i]->visible != source->visible || colorChanged)
+			{
+				windows().apt().markVisualDirty();
+			}
+			added[i]->matrix = to;
+			added[i]->visible = source->visible;
+			added[i]->color = source->color;
 		}
-		AptMatrix to = sourceBase;
-		to.ty = belowBase.ty + (float)(i + 1) * step;
-		const bool colorChanged = !std::equal(added[i]->color.mul, added[i]->color.mul + 4, source->color.mul) ||
-			!std::equal(added[i]->color.add, added[i]->color.add + 4, source->color.add);
-		if (!sameMatrix(added[i]->matrix, to) || added[i]->visible != source->visible || colorChanged)
+		// a copy disabled until the bonus unlock (RotWK: MainMenuUnlockBonusCampaign, RW 0x91BB6B): the row's own "_disable" state
+		if (plan->lockedUntilBonus >= 0 && added[plan->lockedUntilBonus] && !(m_env && m_env->bonusCampaignUnlocked))
 		{
-			windows().apt().markVisualDirty();
-		}
-		added[i]->matrix = to;
-		added[i]->visible = source->visible;
-		added[i]->color = source->color;
-	}
-	// a copy disabled until the bonus unlock (RotWK: MainMenuUnlockBonusCampaign, RW 0x91BB6B): the row's own "_disable" state
-	if (plan->lockedUntilBonus >= 0 && added[plan->lockedUntilBonus] && !(m_env && m_env->bonusCampaignUnlocked))
-	{
-		AptValue done;
-		AptSpriteInst *b = added[plan->lockedUntilBonus]->asSprite();
-		const int disabled = b ? b->labelFrame("_disable") : -1;
-		if (b && disabled >= 0 && !(b->getMember("openbfmeDisabled", done) && done.isBoolean() && done.asBool()))
-		{
-			b->gotoFrame(disabled);
-			b->playing = true;
-			b->setMember("openbfmeDisabled", AptValue::boolean(true));
+			AptValue done;
+			AptSpriteInst *b = added[plan->lockedUntilBonus]->asSprite();
+			const int disabled = b ? b->labelFrame("_disable") : -1;
+			if (b && disabled >= 0 && !(b->getMember("openbfmeDisabled", done) && done.isBoolean() && done.asBool()))
+			{
+				b->gotoFrame(disabled);
+				b->playing = true;
+				b->setMember("openbfmeDisabled", AptValue::boolean(true));
+			}
 		}
 	}
 	// the frame pieces and the panel's hit area (not the closing surround or the list's OpenButton): each stretched about its bottom edge so its part
-	// above the rows' top moves up by the two rows (one with War of the Ring hidden); a piece lying mostly above the rows' top moves up instead
-	if (!haveRowsTop)
+	// above the rows' top moves by `grow`; a piece lying mostly above the rows' top moves instead
+	if (!haveRowsTop || grow == 0.0f)
 	{
 		return;
 	}
@@ -555,6 +578,10 @@ void AptMainMenu::updateExtraRows()
 		else
 		{
 			const float anchor = std::max(rowsTop, y0);
+			if (y1 - anchor <= 0.0f)
+			{
+				continue;
+			}
 			const float k = (y1 - (anchor + grow)) / (y1 - anchor);
 			to.b = base.b * k;
 			to.d = base.d * k;

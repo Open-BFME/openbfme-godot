@@ -19,7 +19,7 @@
 
 TEST_CASE("blue mountain retail: the intro's two dwarven builders carry the difficulty bonus, change sides and are still the player's after it")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 	campaigntest::Mission m;
 	m.loadCampaignMission(*s, "GOOD_CAMPAIGN", 3); // Medium
 	const Team *team = ScriptConditions::team(m.engine(), "PlyrElves/ID - Intro - Porters");

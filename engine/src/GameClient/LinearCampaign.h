@@ -98,6 +98,7 @@ public:
 	std::optional<GameEdition> edition() const { return m_edition; }
 	void parseLinearCampaign(INI *ini); ///< RW 0x5ECCB9
 	const LinearCampaign *find(const std::string &name) const; ///< RW 0x5EB010 (case-insensitive)
+	std::vector<std::string> availableNames() const; ///< value snapshot of campaign names belonging to m_edition
 	const std::vector<LinearCampaign> &campaigns() const { return m_campaigns; }
 	// the campaign flow's stops (S-1360 progress / CampaignMenu, S-1364 the bonus unlock and the fade-up)
 	static std::vector<std::string> stopLines();
