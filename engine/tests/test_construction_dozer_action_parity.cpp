@@ -299,8 +299,9 @@ struct ParityWorld : combattest::CombatWorld
 	CommandStore *savedButtons;
 	SkirmishAIStore aiStore{ w.keys };
 
-	ParityWorld()
-		: savedButtons(TheCommandStore)
+	explicit ParityWorld(bool bfme1 = false)
+		: combattest::CombatWorld("", 100, bfme1)
+		, savedButtons(TheCommandStore)
 	{
 		TheCommandStore = &buttons;
 		buttons.setThingFactory(&w.things);
@@ -893,15 +894,17 @@ TEST_CASE("dozer parity: a bored builder of an AI player that sees an enemy walk
 		float base = 800.0f;     // x of the AI's base, on the builder's line
 		bool status3A = false;
 		float enemyDistance = 100.0f;
+		bool bfme1 = false;
 	};
 	const auto goalOf = [](const Case &c, bool &moved) {
-		ParityWorld w;
+		ParityWorld w(c.bfme1);
 		w.logic->setEdition(c.edition);
 		AISkirmishPlayer &ai = w.computer();
 		ai.build.startPosition = Coord3D{ c.base, 300.0f, 0.0f };
 		w.playerOf('A')->setPlayerRelationship(w.playerOf('B'), ENEMIES);
 		w.playerOf('B')->setPlayerRelationship(w.playerOf('A'), ENEMIES);
 		Object *worker = w.unit("CdpWorker", c.side, 300, 300);
+		REQUIRE(worker->getTemplate()->bfme1Data() == c.bfme1);
 		if (c.enemy)
 		{
 			w.unit("Dummy", c.side == 'B' ? 'A' : 'B', 300, 300 + c.enemyDistance);
@@ -952,6 +955,10 @@ TEST_CASE("dozer parity: a bored builder of an AI player that sees an enemy walk
 	CHECK_FALSE(moved);
 	c = Case{};
 	c.base = 550.0f; // 250 from the base: no more than 50 to walk
+	goalOf(c, moved);
+	CHECK_FALSE(moved);
+	c = Case{};
+	c.bfme1 = true; // BFME1 templates stay on the non-retreating path even under GameEdition::RotWK201
 	goalOf(c, moved);
 	CHECK_FALSE(moved);
 }
@@ -1043,14 +1050,15 @@ TEST_CASE("exit parity: the natural rally point of a produced unit is snapped to
 
 TEST_CASE("exit parity: a horde of a skirmish AI's player keeps its place without UseReturnToFormation, as a human's does (RW 0x8A3C4A, 0x6A950B / BFME2 0x6A8AB1)")
 {
-	const auto returns = [](char side, bool skirmishAI) { // Alice is a human, Bob a computer player
-		ParityWorld w;
+	const auto returns = [](char side, bool skirmishAI, bool bfme1 = false) { // Alice is a human, Bob a computer player
+		ParityWorld w(bfme1);
 		REQUIRE(w.playerOf(side)->getPlayerType() == (side == 'A' ? PLAYER_HUMAN : PLAYER_COMPUTER));
 		if (skirmishAI)
 		{
 			w.computer();
 		}
 		Object *barracks = w.unit("CdpBarracks", side, 303.0f, 404.0f);
+		REQUIRE(barracks->getTemplate()->bfme1Data() == bfme1);
 		QueueProductionExitUpdate &exit = w.module<QueueProductionExitUpdate>(barracks, "QueueProductionExitUpdate");
 		Object *horde = w.unit("SwordHorde", side, 500.0f, 404.0f);
 		exit.exitObjectViaDoor(horde, DOOR_1);
@@ -1063,9 +1071,10 @@ TEST_CASE("exit parity: a horde of a skirmish AI's player keeps its place withou
 		}
 		return n;
 	};
-	CHECK(returns('A', false) == 0u); // a human
-	CHECK(returns('B', false) == 1u); // a campaign's computer player
-	CHECK(returns('B', true) == 0u);  // a skirmish AI
+	CHECK(returns('A', false) == 0u);       // a human
+	CHECK(returns('B', false) == 1u);       // a campaign's computer player
+	CHECK(returns('B', true) == 0u);        // a skirmish AI (RW/BFME2)
+	CHECK(returns('B', true, true) == 1u);  // BFME1 data stays on the prior rule
 }
 
 // ---- StructureToppleUpdate ------------------------------------------------------------------------------------------------------------------------------------------------

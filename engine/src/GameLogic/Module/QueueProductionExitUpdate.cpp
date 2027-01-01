@@ -403,10 +403,11 @@ void QueueProductionExitUpdate::releaseLastExit()
 		host->setStatus(kUnderConstruction, false);
 		return;
 	}
-	// RW 0x8A3C4A: the return-to-formation call is skipped only when `c && !UseReturnToFormation`; c: the controlling player is a human, or one a skirmish AI
-	// plays (RW 0x6A950B / BFME2 0x6A8AB1)
+	// RW 0x8A3C4A: the return-to-formation call is skipped only when `c && !UseReturnToFormation`; c: the controlling player is a human, or (in RW/BFME2,
+	// RW 0x6A950B / BFME2 0x6A8AB1; BFME1's own copy was not read for this) one a skirmish AI plays
 	Player *pl = producer->getControllingPlayer();
-	const bool c = pl != nullptr && (pl->getPlayerType() == PLAYER_HUMAN || logic.skirmishAI().findAI(pl->getPlayerIndex()) != nullptr);
+	const bool bfme1 = producer->getTemplate() && producer->getTemplate()->bfme1Data();
+	const bool c = pl != nullptr && (pl->getPlayerType() == PLAYER_HUMAN || (!bfme1 && logic.skirmishAI().findAI(pl->getPlayerIndex()) != nullptr));
 	if (!(c && !m_data->m_useReturnToFormation))
 	{
 		AICommand cmd;

@@ -135,10 +135,11 @@ float toAngle(float x, float y)
 }
 
 // the primary machine's idle state (RW 0x88E582 / BFME2 1.06 0x88876B): once the builder is bored, RotWK 2.01 sends an AI player's builder that sees an enemy back
-// towards its base (RW 0x88E17F) unless it has the status 0x3A (RW 0x88E68B); BFME2 1.06 only restarts the clock (BFME2 0x888871)
-constexpr bool boredBuilderRetreats(GameEdition e)
+// towards its base (RW 0x88E17F) unless it has the status 0x3A (RW 0x88E68B); BFME2 1.06 only restarts the clock (BFME2 0x888871). BFME1 mounts run under
+// GameEdition::RotWK201, so BFME1 templates stay on the non-retreating path rather than inheriting the RotWK-only retreat.
+bool boredBuilderRetreats(GameEdition e, const ThingTemplate *tmpl)
 {
-	return e == GameEdition::RotWK201;
+	return e == GameEdition::RotWK201 && !(tmpl && tmpl->bfme1Data());
 }
 
 bool sameOwnerUnfinished(const Object &dozer, const Object &structure)
@@ -836,7 +837,7 @@ int DozerAIUpdate::primaryUpdateIdle()
 	}
 	// RW 0x88E64C / BFME2 0x888835: (frame - timestamp) as a float (fild, + 2^32 when negative) > BoredTime and no task pending: the clock restarts, and the
 	// retreat of RotWK 2.01 follows
-	const bool retreats = boredBuilderRetreats(logic.edition());
+	const bool retreats = boredBuilderRetreats(logic.edition(), self->getTemplate());
 	const float idleFor = SimMath::fstpDword(SimMath::fildU32(logic.getFrame() - m_idleTimestamp));
 	if (idleFor > m_boredTime && !isAnyTaskPending() && !(retreats && self->testStatus(0x3A)))
 	{
