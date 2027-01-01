@@ -202,7 +202,7 @@ TEST_CASE("retail: the three draw classes bound through ModuleFactory::bindTyped
 	env.fileSystem = mount->fs.get();
 	legend.registerBlock(env.blocks);
 	things.registerBlocks(env.blocks);
-	RegisterRecordingBlockStubs(env.blocks, recorder, { "LoadSubsystem", "Object", "ObjectReskin", "ChildObject" }, StubExtent::Lenient);
+	RegisterRecordingBlockStubs(env.blocks, recorder, { "LoadSubsystem", "Object", "ObjectReskin", "ChildObject", "CrateData" }, StubExtent::Lenient);
 	INI ini(env);
 	SubsystemLoadOptions options;
 	options.collectErrors = true;

@@ -556,7 +556,10 @@ float objectDistanceSquared(WeaponRangeHost &host, const RangeSubject &a, const 
 {
 	if (a.isBox != b.isBox) // exactly one BOX: RW 0x68F430
 	{
-		return host.boxDistanceSquared(a, b);
+		RangeSubject atA = a, atB = b;
+		atA.position = posA;
+		atB.position = posB;
+		return host.boxDistanceSquared(atA, atB);
 	}
 	return CircleDistanceSquared(posA, a.boundingCircleRadius, posB, b.boundingCircleRadius);
 }
@@ -662,7 +665,7 @@ bool WeaponIsTooClose(const WeaponTemplate &t, WeaponRangeHost &host, const Rang
 	const float minRange = WeaponTemplateMinimumRange(t);
 	if (minRange != 0.0f)
 	{
-		const float distance = objectDistanceSquared(host, source, source.position, victim, victim.position);
+		const float distance = CircleDistanceSquared(source.position, source.boundingCircleRadius, victim.position, victim.boundingCircleRadius); // RW 0x66352C
 		return squareWide(minRange) > (double)distance;
 	}
 	return false;
@@ -699,7 +702,7 @@ bool WeaponIsWithinAttackRange(const WeaponTemplate &t, const WeaponBonus &bonus
 			if (source.runningDownFromBehind)
 			{
 				const float limit = host.meleeRunDownLimit();
-				if (squareWide(limit) > (double)objectDistanceSquared(host, source, sourcePos, *victim, victimPos))
+				if (squareWide(limit) > (double)CircleDistanceSquared(sourcePos, source.boundingCircleRadius, victimPos, victim->boundingCircleRadius))
 				{
 					return true;
 				}
@@ -756,7 +759,7 @@ bool WeaponIsSourceWithGoalPositionWithinAttackRange(const WeaponTemplate &t, co
 	float distance;
 	if (victim)
 	{
-		distance = objectDistanceSquared(host, source, goalPos, *victim, victim->position);
+		distance = CircleDistanceSquared(goalPos, source.boundingCircleRadius, victim->position, victim->boundingCircleRadius); // RW 0x6634BF, a BOX too
 	}
 	else
 	{

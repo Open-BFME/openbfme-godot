@@ -29,7 +29,7 @@ const char *const kStop =
 	"0x752B0F), AIHordeEnterState 52 (RW 0x747C37 / 0x7433E3 / 0x747CD1), AIExitState 38 (RW 0x74352D / 0x74356A / 0x752BF4), AIHordeExitState 53 (RW 0x743437 / "
 	"0x747D04 / 0x74347D) and ActionManager::canEnterObject (RW 0x82CBD5) are ported; lane BACKLOG-1 (BFME2 decomp): the DOZER + HARVESTER health test (RW "
 	"0x82CC09), the collide-module branch (RW 0x82CD2E: every collide class a unit has answers no), AIEnterState's contained-container test (RW 0x756088) and "
-	"its attack on an enemy container (RW 0x7560FB, getCanAttackObject RW 0x82CFD4: its object part as ObjectWeapons::canAttackObject, S-325), MSG_ENTER's "
+	"its attack on an enemy container (RW 0x7560FB, getCanAttackObject RW 0x82CFD4 with its object part RW 0x68D6A6), MSG_ENTER's "
 	"weapon lock release (RW 0x76FB64), privateEnter's locomotor point and blocked fields (RW 0x5E39CE, AI + 0x16C / + 0x3B8); lane ENTERADJUST-1: the "
 	"AIEnterState moves to the entry position itself (adjusted for a SHIP container only) and ignores the container as an obstacle (RW 0x751668 .. "
 	"0x751707 / 0x752B31); not ported: AIMoveToPositionAndEnterState's unadjusted goal (RW 0x751AB6) with its goal-following update RW 0x755572 (the port "
@@ -110,7 +110,7 @@ bool GarrisonRules::isAboveTerrain(const Object &obj)
 // same-shape): no for a dead object or victim (+ 0x458 bit 0), the object itself, an object that is not able to attack (Object::isAbleToAttack RW 0x691269) or
 // one with DISABLED bit 4 (+ 0x1C8 & 0x10: ATTACK_NEW_TARGET is refused). A STRUCTURE asks its riders first (RW 0x82C8A7) and a SPAWNS_ARE_THE_WEAPONS object
 // its slave closest to the victim (RW 0x68C3A3 slot 8); neither enters a container (not mobile) and both are reported here. Then the object's own
-// getAbleToAttackSpecificObject (RW 0x68D6A6): INFERENCE (S-325, as the guard and turret machines): ObjectWeapons::canAttackObject, not forced, stands in for it
+// getAbleToAttackSpecificObject (RW 0x68D6A6)
 bool GarrisonRules::canAttackAsNewTarget(Object &obj, Object &victim, CommandSourceType source)
 {
 	static const int structure = CombatNames::kindOf("STRUCTURE");
@@ -128,8 +128,7 @@ bool GarrisonRules::canAttackAsNewTarget(Object &obj, Object &victim, CommandSou
 		obj.logic().reportError("getCanAttackObject (RW 0x82CFD4): the STRUCTURE / SPAWNS_ARE_THE_WEAPONS branches are not ported (S-1101), " + obj.getTemplate()->getName() +
 			" asks for itself");
 	}
-	ObjectWeapons *w = obj.getWeapons();
-	return w && w->canAttackObject(victim, source, false);
+	return ObjectWeapons::possibleToAttack(obj, ATTACK_NEW_TARGET, &victim, source);
 }
 
 // Object::isMobile: RW 0x690E97 (tier A = BFME2 0x6907A1, decomp Code/Libraries/Source/WWVegas/WWLib/Object_isMobile.cpp:52)
@@ -225,7 +224,11 @@ bool GarrisonRules::canEnterObject(Object &obj, Object *container, CommandSource
 			return true;
 		}
 	}
-	// RW 0x82CD6D: the heal contain's full-health test (slot 0x18: false for the contains of this lane)
+	// RW 0x82CD6D .. 0x82CD9D (BFME2 0x81C2D0): a heal contain (slot 0x18) takes nobody at full health (body slots 0x10 and 0x1C, compared for equality)
+	if (contain->isHealContain() && obj.getBodyModule() && obj.getBodyModule()->getHealth() == obj.getBodyModule()->getMaxHealth())
+	{
+		return false;
+	}
 	if (mode == 2)
 	{
 		return !isFactionStructure(*container); // RW 0x82CDA8

@@ -374,6 +374,7 @@ TEST_CASE("AIPOW-1: a Hard computer's Aragorn: ELENDIL (RW 0x9EC22C) and SELFAOE
 	a.make("GondorFighter", a.human, 70.0f, 20.0f);
 	a.make("GondorFighter", a.human, 70.0f, -20.0f);
 	REQUIRE(aragorn->getAIUpdateInterface()->aiAttackObject(e1, CMD_FROM_PLAYER));
+	a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	REQUIRE(aragorn->getAIUpdateInterface()->currentVictim() == e1);
 	CHECK(elendil->decideNow() == false); // full health: the ratio is not below 0.7
 	setHealthRatio(*aragorn, 0.6f);
@@ -443,6 +444,7 @@ TEST_CASE("AIPOW-1: GIVEXP_AOE (RW 0x9EBEED), RANGED_AOE_ATTACK (RW 0x9EB53B) an
 	CHECK(sword->decidedLocation().y == far->getPosition()->y);
 	// GANDALF_WIZARD_BLAST: a goal and the ENEMIES cluster above 20 or, wounded below 0.3, not empty
 	REQUIRE(gandalf->getAIUpdateInterface()->aiAttackObject(far, CMD_FROM_PLAYER));
+	a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	setHealthRatio(*gandalf, 0.25f);
 	CHECK(blast->decideNow() == false); // wounded, but no enemy within 100 of the four points 100 * (+-0.707, +-0.707) away
 	setHealthRatio(*gandalf, 1.0f);
@@ -467,6 +469,9 @@ TEST_CASE("AIPOW-1: TOGGLE_SIEGE (RW 0x9EA2E1 / 0x9EA201 / 0x9EA280) and DOMINAT
 	CHECK(siege->decideNow() == false); // no goal
 	Object *soldier = a.make("GondorFighter", a.human, 100.0f, 0.0f);
 	REQUIRE(troll->getAIUpdateInterface()->aiAttackObject(soldier, CMD_FROM_PLAYER));
+	// pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order; a new troll is disabled and its
+	// AI does not run before frame 11
+	a.advance(7);
 	const ObjectWeapons *w = troll->getWeapons();
 	REQUIRE(w);
 	REQUIRE(w->currentWeapon());
@@ -489,15 +494,14 @@ TEST_CASE("AIPOW-1: TOGGLE_SIEGE (RW 0x9EA2E1 / 0x9EA201 / 0x9EA280) and DOMINAT
 	CHECK(dominate->decision()->kind == AISpecialPowerDecision::KIND_OBJECT);
 }
 
-TEST_CASE("AIPOW-1: the ActionManager's stops [S-1871] .. [S-1874] and the computer's sciences [S-1875] are reported, S-1421 names what stays unported")
+TEST_CASE("AIPOW-1: the ActionManager's stops [S-1871] .. [S-1873] and the computer's sciences [S-1875] are reported, S-1421 names what stays unported")
 {
 	const std::vector<std::string> am = ActionManager::stopLines();
-	REQUIRE(am.size() == 5);
+	REQUIRE(am.size() == 4);
 	CHECK(am[0].rfind("[S-1871]", 0) == 0);
 	CHECK(am[1].rfind("[S-1872]", 0) == 0);
 	CHECK(am[2].rfind("[S-1873]", 0) == 0);
-	CHECK(am[3].rfind("[S-1874]", 0) == 0);
-	CHECK(am[4].rfind("[S-7140]", 0) == 0); // MODCOMPAT-MOD1: RW 0x82D925's unported per-type object tests
+	CHECK(am[3].rfind("[S-7140]", 0) == 0); // MODCOMPAT-MOD1: RW 0x82D925's unported per-type object tests
 	const std::vector<std::string> ai = AISpecialPowerUpdate::stopLines();
 	REQUIRE(ai.size() == 2);
 	CHECK(ai[0].rfind("[S-1421]", 0) == 0);
@@ -548,6 +552,7 @@ TEST_CASE("AIPOW-1: Legolas: LEGOLAS_TRAINARCHERS (RW 0x9EAD61) needs allied arc
 	// a goal: no (RW 0x9EAD61 asks for none)
 	Object *enemy = a.make("GondorFighter", a.human, -120.0f, 0.0f);
 	REQUIRE(legolas->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER));
+	a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	CHECK(train->decideNow() == false);
 	// LEGOLAS_ARROWWIND: the nearest enemy within twice the range, not nearer than 0.8 of that
 	REQUIRE(wind->decision());
@@ -569,6 +574,7 @@ TEST_CASE("AIPOW-1: a Hard computer's Dwarves: Dain's HEAL_AOE (RW 0x9EA462) nee
 	REQUIRE(guard);
 	Object *enemy = a.make("GondorFighter", a.human, 0.0f, -150.0f);
 	REQUIRE(dain->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER));
+	a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	CHECK(rage->decideNow() == false); // Dain alone is one ally
 	REQUIRE(rage->decision());
 	CHECK(rage->decision()->radius == 200.0f);
@@ -580,12 +586,10 @@ TEST_CASE("AIPOW-1: a Hard computer's Dwarves: Dain's HEAL_AOE (RW 0x9EA462) nee
 	a.make("GondorFighter", a.ai, 150.0f, 130.0f);
 	CHECK(rage->decideNow() == true); // ten
 	// the summon: a goal and more than one enemy (horde or loose) near a point the ActionManager accepts; lane SUMMONLOC-1: the summons' spot test
-	// (RW 0x82E586) runs, the open ground answers yes and no unported test is counted
+	// (RW 0x82E586) runs, the open ground answers yes
 	a.make("GondorFighter", a.human, 10.0f, -150.0f);
 	a.make("GondorFighter", a.human, -10.0f, -150.0f);
-	const unsigned long long before = ActionManager::stats().unportedTypeTests[0x5B];
 	CHECK(guard->decideNow() == true);
-	CHECK(ActionManager::stats().unportedTypeTests[0x5B] == before);
 	REQUIRE(guard->decision());
 	const Coord3D spot = guard->decision()->location;
 	// the same spot under a structure (RW 0x82E586: an overlapping live STRUCTURE refuses) answers no
@@ -609,6 +613,7 @@ TEST_CASE("AIPOW-1: a Hard computer's Dwarves: Dain's HEAL_AOE (RW 0x9EA462) nee
 	Object *nearEnemy = a.make("GondorFighter", a.human, -260.0f, 0.0f);
 	Object *farEnemy = a.make("GondorFighter", a.human, -245.0f, 0.0f);
 	REQUIRE(guardians->getAIUpdateInterface()->aiAttackObject(nearEnemy, CMD_FROM_PLAYER));
+	a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	CHECK(charge->decideNow() == true);
 	CHECK(charge->decision()->target == nearEnemy->getID());
 	setHealthRatio(*farEnemy, 0.5f);
@@ -687,7 +692,11 @@ TEST_CASE("AIPOW-1: end to end: a Hard computer's wounded Aragorn uses Athelas o
 	// on which the roll passes, as PATHPERF-1's corridor did; measured on the lane's tree): 23
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) move the random
 	// roll in AISpecialPowerUpdate back to frame 26 (was 23; previously 26 in merge queue q28).
-	CHECK(frame == 26);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): the corrected retail route/search changes the AI's update ordering and the exact RNG roll frame back to 23.
+	// pin: accuracy/construction-dozer-action: both fortresses draw more at the start (the push out RW 0x8591F4 finds the citadel just built, the teleport
+	// RW 0x8589C5 sends it idle), so the roll passes on frame 22 (was 23).
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): every AI machine draws four times as it is made (RW 0x753755, RW 0x7489B6), which moves the roll: 22 -> 22
+	CHECK(frame == 22);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[10] == 1);
 	a.advance(10); // Athelas's heal lands a few frames after the cast
 	CHECK(AISpecialPowerUpdate::healthRatio(*mine) > wounded);    // healed
@@ -842,14 +851,12 @@ TEST_CASE("AIPOW-1 r2: the spell book's ASSIST_BATTLE_BUFF (RW 0x9E896E) with it
 	}
 	if (rebuild)
 	{
-		// Rebuild (type 0x57, RW 0x82E93C / BFME2 0x81DCCE): undamaged fortress -> false; damaged completed allied fortress -> true (no S-1874 unported hit)
+		// Rebuild (type 0x57, RW 0x82E93C / BFME2 0x81DCCE): undamaged fortress -> false; damaged completed allied fortress -> true
 		Object *fortress = firstOf(*a.logic, a.ai, "COMMANDCENTER");
 		REQUIRE(fortress);
 		CHECK(rebuild->decideNow() == false);
 		setHealthRatio(*fortress, 0.4f);
-		const unsigned long long before = ActionManager::stats().unportedTypeTests[0x57];
 		CHECK(rebuild->decideNow() == true);
-		CHECK(ActionManager::stats().unportedTypeTests[0x57] == before);
 	}
 }
 
@@ -978,6 +985,7 @@ TEST_CASE("AIPOW-1 r2: ASSIST_BATTLE_DEBUFF (RW 0x9E896E, variant 1): Men's Arro
 	Object *theirs = a.make("GondorFighterHorde", a.human, 60.0f, 0.0f);
 	a.advance(2);
 	REQUIRE(mine->getAIUpdateInterface()->aiAttackObject(theirs, CMD_FROM_PLAYER));
+	a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	REQUIRE(mine->getContain());
 	for (Object *m : *mine->getContain()->getContainedItemsList())
 	{
@@ -1176,7 +1184,8 @@ TEST_CASE("RAI-POW end to end: a Hard computer's Angmar Necromancer runs Soul Fr
 	// move the random stream) the roll passes at 23 from #226's merge point on
 	// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593) moves the random stream: the roll passes at 24 (23)
 	// pin: accuracy/game-start: under the retail game-start RNG stream (RW 0x605E03 / 0x609092 / 0x73173A) with the hordes placed inside cell 2 at (180, 0) and (190, 0), the roll passes at 23 (24 -> 23)
-	CHECK(frame == 23);
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the AI machines' draws (RW 0x753755, RW 0x7489B6) move the roll: 23 -> 25
+	CHECK(frame == 25);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[44] == 1);
 	REQUIRE(necro->getTeam());
 	const std::vector<Team::SpecialPowerRecord> &records = necro->getTeam()->specialPowerRecords();
@@ -2243,8 +2252,10 @@ TEST_CASE("RAI-POW-4: the team threat order (RW 0x7A59CB) records the most damag
 	Object *enemy1 = a.make("GondorFighterHorde", a.human, 100.0f, 0.0f);
 	Object *enemy2 = a.make("GondorFighterHorde", a.human, -60.0f, 100.0f);
 	a.advance(2);
-	REQUIRE(horde->getAIUpdateInterface()->aiAttackObject(enemy1, CMD_FROM_PLAYER));
-	REQUIRE(ally->getAIUpdateInterface()->aiAttackObject(enemy2, CMD_FROM_PLAYER));
+	// pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order, and an attack order of the Necromancers, who have
+	// no weapon, ends at once: the victims are set here
+	horde->getAIUpdateInterface()->setCurrentVictim(enemy1);
+	ally->getAIUpdateInterface()->setCurrentVictim(enemy2);
 	// the caster horde's members are barely hurt (0.99), the ally horde's badly (0.8): the ally is the most damaged member (RW 0x7A0141's
 	// smallest deficit)
 	REQUIRE(horde->getContain());
@@ -2300,8 +2311,10 @@ TEST_CASE("RAI-POW-4: ATTACK_HEAL_AOE (Well of Souls, RW 0x9E691D) consumes the 
 	Object *enemy1 = a.make("GondorFighterHorde", a.human, -100.0f, 0.0f);
 	Object *enemy2 = a.make("GondorFighterHorde", a.human, 250.0f, 0.0f);
 	a.advance(2);
-	REQUIRE(horde->getAIUpdateInterface()->aiAttackObject(enemy1, CMD_FROM_PLAYER));
-	REQUIRE(ally->getAIUpdateInterface()->aiAttackObject(enemy2, CMD_FROM_PLAYER));
+	// pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order, and an attack order of the Necromancers, who have
+	// no weapon, ends at once: the victims are set here
+	horde->getAIUpdateInterface()->setCurrentVictim(enemy1);
+	ally->getAIUpdateInterface()->setCurrentVictim(enemy2);
 	REQUIRE(horde->getContain());
 	REQUIRE(ally->getContain());
 	for (Object *m : *horde->getContain()->getContainedItemsList())
@@ -2416,6 +2429,7 @@ TEST_CASE("RAI-POW-4 review: summed threat thresholds retain the first minimum t
 	CHECK(team->orders().empty()); // no eligible members returns zero (RW 0x7A0291)
 	REQUIRE(one->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER));
 	REQUIRE(two->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER));
+	a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	struct Row { float one, two; int command, flags; };
 	const Row rows[] = {
 		{ 30.0f, 30.0f, 0x11, 0xFF }, { 800.0f, 800.0f, 0x1A, 0x0F },
@@ -2462,6 +2476,7 @@ TEST_CASE("RAI-POW-4 review: contained and entering deficits join ordinary membe
 	horde->setTeam(team);
 	hero->setTeam(team);
 	REQUIRE(horde->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER));
+	a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	REQUIRE(horde->getContain());
 	auto *contain = horde->getContain();
 	auto *hi = contain->getHordeContainInterface();
@@ -2487,6 +2502,7 @@ TEST_CASE("RAI-POW-4 review: contained and entering deficits join ordinary membe
 	setDeficit(*members[1], 0.0f);
 	setDeficit(*hero, 40.0f);
 	REQUIRE(hero->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER));
+	a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	team->updateThreatOrder(*a.logic);
 	REQUIRE(team->orders().size() == 1);
 	CHECK(team->orders()[0].command == 0x11);
@@ -2506,6 +2522,7 @@ TEST_CASE("RAI-POW-4 review (prtrlp): a soldier inside a horde adds nothing of i
 	Team *team = threatTeam(a);
 	horde->setTeam(team);
 	REQUIRE(horde->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER));
+	a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 	auto *contain = horde->getContain();
 	REQUIRE(contain);
 	auto *hi = contain->getHordeContainInterface();
@@ -2542,6 +2559,7 @@ TEST_CASE("RAI-POW-4 review: healthy hordes with free slots produce the exclusiv
 	{
 		horde->setTeam(team);
 		REQUIRE(horde->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER));
+		a.advance(1); // pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order
 		auto *contain = horde->getContain();
 		REQUIRE(contain);
 		REQUIRE(!contain->getContainedItemsList()->empty());
@@ -2592,8 +2610,10 @@ TEST_CASE("RAI-POW-4 review: Attack Heal AoE snapshot resumes the decision reser
 	heal->initAsIfInCommandSetForTest(); // initialize the attached module before its first scheduled update
 	REQUIRE(heal->active());
 	a.advance(2);
-	REQUIRE(horde->getAIUpdateInterface()->aiAttackObject(enemy1, CMD_FROM_PLAYER));
-	REQUIRE(ally->getAIUpdateInterface()->aiAttackObject(enemy2, CMD_FROM_PLAYER));
+	// pin: accuracy/attack-approach-move-ability: the attack's first update writes the current victim (RW 0x75131F), not the order, and an attack order of the Necromancers, who have
+	// no weapon, ends at once: the victims are set here
+	horde->getAIUpdateInterface()->setCurrentVictim(enemy1);
+	ally->getAIUpdateInterface()->setCurrentVictim(enemy2);
 	REQUIRE(horde->getContain());
 	REQUIRE(ally->getContain());
 	for (Object *m : *horde->getContain()->getContainedItemsList())

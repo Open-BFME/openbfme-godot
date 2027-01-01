@@ -289,21 +289,7 @@ bool AptQuitMenu::cheatMouse(int kind, float x, float y)
 	}
 	if (cheatPageOpen())
 	{
-		if (m_cheatPage->mouse(kind, x, y))
-		{
-			return true;
-		}
-		// the page's band is the page's: a press there never reaches the menu's buttons under it; its own gadgets still take it from the gadget layer
-		if (kind != 0 && x >= OpenBFMEOptionsPage::kTabsLeft - 8 && x <= OpenBFMEOptionsPage::kPanelRight + 8 && y >= OpenBFMEOptionsPage::kTop - 8 &&
-			y <= OpenBFMEOptionsPage::kBottom + 8)
-		{
-			if (AptGadgetLayer *layer = windows().gadgetLayer())
-			{
-				layer->mouseButton(kind == 1);
-			}
-			return true;
-		}
-		return false;
+		return m_cheatPage->modalMouse(kind, x, y);
 	}
 	if (m_cheatLabel.empty())
 	{

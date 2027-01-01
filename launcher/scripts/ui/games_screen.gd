@@ -156,7 +156,10 @@ func open_picker(demo := false) -> void:
 
 ## folders: Paths.game_folders(); demo: the screenshots' made-up folders (Show folder stays enabled)
 func set_folders(f: Dictionary, demo := false) -> void:
-	_found_title.text = L10n.t("launcher.games_screen.found_caps") if f.found else L10n.t("launcher.games_screen.not_found_caps")
+	if f.source == "":
+		_found_title.text = L10n.t("launcher.play_screen.folders_unset").to_upper()
+	else:
+		_found_title.text = L10n.t("launcher.games_screen.found_caps") if f.found else L10n.t("launcher.games_screen.not_found_caps")
 	_verify_buttons.clear()
 	for c in _games.get_children() + _folders.get_children():
 		c.queue_free()

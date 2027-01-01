@@ -59,8 +59,8 @@ const char *const kStopRuntime =
 
 const char *const kStopNotPorted =
 	"[S-1103] not ported by lanes GARRISON-1 / GARRISON-2: HordeTransportContainDamage (5 templates, an unported module, S-140), the siege "
-	"tower's and the ladders' docking (SiegeDeploySpecialPower, SiegeAIUpdate, SiegeDockingBehavior, DynamicPortalBehaviour; the wall layer, S-164), the bridge layer (BridgeBehavior / "
-	"BridgeTowerBehavior / BridgeScaffoldBehavior, the pathfinder's bridge layers and destroyed bridges, S-362), the AI mood multipliers of the garrison range cap "
+	"tower's and the ladders' docking (SiegeDeploySpecialPower, SiegeAIUpdate, SiegeDockingBehavior, DynamicPortalBehaviour; the wall layer, S-164), the bridge layer (the "
+	"pathfinder's bridge layers and who stands on a falling bridge, S-161, S-362), the AI mood multipliers of the garrison range cap "
 	"(RW 0x6FF44A), the garrison pips (the exit / evacuate buttons: lane UI-1, S-1260), MSG_EVACUATE_CONTESTERS";
 
 const char *const kStopLink =
@@ -828,6 +828,19 @@ void GarrisonContain::removeObjectFromGarrisonPoint(Object *obj, int index)
 	}
 	m_points[(size_t)index] = GarrisonPoint();
 	--m_pointsInUse;
+}
+
+// RW 0x87B7E3 / BFME2 0x878547
+bool GarrisonContain::calcBestGarrisonPosition(Coord3D &out, const Coord3D &target) const
+{
+	const int condition = findConditionIndex();
+	const int index = findClosestFreeGarrisonPointIndex(condition, &target);
+	if (index == -1)
+	{
+		return false;
+	}
+	out = m_pointPositions[(size_t)condition][(size_t)index];
+	return true;
 }
 
 // RW 0x87B83E

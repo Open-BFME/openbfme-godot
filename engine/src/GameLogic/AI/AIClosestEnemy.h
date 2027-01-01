@@ -15,7 +15,7 @@
 //     (4) (0xC1D630, RW 0x660F1A), stealthed and undetected (0xC0F19C, RW 0x660D2C / 0x660D71), FLEE_OFF_MAP (0xC1D6A0, RW 0x6FF651), unless NO_VISION_TEST
 //     (0x100) canSee within the range (0xC1D66C, RW 0x6612AC), the attack-moving skirmish AI filter (0xC1D678, me's AI in state 0x21), CAN_ATTACK the
 //     possible-to-attack filter (0xC0F368, RW 0x660CA4: getAbleToAttackSpecificObject(ATTACK_NEW_TARGET, it, CMD_FROM_AI) possible or after moving).
-//   * No attack priority info: ThePartitionManager's closest object (RW 0xA39090) at distance type 1 (3D centres); with CAN_ATTACK it is adjusted for a horde
+//   * No attack priority info: ThePartitionManager's closest object (RW 0xA39090) at distance type 1 (the 2D bounding circle, RW 0x700A9B pushes 1); with CAN_ATTACK it is adjusted for a horde
 //     (RW 0x68D30E). The optional filter is not used on this path.
 //   * An info: the objects in range (RW 0xA39340, type 1, unsorted; every registered object when the range is 9000 (RW 0xC1D8E0) or more, RW 0xA39420),
 //     each scored in that order (see findClosestEnemy in the .cpp: priority, horde / contain maxima, DO_NOT_PICK_ME, open gates, walls, the edge distance,
@@ -26,8 +26,7 @@
 // The line of sight filter (RW 0x6616AC: the terrain line, TheTerrainLogic vslot 0x3C, and the pathfinder's view block RW 0x6F4F9D) is ported (lane LOS-1,
 // GameLogic/Combat/CombatLineOfSight.h).
 // INFERENCE / NOT PORTED (stop S-326, reported): the reject-buildings filter's contain answer (contain vslot 0x4C, the
-// apparent controlling player) is not ported (an uncontrolled contained structure is refused); the attack-moving skirmish AI filter needs AI state 0x21
-// (AIAttackMoveToState), which the port's attack-move does not use (S-328), so it is never linked; the CONTESTING_BUILDING branch (contain vslot 0xDC)
+// apparent controlling player) is not ported (an uncontrolled contained structure is refused); the CONTESTING_BUILDING branch (contain vslot 0xDC)
 // has no setter in the port; the friendly-fire crowd query is distance type 4 (RW 0xA3C7D0 -> RW 0xAD2CE0, S-1020): with AIData ArtilleryMaxFriendlyFire
 // 1.0 or more and a hit of max health 1 or more it cannot refuse (the hit overlaps its own position, so the non-allied sum holds its max health), otherwise
 // it is reported and passes; Object + 0x458 bit 3 is never set in the port.
@@ -64,6 +63,8 @@ Object *findClosestEnemy(Object &me, const Coord3D &pos, float range, unsigned q
 // Building filters shared with melee reacquisition (BFME2 RVAs 0x261B7E / 0x261246).
 bool allowsBuildingTarget(const Object &seeker, Object &target);
 bool isSignificantBuildingTarget(Object &target);
+// RW 0x660D71 (the filter RW 0xC0F19C): the scan of `seeker` sees `target` (not hidden by stealth; a computer player's also while it fires)
+bool allowsStealthTarget(const Object &seeker, Object &target);
 // RW 0x701443
 Object *findClosestEnemy(Object &me, float range, unsigned qualifiers, const AttackPriorityInfo *info, PartitionFilter *optionalFilter, int arg);
 // lane BFME2CAMP1: RW 0x700F52(area, me, info), the attack-area state's search: isAbleToAttack false: none. The filters, linked in RW's order: the ENEMIES head

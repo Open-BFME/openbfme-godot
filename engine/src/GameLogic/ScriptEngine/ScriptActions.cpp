@@ -14,6 +14,7 @@
 #include "GameClient/MapChunks.h"
 #include "GameLogic/AI/AICommandSink.h"
 #include "GameLogic/Damage.h"
+#include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
@@ -743,7 +744,9 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 			// INFERENCE (S-1180): retail gives the TEAM to the player (RW 0x7A00DA); the port moves its members to the player's default team, which
 			// runs the same owner change per object; the members then go idle (RW 0x5E821A)
 			engine.note("[S-1180] TEAM_TRANSFER_TO_PLAYER moves the members to the player's default team");
-			for (Object *o : ScriptConditions::members(*tm))
+			const std::vector<Object *> members = ScriptConditions::members(*tm);
+			logic.economy().handOverTeamCommandPoints(tm->getControllingPlayer(), p, members);
+			for (Object *o : members)
 			{
 				o->setTeam(p->getDefaultTeam());
 				AICommand idle;
@@ -910,7 +913,8 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 		return;
 	}
 	if (executeUnitAction(engine, a, name) || executeOrderAction(engine, a, name) || executeCampaignAction(engine, a, name) || executeSiegeAction(engine, a, name) ||
-		executeThreatFinderAction(engine, a, name)) // PORT 17 (issue #73): case 556, RW 0x7C68AA
+		executeThreatFinderAction(engine, a, name) || // PORT 17 (issue #73): case 556, RW 0x7C68AA
+		executeCaveAction(engine, a, name))
 	{
 		return;
 	}

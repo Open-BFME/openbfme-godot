@@ -316,11 +316,11 @@ TEST_CASE("scale command points: GameInfo, NetPacket, LANLobby, and Replay round
 	CHECK_FALSE(NetPacket::readGameInfo(rBad, badOut, &error, false, true, true, true, true));
 	CHECK(error == "GameInfo Command Point Scaling is Open Play only");
 
-	// 16-slot extended LANLobby START (v15) with scaleCommandPoints = true
+	// 16-slot extended LANLobby START (v17) with scaleCommandPoints = true
 	LobbyStart wide = start;
 	wide.game.game.mapStartCount = 16;
 	const std::vector<std::uint8_t> wideBytes = LANLobby::encodeStart(wide);
-	CHECK(wideBytes[3] == 15);
+	CHECK(wideBytes[3] == 17);
 	LobbyStart wideOut;
 	REQUIRE_MESSAGE(LANLobby::decodeStart(wideBytes, wideOut, &error), error);
 	CHECK(wideOut.game.game.scaleCommandPoints);

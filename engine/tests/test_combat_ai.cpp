@@ -18,9 +18,10 @@ TEST_CASE("combat ai: an attack order walks to the victim, swings until it dies,
 	CHECK_FALSE(ai->isAttacking());
 	REQUIRE(ai->aiAttackObject(v, CMD_FROM_PLAYER));
 	CHECK(ai->isAttacking());
-	CHECK(ai->currentVictimId() == vid);
+	CHECK(ai->stateMachine().goalObjectID() == vid);
 	// the unit walks (55 per second = 11 per frame) the 100 units less its reach, the first hit lands after the pre-attack
 	w.frames(3);
+	CHECK(ai->currentVictimId() == vid); // AI + 0x40, written by the attack state's update (RW 0x75131F), not by the order (RW 0x66BD33)
 	CHECK(a->getPosition()->x > 300.0f);
 	CHECK(w.health(v) == 100.0f);
 	w.runUntil([&] { return w.byId(vid) == nullptr; }, 400);
@@ -37,7 +38,7 @@ TEST_CASE("combat ai: an attack order walks to the victim, swings until it dies,
 	CHECK(a->getPosition()->x < 400.0f);
 }
 
-TEST_CASE("combat ai: an attack order on an ally, on a dead object or by a unit without a weapon is refused")
+TEST_CASE("combat ai: privateAttackObject (RW 0x66BD33) asks neither the relationship nor the target's life: an ally is attacked, a dead victim or no weapon ends the attack at once")
 {
 	CombatWorld w;
 	w.combat().setAutoAcquireEnabled(false);
@@ -46,13 +47,20 @@ TEST_CASE("combat ai: an attack order on an ally, on a dead object or by a unit 
 	Object *enemy = w.unit("Dummy", 'B', 400, 300);
 	Object *unarmed = w.unit("Dummy", 'A', 250, 300);
 	w.frames(2);
-	CHECK_FALSE(a->getAIUpdateInterface()->aiAttackObject(ally, CMD_FROM_PLAYER));      // an ally is no target
-	CHECK(a->getAIUpdateInterface()->aiForceAttackObject(ally, CMD_FROM_PLAYER));       // unless the player forces it
-	a->getAIUpdateInterface()->aiIdle(CMD_FROM_PLAYER);
-	CHECK_FALSE(unarmed->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER)); // no weapon
+	AIUpdateInterface *ai = a->getAIUpdateInterface();
+	// the player's client sends the order for enemies only (CommandXlat); the order itself is taken, by the plain and by the forced command
+	CHECK(ai->aiAttackObject(ally, CMD_FROM_PLAYER));
+	CHECK(ai->isAttacking());
+	ai->aiIdle(CMD_FROM_PLAYER);
+	CHECK(ai->aiForceAttackObject(ally, CMD_FROM_PLAYER));
+	CHECK(ai->isAttacking());
+	ai->aiIdle(CMD_FROM_PLAYER);
+	CHECK(unarmed->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER)); // no weapon: the attack state fails on entry (RW 0x74CED6)
+	CHECK(unarmed->getAIUpdateInterface()->isIdle());
 	enemy->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
-	CHECK_FALSE(a->getAIUpdateInterface()->aiAttackObject(enemy, CMD_FROM_PLAYER));       // already dead
-	CHECK(a->getAIUpdateInterface()->isIdle());
+	CHECK(ai->aiAttackObject(enemy, CMD_FROM_PLAYER)); // already dead: the same (RW 0x74D0C3)
+	CHECK(ai->isIdle());
+	CHECK_FALSE(ai->aiAttackObject(nullptr, CMD_FROM_PLAYER));
 }
 
 TEST_CASE("combat ai: the idle scan - an enemy in the vision range is attacked on sight, one outside it and an ally are not, the scan can be switched off")
@@ -134,7 +142,7 @@ TEST_CASE("combat ai: attack-move marches to the goal, attacks the enemy it meet
 	// then the march goes on to (600, 300)
 	w.runUntil([&] { return std::hypot(a->getPosition()->x - 600.0f, a->getPosition()->y - 300.0f) < 15.0f; }, 300);
 	CHECK(std::hypot(a->getPosition()->x - 600.0f, a->getPosition()->y - 300.0f) < 15.0f);
-	w.frames(25); // the move completes, the idle state ends the march
+	w.frames(25); // the move completes, the attack-move state ends
 	CHECK(a->getAIUpdateInterface()->isIdle());
 	CHECK_FALSE(a->getAIUpdateInterface()->attackMoveActive());
 }
@@ -145,13 +153,13 @@ TEST_CASE("combat ai: a plain move order cancels an attack-move")
 	w.combat().setAutoAcquireEnabled(false);
 	Object *a = w.unit("Slasher", 'A', 100, 300);
 	w.frames(2);
-	a->getAIUpdateInterface()->armAttackMove(Coord3D{ 500.0f, 300.0f, 0.0f });
+	REQUIRE(a->getAIUpdateInterface()->aiAttackMoveToPosition(Coord3D{ 500.0f, 300.0f, 0.0f }, CMD_FROM_PLAYER));
 	CHECK(a->getAIUpdateInterface()->attackMoveActive());
 	a->getAIUpdateInterface()->aiMoveToPosition(Coord3D{ 200.0f, 300.0f, 0.0f }, CMD_FROM_PLAYER);
 	CHECK_FALSE(a->getAIUpdateInterface()->attackMoveActive());
 }
 
-TEST_CASE("combat ai: the attack commands go through the command list (select, MSG_DO_ATTACK_OBJECT) and are counted; a force attack on an ally is accepted, a plain one is not")
+TEST_CASE("combat ai: the attack commands go through the command list (select, MSG_DO_ATTACK_OBJECT) and are counted; the logic takes a plain attack on an ally as it takes a forced one")
 {
 	CombatWorld w;
 	w.combat().setAutoAcquireEnabled(false);
@@ -162,27 +170,29 @@ TEST_CASE("combat ai: the attack commands go through the command list (select, M
 	w.frames(2);
 	w.select(alice, { a });
 	w.attackMessage(alice, enemy);
-	w.frames(1);
+	w.frames(2); // the order, then the attack state's first update, which names the victim
 	CHECK(w.aiCommands.stats().attacks == 1);
 	CHECK(w.aiCommands.stats().attackOrdersAccepted == 1);
 	CHECK(a->getAIUpdateInterface()->isAttacking());
 	CHECK(a->getAIUpdateInterface()->currentVictimId() == enemy->getID());
 	w.attackMessage(alice, ally);
-	w.frames(1);
+	w.frames(2);
 	CHECK(w.aiCommands.stats().attacks == 2);
-	CHECK(w.aiCommands.stats().attackOrdersAccepted == 1); // refused: the ally is no enemy
-	CHECK(a->getAIUpdateInterface()->currentVictimId() == enemy->getID());
+	CHECK(w.aiCommands.stats().attackOrdersAccepted == 2); // RW 0x77208A asks nothing for a unit that is no giant bird; the client sends no such order
+	CHECK(a->getAIUpdateInterface()->currentVictimId() == ally->getID());
+	w.attackMessage(alice, enemy);
 	w.attackMessage(alice, ally, MSG_DO_FORCE_ATTACK_OBJECT);
-	w.frames(1);
+	w.frames(2);
+	CHECK(w.aiCommands.stats().attacks == 3);
 	CHECK(w.aiCommands.stats().forceAttacks == 1);
-	CHECK(w.aiCommands.stats().attackOrdersAccepted == 2);
+	CHECK(w.aiCommands.stats().attackOrdersAccepted == 4);
 	CHECK(a->getAIUpdateInterface()->currentVictimId() == ally->getID());
 	// an order for a victim that does not exist is dropped without a trace on the unit
 	GameMessage gone(MSG_DO_ATTACK_OBJECT, alice);
 	gone.appendObjectIDArgument(99999);
 	w.send(gone);
 	w.frames(1);
-	CHECK(w.aiCommands.stats().attackOrdersAccepted == 2);
+	CHECK(w.aiCommands.stats().attackOrdersAccepted == 4);
 	// only the player's own selection obeys: Bob cannot order Alice's unit
 	GameMessage bob(MSG_DO_ATTACK_OBJECT, w.playerIndex("Bob"));
 	bob.appendObjectIDArgument(enemy->getID());

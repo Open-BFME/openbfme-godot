@@ -15,6 +15,7 @@
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
 #include "GameLogic/AttributeModifiers.h"
 #include "GameLogic/Damage.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/EconomySettings.h"
 #include "GameLogic/ExperienceLevels.h"
@@ -472,6 +473,7 @@ TEST_CASE("xp retail: the level 2 DAMAGE_ADD reaches the soldier's sword hit (Da
 		bool victimFlankedBySource() override { return false; }
 		bool sourceFlankedByVictim() override { return false; }
 		bool weaponSourceIsVictim() override { return false; }
+		bool suicideWeaponKillsItsShooter() override { return CombatEditionRules::suicideWeaponKillsItsShooter(GameEdition::RotWK201); }
 		std::uint32_t sourcePlayerMask() override { return 1u; }
 		unsigned weaponSourceID() override { return source->getID(); }
 	} host;

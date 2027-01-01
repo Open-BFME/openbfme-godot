@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Damage vocabulary: the damage types, death types, damage FX types and the Weapon-side enumerations the damage
 // pipeline and the INI blocks share. Port of ZH GameEngine/Include/GameLogic/Damage.h with RotWK's lists. Lane WEAPON-1.
@@ -192,6 +193,8 @@ public:
 	virtual bool victimFlankedBySource() = 0;
 	virtual bool sourceFlankedByVictim() = 0;
 	virtual bool weaponSourceIsVictim() = 0;
+	// RotWK: a SUICIDE weapon that hits its own shooter kills it; BFME2 1.06: it does not (CombatEditionRules::suicideWeaponKillsItsShooter)
+	virtual bool suicideWeaponKillsItsShooter() = 0;
 	virtual std::uint32_t sourcePlayerMask() = 0;
 	virtual unsigned weaponSourceID() = 0;
 	// lane RULES-1, OpenBFME (not retail): the source's Legendary Heroes damage dealt factor (GameLogic/LegendaryHeroesGame.h); 1.0 for every retail game

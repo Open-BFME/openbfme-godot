@@ -167,18 +167,21 @@ TEST_CASE("camp1 CampaignProgress: the difficulty character (RW 0x91C108), the n
 	CHECK(error.find("campaign progress") == 0);
 }
 
-TEST_CASE("camp1 retail: RotWK's TheLinearCampaignManager holds the expansion legend's three campaigns first; ANGMAR_CAMPAIGN is the eight Angmar missions")
+TEST_CASE("camp1 retail: RotWK's TheLinearCampaignManager holds only the expansion legend's three campaigns; ANGMAR_CAMPAIGN is the eight Angmar missions")
 {
 	OPENBFME_REQUIRE_START(s);
 	const LinearCampaignManager &m = s->world->linearCampaigns();
+	CHECK(m.edition() == GameEdition::RotWK201);
 	std::vector<std::string> names;
 	for (const LinearCampaign &c : m.campaigns())
 	{
+		CHECK(c.sourceEdition == GameEdition::RotWK201);
 		names.push_back(c.name);
 	}
-	// subsystemlegendexpansion1.ini: LinearCampaignManager InitFile = Data\INI\LinearCampaignExpansion1.ini; lane BFME2CAMP1 (OpenBFME addition):
-	// BFME2's legend's LinearCampaign.ini (GOOD / EVIL_CAMPAIGN) is loaded after them, so RotWK's three keep their positions
-	CHECK(names == std::vector<std::string>{ "ANGMAR_CAMPAIGN", "ANGMAR_CAMPAIGN_DEMO", "ANGMAR_BONUS_CAMPAIGN", "GOOD_CAMPAIGN", "EVIL_CAMPAIGN" });
+	// RotWK's expansion legend names LinearCampaignExpansion1.ini; BFME2's base-game campaigns are loaded only by BFME2's own legend.
+	CHECK(names == std::vector<std::string>{ "ANGMAR_CAMPAIGN", "ANGMAR_CAMPAIGN_DEMO", "ANGMAR_BONUS_CAMPAIGN" });
+	CHECK(m.find("GOOD_CAMPAIGN") == nullptr);
+	CHECK(m.find("EVIL_CAMPAIGN") == nullptr);
 	const LinearCampaign *a = m.find("ANGMAR_CAMPAIGN");
 	REQUIRE(a != nullptr);
 	std::vector<std::string> maps;

@@ -10,6 +10,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/DozerAIUpdate.h"
+#include "GameLogic/Module/HordeWorkerAIUpdate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 
@@ -35,8 +36,13 @@ void RepairSpecialPower::doSpecialPowerAtObject(Object *target, unsigned)
 	{
 		return;
 	}
-	// RW 0x7714C1 aiRepair(structure, CMD_FROM_PLAYER): AI command 0x13; DozerAIUpdate's aiDoCommand runs it as DozerAIUpdate::repair (RW 0x88BD8D); any other AI
-	// class has no case for it
+	// RW 0x7714C1 aiRepair(structure, CMD_FROM_PLAYER): AI command 0x13; DozerAIUpdate's aiDoCommand runs it as DozerAIUpdate::repair (RW 0x88BD8D), HordeWorkerAIUpdate's as
+	// its own (RW 0x89E884); any other AI class has no case for it
+	if (HordeWorkerAIUpdate *workers = dynamic_cast<HordeWorkerAIUpdate *>(ai)) // its own aiDoCommand case (RW 0x89EA56)
+	{
+		m_repairs += workers->aiRepair(*structure, CMD_FROM_PLAYER) ? 1u : 0u;
+		return;
+	}
 	DozerAIUpdate *dozer = dynamic_cast<DozerAIUpdate *>(ai);
 	if (dozer && ai->acceptCommand(CMD_FROM_PLAYER, 0x13) && dozer->repair(*structure))
 	{

@@ -119,10 +119,13 @@ std::vector<std::string> CommandLogLoad::stopLines()
 		"in memory and loads it back when the chosen save is refused (OpenBFME's: retail returns to the shell). The command log stays the replay so far "
 		"and the cross-check of the verify mode (off by default). A snapshot the game refuses fails the save, named (no log-only fallback)");
 	lines.push_back("[S-5011] saves: after a snapshot load the client gets each object's whole model condition set and a flush (INFERENCE: retail's loaded "
-		"drawables are made from the loaded objects, ZH GameClient::xfer) and the buffs of the BuffNugget and the particle systems of the effects, without their "
-		"particles (the save's CLNT part, ClientSaveState.h); not given back: the EnteringStateFX of a state no drawn frame had shown before the "
-		"save, the drawables' module / sub object visibility requests of upgrades and scripts, Create-a-Hero colours set after the object's creation, a "
-		"disguised object's look, sounds and animations in flight, the client's own state (camera, selection, the control bar)");
+		"drawables are made from the loaded objects, ZH GameClient::xfer), then the lasting parts requests of upgrades and scripts kept with the object "
+		"(module and permanent sub object visibility, upgrade textures; Object::xfer version 6) and the buffs of the BuffNugget and the particle systems of the "
+		"effects, without their particles (the save's CLNT part, ClientSaveState.h); not given back: the EnteringStateFX of a state no drawn frame had shown "
+		"before the save, a script's plain sub object requests, "
+		"Create-a-Hero colours set after the object's creation, a disguised object's look, what a state script asked for good in a state the object has left "
+		"since, requests of one object past 512 parts or 512 upgrade textures, lasers, sounds and animations in "
+		"flight, the client's own state (camera, selection, the control bar)");
 	lines.push_back("[S-5012] saves: loading a save shows retail's picture screen with a film still (GameLogic::getLoadScreen RW 0x626A87 with a save loading: "
 		"StillImage_Film01 .. 21, the ring, GUI:Loading) for a campaign mission and a skirmish (INFERENCE: GameLogic + 0x114 is 0 when no lobby ran, so a "
 		"skirmish gets the picture screen too); the AudioSettings' LoadScreenMusic retail passes there is not played; an earlier alpha's log-only save "

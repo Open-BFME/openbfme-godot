@@ -208,8 +208,9 @@ TEST_CASE("los1 idle: with auto-acquire on, Haldir and an orc on either side of 
 	g.game->advance(10.0);
 	CHECK(haldir->getBodyModule()->getHealth() == haldirFull);
 	CHECK(orc->getBodyModule()->getHealth() == orcFull);
-	CHECK_FALSE(haldir->getAIUpdateInterface()->isAttacking());
-	CHECK_FALSE(orc->getAIUpdateInterface()->isAttacking());
+	// (not isAttacking: a guarding unit, as the hero is by itself, always answers it with yes, RW 0x8BD372)
+	CHECK(haldir->getAIUpdateInterface()->currentVictim() == nullptr);
+	CHECK(orc->getAIUpdateInterface()->currentVictim() == nullptr);
 	// the same two on flat ground, as far apart: the fight starts
 	Object *haldir2 = placeAt(logic, "ElvenHaldir", g.men, kPlainX, kPlainA);
 	Object *orc2 = placeAt(logic, "MordorFighter", g.mordor, kPlainX, kPlainB);

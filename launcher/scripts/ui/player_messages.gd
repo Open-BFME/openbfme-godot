@@ -2,15 +2,24 @@ extends RefCounted
 
 const SocialClient := preload("res://scripts/net/social_client.gd")
 const L10n := preload("res://scripts/l10n/l10n.gd")
+const Paths := preload("res://scripts/ui/paths.gd")
 
 const ID_DISK := "launcher.player_messages.disk"
 const ID_VERIFY := "launcher.player_messages.verify"
 const ID_UPDATE_VERIFY := "launcher.player_messages.update_verify"
+const ID_TRANSLOCATED := "launcher.updater.translocated"
 
-enum Operation { GENERAL, UPDATE_CHECK, DOWNLOAD, SIGN_IN, LOBBY }
+## GUIDANCE: the text is the launcher's own catalog text saying what is missing and what to do; it is shown as it is,
+## without the home folder
+enum Operation { GENERAL, UPDATE_CHECK, DOWNLOAD, SIGN_IN, LOBBY, GUIDANCE }
 
 
 static func error_text(detail: String, operation := Operation.GENERAL) -> String:
+	if operation == Operation.GUIDANCE:
+		return Paths.scrub(detail)
+	# macOS runs the launcher from a temporary copy: the player has to move the folder, and trying again never helps
+	if detail.contains(L10n.t(ID_TRANSLOCATED)):
+		return L10n.t(ID_TRANSLOCATED)
 	var lower := detail.to_lower()
 	if operation == Operation.SIGN_IN:
 		return social_error(detail, operation)
@@ -43,6 +52,8 @@ static func status_text(detail: String, operation := Operation.GENERAL) -> Strin
 		return L10n.t("launcher.player_messages.status_verify")
 	if player == L10n.t(ID_UPDATE_VERIFY):
 		return L10n.t("launcher.player_messages.status_update_verify")
+	if player == L10n.t(ID_TRANSLOCATED):
+		return L10n.t("launcher.main.translocated_off")
 	if operation == Operation.UPDATE_CHECK:
 		return L10n.t("launcher.player_messages.status_update_check")
 	return player

@@ -41,8 +41,8 @@ inline std::vector<std::string> lines()
 		"retail behaviour on that point was not verified in a running game)",
 		"[S-260] SalvageCrateCollide (RW create 0x651052, data 0x655980) is ported (lane MODCOMPAT-MOD1: onCollide RW 0x8C06B6, isValidToExecute RW 0x8C080B / "
 		"0x8C145D, executeCrateBehavior RW 0x8C158B): a unit that touches a crate gains a level, gets its player's upgrade or pays its player the crate's money "
-		"(the multiplayer money multiplier and the handicap as RW 0x8C148B), and the crate is destroyed. Not ported: the crate's contacts come from AIWorld's "
-		"crate pass (each crate against the overlapping AI objects, not RW's collision manager: S-780); the \"GUI:GainRank\" floating text and the ExecuteAnimation "
+		"(the multiplayer money multiplier and the handicap as RW 0x8C148B), and the crate is destroyed. Not ported: in Enhanced mode the crate's contacts come from "
+		"AIWorld's crate pass (each crate against the overlapping AI objects, not RW's collision manager: S-780); the \"GUI:GainRank\" floating text and the ExecuteAnimation "
 		"(client) are not shown; the porter / banner branch (RW 0x8C168D) is unreachable in 2.01 and not ported" };
 }
 } // namespace EconomyStops

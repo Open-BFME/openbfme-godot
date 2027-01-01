@@ -286,6 +286,25 @@ AudioHandle playSoundForPlayer(const std::string &n, int player)
 	return AHSV_Error;
 }
 
+AudioHandle playMiscSoundForPlayer(const std::string &miscFieldName, int player)
+{
+	AudioManager *mgr = nullptr;
+	switch (route(Binding::Manager, [miscFieldName, player]() { playMiscSoundForPlayer(miscFieldName, player); }, &mgr))
+	{
+	case Route::Run:
+	{
+		const std::string &eventName = mgr->miscAudio(miscFieldName);
+		return eventName.empty() ? AHSV_Error : mgr->playSoundForPlayer(eventName, player);
+	}
+	case Route::Deferred:
+		return AHSV_Error; // S-814: played on the audio owner at the next idle point
+	case Route::Unbound:
+		break;
+	}
+	g_without.fetch_add(1, std::memory_order_relaxed);
+	return AHSV_Error;
+}
+
 AudioHandle playSoundForDrawable(const std::string &n, std::uint32_t id, int player)
 {
 	AudioManager *mgr = nullptr;

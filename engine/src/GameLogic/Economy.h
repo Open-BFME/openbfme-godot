@@ -74,6 +74,9 @@ public:
 	// the common tail of AutoDeposit / bounty income (RW 0x89DC9C .. 0x89DCE5): `amount` as a float already times the bonuses -> the multiplayer money
 	// multiplier (x87 fmul) -> cvttss2si -> the handicap
 	int applyIncomeMultipliers(const Player &owner, float amountF) const;
+	// AutoDepositUpdate::update's payment (RW 0x89DC9C .. 0x89DCE5 / BFME2 0x89A4E3 .. 0x89A542): DepositAmount * bonus through the multiplayer multiplier
+	// and the handicap; the two games truncate it differently (EconomyEditionRules.h)
+	int autoDepositAmount(const Player &owner, int depositAmount, float bonus) const;
 	// RW 0x6AA858 (PlayerEconomyHost): the campaign handicap, identity in a skirmish
 	int applyHandicapMoney(const Player &player, int amount) const override;
 
@@ -92,6 +95,15 @@ public:
 	int commandPointBonusOf(const Object &obj) const;                // RW 0x6A7C01
 	void objectGained(Player &player, const Object &obj);            // RW 0x6AA56D
 	void objectLost(Player &player, const Object &obj);              // RW 0x6AA590
+	// RW 0x6914B7 / BFME2 0x690DBB: `from` loses the object and `to` gains it, both without looking at the object's `counted` byte; with `contents` (RotWK's
+	// third argument, always so in BFME2) everything the object contains goes the same way
+	void moveCommandPoints(Player &from, Player &to, const Object &obj, bool contents);
+	// The places that hand objects over call this beside Object::setTeam: in BFME2 it moves the command points with the contents, a horde's members with their
+	// horde alone (status HORDE_MEMBER, BFME2 0x6AEBE7 and 0x7BD8E6); in RotWK the owner change has moved them (EconomyEditionRules.h)
+	void handOverCommandPoints(Player *from, Player *to, const Object &obj);
+	// The same for a team given to another player (BFME2 0x79D9AE .. 0x79D9C9): each member that is no horde container. RotWK's twin (RW 0x7A010A .. 0x7A0127)
+	// does this too; the port's stand-in there is the owner change of each member's setTeam (S-1180)
+	void handOverTeamCommandPoints(Player *from, Player *to, const std::vector<Object *> &members);
 	int commandPointLimit(const Player &player) const override;      // RW 0x6A7B9F
 	bool canAffordCommandPoints(const Player &player, const ThingTemplate &tt) const override; // RW 0x6A7F79
 	// lane UPGRADE-1 (PlayerEconomyHost): RW 0x6AE483 / 0x6AE546 walk the player's teams' members; here the objects of the logic list the player controls, in

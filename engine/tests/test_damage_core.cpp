@@ -10,6 +10,7 @@
 #include "GameLogic/Armor.h"
 #include "GameLogic/ArmorSet.h"
 #include "GameLogic/Damage.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/DamageFX.h"
 #include "GameLogic/Weapon.h"
 #include "GameLogic/WeaponNugget.h"
@@ -531,6 +532,7 @@ struct NuggetHost : NuggetDamageHost
 	bool sourceFlanked = false;
 	bool selfHit = false;
 	bool forceKill = false;
+	GameEdition edition = GameEdition::RotWK201;
 	bool hasVictim() override { return victim; }
 	float victimDistanceSqr2D(const Coord3D &) override { return distSqr; }
 	Coord3D victimPosition() override { return victimPos; }
@@ -553,6 +555,7 @@ struct NuggetHost : NuggetDamageHost
 	bool victimFlankedBySource() override { return victimFlanked; }
 	bool sourceFlankedByVictim() override { return sourceFlanked; }
 	bool weaponSourceIsVictim() override { return selfHit; }
+	bool suicideWeaponKillsItsShooter() override { return CombatEditionRules::suicideWeaponKillsItsShooter(edition); }
 	std::uint32_t sourcePlayerMask() override { return 4; }
 	unsigned weaponSourceID() override { return 9; }
 };

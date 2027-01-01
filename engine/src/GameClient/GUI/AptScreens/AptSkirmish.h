@@ -72,6 +72,8 @@ public:
 	// RW 0x927FEF (AptSkirmish's vtable slot at 0xC7E898, run when the screen goes): the lobby's game into the current profile's entries (RW 0x821EBD: the
 	// map, the game and the hero indexes), then the preferences' write. Also before a profile change (RW 0x9293F5 at 0x929440)
 	void keepGame();
+	// A restart needs the map callbacks while LoadScreen is up, without saving resolved random choices.
+	bool restoreRestartPreview(const SkirmishGameInfo &game, std::string &error);
 	void runShutdown(bool *immediate) override;
 	const std::string &lastError() const { return m_error; }
 	// How often the movie sent AptSkirmish::OnInitialized.
@@ -161,6 +163,7 @@ public:
 	// WOTR2 milestone 8 (tests): `slot`'s start region set directly (the scripted LAN war: each player its own slot; retail's preview click goes to the
 	// next slot without a start, clickRegion); the change goes to the host / the players as any slot change. False when the region is not selectable
 	bool pickStartRegion(int slot, int region);
+	bool setSlotPreorder(int slot, bool preorder);
 	GameWindow *scenarioCombo() const { return m_scenarioCombo; }
 	// lane WOTR-2: the strategic setup's map preview (AptMapPreview's LivingWorld gadget, + 0x68). A strategic slot's start position is a region index of
 	// the selected scenario's region campaign (RW 0x60E8DB(startPos)). The device draws the map in the gadget's rectangle and reports the region under
@@ -181,7 +184,8 @@ public:
 		return m_scenarioDescription;
 	}
 	const LivingWorldSetupCampaign *strategicCampaign() const;
-	bool regionSelectable(int region) const;  // RW 0x975D3F / 0x97572C: an enabled region outside DisallowStartInRegions, not a historical scenario
+	bool startRegionValid(int region) const;  // RW 0x975D3F / 0x97572C: an enabled region outside DisallowStartInRegions
+	bool regionSelectable(int region) const;  // the same, and not a historical scenario (RW 0x975942)
 	void hoverRegion(int region);             // RW 0x976D64 (-1: the mouse left every region)
 	bool clickRegion(int region, bool left);  // true when the click was taken
 	// the regions the preview fills in a slot's MultiplayerColor (RW 0x9770CF): the slot's start region with the whole OwnershipSet it lies in. `home`: ringed
@@ -213,6 +217,9 @@ protected:
 	AptSkirmish(WindowManager &windows, Shell &shell, ShellEnvironment &environment, const char *filename, const char *codePrefix, bool lan);
 	// after the local player changed a slot or the map through the gadgets (the LAN lobby sends it on)
 	virtual void lobbyChanged() {}
+	// the host chose a scenario or a map, the one it had too: every start position is gone (RW 0x8405DC, BFME2 decomp MpOwnerSelectMap). The online lobby,
+	// where a player's own slot is not the host's to send, passes it on by name with the next lobbyChanged
+	bool m_startsReset = false;
 	virtual void fitSlotsToMap(); ///< a network host chose another map (before lobbyChanged): GameInfo::adjustSlotsForMap
 	// may the local player change the slot's combos (-1: the map); a slot it may not is shown disabled
 	virtual bool lobbyEditable(int slot) const
@@ -388,6 +395,7 @@ private:
 	void setGameMapType(const std::string &type);
 	// lane UI-6: RW 0x9288D0 at 0x9289AD: the profile's kept game of `mode` (0 skirmish, 1 War of the Ring) instead of the defaults
 	void restoreGame(int mode);
+	void restoreScenario(int campaignIndex); // the kept game's War of the Ring scenario (SI), with its start regions
 	// lane UI-6 review: InitTheGame again for the profile now current (a new, changed or surviving profile): the defaults, then its kept game
 	void reloadGameForProfile();
 	// OpenBFME's own profile keys beside RotWK's record: the Legendary Heroes factor and the slots' Create-a-Hero choices (by unique id)
@@ -397,6 +405,7 @@ private:
 	// screen keeps is dropped when its window no longer exists)
 
 	ShellEnvironment &m_env;
+	bool m_restartPreview = false;
 	std::unique_ptr<SkirmishGameSetup> m_setup;
 	std::unique_ptr<class AptStats> m_statsPage; // lane ONLINEHUB-1: the profile page's statistics (Stats.swf, GUI/AptScreens/AptStats.h)
 	std::unique_ptr<SkirmishProfileStore> m_ownProfiles;

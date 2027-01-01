@@ -3,8 +3,8 @@
 //
 // The games ship many unit models three times: X, XM and XL (GUMAArms_SKN, GUMAArms_SKNM, GUMAArms_SKNL), each with fewer triangles. Retail picks
 // one of them for the whole game from the Model Detail setting. This file holds the rule of OpenBFME's renderer, which picks per instance and per
-// frame: the most detailed version whose average triangle still covers a pixel. Triangles smaller than a pixel cost the graphics card as much as
-// large ones and cannot be seen. The rule needs no model name, size or distance.
+// frame: the most detailed version whose average triangle still covers a few pixels (W3D_MODEL_LEVEL_PIXELS). Smaller triangles cost the graphics card as
+// much as large ones, and nobody sees them. The rule needs no model name, size or distance.
 //
 // Presentation only: the simulation has its own asset manager and never asks for a level.
 
@@ -20,6 +20,11 @@
 
 constexpr int W3D_MODEL_LEVELS = 3;                                      // the full model, M and L
 constexpr const char *W3D_MODEL_LEVEL_LETTERS[W3D_MODEL_LEVELS] = { "", "m", "l" }; // appended to the model's name
+
+// How many pixels of the picture, and texels of a shadow map, a version's average triangle has to cover. In the picture no difference between the versions was
+// seen below 4 pixels (docs/performance/2026-12-28-model-levels-earlier.md); a shadow map keeps the outline to the texel, because the picture magnifies it.
+constexpr double W3D_MODEL_LEVEL_PIXELS = 4.0;
+constexpr double W3D_MODEL_LEVEL_TEXELS = 1.0;
 
 // Adds the surface of a mesh in the bind pose to `area`, in square model units. A rigid mesh hangs on `bone`; a skin brings its own bones. False, and
 // `area` as it was, when one of them is not in the skeleton: a mod's file may name one, and nothing before this rejects it.
@@ -52,12 +57,12 @@ public:
 	// False when the version has no surface or is no lighter than the one before it (the games ship some M files that equal the full model)
 	bool Add(std::size_t triangles, double area);
 	int Count() const { return Levels; }
-	double PixelsPerUnit(int level) const; // the smallest scale at which the version's average triangle covers a pixel
-	// The first version whose average triangle covers at least one pixel at `pixelsPerUnit`, else the last one
-	int Choose(double pixelsPerUnit) const;
+	double PixelsPerUnit(int level, double pixels) const; // the smallest scale at which the version's average triangle covers `pixels`
+	// The first version whose average triangle covers at least `pixels` at `pixelsPerUnit`, else the last one
+	int Choose(double pixelsPerUnit, double pixels) const;
 
 private:
 	int Levels = 0;
 	std::size_t Triangles[W3D_MODEL_LEVELS] = {};
-	double PixelsPerUnit2[W3D_MODEL_LEVELS] = {}; // at this square scale and above, the average triangle covers a pixel
+	double PixelsPerUnit2[W3D_MODEL_LEVELS] = {}; // at this square scale the average triangle covers one pixel
 };

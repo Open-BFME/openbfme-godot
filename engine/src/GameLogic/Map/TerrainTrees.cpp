@@ -4,6 +4,8 @@
 
 #include "GameLogic/Map/TerrainTrees.h"
 
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "Common/Xfer.h"
@@ -299,7 +301,7 @@ void TerrainTrees::toppleTree(Record &tree, const Coord3D &from, const Object *s
 	if (critter >= 0)
 	{
 		PartitionFilterFn kind([](Object &obj) { return obj.isKindOf((unsigned)critter); });
-		const PartitionHits hits = m_logic.partition().iterateObjectsInRange(tree.position, kCritterRadius, FROM_CENTER_3D, { &kind }, ITER_FASTEST);
+		const PartitionHits hits = m_logic.partition().iterateObjectsInRange(tree.position, kCritterRadius, FROM_BOUNDINGSPHERE_2D, { &kind }, ITER_FASTEST);
 		for (const PartitionHit &h : hits)
 		{
 			m_logic.destroyObject(h.object);
@@ -464,6 +466,44 @@ int TerrainTrees::removeTreesForConstruction(const Coord3D &position, const std:
 }
 
 // RW 0x67F63F (lane TAINTAREA-1)
+Object *TerrainTrees::makeTreeObject(const Coord3D &where)
+{
+	constexpr float kReach = 10.0f; // RW 0xBD83D8
+	Record *t = findClosestTree(where, kReach, false, 0); // RW 0x6844E7: RW 0x67E078(where, 10.0, the collector, 0, 0)
+	if (!t)
+	{
+		// RW 0x684555 .. 0x6845AD: KindOf 0x56 and the living filter RW 0xC10E20, distance type 1
+		static const int kSupply = ObjectTemplateInfoBuilder::kindOfIndex("SUPPLY_SOURCE");
+		PartitionFilterFn supply([](Object &o) { return kSupply >= 0 && o.isKindOf((unsigned)kSupply); });
+		PartitionFilterFn alive([](Object &o) { return !o.isEffectivelyDead(); });
+		return m_logic.partition().getClosestObject(where, kReach, FROM_BOUNDINGSPHERE_2D, { &supply, &alive });
+	}
+	Object *made = nullptr;
+	if (t->tmpl)
+	{
+		Player *neutral = m_logic.players().getNeutralPlayer(); // RW 0x68450A: ThePlayerList + 0x18, its default team + 0x30C
+		if (!neutral)
+		{
+			throw std::logic_error("TerrainTrees: the game has no neutral player to own the tree " + t->tmpl->getName() + " (RW 0x68450A)");
+		}
+		made = m_logic.newObject(t->tmpl, neutral->getDefaultTeam(), ObjectStatusMaskType{}); // RW 0x684528
+		if (made)
+		{
+			made->setPosition(&t->position); // RW 0x684534
+		}
+	}
+	keepStart();
+	Event e;
+	e.kind = Event::REMOVE_NOW; // RW 0x68454A -> RW 0x684412: TheTerrainVisual slot 0x58 with the client id
+	e.clientId = t->clientId;
+	e.frame = m_logic.getFrame();
+	m_events.push_back(e);
+	clearRecord(*t); // RW 0x68453E -> 0x67D3C2
+	markChanged(*t);
+	m_changedFrame = m_logic.getFrame(); // RW 0x684429
+	return made;
+}
+
 int TerrainTrees::retireTreesInRadius(const Coord3D &position, float radius)
 {
 	int retired = 0;
@@ -715,7 +755,7 @@ std::string TerrainTrees::trees1StopLine()
 	return "[S-5260] terrain trees (lane TREES1): units crush trees (RW 0x6858BE / 0x6854FD: crusher level 2 or more, or MACHINE) and a dozer's structure "
 		   "removes the trees, shrubs and props under it (RW 0x684BCA). Not ported: "
 		   "the shrubs' push aside (slot 0x6C), the fire grid (TheFireLogicSystem: burning cells take a tree's lumber, RW 0x6886E0), a tree made an object "
-		   "(RW 0x68449B: attacked, grabbed, set alight by FireSpreadUpdate), the grab powers, Taint / ElvenWood's tree morph (RW 0x67F6F0 -> 0x4EC40E), "
+		   "(RW 0x68449B) when it is attacked or set alight by FireSpreadUpdate (a troll's grab makes one), Taint / ElvenWood's tree morph (RW 0x67F6F0 -> 0x4EC40E), "
 		   "ClearRemovables (RW 0x5F0EE6), the radius clear (RW 0x683393) and trees an ObjectCreationList adds; INFERENCE: TheTerrainVisual's "
 		   "harvest check (slot 0x80, RW 0x4EA005: the tree toppled, not sinking, not morphing) is answered by the logic";
 }

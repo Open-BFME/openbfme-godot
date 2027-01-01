@@ -50,7 +50,6 @@
 #include "GameLogic/AI/AIPathfindStops.h"
 #include "GameLogic/SimMath.h"
 
-#include <cstdlib>
 #include <utility>
 
 namespace
@@ -324,6 +323,7 @@ void Pathfinder::ensureZoneBlocks()
 {
 	if (!m_zoneManager.hasZoneBlocks())
 	{
+		++m_structVersion; // lane UBER-MT
 		m_zoneManager.rebuildZoneBlocks(gridView(), PathfindRegion{ m_extent.lo, m_extent.hi });
 	}
 }
@@ -348,13 +348,6 @@ bool Pathfinder::findClosestHierarchicalPath(PathfindObject *obj, const Pathfind
 		return false; // RW 0x5E2E9C: no cell off the grid (the port's worldToCell clamps and reports it)
 	}
 	PathfindCell *goal = getCell(searchDestinationLayer(goalPos), goalNdx.x, goalNdx.y); // RW 0x680A75 -> RW 0x5E2E9C
-	if (goal && goal->getType() == PathfindCell::CELL_OBSTACLE && m_ignoreObstacleID != PATHFIND_INVALID_ID && goal->getObstacleID() == m_ignoreObstacleID)
-	{
-		// INFERENCE (S-162, kHierarchical): a goal inside the obstacle the unit ignores (a builder walking onto the site it builds) is in an obstacle zone no
-		// ground block joins, so the block search could only end at the closest block cell. The port's builders aim inside their site's footprint (the
-		// cell search then reaches it through the ignored obstacle); no corridor here, every block passable, as before the corridor was ported
-		return false;
-	}
 	if (!goal || !goal->allocateInfo(m_pool, goalNdx))
 	{
 		return false;

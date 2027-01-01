@@ -8,16 +8,37 @@
 // AIStateMachine::xfer (its states' ids must agree).
 
 #include "GameLogic/AI/AIAttack.h"
+#include "GameLogic/AI/AIAttackApproach.h"
 #include "GameLogic/AI/AIAttackCharge.h"
 
 #include "GameLogic/AI/AIAttackMelee.h"
 #include "GameLogic/AI/AIXfer.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Weapon.h"
+
+namespace
+{
+// The generic attack machine of a save older than AIAttackState's version 3: it started with a Pursue state without fields, and a target that is a position or an
+// owner that cannot move had the same five states. Only its goal is kept
+std::unique_ptr<AIStateMachine> makeOlderAttackMachine(AIUpdateInterface &ai, AIAttackState *att)
+{
+	std::unique_ptr<AIStateMachine> m = std::make_unique<AIStateMachine>(ai, "AIAttackMachine (older save)");
+	m->defineState(ATTACK_PURSUE, std::make_unique<AIAttackPursueState>(*m, att), ATTACK_APPROACH, ATTACK_APPROACH);
+	m->defineState(ATTACK_APPROACH, std::make_unique<AIAttackApproachState>(*m, att, att->follows()), ATTACK_AIM, MACHINE_DONE_FAILURE);
+	m->defineState(ATTACK_AIM, std::make_unique<AIAttackAimState>(*m, att), ATTACK_FIRE, MACHINE_DONE_FAILURE);
+	m->defineState(ATTACK_FIRE, std::make_unique<AIAttackFireState>(*m, att), ATTACK_WAIT, ATTACK_APPROACH);
+	m->defineState(ATTACK_WAIT, std::make_unique<AIWaitUntilFinishedFiringState>(*m), ATTACK_AIM, MACHINE_DONE_FAILURE);
+	return m;
+}
+} // namespace
 
 void AIAttackState::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 2 }; // 2: lane ATKSTATE-1a's + 0x49 (m_victimWasEnemyOnEnter); a version-1 save loads it as false
+	// 2: lane ATKSTATE-1a's + 0x49 (m_victimWasEnemyOnEnter); a version-1 save loads it as false; 3: + 0x48 (m_weaponWasMelee) and the generic machine that starts by
+	// aiming: an older one is not kept, the attack on its goal starts again at the next update (RW 0x75159E: a machine without a current state)
+	XferVersion v{ 1, 3 };
 	x.xferVersion(v);
 	AIXfer::coord(x, m_originalVictimPos);
 	x.xferUnsignedInt(&m_victimTeam);
@@ -27,6 +48,17 @@ void AIAttackState::xfer(Xfer &x)
 	if (v.current >= 2)
 	{
 		x.xferBool(&m_victimWasEnemyOnEnter);
+	}
+	if (v.current >= 3)
+	{
+		x.xferBool(&m_weaponWasMelee);
+	}
+	else if (x.isLoading())
+	{
+		// INFERENCE: an older save has no such field; the current weapon stands for the one the state was entered with
+		const ObjectWeapons *w = owner().getWeapons();
+		const Weapon *cur = w ? w->currentWeapon() : nullptr;
+		m_weaponWasMelee = cur && cur->getTemplate() && cur->getTemplate()->m_meleeWeapon;
 	}
 	std::int32_t made = m_attackMachine ? m_machineMade : MADE_NONE;
 	x.xferInt(&made);
@@ -45,6 +77,19 @@ void AIAttackState::xfer(Xfer &x)
 	case MADE_NONE:
 		break;
 	case MADE_GENERIC:
+		if (v.current < 3)
+		{
+			const std::unique_ptr<AIStateMachine> older = makeOlderAttackMachine(ai(), this);
+			older->xfer(x);
+			m_attackMachine = makeGenericAttackMachine();
+			m_attackMachine->setGoalPosition(older->goalPosition());
+			if (older->goalObjectID() != INVALID_ID)
+			{
+				m_attackMachine->setGoalObject(older->goalObjectID());
+			}
+			m_machineMade = made;
+			return;
+		}
 		loaded = makeGenericAttackMachine();
 		break;
 	case MADE_MELEE:
@@ -70,29 +115,6 @@ void AIAttackState::xfer(Xfer &x)
 	}
 	m_attackMachine = std::move(loaded);
 	m_machineMade = made;
-}
-
-void AIAttackApproachState::xfer(Xfer &x)
-{
-	XferVersion v{ 1, 3 }; // 2: the wait of an owner that cannot move; 3 (lane APPROACHGIVEUP-1): the owner's position at the approach's start (RW + 0x58)
-	x.xferVersion(v);
-	xferMove(x, ai().mover(), m_move);
-	AIXfer::coord(x, m_prevVictimPos);
-	x.xferUnsignedInt(&m_approachFrame);
-	if (v.current >= 2)
-	{
-		x.xferBool(&m_waiting);
-		x.xferUnsignedInt(&m_waitFrame);
-	}
-	if (v.current >= 3)
-	{
-		AIXfer::coord(x, m_ownerPosition);
-	}
-	else if (x.isLoading())
-	{
-		// INFERENCE: a version 2 save predates the field; the owner's current position (the AI states load in obfme:AIWorld, after obfme:Objects) stands in for it
-		m_ownerPosition = *owner().getPosition();
-	}
 }
 
 void AIAttackAimState::xfer(Xfer &x)

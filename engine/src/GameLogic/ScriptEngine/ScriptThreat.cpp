@@ -5,12 +5,12 @@
 #include "GameLogic/ScriptEngine/ScriptThreat.h"
 
 #include "Common/GameCommon.h"
-#include "Common/GameEdition.h"
 #include "Common/Team.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
+#include "GameLogic/ScriptEngine/ScriptEngineEditionRules.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AIThreatFinder.h"
 
@@ -32,7 +32,7 @@ float sumThreat(GameLogic &logic, const Object &reference, const Coord3D &center
 	PartitionFilterFn alive([](Object &o) { return !o.isEffectivelyDead(); });
 	const PartitionHits hits = logic.partition().iterateObjectsInRange(center, radius, FROM_CENTER_2D, { &enemies, &alive }, ITER_FASTEST);
 	float total = 0.0f; // xorps xmm0; movss [ebp+8], xmm0
-	if (logic.edition() == GameEdition::BFME2_106)
+	if (ScriptEngineEditionRules::threatSumUsesTemplateLevel(logic.edition()))
 	{
 		// BFME2 0x695844 / 0x7A2DBB: total += hit template + 0x51C (addss, the template's ThreatLevel)
 		for (const PartitionHit &h : hits)

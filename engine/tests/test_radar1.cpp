@@ -65,22 +65,19 @@ TEST_CASE("radar1 colour: the multiply (RW 0x44D013) and the weighted blend into
 	CHECK(Radar::blendColor(0x80000000u, 0xFFFFFFFFu, 0x80) == 0xC07F7F7Fu);
 }
 
-TEST_CASE("radar1 stealth: a stealthed object the local player sees blinks over 60 client frames (alpha 64 .. 255), an undetected enemy is left out")
+TEST_CASE("radar1 stealth: a blinking object's alpha is a triangle wave over 60 client frames (64 .. 255), a left out one is not drawn")
 {
 	std::uint32_t c = 0xFF112233u;
-	CHECK(Radar::stealthBlink(0, 7, c));
+	CHECK(Radar::stealthBlink(Radar::STEALTH_NONE, 7, c));
 	CHECK(c == 0xFF112233u); // not stealthed: unchanged
-	CHECK_FALSE(Radar::stealthBlink(5, 7, c));
+	CHECK_FALSE(Radar::stealthBlink(Radar::STEALTH_LEFT_OUT, 7, c));
 	const std::pair<unsigned, unsigned> wave[] = { { 0, 64 }, { 15, 159 }, { 29, 64 + 29 * 191 / 30 }, { 30, 255 }, { 45, 160 }, { 59, 255 - 29 * 191 / 30 }, { 60, 64 } };
 	for (const auto &w : wave)
 	{
-		for (int look : { 1, 3, 4 })
-		{
-			std::uint32_t b = 0xFF112233u;
-			REQUIRE(Radar::stealthBlink(look, w.first, b));
-			CHECK((b >> 24) == w.second);
-			CHECK((b & 0xFFFFFFu) == 0x112233u);
-		}
+		std::uint32_t b = 0xFF112233u;
+		REQUIRE(Radar::stealthBlink(Radar::STEALTH_BLINKS, w.first, b));
+		CHECK((b >> 24) == w.second);
+		CHECK((b & 0xFFFFFFu) == 0x112233u);
 	}
 }
 

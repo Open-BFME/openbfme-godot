@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // The particle simulator: ParticleSystem, Particle and ParticleSystemManager of RotWK 2.01. Port of ZH
 // GameEngine/Source/GameClient/System/ParticleSys.cpp as BFME2 / RotWK rebuilt it around FXParticleSystem module templates
@@ -87,6 +88,7 @@ public:
 	// Event modules fire an FXList by name at a position (RW FXList::doFXPos static wrapper 0x494615)
 	virtual void playFXList(const std::string &fxListName, const Coord3D &pos, const Matrix3D *mtx) = 0;
 	virtual bool hasFXList(const std::string &fxListName) = 0;           ///< RW 0x5e20a2 found a list (an event whose list is unknown never fires)
+	virtual bool hasRenderObject(const std::string &modelName) { (void)modelName; return false; } ///< Create_Render_Obj (RW 0x535C5A) makes a DRAWABLE particle's model
 };
 
 // ZH ParticleInfo as RW's generateParticleInfo fills it (RW 0x40-byte struct, vtable 0xbf76e0).
@@ -185,6 +187,7 @@ struct Particle
 	int sysPrev = -1, sysNext = -1;  ///< per-system list (RW +0x64 / +0x68), oldest first
 	int globPrev = -1, globNext = -1;///< per-priority global list (RW +0x6c / +0x70)
 	bool inUse = false;
+	bool hasRenderObject = false;    ///< a DRAWABLE particle whose model exists (RW +0x8c is set)
 	float random = 0.0f;             ///< GPU particles: GetGameClientRandomValueReal(0, 15) stamped at creation (RW 0x7b10b4)
 	float gpuBirth = 0.0f;           ///< GPU particles: the sync time in float frames at creation (RW 0x7b1141)
 	float gpuExpiry = 0.0f;          ///< GPU particles: birth + life; the entry is dropped once expiry < now
@@ -207,6 +210,8 @@ public:
 	bool isStopped() const { return m_isStopped; }
 	std::uint32_t particleCount() const { return m_particleCount; }
 	const Matrix3D &transform() const { return m_transform; }
+	const Matrix3D &localTransform() const { return m_localTransform; }
+	bool isLocalIdentity() const { return m_isLocalIdentity; }
 	const Coord3D &position() const { return m_pos; }
 	std::uint32_t startFrame() const { return m_startFrame; }
 	std::uint32_t systemLifetimeLeft() const { return m_systemLifetimeLeft; }
@@ -325,6 +330,7 @@ private:
 	float m_sizeCoeffY = 1.0f;                        // +0x184
 	Coord3D m_target;                                 // +0x188
 	bool m_hasTarget = false;                         // +0x194
+	float m_cylinderRadius = 0.0f; // current emission radius, private to this system
 	int m_controlParticle = -1;                       // +0x19c
 	bool m_isLocalIdentity = true;                    // +0x1a0
 	bool m_isIdentity = true;                         // +0x1a1

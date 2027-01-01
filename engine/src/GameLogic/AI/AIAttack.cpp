@@ -2,8 +2,10 @@
 // See GameLogic/AI/AIAttack.h for the target facts and the donors.
 
 #include "GameLogic/AI/AIAttack.h"
+#include "GameLogic/AI/AIAttackApproach.h"
 #include "GameLogic/AI/AIAttackCharge.h"
 #include "GameLogic/AI/AIAttackMelee.h"
+#include "GameLogic/AI/AIClosestEnemy.h"
 #include "GameLogic/AI/AIEmotionStates.h"
 #include "GameLogic/AI/TurretAI.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -26,6 +28,7 @@
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Object/Object.h"
@@ -36,7 +39,6 @@
 namespace
 {
 const float kRelativeAngleThreshold = 0.035f; // ZH AIAttackAimAtTargetState: about 2 degrees
-const unsigned kMinRecomputeFrames = 10;      // ZH MIN_RECOMPUTE_TIME
 
 Object *victimOf(const AIStateMachine &m)
 {
@@ -112,18 +114,18 @@ const char *const kStopAim =
 	"is not handled: RW 0x7523B7 .. 0x7523F6 (the victim inside the arc, RW 0x68FA3D, unless AI vslot 0x23C answers 2) and RW 0x752572 .. 0x7525D3 (AI vslot "
 	"0x238, Object + 0x1C0) are not ported";
 
-// RW 0x741798 (ZH AIStates.cpp cannotPossiblyAttackObject; lane SPELL-3 review r3): the owner (machine + 0x14) and the goal object (RW 0x8DBACE). A victim that is
-// effectively dead (+ 0x458 bit 0) while the owner's current weapon (RW 0x68B58C(0)) needs no victim (template + 0x16B) keeps the attack (false); without
-// an owner or a victim: false; an owner Object::isAbleToAttack (RW 0x691269) refuses: true (NO_ATTACK: the Citadel's members while they build, an
-// ordered attack included). INFERENCE (S-325): RW 0x68D6A6, getAbleToAttackSpecificObject(userData, victim, the AI's last command source (AI vslot 0x23C))
-// answering neither 2 nor 3, is not tested here (the port's canAttackObject stand-in also refuses shrouded and non-enemy victims, which this test was not
-// read to do)
+// RW 0x741798 (ZH AIStates.cpp cannotPossiblyAttackObject): the owner cannot attack at all (NO_ATTACK: the Citadel's members while they build, an ordered attack
+// included), or not this victim (RW 0x68D6A6 with `userData` as the attack type and the AI's last command source). Without a victim, or with a dead one and a
+// weapon that needs none (NoVictimNeeded): false
 bool cannotPossiblyAttackObject(const AIState &state, std::uintptr_t userData)
 {
-	(void)userData;
 	Object &obj = state.owner();
 	Object *victim = state.machine().goalObject();
-	if (victim && victim->isEffectivelyDead())
+	if (!victim)
+	{
+		return false; // RW 0x7417D1 .. 0x7417D7
+	}
+	if (victim->isEffectivelyDead())
 	{
 		const ObjectWeapons *w = obj.getWeapons();
 		const Weapon *cur = w ? w->currentWeapon() : nullptr;
@@ -132,11 +134,14 @@ bool cannotPossiblyAttackObject(const AIState &state, std::uintptr_t userData)
 			return false; // RW 0x7417AF .. 0x7417CF
 		}
 	}
-	if (!victim)
-	{
-		return false; // RW 0x7417D1 .. 0x7417D7
-	}
-	return !CombatQueries::isAbleToAttack(obj); // RW 0x7417DB .. 0x7417E2 -> 0x741809
+	return !CombatQueries::isAbleToAttack(obj) ||
+	       !ObjectWeapons::possibleToAttack(obj, (unsigned)userData, victim, obj.getAIUpdateInterface()->lastCommandSource());
+}
+
+// team prototype + 0x216 (AttackCommonTarget), as AIHunt.cpp / AIGuard.cpp read it
+bool teamAttacksCommonTarget(const Team *t)
+{
+	return t && t->getPrototype() && t->getPrototype()->getDict().getBool("teamAttackCommonTarget");
 }
 
 // lane GARRISON-2: RW 0x66243F / 0x6622C7 / 0x662317: the turret that holds the current weapon aims at the attack's target; false without one
@@ -190,9 +195,7 @@ AIAttackState::~AIAttackState() = default;
 
 bool AIAttackState::chooseWeapon()
 {
-	// lane PLAY-2, INFERENCE: an attack on a position chooses with no victim (RW 0x66E037 clears the goal object only after setState(9), so the parent's
-	// goal object is stale at onEnter; ZH chooseWeapon asks the machine's goal object)
-	Object *victim = m_isAttackingObject ? machine().goalObject() : nullptr;
+	Object *victim = machine().goalObject(); // RW 0x742D6A (an attack on a position has none: the order cleared the machine)
 	if (m_isAttackingObject && !victim)
 	{
 		return false;
@@ -216,7 +219,7 @@ void AIAttackState::notifyNewVictimChosen(Object *victim)
 	}
 }
 
-std::unique_ptr<AIStateMachine> AIAttackState::createAttackMachine()
+std::unique_ptr<AIStateMachine> AIAttackState::createAttackMachine(Object *victim)
 {
 	AIUpdateInterface &a = ai();
 	std::unique_ptr<AIStateMachine> m;
@@ -238,7 +241,7 @@ std::unique_ptr<AIStateMachine> AIAttackState::createAttackMachine()
 		return makeChargeAttackMachine(a);
 	}
 	// lane PHYS-1: attack kind 2 of RW 0x74CED6 makes the melee machine RW 0x744B71 (AIAttackMelee.cpp); the weapon is already chosen
-	m_meleeMachine = AttackUsesMeleeMachine(owner(), m_isAttackingObject ? machine().goalObject() : nullptr, m_isAttackingObject);
+	m_meleeMachine = AttackUsesMeleeMachine(owner(), victim, m_isAttackingObject);
 	if (m_meleeMachine)
 	{
 		m_machineMade = MADE_MELEE;
@@ -248,84 +251,184 @@ std::unique_ptr<AIStateMachine> AIAttackState::createAttackMachine()
 	return makeGenericAttackMachine();
 }
 
-// B1 AttackStateMachineCtor.cpp:253-297 (the portable structure / continue-state variants are S-325)
+// RW 0x7486FD (an object) / RW 0x7452CE (a position), see AIAttackApproach.h
 std::unique_ptr<AIStateMachine> AIAttackState::makeGenericAttackMachine()
 {
-	std::unique_ptr<AIStateMachine> m = std::make_unique<AIStateMachine>(ai(), "AIAttackMachine");
-	// the default state is the first defined: Pursue 0x64 (here a pass through to Approach, see AIAttack.h)
-	struct PursueStub : AIState
+	struct FailState : AIState // RW 0x8DB845
 	{
-		explicit PursueStub(AIStateMachine &mm) : AIState(mm, "AIAttackPursueTargetState") {}
-		StateReturnType update() override { return STATE_SUCCESS; }
-		void xfer(Xfer &x) override { xferNoFields(x); } // lane SAVE-4c
+		explicit FailState(AIStateMachine &mm) : AIState(mm, "FailureState") {}
+		StateReturnType onEnter() override { return STATE_FAILURE; }
+		StateReturnType update() override { return STATE_FAILURE; }
+		void xfer(Xfer &x) override { xferNoFields(x); }
 	};
-	// lane SPELL-3 (review r3): the Aim and Fire states of an attack on an object leave the machine with failure when the owner cannot possibly attack it
-	// (B1 AttackStateMachineCtor.cpp: d_0016af70 with ATTACK_CONTINUED_TARGET 2 / _FORCED 3 in both the normal and the immobile condition lists; RotWK RW
-	// 0x741798, see cannotPossiblyAttackObject). The other object conditions (to Pursue) are not ported (S-325); an attack on a position has none of these
-	std::vector<AIStateCondition> conditions;
-	if (m_isAttackingObject)
+	struct WaitThereState : AIState // RW 0x8DB860
 	{
-		conditions.push_back({ &cannotPossiblyAttackObject, MACHINE_DONE_FAILURE, (std::uintptr_t)(m_isForceAttacking ? 3 : 2) });
+		explicit WaitThereState(AIStateMachine &mm) : AIState(mm, "ContinueState") {}
+		StateReturnType update() override { return STATE_CONTINUE; }
+		void xfer(Xfer &x) override { xferNoFields(x); }
+	};
+	std::unique_ptr<AIStateMachine> m = std::make_unique<AIStateMachine>(ai(), "AIAttackMachine");
+	Object &self = owner();
+	const unsigned outOfReachId = m_isAttackingObject ? ATTACK_PURSUE : ATTACK_APPROACH;
+	std::vector<AIStateCondition> conditions;
+	if (!m_isAttackingObject)
+	{
+		conditions = { { &attackPositionOutOfReach, ATTACK_APPROACH, 0 } }; // RW 0xC29800
 	}
-	m->defineState(ATTACK_PURSUE, std::make_unique<PursueStub>(*m), ATTACK_APPROACH, ATTACK_APPROACH);
-	m->defineState(ATTACK_APPROACH, std::make_unique<AIAttackApproachState>(*m, this, m_follow), ATTACK_AIM, MACHINE_DONE_FAILURE);
-	m->defineState(ATTACK_AIM, std::make_unique<AIAttackAimState>(*m, this), ATTACK_FIRE, MACHINE_DONE_FAILURE, conditions);
-	m->defineState(ATTACK_FIRE, std::make_unique<AIAttackFireState>(*m, this), ATTACK_WAIT, ATTACK_APPROACH, conditions);
+	else if (self.testStatus((unsigned)CombatNames::statuses().hordeMember) && self.getAIUpdateInterface())
+	{
+		if (ai().turretForCurWeapon()) // RW 0xC29D98 / BFME2 0xC13738
+		{
+			conditions.push_back({ &attackTargetOutOfReach, MACHINE_DONE_FAILURE, ATTACK_CONTINUED });
+		}
+		conditions.push_back({ &cannotPossiblyAttackObject, MACHINE_DONE_FAILURE, ATTACK_CONTINUED }); // RW 0xC29DBC / BFME2 0xC1375C (userData = 2)
+	}
+	else if (m_isForceAttacking) // RW 0xC29E04 / BFME2 0xC137A4 (userData = 3)
+	{
+		conditions = { { &attackTargetOutOfReach, ATTACK_PURSUE, 0 }, { &cannotPossiblyAttackObject, MACHINE_DONE_FAILURE, ATTACK_CONTINUED | ATTACK_FORCED },
+			{ &attackWantsToCrushTarget, ATTACK_PURSUE, 0 } };
+	}
+	else // RW 0xC29DD4 / BFME2 0xC13774 (userData = 2)
+	{
+		conditions = { { &attackTargetOutOfReach, ATTACK_PURSUE, 0 }, { &attackWantsToCrushTarget, ATTACK_PURSUE, 0 },
+			{ &cannotPossiblyAttackObject, MACHINE_DONE_FAILURE, ATTACK_CONTINUED } };
+	}
+	m->defineState(ATTACK_AIM, std::make_unique<AIAttackAimState>(*m, this), ATTACK_FIRE, MACHINE_DONE_FAILURE, conditions); // the first: the default state
+	m->defineState(ATTACK_FIRE, std::make_unique<AIAttackFireState>(*m, this), ATTACK_WAIT, outOfReachId, conditions);
 	m->defineState(ATTACK_WAIT, std::make_unique<AIWaitUntilFinishedFiringState>(*m), ATTACK_AIM, MACHINE_DONE_FAILURE);
+	static const int kPortable = CombatNames::kindOf("PORTABLE_STRUCTURE"), kCanAttack = CombatNames::kindOf("CAN_ATTACK");
+	if (self.isKindOf((unsigned)CombatNames::kinds().immobile))
+	{
+		m->defineState(outOfReachId, std::make_unique<FailState>(*m), MACHINE_DONE_FAILURE, MACHINE_DONE_FAILURE);
+	}
+	else if (self.isKindOf((unsigned)kPortable) && self.isKindOf((unsigned)kCanAttack))
+	{
+		m->defineState(outOfReachId, std::make_unique<WaitThereState>(*m), MACHINE_DONE_FAILURE, MACHINE_DONE_FAILURE,
+			{ { m_isAttackingObject ? &attackTargetWithinReach : &attackPositionWithinReach, ATTACK_AIM, 0 } }); // RW 0xC29D68 / 0xC297E8
+	}
+	else
+	{
+		if (m_isAttackingObject)
+		{
+			m->defineState(ATTACK_PURSUE, std::make_unique<AIAttackPursueState>(*m, this), ATTACK_APPROACH, ATTACK_APPROACH);
+		}
+		m->defineState(ATTACK_APPROACH, std::make_unique<AIAttackApproachState>(*m, this, m_follow), ATTACK_AIM, MACHINE_DONE_FAILURE);
+	}
 	return m;
 }
 
+namespace
+{
+// RW 0x74D182 .. 0x74D228 and RW 0x7514F7 .. 0x751599 (lane ATKSTATE-1a; BFME2 0x74FA79 .. 0x74FB2F): with the inner machine in its state 0xE4 the attack model
+// conditions ATTACKING, ATTACKING_STRUCTURE and ATTACKING_POSITION are cleared; in any other state (or none) ATTACKING is set, ATTACKING_STRUCTURE when the
+// victim is a STRUCTURE (KindOf bit 7) and ATTACKING_POSITION when `position`; neither of the last two is cleared here. INFERENCE (S-7164): the port's attack
+// machines define no state 0xE4, so the clear branch is not reached
+void setAttackModelConditions(Object &source, const AIStateMachine &inner, const Object *victim, bool position)
+{
+	static const int kAttacking = CombatNames::modelCondition("ATTACKING"), kAttackingStructure = CombatNames::modelCondition("ATTACKING_STRUCTURE"),
+					 kAttackingPosition = CombatNames::modelCondition("ATTACKING_POSITION");
+	const unsigned kInnerState0xE4 = 0xE4;
+	if (inner.currentStateId() == kInnerState0xE4)
+	{
+		source.setModelConditionState(kAttacking, false);
+		source.setModelConditionState(kAttackingStructure, false);
+		source.setModelConditionState(kAttackingPosition, false);
+		return;
+	}
+	source.setModelConditionState(kAttacking, true);
+	if (victim && victim->isKindOf((unsigned)CombatNames::kinds().structure))
+	{
+		source.setModelConditionState(kAttackingStructure, true);
+	}
+	if (position)
+	{
+		source.setModelConditionState(kAttackingPosition, true);
+	}
+}
+} // namespace
+
+StateReturnType AIChooseWeaponState::onEnter()
+{
+	// RW 0x747A3A: a unit whose mood allows no attack (RW 0x664E18(2) bit 0) and one without a victim go on without a choice
+	Object *victim = machine().goalObject();
+	if ((ai().moodAdjustment(2) & 1u) == 0 || !victim)
+	{
+		return STATE_SUCCESS;
+	}
+	ObjectWeapons *w = owner().getWeapons();
+	return w && w->chooseBestWeaponForTarget(victim, PREFER_TEMPLATE_DEFAULT, ai().lastCommandSource()) ? STATE_SUCCESS : STATE_FAILURE; // RW 0x68B619, criteria 5
+}
+
+// RW 0x74CED6
 StateReturnType AIAttackState::onEnter()
 {
 	Object &source = owner();
 	AIUpdateInterface &a = ai();
+	if ((a.moodAdjustment(2) & 1u) == 0 || (m_exitConditions && m_exitConditions->shouldExit(machine())))
+	{
+		return STATE_SUCCESS; // RW 0x74CF23
+	}
 	ObjectWeapons *w = source.getWeapons();
-	if (!w || source.testStatus((unsigned)CombatNames::statuses().underConstruction))
+	if (!w || (w->isOutOfAmmo() && !source.isKindOf((unsigned)CombatNames::kinds().projectile)))
 	{
 		return STATE_FAILURE;
 	}
-	if (w->isOutOfAmmo() && !source.isKindOf((unsigned)CombatNames::kinds().projectile))
+	Object *victim = machine().goalObject();
+	// lane PHYS-1: the weapon is chosen before the machine is made (the current weapon decides the attack kind)
+	if (!chooseWeapon() || !w->currentWeapon())
 	{
 		return STATE_FAILURE;
 	}
-	if (m_isAttackingObject)
+	Weapon *weapon = w->currentWeapon();
+	const WeaponTemplate *weaponTemplate = weapon->getTemplate();
+	m_weaponWasMelee = weaponTemplate && weaponTemplate->m_meleeWeapon; // + 0x48
+	bool melee = false;
+	if (m_isAttackingObject && victim)
 	{
-		Object *victim = machine().goalObject();
-		if (victimGone(victim))
+		melee = m_weaponWasMelee;
+		static const int kHorde = CombatNames::kindOf("HORDE");
+		if (victim->isKindOf((unsigned)kHorde))
 		{
-			a.notifyVictimIsDead();
-			return STATE_FAILURE;
+			victim = AI::adjustVictim(*victim, &source, true, 0); // RW 0x74CFA3: the member of the battalion this unit fights; the state's own goal stays the battalion
+			a.setCurrentVictim(victim);
 		}
-		m_victimTeam = victim->getTeam() ? victim->getTeam()->getID() : 0u;
-		m_originalVictimPos = *victim->getPosition();
 	}
-	else
+	if (source.isKindOf((unsigned)CombatNames::kinds().immobile))
 	{
-		m_originalVictimPos = machine().goalPosition();
+		melee = false; // RW 0x74CFC6
 	}
-	// lane PHYS-1: the weapon is chosen before the machine is made (RW 0x74CED6 reads the current weapon for the attack kind)
-	if (!chooseWeapon())
+	m_attackMachine = createAttackMachine(victim); // RW 0x74CBBD, for the attack kind of RW 0x74CFCA .. 0x74D050
+	if (!m_attackMachine)
 	{
 		return STATE_FAILURE;
 	}
-	m_attackMachine = createAttackMachine();
-	// ATKSTATE-1a: + 0x49 is cleared, then for an attack on an object set to "the victim is an enemy" (BFME2 0x74B692 .. 0x74B6E5); update's non-enemy drop
-	// reads it (RW 0x7512C6). RotWK's onEnter does the same: RW 0x74D066 clears it, RW 0x74D0B9 sets it after the gone / FLEE_OFF_MAP gate
+	// ATKSTATE-1a: + 0x49 is cleared (RW 0x74D066), then for an attack on an object set to "the victim is an enemy" (RW 0x74D0B9); update's non-enemy drop
+	// reads it (RW 0x7512C6)
 	m_victimWasEnemyOnEnter = false;
 	if (m_isAttackingObject)
 	{
-		m_victimWasEnemyOnEnter = source.getRelationship(*machine().goalObject()) == ENEMIES;
-		m_attackMachine->setGoalObject(machine().goalObject()->getID());
+		if (victimGoneOrFleeing(victim))
+		{
+			a.notifyVictimIsDead(); // RW 0x74D0C3
+			return STATE_FAILURE;
+		}
+		m_victimTeam = victim->getTeam() ? victim->getTeam()->getID() : 0u;
+		m_attackMachine->setGoalObject(victim->getID());
+		m_originalVictimPos = *victim->getPosition();
+		m_victimWasEnemyOnEnter = source.getRelationship(*victim) == ENEMIES;
 	}
 	else
 	{
 		m_attackMachine->setGoalPosition(machine().goalPosition());
+		m_originalVictimPos = machine().goalPosition();
 	}
-	// lane PLAY-2: RW 0x74D0FC (BFME2 decomp AIAttackStateOnEnter.cpp:AIAttackState::onEnter, tier B for RW 0x74CED6): the current weapon's shot limit is
-	// lifted (0x7FFFFFFF); privateAttackPosition sets its own limit after the state is entered (RW 0x66E04B)
-	if (Weapon *cur = w->currentWeapon())
+	setStatusBit(source, CombatNames::statuses().isAttacking, true); // RW 0x74D0F4: before the machine starts
+	// lane PLAY-2: RW 0x74D0FC: the current weapon's shot limit is lifted (0x7FFFFFFF); the attack orders set their own limit after the state is entered
+	weapon->setMaxShotCount(0x7FFFFFFF);
+	if (weaponTemplate && weaponTemplate->m_continueAttackRange > 0.0f) // RW 0x74D106
 	{
-		cur->setMaxShotCount(0x7FFFFFFF);
+		static const int kIgnoringStealth = CombatNames::status("IGNORING_STEALTH");
+		setStatusBit(source, kIgnoringStealth, true);
 	}
 	m_lockedSlotOnEnter = w->isCurWeaponLocked() ? w->curSlot() : -1;
 	const StateReturnType ret = m_attackMachine->initDefaultState();
@@ -337,35 +440,93 @@ StateReturnType AIAttackState::onEnter()
 		{
 			setStatusBit(source, CombatNames::statuses().isMeleeAttacking, true);
 		}
-		setStatusBit(source, CombatNames::statuses().isAttacking, true);
-		source.setModelConditionState(CombatNames::modelCondition("ATTACKING"), true);
+		setAttackModelConditions(source, *m_attackMachine, victim, !melee && !m_isAttackingObject); // RW 0x74D16E .. 0x74D228
+	}
+	else
+	{
+		setStatusBit(source, CombatNames::statuses().isAttacking, false); // RW 0x74D251
 	}
 	return ret;
 }
 
+// RW 0x75110F .. 0x7511D7: near its target (600, or its vision range when that is more) a human player's unit no longer keeps to its group's speed. Edition rule:
+// BFME2 1.06's update (BFME2 0x74F758) starts with the exit conditions, without this step. The original clears the cap of the whole group (Object + 0x1A8); this
+// port's groups end with their order (S-223), so it is the unit's own
+static void leaveGroupSpeedNearTarget(Object &source, AIUpdateInterface &a, const Object *goal)
+{
+	static constexpr float kNear = 600.0f; // RW 0xBF24F8
+	if (!AIAttackState::leavesGroupSpeedNearTarget(source.logic().edition()))
+	{
+		return;
+	}
+	const Player *player = source.getControllingPlayer();
+	if (!player || player->getPlayerType() != PLAYER_HUMAN)
+	{
+		return;
+	}
+	Coord3D target;
+	if (goal)
+	{
+		target = *goal->getPosition();
+	}
+	else if (source.testStatus((unsigned)CombatNames::statuses().isAttacking) && !a.currentVictim()) // RW 0x664CB3
+	{
+		target = a.stateMachine().goalPosition();
+	}
+	else
+	{
+		return;
+	}
+	const float vision = AIUpdateInterface::objectVisionRangeOf(source); // RW 0x68E43B
+	const float reach = kNear > vision ? kNear : vision;
+	const Coord3D &p = *source.getPosition();
+	const float dx = SimMath::subf32(target.x, p.x), dy = SimMath::subf32(target.y, p.y), dz = SimMath::subf32(target.z, p.z);
+	const float distSq = SimMath::addf32(SimMath::addf32(SimMath::mulf32(dz, dz), SimMath::mulf32(dy, dy)), SimMath::mulf32(dx, dx));
+	Locomotor *loco = a.curLocomotor();
+	if (loco && SimMath::mulf32(reach, reach) >= distSq)
+	{
+		loco->setTemporarySpeedCap(-1.0f);
+	}
+}
+
+// RW 0x751387 .. 0x7513B7: the AI drops the target, its team too when it is the team's common one, and it hears the victim is dead
+static void dropTarget(Object &source, AIUpdateInterface &a, const Object *victim)
+{
+	a.stateMachine().setGoalObject((ObjectID)INVALID_ID); // RW 0x6627F0
+	if (Team *team = source.getTeam())
+	{
+		if (AIHuntState::teamTarget(*team, source.logic()) == victim)
+		{
+			team->setTeamTargetId(0);
+		}
+	}
+	a.notifyVictimIsDead();
+}
+
+// RW 0x7510EC
 StateReturnType AIAttackState::update()
 {
-	// ZH AIStates.cpp:5582 (lane PLAY-4): the exit conditions met count as a success
+	Object &source = owner();
+	AIUpdateInterface &a = ai();
+	Object *victim = machine().goalObject();
+	leaveGroupSpeedNearTarget(source, a, victim);
 	if (m_exitConditions && m_exitConditions->shouldExit(machine()))
 	{
 		return STATE_SUCCESS;
 	}
-	Object &source = owner();
-	AIUpdateInterface &a = ai();
-	// lane ATKSTATE-1a: a STONED attacker (model condition 129, RW 0x7511F5; BFME2 0x74F78B) fails
-	static const int kStoned = CombatNames::modelCondition("STONED");
+	static const int kStoned = CombatNames::modelCondition("STONED"); // 129
 	if (source.testModelCondition(kStoned))
 	{
 		return STATE_FAILURE;
 	}
-	// RW 0x75120C (BFME2 0x74F79B .. 0x74F7BA): a goal object that is UNATTACKABLE (status 0x3C) clears the machine's goal object and fails
+	if (victim && victim->testStatus((unsigned)CombatNames::statuses().unattackable))
 	{
-		Object *goal = machine().goalObject();
-		if (goal && goal->testStatus((unsigned)CombatNames::statuses().unattackable))
-		{
-			machine().setGoalObject(INVALID_ID);
-			return STATE_FAILURE;
-		}
+		machine().setGoalObject(INVALID_ID);
+		return STATE_FAILURE;
+	}
+	if (a.leaveStructureForNearTarget()) // AI vslot 0x260: the goal is another object now, the next update attacks it
+	{
+		return STATE_CONTINUE;
 	}
 	ObjectWeapons *w = source.getWeapons();
 	if (!w || !m_attackMachine)
@@ -378,128 +539,90 @@ StateReturnType AIAttackState::update()
 	}
 	if (m_isAttackingObject)
 	{
-		Object *victim = machine().goalObject();
-		// RW 0x00751272..0x0075128E, 0x00751438..0x00751459, 0x007515C8..0x007515DC / BFME2 0x0074F758 (RVA 0x0034F758, tier A):
-		// when the victim is null, effectively dead, or FLEE_OFF_MAP (status 0x32), notifyVictimIsDead (AI vslot 0x240);
-		// ARMY_OF_DEAD returns STATE_SUCCESS, otherwise keep driving m_attackMachine (so HordeSquishState crush chaining,
-		// FinishAttackOnceStarted, AIMeleeReAcquireState, and AIChargeTargetState complete naturally) with sleep clamped to STATE_CONTINUE.
+		// RW 0x751272 .. 0x75128E, 0x751438 .. 0x751459, 0x7515C8 .. 0x7515DC: when the victim is null, effectively dead, or FLEE_OFF_MAP (status 0x32) the AI
+		// hears the victim is dead (vslot 0x240); an ARMY_OF_DEAD succeeds, any other unit keeps driving its attack machine (so that a crush, a shot begun or the
+		// search for another man ends as it should)
 		static const int kFleeOffMap = CombatNames::status("FLEE_OFF_MAP");
 		static const int kArmyOfDead = CombatNames::kindOf("ARMY_OF_DEAD");
 		if (victimGone(victim) || victim->testStatus((unsigned)kFleeOffMap))
 		{
-			// a lone unit fighting a horde moves on to the next member while the horde lives
-			if (Object *next = a.replacementVictim())
+			a.notifyVictimIsDead();
+			if (kArmyOfDead >= 0 && source.isKindOf((unsigned)kArmyOfDead))
 			{
-				notifyNewVictimChosen(next);
-				victim = next;
+				return STATE_SUCCESS;
 			}
-			else
+			StateReturnType status;
 			{
-				a.notifyVictimIsDead();
-				if (kArmyOfDead >= 0 && source.isKindOf((unsigned)kArmyOfDead))
-				{
-					return STATE_SUCCESS;
-				}
-				StateReturnType status;
-				{
-					KeptSubMachines<AIStateMachine>::Run run(m_keptMachines); // a FinishAttackOnceStarted shot or charge fire can exit this state re-entrantly
-					status = m_attackMachine->updateStateMachine();
-				}
-				if (status > STATE_CONTINUE)
-				{
-					status = STATE_CONTINUE;
-				}
-				return status;
+				KeptSubMachines<AIStateMachine>::Run run(m_keptMachines); // a FinishAttackOnceStarted shot or charge fire can exit this state re-entrantly
+				status = m_attackMachine->updateStateMachine();
 			}
+			return status > STATE_CONTINUE ? STATE_CONTINUE : status;
 		}
-		// lane ATKSTATE-1a, RW 0x7512C6 (BFME2 0x74F82A .. 0x74F8A7): a victim that is no enemy now, that was an enemy at onEnter (+ 0x49), on an attack whose AI's
-		// last command source (AI vslot 0x23C) has bit 2 (CMD_FROM_AI), from an attacker that is not IS_MELEE_ATTACKING (status 0x1C), and that is no TREE (KindOf
-		// + 0x113 bit 6): the AI's goal object is cleared, the team's target too when it is this victim (RW 0x7A3E36), the AI hears the victim is dead
-		// (vslot 0x240) and the attack fails
+		// RW 0x7512C6 (BFME2 0x74F82A .. 0x74F8A7): a victim that is no enemy now, that was an enemy at onEnter (+ 0x49), on an attack whose AI's last command
+		// source (AI vslot 0x23C) has bit 2 (CMD_FROM_AI), from an attacker that is not IS_MELEE_ATTACKING (status 0x1C), and that is no TREE (KindOf + 0x113
+		// bit 6): the attack fails
+		static const int kTree = CombatNames::kindOf("TREE");
+		const bool isEnemy = source.getRelationship(*victim) == ENEMIES;
+		if (!isEnemy && m_victimWasEnemyOnEnter && ((unsigned)a.lastCommandSource() & 2u) != 0 &&
+			!source.testStatus((unsigned)CombatNames::statuses().isMeleeAttacking) && !victim->isKindOf((unsigned)kTree))
 		{
-			static const int kTree = CombatNames::kindOf("TREE");
-			const bool isEnemy = source.getRelationship(*victim) == ENEMIES;
-			if (!isEnemy && m_victimWasEnemyOnEnter && ((unsigned)a.lastCommandSource() & 2u) != 0 &&
-				!source.testStatus((unsigned)CombatNames::statuses().isMeleeAttacking) && !victim->isKindOf((unsigned)kTree))
-			{
-				machine().setGoalObject(INVALID_ID);
-				if (Team *team = source.getTeam())
-				{
-					if (AIHuntState::teamTarget(*team, source.logic()) == victim)
-					{
-						team->setTeamTargetId(0);
-					}
-				}
-				a.notifyVictimIsDead();
-				return STATE_FAILURE;
-			}
-		}
-		// lane STEALTH-1 (RW 0x75232F, the attack sub-state: RW 0x752382 .. 0x7523B2): a victim that is stealthed and undetected for the attacker's player (RW 0x694C0D) ends
-		// the attack (STATE_FAILURE); INFERENCE (S-1040): checked here every update of the attack state, the sub-state RW reads it in is not identified
-		static const int kIgnoringStealth = CombatNames::status("IGNORING_STEALTH");
-		if (!source.testStatus((unsigned)kIgnoringStealth) && InvisibilityManager::isStealthedAndUndetected(*victim, source.getControllingPlayer()))
-		{
+			dropTarget(source, a, victim);
 			return STATE_FAILURE;
 		}
 		a.setCurrentVictim(victim);
-		// the victim's team changed while we fought it (a capture, a defection): keep attacking only while it is an enemy (ZH AIAttackState::update)
+		// RW 0x751325 .. 0x751385: a victim whose team is not the one it had at onEnter (a capture, a defection) is attacked only while it is an enemy
 		const ObjectID team = victim->getTeam() ? victim->getTeam()->getID() : 0u;
-		if (team != m_victimTeam)
+		if (team != m_victimTeam && !isEnemy)
 		{
-			if (source.getRelationship(*victim) != ENEMIES)
-			{
-				machine().setGoalObject(INVALID_ID);
-				a.notifyVictimIsDead();
-				return STATE_FAILURE;
-			}
-			m_victimTeam = team;
+			dropTarget(source, a, victim);
+			return STATE_FAILURE;
 		}
 		if (victim->getID() != m_attackMachine->goalObjectID())
 		{
 			m_attackMachine->setGoalObject(victim->getID());
 		}
 	}
+	// RW 0x7513D1 .. 0x7513F3: its container blocks its shot (contain slot 0xC0)
+	if (const Object *carrier = source.getContainedBy())
+	{
+		const ContainModuleInterface *contain = carrier->getContain();
+		if (contain && contain->isPassengerShotBlocked(&source, victim))
+		{
+			return STATE_FAILURE;
+		}
+	}
 	if (!chooseWeapon())
 	{
 		return STATE_FAILURE;
 	}
-	if (m_lockedSlotOnEnter >= 0 && w->curSlot() != m_lockedSlotOnEnter)
+	// RW 0x751408 .. 0x751482: the weapon was locked at onEnter and is another now: leave attack mode at once. Both games' own code makes one exception, by
+	// this template name (the string RW 0xC2B138; BFME2 1.06's update has the same compare)
+	if (m_lockedSlotOnEnter >= 0 && w->curSlot() != m_lockedSlotOnEnter && source.getTemplate()->getName() != "GondorTrebuchet")
 	{
-		return STATE_FAILURE; // the locked weapon changed: leave attack mode at once
+		return STATE_FAILURE;
 	}
-	// lane PLAY-2: RW 0x751488 .. 0x751494: no current weapon, or it fired its shot limit (an attack on a position with a limit): the attack ends (ZH
-	// AIStates.cpp:5677 "we've shot as many times as we are allowed to")
+	// RW 0x751488 .. 0x751494: no current weapon, or it fired its shot limit (an attack on a position with a limit): the attack ends (ZH AIStates.cpp:5677 "we've
+	// shot as many times as we are allowed to")
 	if (!w->currentWeapon() || w->currentWeapon()->maxShotCount() <= 0)
 	{
 		return STATE_FAILURE;
 	}
-	// lane ATKSTATE-1a, RW 0x7514F7 .. 0x751599 (BFME2 0x74FA79 .. 0x74FB2F): with the inner machine in its state 0xE4 the attack model conditions
-	// ATTACKING, ATTACKING_STRUCTURE and ATTACKING_POSITION are cleared; in any other state (or none) ATTACKING is set, ATTACKING_STRUCTURE when the goal
-	// object is a STRUCTURE (KindOf bit 7) and ATTACKING_POSITION on an attack on a position; neither of the last two is cleared here. INFERENCE (S-7164):
-	// the port's attack machines define no state 0xE4, so the clear branch is not reached
+	// RW 0x75149A .. 0x7514DE: the weapon chosen now is of the other kind (melee / ranged) than the one the state was entered with: the attack starts over
 	{
-		static const int kAttacking = CombatNames::modelCondition("ATTACKING"), kAttackingStructure = CombatNames::modelCondition("ATTACKING_STRUCTURE"),
-						 kAttackingPosition = CombatNames::modelCondition("ATTACKING_POSITION");
-		const unsigned kInnerState0xE4 = 0xE4;
-		if (m_attackMachine->currentStateId() == kInnerState0xE4)
+		const WeaponTemplate *t = w->currentWeapon()->getTemplate();
+		if ((t && t->m_meleeWeapon) != m_weaponWasMelee)
 		{
-			source.setModelConditionState(kAttacking, false);
-			source.setModelConditionState(kAttackingStructure, false);
-			source.setModelConditionState(kAttackingPosition, false);
+			onExit(EXIT_NORMAL);
+			a.setCurrentVictim(victim);
+			machine().setGoalObject(victim ? victim->getID() : (ObjectID)INVALID_ID);
+			return onEnter();
 		}
-		else
-		{
-			source.setModelConditionState(kAttacking, true);
-			const Object *goal = machine().goalObject();
-			if (goal && goal->isKindOf((unsigned)CombatNames::kinds().structure))
-			{
-				source.setModelConditionState(kAttackingStructure, true);
-			}
-			if (!m_isAttackingObject)
-			{
-				source.setModelConditionState(kAttackingPosition, true);
-			}
-		}
+	}
+	setAttackModelConditions(source, *m_attackMachine, machine().goalObject(), !m_isAttackingObject);
+	// RW 0x75159E .. 0x7515C2: a machine without a current state (its last one ended) starts at its default state again
+	if (!m_attackMachine->currentState() && m_attackMachine->initDefaultState() == STATE_FAILURE)
+	{
+		return STATE_FAILURE;
 	}
 	StateReturnType r;
 	{
@@ -521,6 +644,8 @@ void AIAttackState::onExit(StateExitType)
 	setStatusBit(obj, st.isFiringWeapon, false);
 	setStatusBit(obj, st.isAimingWeapon, false);
 	setStatusBit(obj, st.isAttacking, false);
+	static const int kIgnoringStealth = CombatNames::status("IGNORING_STEALTH"); // RW 0x74D29E
+	setStatusBit(obj, kIgnoringStealth, false);
 	setStatusBit(obj, st.isMeleeAttacking, false);
 	AIUpdateInterface &a = ai();
 	a.setCurrentVictim(nullptr);
@@ -570,300 +695,7 @@ void AIAttackState::crc(StateHasher &h) const
 	h.addU32(m_shotsFired);
 	h.addBool(m_meleeMachine);
 	h.addBool(m_victimWasEnemyOnEnter);
-}
-
-// ---------------------------------------------------------------------------------------------------------------------------------
-// Approach (ZH AIAttackApproachTargetState, AIStates.cpp:2555-2790)
-// ---------------------------------------------------------------------------------------------------------------------------------
-AIAttackApproachState::AIAttackApproachState(AIStateMachine &m, AIAttackState *parent, bool follow)
-	: AIState(m, "AIAttackApproachTargetState")
-	, m_att(parent)
-	, m_follow(follow)
-{
-}
-
-bool AIAttackApproachState::inRange() const
-{
-	return AttackVictimInRange(machine());
-}
-
-namespace
-{
-// AI module data + 0x24 (StandGround), the owner's layer (RW 0x68BBE0) a raised one (above 0x10: the wall layers), and no quick path to the victim
-// (AIUpdateInterface::isQuickPathAvailable RW 0x66403D -> Pathfinder::quickDoesPathExist RW 0x6F5BB0 from the owner's position with its own set). RW 0x66403D's
-// other branch (an object with a contain that is a SHIP and GARRISON: the path test with a DTransportShipLocomotor) cannot meet a wall layer and is not ported
-bool raisedStandGroundWithoutPath(Object &source, Object &victim)
-{
-	AIUpdateInterface *a = source.getAIUpdateInterface();
-	if (!a || !a->combatSettings().standGround || !((int)AIWorld::objectLayer(source) > 0x10))
-	{
-		return false;
-	}
-	return !a->world().pathfinder().quickDoesPathExist(a->adapter(), source.getPosition(), victim.getPosition(), nullptr);
-}
-
-// team prototype + 0x216 (AttackCommonTarget), as AIHunt.cpp / AIGuard.cpp read it
-bool teamAttacksCommonTarget(const Team *t)
-{
-	return t && t->getPrototype() && t->getPrototype()->getDict().getBool("teamAttackCommonTarget");
-}
-
-float squaredLength(float x, float y, float z) // the decomp's z * z + y * y + x * x (SSE float)
-{
-	return SimMath::addf32(SimMath::addf32(SimMath::mulf32(z, z), SimMath::mulf32(y, y)), SimMath::mulf32(x, x));
-}
-} // namespace
-
-bool AIAttackApproachState::canApproachVictim(const Coord3D &pos)
-{
-	AIUpdateInterface &a = ai();
-	const ObjectWeapons *w = owner().getWeapons();
-	const Weapon *weapon = w ? w->currentWeapon() : nullptr; // RW 0x68B58C(0)
-	float range = 0.0f;
-	bool melee = false;
-	if (weapon)
-	{
-		range = w->currentAttackRange();                                     // RW 0x6CA8BD (RW 0x6FB754 takes max(150, it))
-		melee = weapon->getTemplate() && weapon->getTemplate()->m_meleeWeapon; // + 0x125
-	}
-	return a.world().pathfinder().canApproachToTarget(a.adapter(), a.locomotorInfo(), pos, range, melee, false);
-}
-
-bool AIAttackApproachState::chaseLimitExceeded(Object &source, Object &victim)
-{
-	// RW 0x749FB2 .. 0x74A0DF (BFME2 decomp AIAttackApproachTargetStateOnEnter.cpp:1875-1919, same shape): no limit inside the guard (state 0x10), the hunt (0x11)
-	// or the attack-follow waypoint path as a team (0x23) (RW 0x660AC1: the AI machine's current state), for a victim no mood scan chose (AI + 0x3C7 clear),
-	// or for a team member whose prototype attacks a common target while the team has one (RW 0x7A3E36, asked whatever the tests before it said)
-	AIUpdateInterface &a = ai();
-	const unsigned state = a.currentStateId();
-	bool check = state != (unsigned)AI_HUNT && state != (unsigned)AI_GUARD && state != (unsigned)AI_ATTACK_FOLLOW_WAYPOINT_PATH_AS_TEAM;
-	if (!a.victimAutoAcquired())
-	{
-		check = false;
-	}
-	Team *team = source.getTeam();
-	if (teamAttacksCommonTarget(team) && AIHuntState::teamTarget(*team, source.logic()))
-	{
-		check = false;
-	}
-	// only a fleeing victim (RW 0x7468D5)
-	if (!check || !AttackTargetFleeing(source, victim))
-	{
-		return false;
-	}
-	float range = a.combatSettings().stopChaseDistance; // module data + 0x20
-	if (!(0.0f < range))
-	{
-		return false;
-	}
-	const Coord3D &v = *victim.getPosition();
-	const Coord3D &o = *source.getPosition();
-	const float dist = (float)SimMath::length3d(SimMath::subf32(v.x, o.x), SimMath::subf32(v.y, o.y), SimMath::subf32(v.z, o.z)); // Coord3D::length RW 0x403111
-	const unsigned mood = a.moodMatrixValue(); // RW 0x664D7E
-	if (!(mood & 1u))
-	{
-		// a player that is not human: Sleep gives up at once, Alert / Aggressive scale the limit (AIData + 0x4C / + 0x50)
-		switch (mood & 0x1F00u)
-		{
-		case 0x100u: range = 0.0f; break;
-		case 0x800u: range = SimMath::mulf32(source.logic().settings().alertRangeModifier, range); break;
-		case 0x1000u: range = SimMath::mulf32(source.logic().settings().aggressiveRangeModifier, range); break;
-		default: break;
-		}
-	}
-	return range < dist;
-}
-
-StateReturnType AIAttackApproachState::onEnter()
-{
-	Object &source = owner();
-	AIUpdateInterface &a = ai();
-	Object *victim = victimOf(machine());
-	m_ownerPosition = *source.getPosition(); // lane APPROACHGIVEUP-1: RW 0x74E6CE stores + 0x58 first (BFME2 decomp onEnter m_ownerPosition)
-	m_waiting = false; // RW 0x74E6CE clears + 0x71 before its first return
-	// RW 0x0074E711..0x0074E718 -> 0x0074E9D5 / BFME2 0x0074CD3A: dead or FLEE_OFF_MAP target fails approach cleanly
-	if (m_att->isAttackingObject() && victimGoneOrFleeing(victim))
-	{
-		return STATE_FAILURE;
-	}
-	m_prevVictimPos = Coord3D{ 0.0f, 0.0f, 0.0f };
-	m_approachFrame = a.frame() >= kMinRecomputeFrames ? a.frame() - kMinRecomputeFrames : 0u;
-	ObjectWeapons *w = source.getWeapons();
-	if (!w || !w->currentWeapon())
-	{
-		return STATE_FAILURE;
-	}
-	if (inRange())
-	{
-		return STATE_SUCCESS; // the view-blocked test (the pathfinder's line of sight) is S-325
-	}
-	if (source.isKindOf((unsigned)CombatNames::kinds().immobile) || a.isImmobile())
-	{
-		return STATE_FAILURE; // a structure cannot walk to its target
-	}
-	if (victim && raisedStandGroundWithoutPath(source, *victim))
-	{
-		// lane APPROACHGIVEUP-1: RW 0x74E6CE (BFME2 decomp onEnter, after canPursue): a StandGround unit on a raised layer with no quick path to its victim
-		// waits two seconds (+ 0x71, + 0x68), then update fails it unless the victim came into range
-		m_waiting = true;
-		m_waitFrame = a.frame() + 2u * (unsigned)LOGICFRAMES_PER_SECOND;
-		return STATE_CONTINUE;
-	}
-	const Coord3D goal = victim ? *victim->getPosition() : machine().goalPosition();
-	m_prevVictimPos = goal;
-	if (!GarrisonRules::isMobile(source) || a.curLocomotorSpeed() < 0.1f)
-	{
-		// an owner that cannot move (Object::isMobile RW 0x690E97 false, or its locomotor's max speed RW 0x5E3F49 below 0.1, RW 0xBD83D4: a speedless
-		// locomotor such as the fortress catapults' FloatingCatapultLocomotor) asks for no path: it waits two seconds and then fails unless the victim came
-		// into range (RW 0x74E6CE: + 0x71 = 1, + 0x68 = frame + 2 * LOGICFRAMES_PER_SECOND, before the turret and computePath; BFME2 decomp
-		// AIAttackApproachTargetStateOnEnter.cpp onEnter retail 0x0034CD3A; update: see AIAttackApproachState::update). The port made a move at speed 0
-		// and held the victim, never firing
-		m_waiting = true;
-		m_waitFrame = a.frame() + 2u * (unsigned)LOGICFRAMES_PER_SECOND;
-		return STATE_CONTINUE;
-	}
-	aimTurret(a, *m_att, victim, machine().goalPosition()); // lane GARRISON-2: RW 0x74E6CE before the path
-	return startMove(goal, victim);
-}
-
-StateReturnType AIAttackApproachState::startMove(const Coord3D &goal, Object *victim)
-{
-	AIUpdateInterface &a = ai();
-	Object &source = owner();
-	// lane PHYS-1: the approach's computePath RW 0x749A3E asks for an attack path (RW 0x663802 -> computeAttackPath 0x6668CA -> findAttackPath 0x6FC18E): a free cell in
-	// weapon reach, reserved, instead of a move to the victim's centre (the destination is not adjusted). A HORDE object attacks through its horde machine (the approach
-	// state 0xC9, computePath RW 0x74A594, S-590); a HORDE that reaches this generic approach keeps the move to the victim (RW 0x749A3E's branch distinctions and the
-	// melee machine 0xE1 / 0xE9 of RW 0x744B71 are not ported: S-784 / S-786)
-	static const int kHorde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
-	if (source.isKindOf((unsigned)kHorde))
-	{
-		m_move = std::make_unique<AIMoveToState>(a.mover(), goal, true);
-		return m_move->onEnter();
-	}
-	m_move = std::make_unique<AIMoveToState>(a.mover(), goal, false);
-	m_move->setAttackTarget(victim ? victim->getID() : PATHFIND_INVALID_ID);
-	return m_move->onEnter();
-}
-
-StateReturnType AIAttackApproachState::update()
-{
-	AIUpdateInterface &a = ai();
-	Object *victim = victimOf(machine());
-	if (m_att->isAttackingObject() && victimGoneOrFleeing(victim))
-	{
-		a.notifyVictimIsDead();
-		return STATE_FAILURE;
-	}
-	if (victim)
-	{
-		a.setCurrentVictim(victim);
-	}
-	// stop as soon as the weapon reaches (ZH m_stopIfInRange)
-	if (inRange())
-	{
-		return STATE_SUCCESS;
-	}
-	if (m_waiting)
-	{
-		// RW 0x749D46 reads the wait (+ 0x71 / + 0x68) only for an object target: the wait over -> failure
-		if (m_att->isAttackingObject())
-		{
-			return a.frame() > m_waitFrame ? STATE_FAILURE : STATE_CONTINUE;
-		}
-		// a position target (attack-ground) runs computePath RW 0x749A3E on every update instead: it fails at once for an owner that is not mobile
-		// (RW 0x749A7A); a mobile owner gets the path its onEnter skipped and holds the attack while the move runs (a speedless one: until the
-		// target comes into range or a new command)
-		if (!GarrisonRules::isMobile(owner()))
-		{
-			return STATE_FAILURE;
-		}
-		if (!m_move)
-		{
-			const StateReturnType entered = startMove(machine().goalPosition(), nullptr);
-			if (entered != STATE_CONTINUE)
-			{
-				return entered;
-			}
-		}
-	}
-	if (victim)
-	{
-		// lane APPROACHGIVEUP-1, RW 0x749F65: a StandGround unit on a raised layer with no quick path to its (out of range) victim waits ten seconds and fails
-		if (raisedStandGroundWithoutPath(owner(), *victim))
-		{
-			m_waiting = true;
-			m_waitFrame = a.frame() + 10u * (unsigned)LOGICFRAMES_PER_SECOND;
-			return STATE_CONTINUE;
-		}
-		// RW 0x749FB2 .. 0x74A0DF: a fleeing victim a mood scan chose is given up beyond StopChaseDistance
-		if (chaseLimitExceeded(owner(), *victim))
-		{
-			return STATE_FAILURE;
-		}
-	}
-	if (!m_move)
-	{
-		return STATE_FAILURE;
-	}
-	const Coord3D goal = victim ? *victim->getPosition() : machine().goalPosition();
-	if (victim && a.frame() - m_approachFrame >= kMinRecomputeFrames)
-	{
-		// ZH computePath: a victim that moved gets a new path at most every MIN_RECOMPUTE_TIME frames
-		m_approachFrame = a.frame();
-		if (CombatQueries::centerDistanceSquared2D(goal, m_prevVictimPos) > 1.0f)
-		{
-			m_prevVictimPos = goal;
-			m_move->setGoal(goal);
-		}
-	}
-	const StateReturnType code = m_move->update();
-	if (code != STATE_CONTINUE)
-	{
-		// lane APPROACHGIVEUP-1, RW 0x74A11F .. 0x74A1FC: the move ended out of range (the in-range success above; the view-blocked half of RW 0x744AAA is S-325).
-		// Success when the victim moved more than 10 since the last path (squared against 100, RW 0xBD88D8) or the owner moved more than 10 since the approach
-		// began: the aim state re-checks the range. Else Pathfinder::canApproachToTarget (RW 0x6FB754, the current weapon, not stopping at the first miss)
-		// false -> ten seconds' wait (RW 0x749F93), then the wait's failure; true -> success
-		if (victim)
-		{
-			const Coord3D &v = *victim->getPosition();
-			const Coord3D &o = *owner().getPosition();
-			const bool victimMoved = squaredLength(SimMath::subf32(v.x, m_prevVictimPos.x), SimMath::subf32(v.y, m_prevVictimPos.y), SimMath::subf32(v.z, m_prevVictimPos.z)) > 100.0f;
-			const bool ownerMoved = squaredLength(SimMath::subf32(m_ownerPosition.x, o.x), SimMath::subf32(m_ownerPosition.y, o.y), SimMath::subf32(m_ownerPosition.z, o.z)) > 100.0f;
-			if (!victimMoved && !ownerMoved && !canApproachVictim(v))
-			{
-				m_waiting = true;
-				m_waitFrame = a.frame() + 10u * (unsigned)LOGICFRAMES_PER_SECOND;
-				return STATE_CONTINUE;
-			}
-		}
-		return STATE_SUCCESS; // failure would leave the attack (the aim state re-checks the range)
-	}
-	return STATE_CONTINUE;
-}
-
-void AIAttackApproachState::onExit(StateExitType)
-{
-	// lane ANIM-1: ZH AIAttackApproachTargetState::onExit (AIStates.cpp:2792) calls AIInternalMoveToState::onExit whether or not the move was entered (the RotWK
-	// melee twins do the same, RW 0x74933F / 0x74B716): an archer that was already in range keeps no MOVING from its formation walk
-	exitMove(ai().mover(), m_move, m_prevVictimPos);
-}
-
-void AIAttackApproachState::crc(StateHasher &h) const
-{
-	h.addBool(m_move != nullptr);
-	if (m_move)
-	{
-		m_move->crc(h);
-	}
-	h.addFloat(m_prevVictimPos.x);
-	h.addFloat(m_prevVictimPos.y);
-	h.addFloat(m_prevVictimPos.z);
-	h.addU32(m_approachFrame);
-	h.addBool(m_waiting);
-	h.addU32(m_waitFrame);
-	h.addFloat(m_ownerPosition.x); // lane APPROACHGIVEUP-1
-	h.addFloat(m_ownerPosition.y);
-	h.addFloat(m_ownerPosition.z);
+	h.addBool(m_weaponWasMelee);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -887,8 +719,15 @@ StateReturnType AIAttackAimState::onEnter()
 	Locomotor *loco = a.curLocomotor();
 	m_canTurnInPlace = loco ? loco->getTemplate().m_minSpeed == 0.0f : false;
 	m_setLocomotor = false;
-	// lane GARRISON-2: RW 0x753295 aims the turret first
-	aimTurret(a, *m_att, victimOf(machine()), machine().goalPosition());
+	Pathfinder &pf = a.world().pathfinder();
+	pf.updateGoal(a.adapter(), owner().getPosition(), AIWorld::objectLayer(owner())); // RW 0x753317 -> 0x68B3BD: the shooter holds its place
+	// lane GARRISON-2: RW 0x753295 aims the turret first (RW 0x7533C6 / 0x7533D8, which skip the next test)
+	const bool turretAims = aimTurret(a, *m_att, victimOf(machine()), machine().goalPosition());
+	// RW 0x753414 .. 0x753424: a melee weapon must reach already; INFERENCE: for a contained owner the container answers (RW 0x753340), not asked here
+	if (!turretAims && w->currentWeapon()->getTemplate()->m_meleeWeapon && !owner().getContainedBy() && !AttackVictimInRange(machine()))
+	{
+		return STATE_FAILURE;
+	}
 	// lane MODCOMPAT-MOD1 (a pre-existing gap): RW 0x753426 .. 0x753433: an owner with RUNNING_DOWN_FROM_BEHIND (status 0x4B, RW 0x44DDEC) is done aiming at
 	// once (STATE_SUCCESS), before IS_AIMING_WEAPON (0x19, RW 0x62684D) is set and the first turn (RW 0x75232F(1)) is made: a unit running a fleeing target
 	// down strikes without turning to it
@@ -908,12 +747,11 @@ StateReturnType AIAttackAimState::onEnter()
 
 StateReturnType AIAttackAimState::update()
 {
-	// the victim moved out of reach: walk again. RotWK's aim never does this itself (RW 0x75232F); the attack machine's state condition
-	// outOfWeaponRangeObject (to the chase state, BFME2 AttackStateMachine.cpp) does, and those conditions are not ported (S-325): this test stands in for it
-	// (B1 conditions of 0x66; the melee machine's 0xE1)
+	// the melee machine only (S-787): the victim moved out of reach, walk again. RotWK's aim never does this itself (RW 0x75232F); the melee machine's
+	// conditions are not ported and this test stands in for them. The generic machine has its own (AIAttackApproach.h)
 	ObjectWeapons *w = weaponsOf(machine());
 	Object *victim = victimOf(machine());
-	if (w && w->hasAnyWeapon() && !(m_att->isAttackingObject() && victimGoneOrFleeing(victim)) && !AttackVictimInRange(machine()))
+	if (m_approachId != INVALID_STATE_ID && w && w->hasAnyWeapon() && !(m_att->isAttackingObject() && victimGoneOrFleeing(victim)) && !AttackVictimInRange(machine()))
 	{
 		if (ai().isImmobile())
 		{
@@ -1087,64 +925,172 @@ AIAttackFireState::AIAttackFireState(AIStateMachine &m, AttackFireNotify *notify
 {
 }
 
+// RW 0x74C258
 StateReturnType AIAttackFireState::onEnter()
 {
+	static const int kEndFireState = CombatNames::status("END_FIRE_STATE"), kBloodthirsty = CombatNames::status("BLOODTHIRSTY");
+	static const int kDissident = CombatNames::modelCondition("EMOTION_DISSIDENT");
+	static const int kMine = CombatNames::kindOf("MINE"), kWebbed = CombatNames::kindOf("WEBBED"), kTree = CombatNames::kindOf("TREE"), kHorde = CombatNames::kindOf("HORDE");
 	Object &obj = owner();
-	ObjectWeapons *w = obj.getWeapons();
-	if (!w || !w->currentWeapon())
+	AIUpdateInterface &a = ai();
+	m_deferred = false;
+	obj.setStatus((unsigned)kEndFireState, false);
+	if ((a.moodAdjustment(2) & 1u) == 0) // RW 0x664E18(2)
 	{
 		return STATE_FAILURE;
+	}
+	Object *victim = victimOf(machine());
+	if (victim)
+	{
+		// RW 0x74C2A7 .. 0x74C311: one's own object, unless bloodthirsty or dissident: the attack order is over
+		if (!obj.testStatus((unsigned)kBloodthirsty) && !obj.testModelCondition(kDissident) && !victim->isKindOf((unsigned)kMine) && !victim->isKindOf((unsigned)kWebbed) &&
+			!victim->isKindOf((unsigned)kTree) && victim->getControllingPlayer() == obj.getControllingPlayer())
+		{
+			a.stateMachine().setGoalObject((ObjectID)INVALID_ID); // RW 0x6627F0
+			machine().setGoalObject((ObjectID)INVALID_ID);
+			return STATE_FAILURE;
+		}
+		// RW 0x74C314 .. 0x74C340: a target flung through the air, or a battalion for an attacker that is none
+		if (AttackTargetFlung(*victim) || (!obj.isKindOf((unsigned)kHorde) && victim->isKindOf((unsigned)kHorde)))
+		{
+			machine().setGoalObject((ObjectID)INVALID_ID);
+			return STATE_FAILURE;
+		}
+	}
+	ObjectWeapons *w = obj.getWeapons();
+	Weapon *weapon = w ? w->currentWeapon() : nullptr;
+	const WeaponTemplate *t = weapon ? weapon->getTemplate() : nullptr;
+	if (!t)
+	{
+		return STATE_FAILURE;
+	}
+	if (!obj.isKindOf((unsigned)CombatNames::kinds().immobile) && !t->m_canFireWhileMoving && !t->m_meleeWeapon && a.isMoving()) // RW 0x664485
+	{
+		return STATE_FAILURE;
+	}
+	if (victim)
+	{
+		Team *team = obj.getTeam(); // RW 0x74C392 .. 0x74C3B4: a team that attacks a common target and has none yet
+		if (teamAttacksCommonTarget(team) && !AIHuntState::teamTarget(*team, obj.logic()))
+		{
+			AIHuntState::setTeamTarget(*team, victim, obj.logic()); // RW 0x79FDEA
+		}
 	}
 	if (!AttackVictimInRange(machine()))
 	{
 		return STATE_FAILURE;
 	}
-	if (w->currentStatus() != WEAPON_READY_TO_FIRE)
+	if (victim)
+	{
+		if (AttackTargetInsideContainer(*victim))
+		{
+			return STATE_FAILURE;
+		}
+		if (!a.world().adapterFor(*victim).isSignificantlyAboveTerrain() && a.isDoingGroundMovement() && !AttackSeesTarget(obj, *victim, t))
+		{
+			return STATE_FAILURE;
+		}
+	}
+	if (w->weaponStatusWriteBack(*weapon) != WEAPON_READY_TO_FIRE) // RW 0x6CDCE7
 	{
 		return STATE_SUCCESS;
 	}
-	m_deferred = false;
-	if (obj.testStatus((unsigned)CombatNames::statuses().hordeMember) && (ai().frame() & 1u))
+	if (obj.testStatus((unsigned)CombatNames::statuses().hordeMember) && (a.frame() & 1u))
 	{
-		m_deferred = true; // a horde member on an odd frame starts one frame later (RW 0x74C258)
+		m_deferred = true; // a horde member on an odd frame starts one frame later
 		return STATE_CONTINUE;
 	}
 	setStatusBit(obj, CombatNames::statuses().isFiringWeapon, true);
-	Object *victim = victimOf(machine());
 	w->preFireCurrentWeapon(victim, victim ? nullptr : &machine().goalPosition());
+	if (t->m_noVictimNeeded && victim) // RW 0x74C484 .. 0x74C49B
+	{
+		machine().setGoalPosition(*victim->getPosition());
+	}
 	return STATE_CONTINUE;
 }
 
+// RW 0x74C56C .. 0x74C6A3: the body keeps turning onto the target through the wind-up at its locomotor's turn rate, unless a turret holds the weapon or any
+// angle will do
+void AIAttackFireState::turnTowardsVictim(const Object &victim, const WeaponTemplate &t)
+{
+	static const int kWallTop = CombatNames::kindOf("WALK_ON_TOP_OF_WALL"), kBlockingGate = CombatNames::kindOf("BLOCKING_GATE");
+	Object &obj = owner();
+	AIUpdateInterface &a = ai();
+	Locomotor *loco = a.curLocomotor();
+	if (!loco || a.turretForCurWeapon()) // RW 0x66243F
+	{
+		return;
+	}
+	Coord3D at = *victim.getPosition();
+	if (t.m_meleeWeapon && (victim.isKindOf((unsigned)kWallTop) || victim.isKindOf((unsigned)kBlockingGate)))
+	{
+		ObjectGeometry::worldspaceBestContactPoint(victim, *obj.getPosition(), "Ram", 0, false, at);
+	}
+	if (t.m_aimDirection > 0.0f)
+	{
+		const float angle = SimMath::addf32(obj.getOrientation(), SimMath::pc24Sub(emotionRelAngle(obj, at), t.m_aimDirection));
+		at = *obj.getPosition();
+		at.x = SimMath::pc24Add(SimMath::pc24Mul(SimMath::cosDet(angle), 1000.0f), at.x); // RW 0xBD4388
+		at.y = SimMath::pc24Add(SimMath::pc24Mul(SimMath::sinDet(angle), 1000.0f), at.y);
+	}
+	if (3.14159274f > t.m_aimDelta) // RW 0xBDD388
+	{
+		loco->turnTowardsPosition(a.locomotorHost(), at);
+	}
+}
+
+// RW 0x74C78D .. 0x74C886: the shot of a ContinueAttackRange weapon left its victim dying: the closest other target of that player near the place of the first
+void AIAttackFireState::continueWithNextVictim(const Object &victim, float range)
+{
+	static const int kFleeOffMap = CombatNames::status("FLEE_OFF_MAP");
+	if (!victim.isDestroyed() && !victim.isEffectivelyDead() && !victim.testStatus((unsigned)kFleeOffMap))
+	{
+		return;
+	}
+	const Coord3D *around = m_att->originalVictimPos();
+	if (!around)
+	{
+		return;
+	}
+	const Object &self = owner();
+	const Player *player = victim.getControllingPlayer();
+	const CommandSourceType source = ai().lastCommandSource();
+	PartitionFilterFn samePlayer([&](Object &o) { return o.getControllingPlayer() == player; });      // RW 0x660AFE
+	PartitionFilterFn possible([&](Object &o) { return ObjectWeapons::possibleToAttack(self, ATTACK_NEW_TARGET, &o, source); }); // RW 0x660CA4 (the off-map filter: S-2480)
+	if (Object *next = owner().logic().partition().getClosestObject(*around, range, FROM_CENTER_2D, { &samePlayer, &possible }))
+	{
+		machine().setGoalObject(next->getID());
+		m_att->notifyNewVictimChosen(next);
+	}
+}
+
+// RW 0x74C4A7
 StateReturnType AIAttackFireState::update()
 {
+	static const int kFleeOffMap = CombatNames::status("FLEE_OFF_MAP"), kEndFireState = CombatNames::status("END_FIRE_STATE"),
+		kIgnoringStealth = CombatNames::status("IGNORING_STEALTH");
 	Object &obj = owner();
 	Object *victim = victimOf(machine());
-	// lane ATTACK-FINISH-1: the current weapon is taken before the victim is looked at, as RW 0x74C4D3 .. RW 0x74C4E5 does (RW 0x68B58C; no weapon
-	// leaves the state at RW 0x74C72B): the decision below needs its template.
 	ObjectWeapons *w = obj.getWeapons();
 	Weapon *weapon = w ? w->currentWeapon() : nullptr;
-	if (!w || !weapon)
+	const WeaponTemplate *t = weapon ? weapon->getTemplate() : nullptr;
+	if (!t || obj.isEffectivelyDead() || obj.testStatus((unsigned)kEndFireState))
 	{
 		return STATE_FAILURE;
 	}
-	// lane ATTACK-FINISH-1: RW 0x74C6A8 .. RW 0x74C6D9: an attack on an object (notify slot 0xC, AIAttackState + 0x41) whose victim is gone — no victim
-	// object (RW 0x74C6C3), a dead one (Object + 0x458 bit 0, RW 0x74C6C7) or one with the status FLEE_OFF_MAP (0x32, RW 0x74C6D0) — is decided by the
-	// weapon's FinishAttackOnceStarted (WeaponTemplate + 0x161, reached through Weapon + 4 as at RW 0x74C509; parser RW 0x42E558, the constructor's default 1
-	// at RW 0x6CE164): RW 0x74C6E5 `cmp byte ptr [eax+0x161], 0` and RW 0x74C6EC `jne` keep the shot — the state goes on into the fire path RW 0x74C530 and
-	// fires at the victim's last position — while zero clears the machine's goal object (RW 0x74C6F2) and returns STATE_FAILURE at RW 0x74C8AC: the attack
-	// ends and no shot is fired.
-	static const int kFleeOffMap = CombatNames::status("FLEE_OFF_MAP");
-	const WeaponTemplate *tmpl = weapon->getTemplate();
-	// RW 0x74C50F .. RW 0x74C52A: before the decision, a NoVictimNeeded weapon (+ 0x16B) with no victim (RW 0x74C51C) or with one that is not IMMOBILE
-	// (KindOf bit 2 of the victim's template, RW 0x74C523 `test byte ptr [eax+0x108], 4`) sets the flag [ebp-0xd] and falls into RW 0x74C530, which later
-	// sends the shot to the position fire RW 0x74C88B. Those shots never read the field; the port fires them at the machine's goal position.
-	const bool positionShot = tmpl && tmpl->m_noVictimNeeded && (!victim || !victim->isKindOf((unsigned)CombatNames::kinds().immobile));
-	if (!positionShot && m_att->isAttackingObject() && (victimGone(victim) || victim->testStatus((unsigned)kFleeOffMap)))
+	// RW 0x74C50F .. 0x74C52C: a NoVictimNeeded weapon without a victim, or with one that can move, fires at the place whatever became of the victim
+	const bool positionShot = t->m_noVictimNeeded && (!victim || !victim->isKindOf((unsigned)CombatNames::kinds().immobile));
+	if (!positionShot)
 	{
-		if (!tmpl || !tmpl->m_finishAttackOnceStarted)
+		if (victim)
 		{
-			machine().setGoalObject(INVALID_ID); // RW 0x74C6F2
-			return STATE_FAILURE;
+			turnTowardsVictim(*victim, *t);
+		}
+		// RW 0x74C6A8 .. 0x74C6FB: the victim is gone: the state is over, unless the weapon finishes an attack once started
+		if (m_att->isAttackingObject() && (!victim || victim->isEffectivelyDead() || victim->testStatus((unsigned)kFleeOffMap)) && !t->m_finishAttackOnceStarted)
+		{
+			machine().setGoalObject((ObjectID)INVALID_ID);
+			return STATE_SUCCESS;
 		}
 	}
 	if (m_deferred)
@@ -1152,26 +1098,39 @@ StateReturnType AIAttackFireState::update()
 		m_deferred = false;
 		setStatusBit(obj, CombatNames::statuses().isFiringWeapon, true);
 		w->preFireCurrentWeapon(victim, victim ? nullptr : &machine().goalPosition());
+		return STATE_CONTINUE;
 	}
-	const int status = w->currentStatus();
+	const int status = w->weaponStatusWriteBack(*weapon); // RW 0x6CDCE7
 	if (status == WEAPON_PRE_ATTACK)
 	{
 		return STATE_CONTINUE;
 	}
-	if (status != WEAPON_READY_TO_FIRE)
+	if (status != WEAPON_READY_TO_FIRE || !m_att->isWeaponSlotOkToFire(w->curSlot()))
 	{
 		return STATE_FAILURE;
 	}
-	// lane GARRISON-2: RW 0x74C4A7 asks the owner (notify slot 8) whether the current slot may fire: a turret fires only its own slots (ZH AIStates.cpp:5229)
-	if (!m_att->isWeaponSlotOkToFire(w->curSlot()))
+	// the reach is not tested again once the wind-up started: whether the shot lands is decided by the weapon's delivery range gate (RW 0x6CC915)
+	w->setFiringConditionForCurrentWeapon(); // RW 0x69036C: FIRING_x before the shot, so the launch bone is the attack pose
+	if (m_att->isAttackingObject() && !positionShot)
 	{
-		return STATE_FAILURE;
+		// RW 0x0074C752..0x0074C768 -> Object::fireCurrentWeapon(Object*) (RW 0x0069200A..0x00692016 / BFME2 0x00691916..0x00691923):
+		// when victim is NULL (even with FinishAttackOnceStarted), fireCurrentWeapon returns immediately without firing,
+		// and AIAttackFireWeaponState::update still clears IGNORING_STEALTH, calls notifyFired(), and returns STATE_SUCCESS.
+		if (victim)
+		{
+			w->fireCurrentWeapon(victim, nullptr);
+		}
+		obj.setStatus((unsigned)kIgnoringStealth, false);
+		if (t->m_continueAttackRange > 0.0f && victim)
+		{
+			continueWithNextVictim(*victim, t->m_continueAttackRange);
+		}
 	}
-	// RW 0x74C4A7 does not test the reach again once the wind-up started (only onEnter RW 0x74C258 asks RW 0x6CC653): the shot is fired and spent; whether it
-	// lands is decided by the weapon's delivery range gate (RW 0x6CC915, ObjectWeapons::deliveryRangeAllows): a victim that escaped the range is not struck,
-	// unless the weapon is a LeechRangeWeapon inside its leech window (Weapon + 0x50), as the Angmar Dunedain's sword
-	w->setFiringConditionForCurrentWeapon(); // RW 0x74C4A7 -> 0x69036C (lane PROJ-2): FIRING_x before the shot, so the launch bone is the attack pose
-	w->fireCurrentWeapon(victim, victim ? nullptr : &machine().goalPosition());
+	else
+	{
+		w->fireCurrentWeapon(nullptr, &machine().goalPosition()); // RW 0x6920AD
+		obj.setStatus((unsigned)kIgnoringStealth, false);
+	}
 	m_att->notifyFired();
 	return STATE_SUCCESS;
 }

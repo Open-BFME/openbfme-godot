@@ -14,6 +14,7 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/SimMath.h"
 #include "GameLogic/System/InvisibilityManager.h"
 
 #include <utility>
@@ -180,7 +181,30 @@ bool EvaDamage::isVisibleTo(const GameLogic &logic, const Object &obj, const Pla
 	return !(owner && player && relationTo(*player, *owner) == ENEMIES);
 }
 
-EvaDamageNotice EvaDamage::makeNotice(const GameLogic &logic, const Object &victim, const DamageInfo &info, const Player &owner)
+bool EvaDamage::ScanMemory::due(const std::string &event, const Coord3D &at, float range, UnsignedInt frame)
+{
+	const UnsignedInt kFrames = (UnsignedInt)LOGICFRAMES_PER_SECOND;
+	if (frame >= m_swept + kFrames || frame < m_swept)
+	{
+		for (auto it = m_last.begin(); it != m_last.end();)
+		{
+			it = frame >= it->second + kFrames || frame < it->second ? m_last.erase(it) : std::next(it);
+		}
+		m_swept = frame;
+	}
+	const float piece = SimMath::mulf32(range, 0.7f);
+	const std::uint32_t x = (std::uint32_t)SimMath::truncToInt32(SimMath::divf32(at.x, piece)), y = (std::uint32_t)SimMath::truncToInt32(SimMath::divf32(at.y, piece));
+	const std::pair<std::string, std::uint64_t> key(event, ((std::uint64_t)x << 32) | y);
+	const auto it = m_last.find(key);
+	if (it != m_last.end() && frame >= it->second && frame < it->second + kFrames)
+	{
+		return false;
+	}
+	m_last[key] = frame;
+	return true;
+}
+
+EvaDamageNotice EvaDamage::makeNotice(const GameLogic &logic, const Object &victim, const DamageInfo &info, const Player &owner, ScanMemory *memory)
 {
 	static const int kEngaged = Construction::modelConditionIndex("ENGAGED");            // 0x9D
 	static const int kEmotionAlert = Construction::modelConditionIndex("EMOTION_ALERT"); // 0x3F
@@ -198,6 +222,10 @@ EvaDamageNotice EvaDamage::makeNotice(const GameLogic &logic, const Object &vict
 	const std::string damaged = tt ? templateEvent(*tt, "EvaEventDamagedOwner") : std::string();
 	const float range = tt ? scanRange(*tt) : 0.0f;
 	if (damaged.empty() || !(range > 0.0f))
+	{
+		return n;
+	}
+	if (memory && !memory->due(damaged, *victim.getPosition(), range, logic.getFrame()))
 	{
 		return n;
 	}
@@ -225,7 +253,7 @@ EvaDamageNotice EvaDamage::makeNotice(const GameLogic &logic, const Object &vict
 		return match;
 	});
 	OwnedBy owned(owner);
-	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(*victim.getPosition(), range, FROM_BOUNDINGSPHERE_2D, { &owned, &sameEvent }, ITER_FASTEST))
+	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(*victim.getPosition(), range, FROM_CENTER_3D, { &owned, &sameEvent }, ITER_FASTEST))
 	{
 		n.scan.push_back(h.object->getID());
 	}

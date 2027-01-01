@@ -346,10 +346,10 @@ public:
 	// the local player's own slot (POST .../slot); kKeep leaves a field
 	static constexpr int kKeep = -1000;
 	// lane ONLINEMENU-1: `handicap` the slot's GameSlot + 0x20 (0, -5 .. -95: SkirmishGameSlot::handicapValid); kKeep leaves it
-	void setOwnSlot(int faction, int color, int startPos, int team, int handicap = kKeep);
+	void setOwnSlot(int faction, int color, int startPos, int team, int handicap = kKeep, int preorder = kKeep);
 	// host: a slot that is not a player's (its state open / closed / an AI level, and the AI's choices)
 	void setOtherSlot(int slot, SlotState state, int faction, int color, int startPos, int team, int handicap = kKeep,
-		const std::u16string &name = {});
+		const std::u16string &name = {}, int preorder = kKeep);
 	// lane ONLINEMENU-1: the local player's Create-a-Hero for its own slot (POST .../slot {"cah": base64 of its wire form | null}); false + *error when the
 	// record is over kMaxCreateAHeroBytes (nothing is sent)
 	bool setOwnCreateAHero(const CreateAHeroHero *hero, std::string *error);
@@ -398,7 +398,9 @@ public:
 	const std::string &lobbyRelay() const { return m_lobbyRelay; }
 	const std::string &relayLookupError() const { return m_relayLookupError; }
 	// host: the game options (POST .../setup)
-	void setSetup(const SkirmishGameInfo &setup);
+	// `resetStarts`: every slot's start position goes, the other players' too, also when neither the map nor the scenario changed (a lobby service without
+	// "resetStarts" passes over it: there only a change resets them)
+	void setSetup(const SkirmishGameInfo &setup, bool resetStarts = false);
 	void setResumeCheck(const std::string &save, bool ok, const std::string &why); // this player's checked copy (not another member's)
 	void setReady(bool ready);
 	void chat(const std::u16string &text);

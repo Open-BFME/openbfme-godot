@@ -3,6 +3,7 @@
 #include "Common/Audio/GameAudio.h"
 
 #include "Common/AsciiString.h"
+#include "Common/Audio/AudioEditionRules.h"
 #include "Common/Audio/MilesMix.h"
 
 #include <algorithm>
@@ -55,8 +56,9 @@ bool isStreamType(int soundType)
 }
 } // namespace
 
-AudioManager::AudioManager(AudioIniState &ini, AudioAssetCache &cache, IAudioDevice &device, RandomAlgorithm algorithm, std::uint32_t seed)
-	: m_ini(ini), m_cache(cache), m_device(device), m_random(algorithm)
+AudioManager::AudioManager(AudioIniState &ini, AudioAssetCache &cache, IAudioDevice &device, RandomAlgorithm algorithm, std::uint32_t seed,
+	std::optional<GameEdition> edition)
+	: m_ini(ini), m_edition(edition), m_cache(cache), m_device(device), m_random(algorithm)
 {
 	m_random.seedRandom(seed);
 	m_env.ini = &m_ini;
@@ -1397,11 +1399,11 @@ void AudioManager::processRequest(Request &req)
 			const AudioEventInfo *info = req.pending->getAudioEventInfo();
 			if (info && info->soundType == AT_SoundEffect && !canPlayNow(*req.pending))
 			{
-				// AUDIO-3, RW 0x461A83: a loop that still cannot play rolls its delay again (RW 0x6DAC64) and stays queued; anything else is dropped. The port
+				// AUDIO-EDITION-1: RW 0x461A83 rolls the delay and keeps a refused loop queued; BFME2 1.06 0x46236D drops it. The port
 				// also drops a loop whose owner is gone (RW's canPlayNow refuses an event without a position, RW 0x45CB92, so such a loop would wait forever)
 				Coord3D ownerPos;
 				const bool ownerGone = (req.pending->getOwnerType() == OT_Drawable || req.pending->getOwnerType() == OT_Object) && !req.pending->getCurrentPosition(m_env, &ownerPos);
-				if (req.pending->hasMoreLoops() && !ownerGone)
+				if (AudioEditionRules::retryUnplayableLoop(m_edition) && req.pending->hasMoreLoops() && !ownerGone)
 				{
 					req.pending->rollDelayAndPerFile(m_env);
 					if (req.pending->hasMoreLoops())

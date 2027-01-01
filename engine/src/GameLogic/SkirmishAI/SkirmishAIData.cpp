@@ -10,6 +10,7 @@
 #include "Common/JobSystem.h"
 #include "GameClient/MapUtil.h"
 #include "Common/INIException.h"
+#include "Common/IniEditionRules.h"
 #include "Common/StateHash.h"
 #include "GameLogic/SimMath.h"
 
@@ -49,14 +50,15 @@ SkirmishAIData::SkirmishAIData()
 
 namespace
 {
-// RW 0x8ED505: the AI_KINDOF index of a name (exact compare RW 0x406585); an unknown name throws
+// RW 0x8ED505 (BFME2 0x8E8DE7, over its 16 names): the AI_KINDOF index of a name (exact compare RW 0x406585); an unknown name throws
 int aiKindOf(const char *name)
 {
 	if (name)
 	{
 		for (int i = 0; i < SkirmishAI::AI_KINDOF_COUNT; ++i)
 		{
-			if (std::strcmp(SkirmishAI::TheAIKindOfNames[i], name) == 0)
+			if (std::strcmp(SkirmishAI::TheAIKindOfNames[i], name) == 0 &&
+				IniEditionRules::loadHasListName(SkirmishAI::TheAIKindOfNames[0], SkirmishAI::TheAIKindOfNames[i]))
 			{
 				return i;
 			}

@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // FXList: the `FXList <Name> ... End` INI block of RotWK (TheFXListStore) with every nugget type the binary registers,
 // and the dispatcher (FXList::doFXPos / doFXObj) that plays them. Port of ZH GameEngine/Source/GameClient/FXList.cpp
@@ -149,7 +150,9 @@ public:
 	virtual void createRayEffect(const Coord3D &a, const Coord3D &b, const std::string &thingTemplate) = 0;
 	virtual void cursorParticles(const std::string &anim2D, unsigned burstCount, const GameClientRandomVariable &life, const GameClientRandomVariable &systemLife,
 		const GameClientRandomVariable &driftX, const GameClientRandomVariable &driftY) = 0;
-	virtual void laser(const std::string &laserTemplate, const Coord3D *a, const Coord3D *b, bool backwards, const FXObject *from, const FXObject *to) = 0;
+	// RW 0x5DFC5A .. 0x5DFD13 / 0x5DFD55 .. 0x5DFE2E: a drawable of the template, its LaserUpdate (none: nothing) initialised between the drawables of `parent` and
+	// `secondary` when there is a secondary object (`start` and `end` are null then), else from `start` to `end`
+	virtual void laser(const std::string &laserTemplate, const FXObject *parent, const Coord3D *start, const Coord3D *end, const FXObject *secondary) = 0;
 	virtual int weather() const = 0; ///< RW TheWritableGlobalData +0x138 (0 NORMAL, 1 SNOWY)
 };
 
@@ -393,6 +396,9 @@ struct LaserFXNugget : FXNugget // RW 0x15c
 	const FieldParse *fieldParse() const override;
 	void doFXPos(FXServices &s, const Coord3D *pos, const Matrix3D *mtx, float speed, const Coord3D *secondary) const override;
 	void doFXObj(FXServices &s, const FXObject *primary, const FXObject *secondary) const override;
+
+private:
+	void fallback(FXServices &s, const FXObject *parent, const Coord3D &pos) const;
 };
 
 struct TintDrawableFXNugget : FXNugget // RW 0x168

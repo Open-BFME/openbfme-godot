@@ -40,8 +40,8 @@
 // |                      |                                                | WALL_SEGMENT its footprint (geometry vs spheres 30 / 5, alpha 0x80 / 0xFF)     | ported       |
 // | blips: colour        | the owner's colour                             | Object::getIndicatorColor saturated x1.6 in HSV (RW 0x6D8C53), times the draw | ported       |
 // |                      |                                                | tint (-1); others' list first, the local list on top; priority order          |              |
-// | hero / building icons| none                                           | the HERO blip above; no RadarIcon INI; RadarMarkerClientUpdate (crates:       | markers:     |
-// |                      |                                                | PingOneRing / PingBeacon) moves a movie ping (RW 0x44EDAE)                    | S-2451 (open)|
+// | hero / building icons| none                                           | the HERO blip above; no RadarIcon INI; RadarMarkerClientUpdate (crates:       | ported       |
+// |                      |                                                | PingOneRing / PingBeacon) moves a movie ping (RW 0x44EDAE)                    | ported       |
 // | attacked blink       | none                                           | none in W3DRadar: an attack is a radar EVENT (PingAttack); the only blink is  | stealth blink|
 // |                      |                                                | the stealth one (RW 0x44DFBA: alpha 64..255 over 60 client frames)            | ported       |
 // | events / pings       | the list Space visits, nothing creates them    | 64 events (+0x2C, 0x50 bytes), drawn as Palantir pings PingBeacon / Attack /  | ported for   |
@@ -53,12 +53,12 @@
 // |                      |                                                | as a mitred band textured RadarViewBoxEdge, width image width x display       |              |
 // |                      |                                                | width / 1024 capped by the shortest edge (RW 0x503C33), inside the mask       |              |
 // | shroud / fog         | ScrollShroud alpha (HUD-2)                     | the same (RW 0x44E3B6), over the whole clip rectangle                         | as before    |
-// | upgrade / hidden /   | always drawn                                   | drawn only when Player::hasRadar (RadarUpgrade modules) or TheRadar + 0x11,   | ported       |
-// | forced               |                                                | which every radar update sets (RW 0x6D8E41): on from the first client frame   | (S-2453)     |
+// | upgrade / hidden /   | always drawn                                   | drawn only when Player::hasRadar (RadarUpgrade modules) or TheRadar + 0x11,   | ported, not  |
+// | forced               |                                                | which every radar update sets (RW 0x6D8E41): on from the first client frame   | hidden S-2453|
 // | 6-frame cadence      | blips every draw                               | the overlay is rebuilt when the client frame % 6 == 0 (or forced, +0x1464)    | ported       |
 // | clicks               | move the camera / order the selection          | LeftHUDInput (RW 0x803CE4): the same (radar gate as above)                    | as before    |
 // NOT PORTED (stop S-291, narrowed): the terrain texture of a map without art (the loop from RW 0x44F4AD: here a shaded height field), the image at +0x1494 /
-// texture +0x1498, the other event creators (S-2452), markers (S-2451), the hidden state and the radar upgrade modules (S-2453). The event sounds ARE
+// texture +0x1498, the other event creators (S-2452), the hidden state (S-2453). The event sounds ARE
 // requested through InGameUI::requestMiscSound / requestAttackFlash (the device resolves and plays them; the control bar's blink itself is drawn device-side).
 // Everything here is client state (Radar.cpp is outside the simulation sources; LogicSnapshot reads the logic, never writes it).
 
@@ -69,6 +69,7 @@
 #include "GameClient/HudContext.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 
+class Eva;
 class ArchiveFileSystem;
 class GameLogic;
 class Object;
@@ -77,8 +78,21 @@ class Player;
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
+
+// One moving mark of the minimap (RadarMarkerClientUpdate): RW 0x44E813 (BFME2 0x44EF5D) starts it at the world's origin with its Palantir ping made at once;
+// letting it go (BFME2 0x44EFE9) fades the ping out. Here the radar holds it weakly and fades the ping of one that is gone
+class RadarMarker
+{
+public:
+	void setPosition(const Coord3D &world) { m_position = world; } ///< RW 0x9F9E7B
+	const Coord3D &position() const { return m_position; }
+
+private:
+	Coord3D m_position{ 0.0f, 0.0f, 0.0f }; ///< + 0x14
+};
 
 class Radar
 {
@@ -147,19 +161,23 @@ public:
 	// the last jump (+ 0x70). The jump (RW 0x5DCB28): nothing without events, nor in the game modes 8 / 9 (RW 0x5DC46C); now = the client clock (global 0xDE4388
 	// vslot 0x7C); while the cursor is on an event and now <= ftol(window (+ 0x90, unsigned) * 0.03f) + the last time, the cursor moves to the next event; at the
 	// end of the list, or when the window passed, it goes back to the first; the view looks at the cursor's event and the time is stored.
-	// NOT PORTED (stop S-1674): the events themselves (who creates them: attacks, EVA, scripts, the radar pings of the movie) and the window's source (+ 0x90:
-	// no writer found in the binary but a copy): the window is 0 here, so a press within the same client frame goes on, later presses start from the first event.
+	// The window, the keep time (+ 0x8C) and the merge radius (+ 0x94) are the MiscEvaData block of Eva.ini: MaxMillisecondsBeforeResettingLastJumpTo,
+	// MaxMillisecondsToKeepJumpToEvents, MinDistanceBetweenJumpToEvents (table RW 0xBF25E0, TheEva + 0x80). They are 0, and nothing expires, until an Eva with
+	// these rules is there (updateEvaPositions; BFME1's Eva.ini has none). What is left: S-1674.
 	struct Event
 	{
 		Coord3D position{ 0.0f, 0.0f, 0.0f };
+		UnsignedInt frame = 0; ///< + 0x8: the logic frame it was added
 	};
-	void addEvent(const Coord3D &position) { m_events.push_back(Event{ position }); }
+	void addEvent(const Coord3D &position) { m_events.push_back(Event{ position, m_evaFrame }); }
 	// lane BACKLOG3: TheEva's event position (RW 0x5DD1F3, the object RW 0xDE3670 whose list + 0x68 the jump RW 0x5DCB28 walks; the scripts' radar event
 	// actions call it after createEvent). A new position goes to the FRONT of the list (RW 0x75991F inserts before the first node), with the logic frame
 	// (TheGameLogic + 0x40); when the list's first position is within the merge radius (+ 0x94: squared distance below its square, three axes) that node
-	// is erased first (a cursor on it goes back to the list's head). INFERENCE (stop S-1674): no writer of + 0x94 was found, as for the window + 0x90: the
-	// radius is 0 here, so nothing merges (0 > d * d is never true)
+	// is erased first (a cursor on it goes back to the list's head)
 	void noteEvaPosition(const Coord3D &position);
+	// once per HUD update: `logicFrame` for the positions added from here on; with an Eva its rules, the positions of the events it played since the last call,
+	// and the end of TheEva's update (RW 0x5DD8ED .. 0x5DD930: the oldest positions go once frame + keep time is before the logic frame)
+	void updateEvaPositions(UnsignedInt logicFrame, Eva *eva);
 	static constexpr size_t kMaxEvaPositions = 64; ///< OpenBFME's bound of the list (not retail's, S-1674)
 	const std::vector<Event> &events() const { return m_events; }
 	// RW 0x5DCB28; `now` in client frames (30 a second)
@@ -210,9 +228,17 @@ public:
 	static std::uint32_t modulateColor(std::uint32_t a, std::uint32_t b);
 	// RW 0x44D717: `src` blended over `dst` with the weight src alpha * factor / 255
 	static std::uint32_t blendColor(std::uint32_t dst, std::uint32_t src, std::uint8_t factor);
-	// RW 0x44DFBA: false when the object is not drawn; a stealthed object the local player sees blinks (its alpha replaced). `stealthLook` is
-	// InvisibilityManager::clientLook (INFERENCE for the mapping, stop S-2454)
-	static bool stealthBlink(int stealthLook, unsigned clientFrame, std::uint32_t &color);
+	// RW 0x44DFBA: how a hero or a unit is drawn on the radar. A stealthed object nobody has detected (RW 0x694C0D) blinks for the player who controls it and is left
+	// out for everyone else, allies too; a detected one is drawn as it is (for a player whose view does not hide it, RW 0x6D86D8 before this)
+	enum Stealth : std::uint8_t
+	{
+		STEALTH_NONE = 0,
+		STEALTH_BLINKS = 1,
+		STEALTH_LEFT_OUT = 2
+	};
+	static Stealth stealthOf(const Object &o, const Player *local);
+	// RW 0x44E010 .. 0x44E081: false when the object is not drawn; a blinking one has its alpha replaced
+	static bool stealthBlink(std::uint8_t stealth, unsigned clientFrame, std::uint32_t &color);
 	// the overlay: kCells x kCells 0xAARRGGBB, index ty * kCells + tx, ty the radar row (texture row 0 is shown at the bottom); `tint` is draw's
 	// fifth argument (RenderRadar passes -1)
 	void renderOverlay(const LogicSnapshot &snapshot, unsigned clientFrame, std::uint32_t tint, std::vector<std::uint32_t> &texels) const;
@@ -303,7 +329,11 @@ public:
 		std::string name; ///< Create
 		float x = 0.0f, y = 0.0f; ///< Move: window pixels (the movie's stage scale is the caller's, RW 0x6D5AD9)
 	};
-	// RW 0x44DE58 (drawEvents) for a picture at (ulx, uly) of (width, height), then the pings' update (RW 0x6D5A9D): the movie calls in order
+	// RW 0x44F0FA (BFME2 0x44F84E, TheRadar vslot 0x30): a marker shown as the movie symbol `type`; the caller keeps it alive
+	std::shared_ptr<RadarMarker> createMarker(const std::string &type);
+	bool hasMarker(const RadarMarker &marker) const;
+	// RW 0x44DE58 (drawEvents), then the markers (RW 0x44EDAE / BFME2 0x44F515, which W3DRadar::draw RW 0x44FDF3 calls next), for a picture at (ulx, uly) of
+	// (width, height), then the pings' update (RW 0x6D5A9D): the movie calls in order
 	void drawEvents(int ulx, int uly, int width, int height, std::vector<PingCall> &calls);
 	const std::vector<Ping> &pings() const { return m_pings; }
 	const unsigned *attackStats() const { return m_attackStats; } ///< the report's counters (noteAttacks)
@@ -319,16 +349,24 @@ private:
 	int m_nextEvent = 0;               ///< + 0x142C
 	int m_nextPingId = 0;              ///< AptPalantir + 0x144
 	std::vector<Ping> m_pings;
+	struct MarkerRecord
+	{
+		std::weak_ptr<RadarMarker> marker;
+		int ping = -1; ///< the marker's + 0x20 (an index into m_pings)
+	};
+	std::vector<MarkerRecord> m_markers; ///< + 0x1500, in the order they were made
+	int makePing(const std::string &name); ///< RW 0x6D60BF: a new ping in the Palantir's list; its index
 	unsigned m_attackStats[3] = { 0, 0, 0 }; ///< noteAttacks: calls, objects with an attack frame, of the local player
 	std::uint32_t m_noticeSeq = 0;     ///< lane BACKLOG3: the last GameLogic::RadarEventNotice applied
-	float m_evaMergeRadius = 0.0f;     ///< TheEva + 0x94 (S-1674)
+	float m_evaMergeRadius = 0.0f;     ///< TheEva + 0x94
+	UnsignedInt m_evaFrame = 0;        ///< updateEvaPositions' logic frame
 	std::map<ObjectID, UnsignedInt> m_attackSeen;
 	std::vector<Object *> m_attacked; ///< objectsAttacked' result (its storage reused)
 	mutable std::map<const ThingTemplate *, std::vector<ObjectGeometry::Shape>> m_wallShapes; ///< renderOverlay's cache (templates outlive the HUD's game) ///< the attack frame each object last reported (looked up only)
 	int m_picture[4] = { 0, 0, 0, 0 };
 	int m_eventCursor = -1;      ///< + 0x6C: -1 is the list's head (no event)
 	unsigned m_lastJump = 0;     ///< + 0x70
-	unsigned m_eventWindow = 0;  ///< + 0x90 (S-1674)
+	unsigned m_eventWindow = 0;  ///< + 0x90 (milliseconds)
 	unsigned m_clientFrame = 0;
 	double m_clockSeconds = 0.0;       ///< lane RADAR-1: render time not yet a whole client frame
 	bool m_forced = false;             ///< Radar + 0x11 (cleared by the reset RW 0x6D8E25, set by every update RW 0x6D8E41)

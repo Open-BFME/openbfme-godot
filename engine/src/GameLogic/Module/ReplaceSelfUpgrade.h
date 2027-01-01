@@ -22,7 +22,7 @@
 //     (RW 0x68C18F), its AI stops (RW 0x68C6EE), its drawable hides, the pathfinder forgets it (RW 0x6E85FB) and TheGameLogic destroys it (RW 0x62BBAB): the
 //     port's GameLogic::destroyObject does these; the total and the start as above (a piece whose template is unknown ends it all, after the destroy);
 //     per piece: the step is added; every WALL_SEGMENT (RW 0x444D39(0, 0xBD)) within the piece's bounding circle radius * 0.5 (RW 0xBD869C) of the old
-//     position (FROM_CENTER_3D) whose geometry overlaps the piece's there is killed (RW 0x698EC3(8, 0)); BuildAssistant slot 0x38 (buildObjectNow, RW
+//     position (FROM_BOUNDINGSPHERE_2D) whose geometry overlaps the piece's there is killed (RW 0x698EC3(8, 0)); BuildAssistant slot 0x38 (buildObjectNow, RW
 //     0xDE8200) builds the piece for the old object's controlling player with the old object as the builder (none made: the rest is skipped); the piece is
 //     put at the point (RW 0x696E63) and gets the old name; the step is added again; the piece's paid cost (+ 0x33C) is the BuildCost (+ 0x34, int ->
 //     float) of the first upgrade of the module's TriggeredBy mask (RW 0x66F468); then the wall links are carried over (RW 0x8BB96D .. 0x8BB9DF, stop S-1986).

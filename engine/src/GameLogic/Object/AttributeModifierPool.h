@@ -20,12 +20,17 @@
 //     HEALTH > 0: body.setMaxHealth(max + HEALTH_MULT product * HEALTH (when the pool has a HEALTH_MULT) or max + HEALTH, 1) (RW 0x805D3A), HEALTH_MULT > 0:
 //     body.setMaxHealth(max * HEALTH_MULT, 1) (RW 0x805DB5), then the entry is appended, the category count grows, and SHROUD_CLEARING (type 0x14) > 0 marks
 //     the object's shroud record dirty (RW 0x68C213 -> 0xB4E2A0; lane DECOMP-1 r3, earlier read as an auto heal refresh).
-// NOT PORTED (stop S-633, counted): the expiry update that removes entries (their HEALTH / ClearModelCondition reversal, EndFX, the category counts; the
-// queries' own frame < expiry test already ignores an expired entry), the delayed Upgrade grant, the FX / EndFX of the client and the xfer.
+//   * update (RW 0x80585F, BFME2 0x803CA8), asleep until the first expiry or delayed upgrade: an entry whose upgrade frame (+0xC) has come gives the upgrade after the
+//     pass, in entry order; an entry past its expiry clears its list's ModelCondition flags and, unless its upgrade is still to come, plays the list's EndFX, leaves
+//     its category count and goes. The HEALTH / HEALTH_MULT it gave stays: only remove takes it back. RotWK then sets SNOW / NIGHT again when the list had them and
+//     the map is snowy / at night (RW 0x8058F9 .. 0x805959); BFME2 has no such step;
+//   * remove (RW 0x8052FB, BFME2 0x803744): the entry goes, its ModelCondition flags are cleared, a living body's maximum drops by HEALTH (times the HEALTH_MULT
+//     product of what is left) and is divided by HEALTH_MULT, EndFX, the category count, the shroud record dirty for SHROUD_CLEARING.
+// NOT PORTED (stop S-633): retail's own xfer (RW 0x805E89).
 
 #pragma once
 
-#include "GameLogic/Module/BehaviorModule.h"
+#include "GameLogic/Module/UpdateModule.h"
 
 #include <array>
 #include <string>
@@ -34,7 +39,7 @@
 class AttributeModifierStore;
 class ModuleFactory;
 
-class AttributeModifierPool : public BehaviorModule
+class AttributeModifierPool : public UpdateModule
 {
 public:
 	OBFME_MODULE_XFER(AttributeModifierPool) // lane SAVE-4b
@@ -47,7 +52,10 @@ public:
 	bool sum(int type, const char *name, float &out) const; ///< RW 0x804F39
 	bool product(int type, const char *name, bool innate, float &out) const; ///< RW 0x804FFF
 	bool hasList(const std::string &listName) const;
-	// RW 0x8052FB (Object::removeAttributeModifier RW 0x68F259, lane INTEG-1): the list's entry goes; its removal side effects are not ported (S-633)
+	UpdateSleepTime update() override; ///< RW 0x80585F
+	// a save from before the pool had an update does not schedule it: it is placed when such a save loads
+	bool joinsScheduleOfOldSave() const override { return m_fromOldSave; }
+	// RW 0x8052FB (Object::removeAttributeModifier RW 0x68F259, lane INTEG-1): the list's entry goes with what it gave
 	void remove(const std::string &listName) { removeByName(listName); }
 	// RW 0x804FCC (lane SPELL-2): every category whose bit is set in `mask` (15 categories) is disabled until `frame` (the suppressed test of RW 0x804D27)
 	void disableCategories(unsigned mask, unsigned frame)
@@ -77,8 +85,8 @@ public:
 
 	struct Stats
 	{
-		unsigned long long delayedUpgrades = 0;   ///< Upgrade with a delay: not granted (S-633)
-		unsigned long long expiringAdds = 0;      ///< entries that will expire without the removal side effects
+		unsigned long long delayedUpgrades = 0;   ///< upgrades given after their delay
+		unsigned long long expired = 0;           ///< entries the update removed
 	};
 	static Stats &stats();
 	static std::vector<std::string> stopLines();
@@ -89,10 +97,14 @@ private:
 	{
 		int index = -1;
 		std::string name;
-		unsigned expire = 0;
+		unsigned expire = 0;       // + 0x08
+		unsigned upgradeFrame = 0; // + 0x0C: the frame of the list's delayed upgrade, 0 when none is to come
+		unsigned wake() const { return upgradeFrame != 0 && upgradeFrame < expire ? upgradeFrame : expire; } // RW 0x804D01
 	};
 	bool suppressed(unsigned frame, const struct ModifierListTemplate &list, bool innate) const; ///< RW 0x804D27 (the entry's list, fetched by the caller)
-	void removeByName(const std::string &listName);                   ///< RW 0x8052FB (the entry only: S-633)
+	void leaveCategory(const struct ModifierListTemplate &list);
+	void restoreMapConditions(const struct ModifierListTemplate &list);
+	void removeByName(const std::string &listName);                   ///< RW 0x8052FB
 
 	// lane HDPERF-1: the AttributeModifierStore of the object's world, taken when the module is made (on the logic thread, in the world's context). A job
 	// worker has no world context (Common/JobSystem.h: the thread_local stores are null there), and the pool is read on the job pool (the shroud's look
@@ -104,4 +116,5 @@ private:
 	unsigned m_nextWake = 0x3FFFFFFF;                  ///< +0x2C
 	std::array<unsigned, 15> m_categoryDisabled{};     ///< +0x30
 	std::array<int, 15> m_categoryCount{};             ///< +0x6C
+	bool m_fromOldSave = false; ///< OpenBFME: loaded from a version 1 save (not state)
 };

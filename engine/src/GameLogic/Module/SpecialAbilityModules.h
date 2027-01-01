@@ -295,6 +295,9 @@ protected:
 	bool persistentTrigger() const;                // RW 0x852465
 	void restartPersistent();                      // RW 0x8524BC
 	void aiIdleFromAI();                           // RW 0x5E821A(2)
+	// OpenBFME: the rest of a version 1 block of a subclass that was an unported update shell when the save was written (the UpdateModule block and the
+	// shell's call count); every field xfer transfers goes back to its never-saved value
+	void xferFromUpdateShell(Xfer &x);
 	unsigned now() const;
 
 	const SpecialAbilityUpdateModuleData *m_data;

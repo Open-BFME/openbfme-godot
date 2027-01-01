@@ -71,8 +71,9 @@ namespace LANLobby
 // Cheat Mode (7: on an extended record); 8 (WOTR2 milestone 8): the GameInfo's game mode and scenario (9: on an extended record; 7 is skipped, the
 // legacy START shares the extended START's numbers); 10 (step 4): a resumed war's save identity and state hash (11: on an extended record; 9 is skipped);
 // 12: OpenBFME's opt-in Command Point Scaling flag (13: on an extended record; 11 is skipped);
-// 14: MTU-safe lobby datagram fragmentation (LOBBY_FRAGMENT, <= 1,200 bytes on the wire; 15: on an extended record; 13 is skipped)
-constexpr std::uint8_t kVersion = 14;
+// 14: MTU-safe lobby datagram fragmentation (LOBBY_FRAGMENT, <= 1,200 bytes on the wire; 15: on an extended record; 13 is skipped);
+// 16: per-slot preorder entitlement flags for PreorderCreate (17: on an extended record; 15 is skipped)
+constexpr std::uint8_t kVersion = 16;
 constexpr size_t kMaxWireDatagramBytes = 1200; ///< MTU-safe UDP datagram budget (also below macOS's 9,216-byte maxdgram default)
 // the encoded datagrams (exposed for the tests)
 std::vector<std::uint8_t> encodeStart(const LobbyStart &s);

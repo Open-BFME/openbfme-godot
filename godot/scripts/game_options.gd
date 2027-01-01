@@ -50,6 +50,8 @@ const EXTRAS := {
 	"OpenBFMEWidescreen": {"default": "original", "choices": ["original", "wider"]},
 	"OpenBFMEConfineMouse": {"default": "no", "choices": ["yes", "no"]},
 	"OpenBFMEInvertDragScroll": {"default": "no", "choices": ["yes", "no"]},
+	# battle lines (not retail: docs/BATTLE-LINES.md): experimental, and it takes the right drag from scrolling, so off by default
+	"OpenBFMEBattleLines": {"default": "no", "choices": ["yes", "no"]},
 	"OpenBFMERotateSpeed": {"default": "100", "choices": ["50", "75", "100", "150", "200"]},
 	"OpenBFMEHealthBars": {"default": "retail", "choices": ["retail", "damaged", "always"]},
 	"OpenBFMEGameClock": {"default": "no", "choices": ["yes", "no"]},
@@ -466,6 +468,7 @@ func view_options(values: Dictionary) -> Dictionary:
 		"scroll_factor_option": values.ScrollFactor if not values.ScrollFactor.is_empty() else null,
 		"edge_scroll_mode": values.OpenBFMEEdgeScroll,
 		"invert_drag_scroll": values.OpenBFMEInvertDragScroll == "yes",
+		"battle_lines": values.OpenBFMEBattleLines == "yes",
 		"rotate_speed_scale": values.OpenBFMERotateSpeed.to_int() / 100.0,
 		"alternate_mouse": values.AlternateMouseSetup != "yes",
 		"all_health_bars": all_bars,

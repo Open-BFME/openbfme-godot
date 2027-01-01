@@ -140,7 +140,8 @@ TEST_CASE("run off map: without RequiresSpecificTrigger the unit runs from its c
 		CHECK(horse->getAIUpdateInterface()->stateMachine().goalPosition().x == 500.0f);
 		CHECK(horse->getAIUpdateInterface()->stateMachine().goalPosition().y == 0.0f);
 		Coord3D last{ 0, 0, 0 };
-		CHECK(w.runToEnd(id, last) == 21);
+		// pin: accuracy/attack-approach-move-ability: its order of frame 0 gets its path at once (RW 0x667F94's compare is unsigned: nothing waits in frames 0 and 1): 21 -> 19
+		CHECK(w.runToEnd(id, last) == 19);
 		CHECK(w.byId(id) == nullptr); // destroyed, not killed: no corpse
 		CHECK(last.x == 500.0f);
 		CHECK(last.y == 0.0f);

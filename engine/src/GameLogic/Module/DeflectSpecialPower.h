@@ -24,7 +24,7 @@
 // WHY IT DOES NOTHING IN VANILLA 2.01 DATA (stop S-5601, INFERENCE from the data): nothing issues SPECIAL_DEFLECT_PROJECTILES (index 44): the command button
 // Command_SpecialAbilityShieldWall is commented out in commandbutton.ini and its slot in commandset.ini too, no module data names the power, and the RW callers of the
 // special-power-by-type lookup (RW 0x691526) push other types; and every object with KindOf DEFLECT_BY_SPECIAL_POWER (25 definitions) also has NO_COLLIDE, which the
-// collision manager does not register (RW 0x68E31F, CombatState::processProjectileContacts), so no contact of a projectile with a spear carrier reaches onCollide.
+// collision manager does not register (RW 0x68E31F, CollisionManager.h), so no contact of a projectile with a spear carrier reaches onCollide.
 // The module is ported whole for a script or a later data set that does trigger it.
 
 #pragma once

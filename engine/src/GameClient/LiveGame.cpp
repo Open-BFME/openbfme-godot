@@ -14,6 +14,7 @@
 #include "GameLogic/AI/WeaponCommands.h"
 #include "GameLogic/BuildAssistantSell.h"
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/Map/LogicBridge.h"
 #include "GameLogic/HeroSystem.h"
 #include "Common/PlayerScience.h"
 #include "Common/Science.h"
@@ -23,10 +24,12 @@
 #include "GameLogic/BeaconCommands.h"
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
+#include "GameLogic/Object/Contain/TransportContainRuntime.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Module/InvisibilityModules.h"
 #include "GameLogic/WeaponSetToggle.h"
+#include "GameLogic/Module/AutoPickUpUpdate.h"
 #include "GameLogic/Module/GateModules.h"
 #include "GameLogic/Module/StancesBehavior.h"
 #include "GameLogic/SimMath.h"
@@ -48,6 +51,7 @@
 #include "Common/BfmeGame.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 
+#include <algorithm>
 #include <chrono>
 #include <stdexcept>
 
@@ -140,7 +144,9 @@ bool LiveGame::load(const Options &options, std::string *error)
 	};
 	const std::string mapNameUsed = options.start ? options.start->mapName : options.mapName;
 	progress(1); // updateLoadProgress(1): the start of startNewGame (RW 0x62F9D9)
+	const std::string mapsFolder = options.start ? options.start->mapsFolder : "maps"; // a user map's: UserMapCache.h
 	m_report.map = mapNameUsed;
+	m_report.mapsFolder = mapsFolder;
 	const std::string lowerName = AsciiStringUtil::lowered(mapNameUsed);
 	// lane MAPRESET-1 (S-3808): one live game per world; the world it ends with is loaded again (RetailObjectWorld::endGame)
 	if (!m_worldClaim.world)
@@ -152,7 +158,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 		m_worldClaim.world = &m_world;
 	}
 	std::vector<std::uint8_t> bytes;
-	if (!m_fs.readFile(MapClassification::mapPath(lowerName), bytes, error))
+	if (!m_fs.readFile(MapClassification::mapPath(lowerName, mapsFolder), bytes, error))
 	{
 		return false;
 	}
@@ -164,7 +170,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	}
 	// lane STEALTHFLY1: the map's own AIData (map.ini / solo.ini, RW 0x627224 / 0x627290), e.g. MinFlightHeight and LowLodTreeName
 	std::vector<std::string> mapAiErrors;
-	GameLogicSettingsLoader::applyMapAIData(m_fs, MapClassification::mapDirectory(lowerName), settings, mapAiErrors);
+	GameLogicSettingsLoader::applyMapAIData(m_fs, MapClassification::mapDirectory(lowerName, mapsFolder), settings, mapAiErrors);
 
 	MapObjectOptions effectiveMapOptions = m_mapOptions;
 	effectiveMapOptions.useLowLODTrees = settings.useLowLODTrees;
@@ -175,7 +181,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 
 	// the shared pipeline (GameClient/MapClassification, the static map path's too): map -> terrain -> map.ini -> classification -> client-only split
 	MapClassification::Result cr;
-	const bool classified = MapClassification::run(bytes, lowerName, lowerName, m_world, effectiveMapOptions, m_map, m_terrain, m_classified, &m_clientOnly, cr, error);
+	const bool classified = MapClassification::run(bytes, lowerName, lowerName, m_world, effectiveMapOptions, m_map, m_terrain, m_classified, &m_clientOnly, cr, error, mapsFolder);
 	if (!classified)
 	{
 		return false;
@@ -506,6 +512,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	WeaponCommands::registerHandlers(*m_dispatch); // FACT-A: MSG_DO_WEAPON / _AT_LOCATION / _AT_OBJECT (RW 0x77A304 ..)
 	StancesBehavior::registerHandlers(*m_dispatch); // INTEG-1: MSG_CHANGE_STANCE (RW 0x77BC59)
 	WeaponSetToggle::registerHandlers(*m_dispatch); // HUD-4: MSG_WEAPONSET_TOGGLE (RW 0x77B529)
+	AutoPickUpUpdate::registerHandlers(*m_dispatch); // MSG_WAKE_AUTO_PICKUP (RW 0x77B51F)
 	GateModules::registerHandlers(*m_dispatch); // HUD-5: MSG_OPEN_GATE / MSG_CLOSE_GATE (RW 0x77BF7B / 0x77C037)
 	InvisibilityModules::registerHandlers(*m_dispatch); // STEALTH-2: MSG_ONE_RING (RW 0x7729A6)
 	HeroAbilityModules::registerHandlers(*m_dispatch); // HERO-2: MSG_DO_AUTO_ABILITY (RW 0x77B9BA)
@@ -532,7 +539,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	m_ai->setWallMeshes(m_wallMeshes.get());
 	// the script engine and the ONE creation path (LuaScriptEngine::sendObjectCreated through GameLogic::setObjectCreatedProc, world hooks)
 	m_scripting = std::make_unique<LiveScripting>(*m_logic, m_fs, m_world.nameKeys());
-	if (!m_scripting->start(MapClassification::mapDirectory(lowerName), error))
+	if (!m_scripting->start(MapClassification::mapDirectory(lowerName, mapsFolder), error))
 	{
 		return false;
 	}
@@ -556,6 +563,13 @@ bool LiveGame::load(const Options &options, std::string *error)
 		m_logic->missionObjectives().installList(m_world.mapObjectives());
 	}
 	const auto t0 = std::chrono::steady_clock::now();
+	if (std::any_of(m_classified.drawables.begin(), m_classified.drawables.end(), [](const MapObjectDrawable &d) { return d.info && d.info->isBridge; }))
+	{
+		if (!loadBridgeTemplates(m_fs, *m_logic, error))
+		{
+			return false;
+		}
+	}
 	progress(30); // the map's objects (RW 0x62FE02 ff)
 	m_report.loop = MapObjectLoop::create(*m_logic, m_map, m_classified, [](Object &obj, const MapObjectDrawable &d) { DrawableManager::applyPlacement(obj, d); });
 	m_report.secondsLoop = secondsSince(t0);
@@ -1001,8 +1015,10 @@ Object *LiveGame::createObject(const std::string &templateName, int playerIndex,
 		obj->setPosition(&p);
 		obj->setOrientation(angle);
 		// a horde makes its members where it stands: HordeContain's onBuildComplete (RW 0x8718ED), which RotWK's creators run once they have placed the object
-		// (RW 0x68D252). Only a horde is completed here: the other objects stay as this facade has always made them (the callers complete them when needed)
-		if (obj->getContain() && obj->getContain()->getHordeContainInterface())
+		// (RW 0x68D252); a transport makes its passengers and its crew the same way (RW 0x869ED4). Only these two are completed here: the other objects stay as
+		// this facade has always made them (the callers complete them when needed)
+		ContainModuleInterface *const contain = obj->getContain();
+		if (contain && (contain->getHordeContainInterface() || dynamic_cast<TransportContain *>(contain)))
 		{
 			obj->friend_onBuildComplete();
 		}
@@ -1382,10 +1398,7 @@ bool LiveGame::loadSnapshot(const std::vector<std::uint8_t> &bytes, std::string 
 			}
 		}
 	}
-	for (Object *o = m_logic->getFirstObject(); o; o = o->getNextObject())
-	{
-		m_recorder->loadedObject(*o);
-	}
+	m_recorder->loadedObjects();
 	++m_snapshotLoads;
 	m_lastBuilt.reset(); // the next snapshot is built from the loaded state alone (no history of the frames before)
 	m_drawables->dropWaitingTints();
@@ -1513,6 +1526,7 @@ void LiveGame::publish(std::shared_ptr<const FrameCompletion> completion)
 	std::shared_ptr<const LogicSnapshot> snap = LogicSnapshot::build(*m_logic, m_lastBuilt.get(), hashed, hash, m_observedPlayer, m_observedTeam);
 	m_lastBuilt = snap;
 	m_recorder->captureObserverFrame();
+	m_recorder->resolveMemberWalks(*snap);
 	std::vector<ClientEvent> events = m_recorder->take();
 	std::vector<ScriptClientRequest> scriptRequests = m_logic->scriptEngine().takeClientRequests(); // lane SCRIPT-1
 	std::vector<CheatMode::LogEntry> cheatLines = m_logic->cheatMode().takeAnnouncements();        // lane CHEAT-1
@@ -1650,6 +1664,29 @@ LiveGame::Report LiveGame::report() const
 		}
 	}
 	return r;
+}
+
+bool LiveGame::loadBridgeTemplates(ArchiveFileSystem &fs, GameLogic &logic, std::string *error)
+{
+	RoadTypeIndex roads; // a bridge's towers, scaffolds and damage effects: its Bridge block in roads.ini
+	std::string roadsError;
+	if (!TerrainRoads::load(fs, roads, &roadsError))
+	{
+		if (!isBfme1Data(fs))
+		{
+			if (error)
+			{
+				*error = std::move(roadsError);
+			}
+			return false;
+		}
+		// BFME1 maintenance freeze (S-5017, docs/BFME1.md): BFME1's Bridge field table (Open-BFME-1 0x01114BF0) has the same 22 rows,
+		// but report under S-5017 and continue without bridge templates rather than failing load if a BFME1 mount lacks or fails roads.ini.
+		logic.noteStop("[S-5017] BFME1 bridge templates: " + roadsError);
+		return true;
+	}
+	logic.bridges().setTemplates(roads);
+	return true;
 }
 
 // ---- lane ONLINE-3: the observer's view (retail PlayerList::observeNextPlayer RW 0x6A8D2B) --------------------------------------------------

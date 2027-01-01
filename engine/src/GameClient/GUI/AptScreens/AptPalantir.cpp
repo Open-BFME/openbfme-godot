@@ -437,7 +437,7 @@ void AptPalantir::syncFrames(const std::vector<ControlBarButton> &buttons, bool 
 		}
 		const ControlBarButton &b = *at[i];
 		const std::string key = levelPrefix() + frame + ".content";
-		const std::string sig = std::to_string(b.slot) + "|" + std::to_string((int)b.state) + "|" + std::to_string(b.productionCount) + "|" + b.image + "|" + std::to_string((int)(b.timer * 100.0f)) + (b.autoAbility ? "|auto" : "");
+		const std::string sig = std::to_string(b.slot) + "|" + std::to_string((int)b.state) + "|" + std::to_string(b.productionCount) + "|" + b.image + "|" + std::to_string(b.timerPercent()) + (b.autoAbility ? "|auto" : "");
 		// RW 0x930035 -> 0x92FF5C (BFME2 RVAs 0x5295D5 / 0x5294FC, tier A):
 		// a different button pointer replaces the controller, even with identical image/state.
 		if (arc && s.button != b.button)
@@ -1165,8 +1165,7 @@ void AptPalantir::pressToggleStance(int position)
 }
 
 // RW 0x96F85A: the item's press: the toggle's SetStance (RW 0x96F53C: MSG_CHANGE_STANCE 0x468 with the stance through RW 0x7111E5, then the close request
-// of an open sub-menu), then the toggle flash's Go() (RW 0x9D2DA3 -> 0x92B9C8). NOT PORTED: SetStance's voice (RW 0x8DEDBB with 0x7E3 on the selection,
-// INFERENCE: the toggle's UnitSpecificSound); the toggle's image follows the logic's stance (ControlBar's StanceToButtonSlot, RW 0x96F5DE)
+// of an open sub-menu), then the toggle flash's Go() (RW 0x9D2DA3 -> 0x92B9C8). SetStance's voice is ControlBar::pressStanceItem's; the toggle's image follows the logic's stance (ControlBar's StanceToButtonSlot, RW 0x96F5DE)
 void AptPalantir::pressStanceItem(int position, int item)
 {
 	InGameCommandButtonSubMenu *menu = m_subMenu[position].get();

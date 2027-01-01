@@ -10,6 +10,7 @@
 #include "Common/Audio/AudioEntryPoints.h"
 #include "Common/Audio/AudioIni.h"
 #include "Common/Audio/GameAudio.h"
+#include "Common/GameEdition.h"
 #include "Common/INI.h"
 #include "GodotDevice/GodotRetailFileSystem.h"
 
@@ -525,7 +526,7 @@ Dictionary GameAudio::boot(const Ref<RetailFileSystem> &fs, const Dictionary &co
 	m_cache = std::make_unique<AudioAssetCache>(archive, budgetMb << 20);
 	const AudioSettings &s = m_ini->settings;
 	m_device = std::make_unique<GodotAudioDevice>(this, m_cache.get(), std::max(8, s.sampleCount2D) + std::max(8, s.sampleCount3D) + std::max(4, s.streamCount) + 8);
-	m_manager = std::make_unique<AudioManager>(*m_ini, *m_cache, *m_device, algorithm, seed);
+	m_manager = std::make_unique<AudioManager>(*m_ini, *m_cache, *m_device, algorithm, seed, statedEdition(*archive));
 	// lane AUDIO-4 (QA-1 U21): the shell's player list until a live game binds its own (LiveGameAudio), and again after it detaches
 	m_manager->setIdleWorldQueries(AudioWorldQueries::noGamePlayerList());
 	if (!m_shellOnly)

@@ -179,7 +179,7 @@ func _update_terrain_cover() -> void:
 		_owns_globals = false
 		return
 	_owns_globals = true
-	_set_global("wfx_noise_tex", _noise_tex)
+	WeatherFX.share_noise(_noise_tex)
 	_set_global("wfx_enabled", 1.0)
 	_set_global("wfx_time", _time)
 	_set_global("wfx_snow", _cover)

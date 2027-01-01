@@ -211,4 +211,6 @@ namespace PortalModules
 void registerAll(ModuleFactory &modules);
 // the stop lines the modules note at runtime (GameLogic::noteStop), in id order
 std::vector<std::string> stopLines();
+// from the object's position to a point 10 in front of its local bounds, along its angle
+Coord2D portalOffset(const Object &obj);
 } // namespace PortalModules

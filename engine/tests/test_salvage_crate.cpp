@@ -1,6 +1,6 @@
 // OpenBFME unit tests. GPL-3.0.
 // Lane MODCOMPAT-MOD1: SalvageCrateCollide and its CrateCollide base (onCollide RW 0x8C06B6, isValidToExecute RW 0x8C080B / 0x8C145D, executeCrateBehavior
-// RW 0x8C158B, the money RW 0x8C148B) with AIWorld's crate contact pass. Binary facts read from the RotWK binary (RW_GAME_DAT), the retail data
+// RW 0x8C158B, the money RW 0x8C148B) called by the CollisionManager (Original mode). Binary facts read from the RotWK binary (RW_GAME_DAT), the retail data
 // (ROTWK_INSTALL) and live objects in a started skirmish on Evendim. The expectations are retail's rules (each check names its address).
 
 #include "doctest.h"
@@ -254,7 +254,7 @@ TEST_CASE("crate1: a unit that touches a treasure chest pays its player the ches
 	logic.random().enableCallLog(false);
 	CHECK(!alive(logic, chestId)); // RW 0x62BBAB
 	REQUIRE(logic.aiWorld());
-	CHECK(logic.aiWorld()->crateContacts() >= 1); // tolerance: the count is for the whole game (any other crate contact counts too)
+	CHECK(logic.aiWorld()->crateContacts() == 0); // the collision manager met the chest, not Enhanced mode's crate pass
 	// the draws: the outcome (line 0x45, a real in [0, 1)), then the money (line 0xDB, MinResource .. MaxResource), in this order and once each
 	std::vector<GameLogicRandom::Call> ours;
 	for (const GameLogicRandom::Call &call : logic.random().callLog())

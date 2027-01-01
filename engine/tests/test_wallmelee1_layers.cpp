@@ -124,8 +124,21 @@ TEST_CASE("wallmelee1: adjustToMeleeDestination (RW 0x6EEBC1) searches the desti
 	INFO("the melee goal at " << dest.x << ", " << dest.y << ", " << dest.z);
 	CHECK(w.cellAtPoint(dest).getLayer() == top);
 	CHECK(dest.z == 60.0f);
-	CHECK(dest.x == 215.0f); // the spiral's first cell that is free and closer to the unit: (21, 10), the next one toward it
-	CHECK(dest.y == 105.0f);
+	// the spiral's first cell that is free and closer to the unit: (21, 11), on the top's rim. RW 0x6E9070 refuses the types 4 and 5 only (RW 0x6E90A0), and the rim
+	// (type 8) is in the zone of the top's inside (three type bits, RW 0x937B14)
+	// pin: the rim's zone joins as CLEAR: (21, 10) -> (21, 11)
+	CHECK(dest.x == 215.0f);
+	CHECK(dest.y == 115.0f);
+	REQUIRE(w.cellAtPoint(dest).getType() == PathfindCell::CELL_WALL_EDGE);
+	// no unit stands on the rim (RW 0xDA2464): the way to that goal ends beside it, on the top
+	Coord3D from = u.pos;
+	std::unique_ptr<Path> way(w.pf->findClosestPath(&u, groundLoco(), &from, &dest, false, 0.0f, false));
+	REQUIRE(way);
+	const Coord3D end = *way->getLastNode()->getPosition();
+	CHECK(way->getLastNode()->getLayer() == top);
+	CHECK(w.cellAtPoint(end).getType() == PathfindCell::CELL_CLEAR);
+	CHECK(end.x == 215.0f);
+	CHECK(end.y == 105.0f);
 }
 
 TEST_CASE("wallmelee1: AdjustHordeMeleeDestination (RW 0x6FB67A) takes the destination's layer and its height: a horde's goal on a wall top stays on the top")

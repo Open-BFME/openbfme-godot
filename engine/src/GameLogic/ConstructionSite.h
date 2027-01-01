@@ -105,6 +105,9 @@ bool moveObjectsForConstruction(GameLogic &logic, const ThingTemplate &what, con
 // the template is NO_COLLIDE (30) or DO_NOT_CLASSIFY (149), clearRemovableForConstruction then moveObjectsForConstruction
 void prepareSite(GameLogic &logic, const Object &builder, const ThingTemplate &what, const Coord3D &pos, float angle, Player &owner);
 
+// the bounding sphere radius of the template's own GeometryInfo (template + 0xA0, its + 0x14), which RW 0x85844E reads for a plot
+float templateBoundingSphereRadius(const ThingTemplate &what);
+
 // RW 0x858C41 (FoundationAIUpdate); returns the number destroyed
 int clearSiteForFoundation(GameLogic &logic, const ThingTemplate &what, const Coord3D &pos, float angle);
 // RW 0x858CFC (FoundationAIUpdate `foundation`); false when an object in the way cannot be moved
