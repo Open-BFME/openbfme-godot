@@ -2039,7 +2039,8 @@ bool AptOnlineShell::stageSavedWar(const SkirmishGameInfo &saved, const std::vec
 		if (slot.isHuman())
 		{
 			// A scenario that originally allowed only the host can leave this seat closed. A saved player must be able to reclaim it.
-			m_client->setOtherSlot(s, SLOT_OPEN, slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, u"", slot.isPreorder);
+			// SLOT_OPEN sends no slot choices on the wire; startPressed() enforces the reclaimed seat's saved choices including isPreorder.
+			m_client->setOtherSlot(s, SLOT_OPEN, slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, u"", OnlineLobbyClient::kKeep);
 		}
 		else
 		{
@@ -2085,6 +2086,8 @@ void AptOnlineShell::startPressed()
 			else if (slot.isOccupied() && (slot.playerTemplate != saved.playerTemplate || slot.color != saved.color ||
 				slot.startPos != saved.startPos || slot.teamNumber != saved.teamNumber || slot.handicap != saved.handicap))
 				refusal = narrow(slot.name) + "'s faction, colour, region, team or handicap differs from the saved war";
+			else if (slot.isOccupied() && slot.isPreorder != saved.isPreorder)
+				refusal = narrow(slot.name) + "'s preorder entitlement differs from the saved war";
 			else if (s > 0 && slot.isHuman())
 			{
 				const auto &check = m_client->slotViews()[(size_t)s].resumeCheck;
@@ -2725,7 +2728,7 @@ void AptOnlineShell::lobbyChanged()
 		const SkirmishGameSlot &a = now.slots[i];
 		const SkirmishGameSlot &b = was.slots[i];
 		const bool changed = a.state != b.state || a.playerTemplate != b.playerTemplate || a.color != b.color || a.startPos != b.startPos ||
-			a.teamNumber != b.teamNumber || a.handicap != b.handicap;
+			a.teamNumber != b.teamNumber || a.handicap != b.handicap || a.isPreorder != b.isPreorder;
 		if (!changed)
 		{
 			continue;

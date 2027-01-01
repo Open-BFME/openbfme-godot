@@ -415,6 +415,74 @@ TEST_CASE("Batch E: CreateCrateDie reports named errors on unknown CrateData and
 	CHECK(sawUnknownTemplate == true);
 }
 
+TEST_CASE("Batch E: BoneFXUpdate spawns OCL at object position deterministically when launch offsets are absent")
+{
+	struct BoneOCLWorld : combattest::CombatWorld
+	{
+		ObjectCreationListStore store{ w.keys };
+		ObjectCreationListStore *savedStore = TheObjectCreationListStore;
+		BoneOCLWorld()
+		{
+			TheObjectCreationListStore = &store;
+			w.fx.env.blocks.registerBlock("ObjectCreationList", [](INI *ini) { ObjectCreationListStore::parseObjectCreationListDefinitionGlobal(ini); });
+			std::string error = w.load(
+				"Object BoneOCLChild\n"
+				"  KindOf = INFANTRY\n"
+				"  Geometry = CYLINDER\n"
+				"  GeometryMajorRadius = 4\n"
+				"  GeometryMinorRadius = 4\n"
+				"  GeometryHeight = 8\n"
+				"  Body = ActiveBody ModuleTag_Body\n"
+				"    MaxHealth = 10\n"
+				"  End\n"
+				"End\n"
+				"ObjectCreationList BatchBoneOCL\n"
+				"  CreateObject\n"
+				"    ObjectNames = BoneOCLChild\n"
+				"    Count = 1\n"
+				"  End\n"
+				"End\n"
+				"Object BoneOCLHost\n"
+				"  KindOf = STRUCTURE\n"
+				"  Geometry = CYLINDER\n"
+				"  GeometryMajorRadius = 10\n"
+				"  GeometryMinorRadius = 10\n"
+				"  GeometryHeight = 20\n"
+				"  Body = ActiveBody ModuleTag_Body\n"
+				"    MaxHealth = 100\n"
+				"  End\n"
+				"  Behavior = BoneFXDamage ModuleTag_BoneDamage\n"
+				"  End\n"
+				"  Behavior = BoneFXUpdate ModuleTag_BoneUpdate\n"
+				"    PristineOCL1 = Bone:MISSINGBONE OnlyOnce:Yes 0 0 OCL:BatchBoneOCL\n"
+				"  End\n"
+				"End\n");
+			REQUIRE_MESSAGE(error.empty(), error);
+		}
+		~BoneOCLWorld() { TheObjectCreationListStore = savedStore; }
+	};
+
+	BoneOCLWorld world;
+	REQUIRE(world.logic->combat().launchOffsets() == nullptr);
+	Object *host = world.unit("BoneOCLHost", 'A', 210.0f, 220.0f);
+	REQUIRE(host != nullptr);
+	for (int phase = 1; phase <= 6; ++phase)
+	{
+		world.logic->update(phase);
+	}
+	int spawned = 0;
+	for (Object *obj = world.logic->getFirstObject(); obj; obj = obj->getNextObject())
+	{
+		if (obj && obj->getTemplate() && obj->getTemplate()->getName() == "BoneOCLChild")
+		{
+			++spawned;
+			CHECK(obj->getPosition()->x == 210.0f);
+			CHECK(obj->getPosition()->y == 220.0f);
+		}
+	}
+	CHECK(spawned == 1);
+}
+
 TEST_CASE("Batch E: preorder entitlement survives player snapshots and affects the state hash")
 {
 	logictest::LogicWorld world;

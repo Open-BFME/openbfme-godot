@@ -79,6 +79,10 @@ void CreateCrateDie::onDie(const Event &event)
 		return;
 	}
 
+	// RW 0x00888A24..0x00888B62 / BFME2 0x008857B3..0x008858EE (and createCrate RW 0x008887D6 / BFME2 0x00885565):
+	// both retail editions parse CrateData::VeterancyLevel (+0x18) for INI compatibility but intentionally never read
+	// veterancyLevel in onDie() or createCrate(); only creationChance, killedByType, killerScience, possibleCrates and
+	// ownedByMaker are checked/applied.
 	for (const std::string &crateDataName : m_data->m_crateNames)
 	{
 		const CrateTemplateData *crateData = logic.things().crates().find(crateDataName);

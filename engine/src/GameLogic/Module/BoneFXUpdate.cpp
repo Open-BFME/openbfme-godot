@@ -254,15 +254,18 @@ UpdateSleepTime BoneFXUpdate::update()
 		{
 			if (!ocl.name.empty() && allowed(m_data->damageOCLTypes))
 			{
+				// RW 0x0088A72C..0x0088A79D (BoneFXUpdate::doOCLAtBone): OCL creation always executes in simulation;
+				// when no bone offset is available, local offset {0,0,0} maps to *object->getPosition() (like TransitionDamageFX).
+				Coord3D pos = *object->getPosition();
 				float bone[12]{};
 				ProjectileLaunchOffsets *provider = object->logic().combat().launchOffsets();
 				if (provider && provider->singleLogicalBone(*object, ocl.bone, bone))
 				{
-					const Coord3D pos = ConvertBonePosToWorldPos(*object, Coord3D{ bone[3], bone[7], bone[11] });
-					if (const ObjectCreationList *list = TheObjectCreationListStore ? TheObjectCreationListStore->findObjectCreationList(ocl.name) : nullptr)
-					{
-						list->create(object->logic(), object, pos);
-					}
+					pos = ConvertBonePosToWorldPos(*object, Coord3D{ bone[3], bone[7], bone[11] });
+				}
+				if (const ObjectCreationList *list = TheObjectCreationListStore ? TheObjectCreationListStore->findObjectCreationList(ocl.name) : nullptr)
+				{
+					list->create(object->logic(), object, pos);
 				}
 			}
 			m_nextOCLFrames[state][i] = ocl.onlyOnce ? -1 : now + SimMath::truncToInt32(nextLogicDelay(object->logic(), ocl));

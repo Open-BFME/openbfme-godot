@@ -48,6 +48,8 @@ UpdateSleepTime FloatUpdate::update()
 		}
 		object->setPosition(&moved);
 	}
+	// RW 0x00890E97..0x00890EED / BFME2 0x0088D81D..0x0088D873: m_enabled gates only the water-height setPosition above;
+	// retail runs the drawable sinusoidal roll/pitch pass unconditionally on every update even when m_enabled is false.
 	object->logic().noteStop("[S-7796] FloatUpdate: the client drawable's sinusoidal roll and pitch are not rendered");
 	return UPDATE_SLEEP_NONE;
 }
