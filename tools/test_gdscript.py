@@ -150,6 +150,8 @@ DENYLIST = {
     "lan_start_clock_test.gd": "manual: requires private retail assets and a fixed 10 FPS clock",
     "harlindon_creep_combat_test.gd": "manual: requires private retail assets and a live skirmish",
     "fortress_exit_test.gd": "manual: requires private retail assets and a live skirmish",
+    "darkness_front_test.gd": "manual: GPU readback of Darkness, Cloud Break and light shafts",
+    "rain_front_test.gd": "manual: GPU readback of precipitation across a moving weather front",
     "water_normal_test.gd": "manual: requires GPU rendering for fixed-input water normals",
     "draw_cull_test.gd": "manual: requires GPU rendering and a frame_pre_draw for the draw-cull compaction",
     "moving_texture_cull_test.gd": "manual: needs private RotWK/BFME2 assets and a frame_pre_draw; the moving textures of a model that leaves and enters the view",
