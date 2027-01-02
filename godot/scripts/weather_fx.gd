@@ -99,7 +99,6 @@ var _last_state := {}
 var _noise_tex: ImageTexture
 var _snow_base: ImageTexture
 var _snow_normal: ImageTexture
-static var _noise_bound := RID()
 var _env: Environment # the game's environment (the snow grade); null: no grade
 var _rain_lut: GradientTexture1D
 var _lut_level := -1
@@ -190,8 +189,7 @@ func prepare_draw(enabled: bool) -> void:
 	if not look_enhanced or detail <= 0.0:
 		return
 	if enabled:
-		_set_global("wfx_noise_tex", _noise_tex)
-		_noise_bound = _noise_tex.get_rid()
+		share_noise(_noise_tex)
 		var center := _camera.global_position - _camera.global_basis.z * 100.0
 		_mist_node.global_position = center
 		_shafts.global_position = center
@@ -327,6 +325,18 @@ func _blend_lighting(kind: int, axis: Vector3, delta: float) -> void:
 # A second switch can arrive after 10s, before the 12s sweep finishes.
 var _previous := Vector4.ZERO
 var _older := Vector4.ZERO
+## the shaders' noise texture, handed to the renderer only when it is another one. Setting a sampler global makes Godot build every material that reads it
+## again, and with them the draw records of every model and ground tile in the scene, also when the texture is the same: a quarter of the render thread's
+## time in Enhanced mode, whatever the weather. One memory for the whole game: the Christmas mod shares the global
+static var _noise_set := RID()
+static var noise_sets := 0 # how often the renderer got one (tests)
+static func share_noise(texture: Texture2D) -> void:
+	if texture.get_rid() == _noise_set:
+		return
+	_noise_set = texture.get_rid()
+	noise_sets += 1
+	RenderingServer.global_shader_parameter_set("wfx_noise_tex", texture)
+
 var _front_axis := Vector3.ZERO
 var _front_clock := Vector3.ZERO
 var _light_axis := Vector3.ZERO
@@ -677,9 +687,7 @@ func _process(delta: float) -> void:
 	_apply_rain_grade(_lighting.y if _on("rain") or _on("snow") else 0.0)
 	_apply_grade(_snow if bool(st.map_snowing) and (_on("snow") or _on("snowcover")) else 0.0)
 	# Rebinding an unchanged sampler rebuilds material bindings across the map.
-	if _noise_bound != _noise_tex.get_rid():
-		_noise_bound = _noise_tex.get_rid()
-		_set_global("wfx_noise_tex", _noise_tex)
+	share_noise(_noise_tex)
 	_set_global("wfx_enabled", 1.0)
 	_set_global("wfx_time", _time)
 	_set_global("wfx_wet", _wet if _on("wet") else 0.0)
