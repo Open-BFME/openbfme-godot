@@ -135,6 +135,19 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 | engine core | mounting, the Balrog's wings and Gimli's leap to a cell the map closes to players | refused (RW `0x82E1BB`) | allowed; a cliff is refused in both games (`0x81D7A0`, `0x81D7AB`) | the same test |
 | engine core | a death by the instant damage type (`BECOME_UNDEAD`) whose killer is gone | the body is removed (RW `0x889307 .. 0x88932F`) | the body stays and dies as usual (`0x886066 .. 0x8860E2`) | the same test |
 | engine core | the logic random numbers | open: the `game.dat` at hand is a patched one (S-001) with another generator (RW `0x6D315D`, S-080) | the six word carry chain (`0x633EC3`, `0x633F3A`), which every game here uses | the same test, against values run from BFME2's own code |
+| menus | the main menu's Angmar campaign, epilogue and its lock (`AptEditionRules.h`, as all the menu and screen rows) | registered (RW `0x91CB02`, `0x91CB5C`, `0x91D253`) | only the good and the evil campaign (`0x91636A`, `0x9163C4`); the rows themselves follow the campaigns the data holds (`linear campaigns` above) | `test_bfme2_ui_net_terrain_parity.cpp` |
+| menus | Create-a-Hero: the promo page, the hero's price, the "no power" choice | all three (RW `0x91AA84`, `0x9C0527`, `0x9C34D4`) | none of them (`0x9B12C5`, `0x9B414F`, `0x9B3676`) | the same test |
+| menus | Profile Stats' faction colours | seven (RW `0x9EFFB7`, Angmar's at `0x9EFFDE`) | six (`0x9DCFCE`), then white | the same test |
+| menus | a lobby's chat entry after Send | always emptied (RW `0x9BEE1B`) | emptied only when the line went out (`0x9B007F`) | the same test |
+| menus | War of the Ring setup: the hint page and the victory type in the scenario text | both (RW `0x929D18`, `0x97606B`) | neither (`0x922B0E`, `0x97C99E`) | the same test |
+| menus | the score screen's best value and the others | white and a dull blue (RW `0x9F082F`) | green and white (`0x9DD89D`, `0x9DD88A`) | the same test |
+| in-game screens | Restart in the quit menu of a network game, for a defeated player | disabled (RW `0x921DEE`) | left enabled (`0x91B5B5`) | the same test |
+| in-game screens | the spell store's page for Angmar in a campaign game | Angmar's own (RW `0x822E15`) | the evil players' page (`0x83C933`) | the same test |
+| in-game screens | War of the Ring: reinforcement banners in a battle; the income line on the map | four; shown (RW `0x616AF0`, `0x984070`) | two; no such line (`0x616DBC`, `0x979E82`) | the same test |
+| multiplayer | the host's start and a scenario's `MinPlayers` (`NetworkEditionRules.h`, as all the multiplayer rows) | refused with fewer players (RW `0x84326D`, `0x843575`) | not asked (`0x840BDF`) | the same test |
+| multiplayer | the message that adds a selection to a control group (`MSG_ADD_TO_TEAM0 .. 9`) | ten messages and their keys (RW `0x83D252`, `0x77CDDB`) | no such message (`0x83003C`, `0x70FA44`) | the same test and `test_bfme2_add_to_team_parity.cpp` |
+| multiplayer | the LAN list's map column for a War of the Ring game | the scenario's name (RW `0x8485AF`) | empty (`0x845981`) | the same test |
+| multiplayer | the chat line Quit sends from the disconnect screen | the game's own text (RW `0x91962C`) | the name and fixed English words (`0x91330A`) | the same test |
 
 The other functions the economy, hero cost and production code cites were
 compared in both `game.dat` files too, and behave the same: the supply center,
@@ -253,6 +266,27 @@ Not ported in either edition, so without an edition row yet: the recharge of a
 science bought in a game kind the port does not have (RW `0x6AE27D`, BFME2
 `0x6AD745`, `S-525`).
 
+### Menus, multiplayer, map and math
+
+Every function these four census groups count as different was compared in both
+`game.dat` files. The real differences are the `menus`, `in-game screens` and
+`multiplayer` rows above, and two in code that is not ported in either edition:
+the faction and team a start region brings in RotWK's War of the Ring setup
+(`S-7950`), and the places of the reinforcement banners beside a long spell
+book (`S-7951`).
+
+**Map, terrain and math have no rule of their own.** The RotWK-only and
+BFME2-only functions there are constructors, getters and small thunks of moved
+or longer structures (`PolygonTrigger`, RW `0x6E5275`, BFME2 `0x6E3EB8`), and
+the math functions compute the same (`atan2`, RW `0x441BD2`, BFME2 `0x4422A0`).
+So there is no header for them.
+
+Some differences need data BFME2 cannot have: a 33rd command button, the
+`UnitCost` line, historical scenarios and disabled factions. The INI reader
+already refuses those rows in a BFME2 game (`IniEditionRules.h`), so the code
+behind them has no second test. The same goes for RotWK's limit of 8 players on
+a map: neither game has a map for more.
+
 ### The oracle check (deliverable d)
 
 `AIFarmKillSquad::initializeTeamTemplate` writes the team template's priority:
@@ -318,6 +352,8 @@ check, and no game file goes to a hosted runner.
    - castles 15 (**done** but the wall between two hubs, `S-7910`; see the
      `structures` variants above)
    - economy 8 (**done**, see the variants above)
+   - menus and screens 26, multiplayer 2, map 1, math, support and other 5
+     (**done** but `S-7950` and `S-7951`, see the variants above)
    - ...
 
    They break down into 319 edited (branches), 90 constants, 67 calls and 86

@@ -3369,14 +3369,15 @@ void AptOnlineShell::onKickPlayer(const std::string &argument)
 	m_client->kick(std::atoi(argument.c_str()));
 }
 
-void AptOnlineShell::onChatSend(const std::u16string &line)
+bool AptOnlineShell::onChatSend(const std::u16string &line)
 {
 	if (!m_client || !m_client->inGame())
 	{
 		windows().note("command-ignored", "AptMpChat::Send outside an online game");
-		return;
+		return false;
 	}
 	m_client->chat(line);
+	return true;
 }
 
 bool AptOnlineShell::showChat() const

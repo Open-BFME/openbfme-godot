@@ -113,6 +113,7 @@ private:
 	void startCredits();
 	void exitCredits();
 	void showWarOfTheRing();
+	bool expansionCampaigns() const; // AptEditionRules::mainMenuHasExpansionCampaigns of the environment's edition
 	bool warOfTheRingHidden() const; // lane STABLEQA-1: the environment does not offer War of the Ring (a Stable build)
 	void showUnavailableBox(const std::string &text); // the Ok box whose Ok gives the menu OnFocus("1") (screenUnavailable)
 

@@ -3,6 +3,7 @@
 // See GameClient/GUI/AptScreens/AptLanLobby.h (lane MP-2).
 
 #include "GameClient/GUI/AptScreens/AptLanLobby.h"
+#include "GameNetwork/NetworkEditionRules.h"
 #include "GameClient/GUI/AptScreens/AptSimpleScreens.h"
 #include "Common/MpGameRules.h"
 #include "GameClient/MapCache.h"
@@ -665,7 +666,9 @@ void AptLanLobby::fillGamesList()
 		}
 		const int occupied = sortRows[i].players;
 		// a War of the Ring game's map is a placeholder: its scenario is shown (INFERENCE [S-4751])
-		std::string map = g.info.warOfTheRing() ? g.info.scenario : g.info.mapName;
+		// BFME2 leaves the cell empty (BFME2 0x845981)
+		const bool namesScenario = NetworkEditionRules::lanListShowsScenario(environment().edition);
+		std::string map = !g.info.warOfTheRing() ? g.info.mapName : namesScenario ? g.info.scenario : std::string();
 		const size_t slash = map.find_last_of("/\\");
 		map = slash == std::string::npos ? map : map.substr(slash + 1);
 		if (map.size() > 4 && map.compare(map.size() - 4, 4, ".map") == 0)
@@ -1125,13 +1128,14 @@ void AptLanLobby::onKickPlayer(const std::string &argument)
 	m_lan->hostKick(std::atoi(argument.c_str()));
 }
 
-void AptLanLobby::onChatSend(const std::u16string &text)
+bool AptLanLobby::onChatSend(const std::u16string &text)
 {
 	// the chat helper's slot 0x10 (the LAN's: TheLAN->RequestChat, normal type)
 	if (!m_lan)
 	{
 		windows().note("command-ignored", "AptMpChat::Send without a LAN");
-		return;
+		return false;
 	}
 	m_lan->requestChat(text);
+	return true;
 }

@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include "Common/GameEdition.h"
 #include "GameClient/GUI/GameTextSource.h"
 #include "GameClient/GUI/Skirmish/SkirmishSetup.h"
 
@@ -31,6 +32,9 @@ class SkirmishGameSetup
 {
 public:
 	SkirmishGameSetup(const SkirmishSetupSource &source, const GameTextSource *text);
+
+	// the mounted data's edition: the start check's rules (GameNetwork/NetworkEditionRules.h)
+	void setEdition(GameEdition edition) { m_edition = edition; }
 
 	// ZH SkirmishGameOptionsMenuInit: the game info is reset, slot 0 is the player (SLOT_PLAYER, `userName`, no colour / template chosen), slot 1
 	// is an easy AI (honors.getWins() <= 5), every other slot closed (GameInfo::clearSlotList), the seed and the starting cash are set and
@@ -245,6 +249,7 @@ private:
 	bool m_strategic = false;
 	StrategicScenario m_scenario; // lane WOTR-2
 	bool m_haveScenario = false;
+	GameEdition m_edition = GameEdition::RotWK201;
 	bool m_network = false; // lane MP-2
 	int m_localSlot = 0;
 };

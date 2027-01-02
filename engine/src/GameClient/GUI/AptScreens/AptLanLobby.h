@@ -77,7 +77,7 @@ protected:
 	bool slotAccepted(int slot) const override;
 	bool applySlotHero(int slot, const CreateAHeroHero *hero) override; // lane CAH-1: the local slot's hero goes to the host (LANAPI)
 	void onKickPlayer(const std::string &argument) override;
-	void onChatSend(const std::u16string &text) override;
+	bool onChatSend(const std::u16string &text) override;
 	bool showChat() const override;
 	bool lobbyChatPlayers(std::vector<UnicodeString> &names) const override;
 	const SkirmishGameInfo *previewGame() const override;

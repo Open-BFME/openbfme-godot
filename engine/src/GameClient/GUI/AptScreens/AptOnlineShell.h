@@ -203,7 +203,7 @@ protected:
 	int setupFlags() const override { return 0x200001F0; } // lane ONLINE-5: RW 0x9AF464 (BFME2 0x5A5BC7's 0x200001F0)
 	bool applySlotHero(int slot, const CreateAHeroHero *hero) override;
 	void onKickPlayer(const std::string &argument) override;
-	void onChatSend(const std::u16string &text) override;
+	bool onChatSend(const std::u16string &text) override;
 	UnicodeString chatPlayerNote(int slot, Color *color) const override { return pingText(slot, color); } // lane ONLINEMENU-1
 	bool showChat() const override;
 	const SkirmishGameInfo *previewGame() const override;

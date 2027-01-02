@@ -2,6 +2,7 @@
 // See GameClient/GUI/AptScreens/AptMainMenu.h.
 
 #include "GameClient/GUI/AptScreens/AptMainMenu.h"
+#include "GameClient/GUI/AptEditionRules.h"
 #include "Common/PathIO.h"
 #include "GameClient/GUI/AptScreens/AptSimpleScreens.h"
 #include "GameClient/GUI/AptMessageBox.h"
@@ -771,6 +772,12 @@ void AptMainMenu::openSkirmishScreen()
 	}
 }
 
+bool AptMainMenu::expansionCampaigns() const
+{
+	const ShellEnvironment *environment = m_environment ? m_environment : m_env;
+	return AptEditionRules::mainMenuHasExpansionCampaigns(environment ? environment->edition : GameEdition::RotWK201);
+}
+
 bool AptMainMenu::warOfTheRingHidden() const
 {
 	const ShellEnvironment *environment = m_environment ? m_environment : m_env;
@@ -855,6 +862,10 @@ void AptMainMenu::registerAll()
 	}
 	for (const CommandRow &row : requests)
 	{
+		if ((row.action == ShellAction::Expansion1Campaign || row.action == ShellAction::BonusCampaign) && !expansionCampaigns())
+		{
+			continue;
+		}
 		const ShellAction action = row.action;
 		const std::string name = row.name;
 		registerCommand(name, [this, action, name](const std::string &argument) {
@@ -866,14 +877,17 @@ void AptMainMenu::registerAll()
 	// lane CAMPSAVE-1: RW 0x91BB6B's cases 2 and 1 (the value "0" first, "1" when true; a setting changes nothing): TheGlobalData + 0xAF5 (Options.ini's BCU
 	// at start, the campaign's end sets it, RW 0x927F4C) and whether the Save folder holds "00000000.sav" (RW 0x6DDE0F). RotWK's MainMenu.apt reads only
 	// the first (its single player page enables BonusCampaign by it); no button of the movie asks the second
-	registerProvider("MainMenuUnlockBonusCampaign", [this](const std::string &, std::string &value, bool setting) {
-		if (!setting)
-		{
-			value = (m_env && m_env->bonusCampaignUnlocked) ? "1" : "0";
-		}
-		return true;
-	});
-	windows().markNumericProvider("MainMenuUnlockBonusCampaign"); // the single player page tests it with Not: "0" must be false (S-1063's inference)
+	if (expansionCampaigns())
+	{
+		registerProvider("MainMenuUnlockBonusCampaign", [this](const std::string &, std::string &value, bool setting) {
+			if (!setting)
+			{
+				value = (m_env && m_env->bonusCampaignUnlocked) ? "1" : "0";
+			}
+			return true;
+		});
+		windows().markNumericProvider("MainMenuUnlockBonusCampaign"); // the single player page tests it with Not: "0" must be false (S-1063's inference)
+	}
 	registerProvider("MainMenuLevel", unwiredProvider("MainMenuLevel"));
 	windows().markNumericProvider("MainMenuContinueCampaign");
 	registerProvider("MainMenuContinueCampaign", [this](const std::string &, std::string &value, bool setting) {

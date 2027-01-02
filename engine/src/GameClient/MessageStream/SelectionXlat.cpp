@@ -9,6 +9,7 @@
 #include "GameClient/HudObjects.h"
 #include "GameLogic/PlayerCommands.h"
 #include "GameLogic/Object/Object.h"
+#include "GameNetwork/NetworkEditionRules.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -572,7 +573,8 @@ MessageDisposition SelectionTranslator::translate(const ClientMessage &msg)
 			break;
 	}
 	// the control groups: RotWK's SelectionTranslator::translateGameMessage (RW 0x83C29E, the meta cases 0x34 .. 0x5B and 0xA1 .. 0xAA; lane INPUT-1)
-	if ((t >= CMSG_META_CREATE_TEAM0 && t <= CMSG_META_CREATE_TEAM9) || (t >= CMSG_META_ADD_TO_TEAM0 && t <= CMSG_META_ADD_TO_TEAM9))
+	const bool addToTeam = t >= CMSG_META_ADD_TO_TEAM0 && t <= CMSG_META_ADD_TO_TEAM9 && NetworkEditionRules::addToTeamMessages(m_ctx.logic.edition());
+	if ((t >= CMSG_META_CREATE_TEAM0 && t <= CMSG_META_CREATE_TEAM9) || addToTeam)
 	{
 		// RW 0x83CD2C (CREATE_TEAMn: MSG_CREATE_TEAM0 + n) / 0x83D25A (ADD_TO_TEAMn: MSG_ADD_TO_TEAM0 + n): the message carries the ids of the
 		// selected drawables whose object is locally controlled, in the client's drawable list order (GameClient + 0x8C, next at + 0x104).

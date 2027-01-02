@@ -74,6 +74,7 @@ InGameHud::InGameHud(Config config)
 		m_shellRef = m_ownedShell.get();
 	}
 	m_environment.gameText = m_config.gameText;
+	m_environment.edition = m_config.game.logic().edition();
 	m_input = std::make_unique<HudInput>(m_config.game.logic(), &m_config.game.ai(), m_config.view, m_config.game.commands(), m_config.mouse, m_config.metaMap);
 	m_input->context().commands = &m_config.world.commands();
 	m_input->context().schemes = &m_config.world.schemes();

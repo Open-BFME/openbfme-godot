@@ -39,6 +39,7 @@
 #pragma once
 
 #include "Common/CreateAHeroRecord.h"
+#include "Common/GameEdition.h"
 #include "GameClient/CreateAHeroStats.h"
 
 #include <array>
@@ -75,7 +76,7 @@ public:
 	};
 
 	// windows / text may be null (tests of the model alone): the text records and the movie calls are then skipped
-	AptMyHero(const CreateAHeroSystem &system, WindowManager *windows, const GameTextSource *text);
+	AptMyHero(const CreateAHeroSystem &system, WindowManager *windows, const GameTextSource *text, GameEdition edition = GameEdition::RotWK201);
 
 	CreateAHeroHero &hero() { return m_hero; }
 	const CreateAHeroHero &hero() const { return m_hero; }
@@ -109,7 +110,7 @@ public:
 
 	// the providers (registered by the screen); false when the name is not one of them
 	bool provide(const std::string &name, std::string &value) const;
-	static std::vector<std::string> providerNames();
+	static std::vector<std::string> providerNames(GameEdition edition = GameEdition::RotWK201);
 
 	// called after every change that RW applies (vslot 0x14): the screen refreshes the texts / the preview
 	std::function<void()> onChanged;
@@ -122,6 +123,7 @@ private:
 	const CreateAHeroSystem &m_system;
 	WindowManager *m_windows;
 	const GameTextSource *m_text;
+	GameEdition m_edition;
 	CreateAHeroHero m_hero;
 	bool m_new = false;
 	int m_remaining = 0;
