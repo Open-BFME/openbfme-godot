@@ -29,6 +29,7 @@
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/FXEvents.h"
+#include "GameLogic/Locomotor.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/EmotionModules.h"
@@ -49,6 +50,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <sstream>
 #include <stdexcept>
 
 namespace
@@ -63,7 +65,7 @@ const char *const kStop =
 	"removal RW 0x871915 (DiedRespawnTime; not on a garrison release; its H+0x264 branch clears the leader, lane COMBINE-1) are ported, as is nearby replenishment (RW 0x89AB8F: allied "
 	"hordes in distance order, capacity, one/all, shroud/UnitSpawnFX, expedited banner countdown); NOT ported: RW 0x8719E4's RW 0x8B50A5, "
 	"the producer's exit, in RW 0x873AE3 the creator's entry test (RW 0x86C758), the War of the Ring army id of the new man (RW 0x625E0A) and the horde's id in "
-	"his PillageModule (RW 0x873D08; its handler RW 0x88826E does not read it), MorphCondition / ExpLevelDraw grammars (raw tokens); INFERENCE: a new man walks to "
+	"his PillageModule (RW 0x873D08; its handler RW 0x88826E does not read it), the ExpLevelDraw grammar (raw tokens); INFERENCE: a new man walks to "
 	"his place at once (RW 0x8759FF leaves the reform flag clear), a carrier lost on its way into a garrison is cleared as by RW 0x871915";
 
 bool temporarilyDefected(const Object &horde)
@@ -274,95 +276,104 @@ bool bannerSpawnAllowed(Object &carrier)
 	}
 	return u->isAlreadyUpgraded();
 }
+// the value after `key` in a raw MorphCondition line (the grammar RW 0x89A90F: UnitType:<template> [Locomotor:<set>] ModelState:"<states>"), quotes removed
+std::string morphValue(const std::string &line, const char *key)
+{
+	const size_t p = line.find(key);
+	if (p == std::string::npos)
+	{
+		return std::string();
+	}
+	const size_t b = line.find_first_not_of(" \t", p + std::strlen(key));
+	if (b == std::string::npos)
+	{
+		return std::string();
+	}
+	if (line[b] == '"')
+	{
+		const size_t e = line.find('"', b + 1);
+		return line.substr(b + 1, e == std::string::npos ? std::string::npos : e - b - 1);
+	}
+	const size_t e = line.find_first_of(" \t;", b);
+	return line.substr(b, e == std::string::npos ? std::string::npos : e - b);
+}
+
+void setBit(Object::ModelConditionBits &bits, int bit)
+{
+	bits[(size_t)bit >> 5] |= 1u << (bit & 31);
+}
+
+// the 81 model conditions a carrier's look is made of (the table RW 0xC65D88): MOUNTED, PASSENGER_VARIATION_1 .. 5, USER_1 .. USER_75
+const Object::ModelConditionBits &morphConditions()
+{
+	static const Object::ModelConditionBits all = [] {
+		Object::ModelConditionBits bits{};
+		setBit(bits, CombatNames::modelCondition("MOUNTED"));
+		for (int i = 1; i <= 5; ++i)
+		{
+			setBit(bits, CombatNames::modelCondition(("PASSENGER_VARIATION_" + std::to_string(i)).c_str()));
+		}
+		for (int i = 1; i <= 75; ++i)
+		{
+			setBit(bits, CombatNames::modelCondition(("USER_" + std::to_string(i)).c_str()));
+		}
+		return bits;
+	}();
+	return all;
+}
 } // namespace
+
+// RW 0x89A5C5 (BFME2 0x00496E05)
+void BannerCarrierUpdate::morph(const std::string &unitType, bool playFX)
+{
+	Object *obj = getObject();
+	const std::string *line = nullptr; // RW 0x89A503 / 0x89A563: the first line whose UnitType is the template's name
+	for (const std::string &l : m_data->m_morphConditions)
+	{
+		if (morphValue(l, "UnitType:") == unitType)
+		{
+			line = &l;
+			break;
+		}
+	}
+	Object::ModelConditionBits look{};
+	if (line)
+	{
+		std::istringstream states(morphValue(*line, "ModelState:"));
+		for (std::string state; states >> state;)
+		{
+			setBit(look, CombatNames::modelCondition(state.c_str()));
+		}
+	}
+	else
+	{
+		setBit(look, CombatNames::modelCondition("USER_1")); // RW 0x89A53A: 0xB8
+	}
+	obj->clearAndSetModelConditionFlags(morphConditions(), look); // RW 0x89A657: RW 0x68D607
+	const Coord3D *at = obj->getPosition();
+	if (at->x != 0.0f || at->y != 0.0f || at->z != 0.0f) // RW 0x89A65F .. 0x89A66C: the position's length is above 0
+	{
+		obj->updateShroudNow(); // RW 0x89A670: RW 0x68C7E9
+	}
+	if (playFX && FXEventLog::isFXName(m_data->m_bannerMorphFX)) // RW 0x89A675 .. 0x89A684
+	{
+		GameLogic &logic = obj->logic();
+		logic.fxEvents().emit(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "BannerCarrierUpdate BannerMorphFX", logic.getFrame(), m_data->m_bannerMorphFX, *obj));
+	}
+	const std::string locomotor = line ? morphValue(*line, "Locomotor:") : std::string();
+	if (!locomotor.empty()) // RW 0x89A69A .. 0x89A6CD: AI vslot 0x238
+	{
+		if (AIUpdateInterface *ai = obj->getAIUpdateInterface())
+		{
+			ai->chooseLocomotorSet(INI::scanIndexList(locomotor.c_str(), TheLocomotorSetNames));
+		}
+	}
+}
 
 // RW 0x89ACE4 (BFME2 BannerCarrierUpdate::update 0x897524, byte-matched C++ in Open-BFME-2 BannerCarrierUpdate.cpp)
 UpdateSleepTime BannerCarrierUpdate::update()
 {
 	Object *obj = getObject();
-	// reported in play: the carrier stood at its formation slot with no model. The banners' default model is None; MorphCondition maps the
-	// horde's payload type to model states (Dwarven axe thrower -> USER_5, Gondor archer -> "USER_1 PASSENGER_VARIATION_2", ...). The raw lines were
-	// kept but never applied. Every BannerCarrierUpdate is handled, not only the Dwarven one: the union of the states the lines name is cleared, then
-	// the matching line's list (one or more tokens) is set.
-	if (Object *horde = obj->getContainedBy(); horde && horde->getContain())
-	{
-		if (HordeContainInterface *hc = horde->getContain()->getHordeContainInterface())
-		{
-			const std::string payload = hc->getPayloadMemberTemplateName();
-			if (!payload.empty() && payload != m_lastMorphPayload)
-			{
-				m_lastMorphPayload = payload;
-				const auto valueAfter = [](const std::string &line, const char *key) -> std::string {
-					const size_t p = line.find(key);
-					if (p == std::string::npos)
-					{
-						return std::string();
-					}
-					size_t b = p + std::strlen(key);
-					while (b < line.size() && (line[b] == ' ' || line[b] == '\t'))
-					{
-						++b;
-					}
-					if (b < line.size() && line[b] == '"')
-					{
-						const size_t e = line.find('"', b + 1);
-						return line.substr(b + 1, e == std::string::npos ? std::string::npos : e - b - 1);
-					}
-					size_t e = b;
-					while (e < line.size() && line[e] != ' ' && line[e] != '\t' && line[e] != ';')
-					{
-						++e;
-					}
-					return line.substr(b, e - b);
-				};
-				const auto setStates = [&](const std::string &states, bool on) {
-					size_t b = 0;
-					while (b < states.size())
-					{
-						while (b < states.size() && states[b] == ' ')
-						{
-							++b;
-						}
-						size_t e = b;
-						while (e < states.size() && states[e] != ' ')
-						{
-							++e;
-						}
-						if (e > b)
-						{
-							const int bit = CombatNames::modelCondition(states.substr(b, e - b).c_str());
-							if (bit >= 0)
-							{
-								obj->setModelConditionState(bit, on);
-							}
-							b = e;
-						}
-						else
-						{
-							break;
-						}
-					}
-				};
-				std::string chosen;
-				for (const std::string &line : m_data->m_morphConditions)
-				{
-					const std::string states = valueAfter(line, "ModelState:");
-					if (!states.empty())
-					{
-						setStates(states, false); // the union: a previous payload's states go away
-					}
-					if (chosen.empty() && valueAfter(line, "UnitType:") == payload)
-					{
-						chosen = states;
-					}
-				}
-				if (!chosen.empty())
-				{
-					setStates(chosen, true);
-				}
-			}
-		}
-	}
 	const UpdateSleepTime sleep = UPDATE_SLEEP((int)(m_data->m_idleSpawnRate > 0 ? m_data->m_idleSpawnRate : 1));
 	if (!m_data->m_upgradeRequired.empty() && !obj->hasUpgrade(m_data->m_upgradeRequired))
 	{

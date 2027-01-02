@@ -255,8 +255,13 @@ void HordeContain::reassignMembersToNearestSlots()
 	}
 	std::vector<Object *> pending;
 	std::list<int> slots;
+	static const int kMachine = CombatNames::kindOf("MACHINE"); // template + 0x109 bit 3
 	for (Object *m : m_members)
 	{
+		if (m_core->isSpecial(m->getID(), m->isKindOf((unsigned)kMachine)))
+		{
+			continue; // RW 0x877ED7 -> 0x86C4BE: the leader, the banner carrier and a machine keep their place; their slots are not handed out
+		}
 		const int idx = m_core->slotOf(m->getID()); // RW reads the map's operator[] (an absent member reads slot 0): a member without a slot is skipped here (S-222)
 		if (idx < 0 || idx >= count)
 		{

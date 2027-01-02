@@ -555,6 +555,7 @@ private:
 	bool m_garrisoned = false;
 	ExitStats m_exitStats; // lane GARRISON-3 (counters, not state)
 	bool m_joiningNonSlot = false; // lane COMBINE-1: RW 0x876394's add is running (its memberIndex entry is set first: not a rejoin for the counters; not state)
+	bool m_quietMorph = false; // RW H + 0x2B4: a joining carrier plays no BannerMorphFX (set from the formation swap's adoption to its end, RW 0x87613E; not state)
 	AttackStats m_attackStats; // lane ARCHER-1 (counters, not state)
 	std::shared_ptr<MeleeBehaviorModuleData> m_stanceMeleeBehavior; // lane INTEG-1: the stance's MeleeBehavior given through slot 0x260 (null: the module data's)
 	void enlist(Object &man);
@@ -564,6 +565,7 @@ private:
 	bool combineSlotAccepts(const Object &other, ObjectID holder, const std::vector<std::string> &allowed, bool flag) const; // slot 0x6C (RW 0x86C81E)
 	void joinNonSlotMember(Object &other, bool asLeader, int slot);                                                       // RW 0x876394
 	void joinAsBannerCarrier(Object &other, Object *member, bool flag);                                                   // RW 0x876406
+	void morphBannerCarrier(Object &carrier, const ThingTemplate *unitType);                                              // RW 0x86BF96
 	int bannerCarrierPositionSlot(const Object *member, const ThingTemplate **unitType) const;                            // RW 0x86D66D
 	// lane MODULES-3: the emotion state (RW HordeContain offsets)
 	std::map<ObjectID, BackUpEntry> m_backUp;          ///< + 0x1A0 (size + 0x1A4): the members backing away from a scarer

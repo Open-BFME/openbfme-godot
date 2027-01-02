@@ -17,6 +17,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameLogicDispatch.h"
 #include "GameLogic/GameMessage.h"
+#include "GameLogic/Locomotor.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/HordeAIUpdate.h"
@@ -650,6 +651,40 @@ TEST_CASE("horde2 retail: a Gondor soldier horde that reaches rank 2 gets its ba
 	CHECK(hc->bannerCarrier() == banner->getID()); // one carrier: the check needs none
 	std::printf("  info: GondorFighterHorde rank 2: banner carrier %s (%u members -> %u)\n", banner->getTemplate()->getName().c_str(), (unsigned)membersBefore,
 		(unsigned)hc->getContainCount());
+}
+
+// the look of a new carrier (gondorinfantrybanner.ini: GondorRanger -> USER_2, no GondorFighter line; rohanbanner.ini: RohanRohirrim -> SET_MOUNTED, "USER_3
+// MOUNTED"): set as it joins (RW 0x870409 -> 0x89A5C5), while its first update is still IdleSpawnRate away
+TEST_CASE("horde2 retail: a new banner carrier has its horde's look at once (rangers USER_2, soldiers USER_1, Rohirrim USER_3 and mounted)")
+{
+	if (!haveWorld())
+	{
+		return;
+	}
+	struct Case
+	{
+		const char *horde;
+		const char *look;
+		bool mounted;
+	};
+	for (const Case &c : { Case{ "GondorRangerHorde", "USER_2", false }, Case{ "GondorFighterHorde", "USER_1", false }, Case{ "RohanRohirrimHorde", "USER_3", true } })
+	{
+		CAPTURE(c.horde);
+		Arena a(shared(), "FactionMen", "FactionMordor");
+		Object *horde = a.place(c.horde, 0, 300.0f, 300.0f, 0.0f);
+		a.logic.runLogicFrame();
+		HordeContain *hc = hordeContainOf(horde);
+		REQUIRE(hc);
+		REQUIRE(hc->bannerCarrier() == 0);
+		horde->getExperienceTracker()->gainExpForLevel(1, true, false);
+		REQUIRE(horde->getExperienceTracker()->getRank() == 2);
+		hc->bannerCheck(true);
+		Object *banner = a.logic.findObjectByID(hc->bannerCarrier());
+		REQUIRE(banner);
+		CHECK(banner->testModelCondition(CombatNames::modelCondition(c.look)));
+		CHECK(banner->testModelCondition(CombatNames::modelCondition("MOUNTED")) == c.mounted);
+		CHECK((banner->getAIUpdateInterface()->curLocomotorSet() == LOCOMOTORSET_MOUNTED) == c.mounted);
+	}
 }
 
 // lane INTEG-1 (S-585): the stances. A GondorFighterHorde (StancesBehavior, StanceTemplate = FighterHorde) takes Battle on its first update (RW 0x8622E9);
