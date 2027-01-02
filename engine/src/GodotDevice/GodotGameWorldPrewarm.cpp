@@ -31,6 +31,9 @@
 #include "GameLogic/Module/HordeContain.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Module/TransportContain.h"
+#include "GameLogic/Module/ExtraDieModules.h"
+#include "GameLogic/Module/RebuildHoleModules.h"
+#include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/Object/Object.h"
 
 #include <godot_cpp/classes/display_server.hpp>
@@ -469,6 +472,34 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			}
 		}
 	}
+	// Destroying a lair exposes a hole. Inspect its drops without executing the creation list or rolling a choice.
+	auto addHole = [&](const ThingTemplate *hole) {
+		if (!hole)
+		{
+			return;
+		}
+		pending.push_back({ hole, true });
+		for (const auto &module : hole->getFinalOverride()->behaviorModules().nuggets())
+		{
+			const auto *die = dynamic_cast<const CreateObjectDieModuleData *>(module.data.get());
+			const auto *list = die && TheObjectCreationListStore ? TheObjectCreationListStore->findObjectCreationList(die->m_creationList) : nullptr;
+			if (!list)
+			{
+				continue;
+			}
+			for (const auto &entry : list->nuggets())
+			{
+				if (entry.kind != OCLNugget::CREATE_OBJECT)
+				{
+					continue;
+				}
+				for (const auto &name : entry.objectNames)
+				{
+					pending.push_back({ m_world->things().findTemplate(name), true });
+				}
+			}
+		}
+	};
 	// The map's own objects and build lists: the neutral creatures, lairs and camp flags are not live objects at load time, so
 	// a map script that reveals one would otherwise build its model (the CAPFLAG_SKN family has every faction's flag) during play.
 	const LoadedMap &map = m_game->map();
@@ -477,6 +508,13 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		if (const ThingTemplate *tt = m_world->things().findTemplate(object.m_objectName))
 		{
 			pending.push_back({ tt, false });
+			for (const auto &module : tt->getFinalOverride()->behaviorModules().nuggets())
+			{
+				if (const auto *expose = dynamic_cast<const RebuildHoleExposeDieModuleData *>(module.data.get()))
+				{
+					addHole(m_world->things().findTemplate(expose->m_holeName));
+				}
+			}
 		}
 	}
 	for (const SidesInfo &side : map.sides.sides)
