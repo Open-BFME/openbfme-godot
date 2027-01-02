@@ -246,36 +246,6 @@ std::int32_t framesOf(const ScriptActionRec &a, bool seconds)
 	return seconds ? (std::int32_t)((std::uint32_t)n * (std::uint32_t)LOGICFRAMES_PER_SECOND) : n;
 }
 
-// RW 0x771F49 groupIdle for a script's group (see the header)
-void scriptGroupIdle(const std::vector<Object *> &group, CommandSourceType source)
-{
-	for (Object *o : group)
-	{
-		if (AIUpdateInterface *ai = o->getAIUpdateInterface())
-		{
-			ai->aiIdle(source);
-		}
-		else if (ContainModuleInterface *c = o->getContain())
-		{
-			if (const ContainModuleInterface::ContainedItemsList *items = c->getContainedItemsList())
-			{
-				const std::vector<Object *> passengers(items->begin(), items->end());
-				for (Object *p : passengers)
-				{
-					if (p && p->getAIUpdateInterface())
-					{
-						p->getAIUpdateInterface()->aiIdle(source); // RW 0x771F28
-					}
-				}
-			}
-		}
-		if (SpawnBehaviorInterface *s = SpawnBehaviorInterface::of(*o))
-		{
-			s->orderSlavesToGoIdle(source); // RW 0x68C3A3 slot 8
-		}
-	}
-}
-
 // RW 0x7C6B82 / 0x7C6C2B: the status on the object, and on every member of a horde's list
 void setStandGround(Object &o, bool on)
 {
@@ -824,7 +794,7 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 	{
 		if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue)) // RW 0x7C1704
 		{
-			scriptGroupIdle(teamAIGroup(*t), CMD_FROM_SCRIPT);
+			AIGroup::idleObjects(logic, teamAIGroup(*t), CMD_FROM_SCRIPT); // RW 0x771F49
 			engine.setSequentialTimer(INVALID_ID, t->getID(), framesOf(a, endsWith(name, "SECONDS")));
 		}
 		return true;

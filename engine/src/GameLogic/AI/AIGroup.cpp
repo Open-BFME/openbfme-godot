@@ -235,8 +235,8 @@ AIGroup::FormationVerdict AIGroup::formationManager(const Coord3D &pos, bool add
 // RW 0x774C6D .. 0x774D04 (ZH AIGroup::groupMoveToPosition's "delay mood checks so the unit can restealth"): a player-source order to a unit with the
 // CAN_STEALTH status (0x12) whose AI auto-acquires (module data + 0x1C != 0) but not while stealthed (bit 1), that is not invisible (RW 0x68FC2F), STEALTHED
 // (0xF) or DETECTED (0x11) and has a StealthUpdate (RW 0x68FBD3) draws GetGameLogicRandomValue(0, LOGICFRAMES_PER_SECOND) at AIGroup.cpp 0x874 and sets the
-// AI's next mood check (RW 0x662E01) to frame + draw + StealthDelay (module data + 8)
-void AIGroup::delayMoodCheckForStealth(Object &obj, AIUpdateInterface &ai)
+// AI's next mood check (RW 0x662E01) to frame + draw + StealthDelay (module data + 8). RW 0x771FA8 .. 0x772036 (groupIdle) is the same with the draw at 0x9F6
+void AIGroup::delayMoodCheckForStealth(GameLogic &logic, Object &obj, AIUpdateInterface &ai, int line)
 {
 	static const int kCanStealth = ObjectTemplateInfoBuilder::objectStatusIndex("CAN_STEALTH");
 	static const int kStealthed = ObjectTemplateInfoBuilder::objectStatusIndex("STEALTHED");
@@ -259,8 +259,8 @@ void AIGroup::delayMoodCheckForStealth(Object &obj, AIUpdateInterface &ai)
 		return;
 	}
 	const unsigned delay = stealth->data()->m_stealthDelay;
-	const unsigned draw = (unsigned)m_logic.random().getValue(0, kLogicFramesPerSecond, "AIGroup.cpp", 0x874);
-	ai.setNextMoodCheckTime(m_logic.getFrame() + draw + delay); // RW 0x774CF0 .. 0x774CFB: 32-bit adds
+	const unsigned draw = (unsigned)logic.random().getValue(0, kLogicFramesPerSecond, "AIGroup.cpp", line);
+	ai.setNextMoodCheckTime(logic.getFrame() + draw + delay); // RW 0x774CF0 .. 0x774CFB: 32-bit adds
 }
 
 void AIGroup::groupMoveToPosition(const Coord3D &posIn, bool addWaypoint, CommandSourceType source, bool haveFinalAngle, float finalAngle, bool attackMove)
@@ -370,7 +370,7 @@ void AIGroup::groupMoveToPosition(const Coord3D &posIn, bool addWaypoint, Comman
 		AIUpdateInterface *ai = o->getAIUpdateInterface();
 		if (source == CMD_FROM_PLAYER && !managed)
 		{
-			delayMoodCheckForStealth(*o, *ai);
+			delayMoodCheckForStealth(m_logic, *o, *ai, 0x874);
 		}
 		if (!addWaypoint)
 		{
@@ -450,7 +450,7 @@ void AIGroup::groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &sl
 		                               : entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source);
 		if (taken && source == CMD_FROM_PLAYER)
 		{
-			delayMoodCheckForStealth(*entry.obj, *entry.ai);
+			delayMoodCheckForStealth(m_logic, *entry.obj, *entry.ai, 0x874);
 		}
 	}
 }
@@ -613,17 +613,59 @@ void AIGroup::groupScatter(CommandSourceType source)
 	}
 }
 
-void AIGroup::groupIdle(CommandSourceType source)
+bool AIGroup::canJoin(const Object &obj)
 {
-	for (Object *o : m_members)
+	static const int kGroupable[] = { KindOfTokens::indexOf("STRUCTURE"), KindOfTokens::indexOf("SPELL_BOOK"), KindOfTokens::indexOf("ALWAYS_SELECTABLE") };
+	if (obj.getAIUpdateInterface())
 	{
-		if (o->isDestroyed())
+		return true;
+	}
+	for (int kind : kGroupable)
+	{
+		if (kind >= 0 && obj.isKindOf((unsigned)kind))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// RW 0x771F49 .. 0x772087 / BFME2 0x76FC23 (the same code), per member: its AI idles (RW 0x5E821A), and after a player's order the next mood check waits for
+// the unit to stealth again (RW 0x771FA8 .. 0x772036); a member without an AI idles what it contains (contain vslot 0x110, callback RW 0x771F28); then its
+// spawner's slaves idle (RW 0x68C3A3, slot 8). Not ported: the byte a player's order sets in the AI (+ 0x3CC, RW 0x771F97; S-326)
+void AIGroup::idleObjects(GameLogic &logic, const std::vector<Object *> &members, CommandSourceType source)
+{
+	for (Object *o : members)
+	{
+		if (!o || o->isDestroyed())
 		{
 			continue;
 		}
 		if (AIUpdateInterface *ai = o->getAIUpdateInterface())
 		{
 			ai->aiIdle(source);
+			if (source == CMD_FROM_PLAYER)
+			{
+				delayMoodCheckForStealth(logic, *o, *ai, 0x9F6);
+			}
+		}
+		else if (ContainModuleInterface *contain = o->getContain())
+		{
+			if (const ContainModuleInterface::ContainedItemsList *items = contain->getContainedItemsList())
+			{
+				const std::vector<Object *> passengers(items->begin(), items->end());
+				for (Object *p : passengers)
+				{
+					if (p && p->getAIUpdateInterface())
+					{
+						p->getAIUpdateInterface()->aiIdle(source); // RW 0x771F28
+					}
+				}
+			}
+		}
+		if (SpawnBehaviorInterface *spawner = SpawnBehaviorInterface::of(*o))
+		{
+			spawner->orderSlavesToGoIdle(source);
 		}
 	}
 }

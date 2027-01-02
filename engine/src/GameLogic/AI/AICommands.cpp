@@ -16,6 +16,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Object/Object.h"
 
 #include <algorithm>
@@ -236,8 +237,18 @@ bool AICommands::stop(GameLogic &logic, const GameMessage &m)
 		++m_stats.rejected;
 		return false;
 	}
-	AIGroup group(logic, selection(logic, m.getPlayerIndex()));
-	group.groupIdle(CMD_FROM_PLAYER);
+	std::vector<Object *> group; // RW 0x77ABF7: also the buildings without an AI that AIGroup's members leave out
+	for (ObjectID id : selection(logic, m.getPlayerIndex()))
+	{
+		Object *o = logic.findObjectByID(id);
+		if (!o || !AIGroup::canJoin(*o))
+		{
+			continue;
+		}
+		ObjectWeapons::releaseObjectWeaponLock(*o, LOCKED_TEMPORARILY); // RW 0x77AC14 -> 0x76FB64(1)
+		group.push_back(o);
+	}
+	AIGroup::idleObjects(logic, group, CMD_FROM_PLAYER); // RW 0x77AC1C
 	++m_stats.stops;
 	return true;
 }
