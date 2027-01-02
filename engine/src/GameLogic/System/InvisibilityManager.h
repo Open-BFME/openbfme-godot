@@ -60,8 +60,8 @@
 //   * the terrain tree list here keeps the map's KindOf TREE positions for the hash and the report only (as loaded; lane SPELL-3): the tree query reads
 //     TerrainTrees' live records, where Devastation's toppled and harvested trees no longer count; the TREE object query uses the 2D centre distance (partition
 //     distance type 0 as ZH FROM_CENTER_2D);
-//   * the client notification (RW 0x81ACD7: radar event, EVA, "MESSAGE:StealthDiscovered"), the opacity pulse (RW 0x81AA85) and the reveal sounds are the
-//     client's; the FX play through the logic's FX events;
+//   * the client notification (RW 0x81ACD7: radar event, EVA, message, sounds) is recorded for the client (System/StealthRevealNotice.h, S-2452); the opacity
+//     pulse (RW 0x81AA85) is the client's; the FX play through the logic's FX events;
 //   * the reveal's waking of idle enemy AIs uses the AI's VisionRange (2D centre distance) for RW 0x68FA3D's vision test;
 //   * TAKING_DAMAGE reads the body's last damaging hit frame (the engine body does not keep the last hit's amount and type);
 //   * the script's stealth switch (Object + 0x457 bit 8, NAMED_SET_STEALTH_ENABLED RW 0x7BC7EC) refuses a STEALTH copy (RW 0x81BAC3, lane BFME2CAMP1);

@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/RadarStealthReveals.cpp",
+  "reason": "The radar's handling of a revealed hidden object: a radar event, a message line, a sound request and an Eva report from a recorded notice (S-2452); presentation only, never mutates simulation state"
+ }
+]

@@ -37,6 +37,7 @@
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/WeaponState.h"
+#include "GameLogic/System/StealthRevealNotice.h"
 
 #include <cstddef>
 #include <memory>
@@ -725,8 +726,6 @@ void StealthUpdate::swapDisguise()
 // RW 0x7767A9
 void StealthUpdate::markAsDetected(unsigned frames, int mode, Object *detector, bool horde)
 {
-	(void)mode;     // the client notification's mode
-	(void)detector; // the client notification's detector
 	Object *obj = getObject();
 	const StealthBits &b = stealthBits();
 	if (obj->testStatus((unsigned)b.detected))
@@ -767,6 +766,8 @@ void StealthUpdate::markAsDetected(unsigned frames, int mode, Object *detector, 
 	{
 		obj->logic().invisibility().wakeEnemiesThatSee(obj); // RW 0x7768B4 .. 0x77690B
 	}
+	// RW 0x77690D .. 0x776B2E: the client's notification with the module's own Eva events (S-2452)
+	StealthReveal::note(obj->logic(), *obj, detector, mode, { m_data->m_evaEventDetectedEnemy, m_data->m_evaEventDetectedAlly, m_data->m_evaEventDetectedOwner });
 	extendDetection(frames);
 }
 
@@ -1183,7 +1184,7 @@ std::vector<std::string> InvisibilityModules::stopLines()
 		"0x8A659B), the broadcast (RW 0x8A711F) and DetectedByAnyoneRange (RW 0x77753F) queries run on ThePartitionManager (lanes MODULES-2 / STEALTH-2); not ported: "
 		"the client pings; StealthUpdate (RW 0x7779E3 / 0x777310) runs with its One Ring mode (RW 0x776B50, MSG_ONE_RING RW 0x7729A6, CancelOneRingEffect) and disguise "
 		"(RW 0x776117 / 0x776F03, the transition RW 0x777587; lane STEALTH-2), the drawable taken as present for both, the disguise's drawable swap a client event; not "
-		"ported: the disguise's transition opacity and EVA events, the client opacity / notifications and garrison notice, a second StealthUpdate's reveal (RW 0x777A44); "
+		"ported: the disguise's transition opacity and EVA events, the client opacity and garrison notice (a reveal's notification runs: S-2452), a second StealthUpdate's reveal (RW 0x777A44); "
 		"TAKING_DAMAGE reads the last damaging hit, RevealDistanceFromTarget uses the AI's current victim; particle / audio / Eva names of these tables are kept "
 		"unresolved" };
 	for (const std::string &l : StealthAbilityModules::stopLines())

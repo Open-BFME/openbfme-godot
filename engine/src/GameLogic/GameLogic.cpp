@@ -1230,11 +1230,24 @@ void GameLogic::noteRadarEvent(int type, const Coord3D &position, RadarEventNoti
 	noteRadarLogicWrite();
 }
 
+void GameLogic::noteStealthReveal(StealthRevealNotice notice)
+{
+	if (m_stealthRevealNotices.size() >= kStealthRevealNotices)
+	{
+		m_stealthRevealNotices.erase(m_stealthRevealNotices.begin());
+	}
+	notice.seq = ++m_stealthRevealSeq;
+	notice.frame = m_frame;
+	m_stealthRevealNotices.push_back(std::move(notice));
+	noteRadarLogicWrite();
+}
+
 void GameLogic::reset()
 {
 	m_missionObjectives.reset(); // lane CAMPUI-1: TheMissionObjectiveTracker's reset (RW 0x835E03): a new game has no list until its map.ini's
 	m_radarEventNotices.clear(); // lane BACKLOG3: a new game's radar starts empty (the sequence goes on: a client's cursor stays behind it)
 	m_upgradeCompleteNotices.clear();
+	m_stealthRevealNotices.clear();
 	// ZH GameLogic::reset: every object goes; the scheduler vectors are cleared with their modules' indices
 	m_current = nullptr;
 	while (m_objectHead)

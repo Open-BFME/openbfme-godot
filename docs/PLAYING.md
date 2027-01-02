@@ -807,7 +807,6 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   bar runs out (S-4811).
 
 **In-game interface**
-- Radar: the stealth alerts are missing (S-2452).
 - Hero bar: a Create-a-Hero hero shows its class's icon, not its own picture
   (S-2521).
 - Help boxes and tool tips: a hero's help does not count battles fought, the

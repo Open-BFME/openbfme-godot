@@ -3,6 +3,7 @@
 
 #include "Common/Upgrade.h"
 #include "GameLogic/System/InvisibilityManager.h"
+#include "GameLogic/System/StealthRevealNotice.h"
 
 #include "GameLogic/Map/TerrainTrees.h"
 
@@ -433,7 +434,6 @@ void InvisibilityManager::applyNugget(Object *obj, unsigned frames, const Invisi
 // RW 0x81C32C
 bool InvisibilityManager::markDetected(Object *target, Object *detector, unsigned frames, int mode)
 {
-	(void)mode; // the client notification's mode (RW 0x81ACD7)
 	if (!target || !tracked(*target))
 	{
 		return false;
@@ -457,7 +457,7 @@ bool InvisibilityManager::markDetected(Object *target, Object *detector, unsigne
 	out.detector = detector;   // RW 0x81C42C
 	if (applyType(target, type, e, out, frames))
 	{
-		note("the reveal's client notification (RW 0x81ACD7: radar event, EVA, MESSAGE:StealthDiscovered, sounds) is the client's and is not run");
+		StealthReveal::note(m_logic, *target, detector, mode, StealthReveal::templateEvents(*target)); // RW 0x81C444
 		return true;
 	}
 	return false;
@@ -499,7 +499,7 @@ bool InvisibilityManager::evaluate(Object *obj, Entry &e)
 	const int type = computeType(obj, e, out);
 	if (applyType(obj, type, e, out, s.reinvisibilityDelay)) // RW 0x81BCFC with GlobalData + 0x11CC
 	{
-		note("the reveal's client notification (RW 0x81ACD7: radar event, EVA, MESSAGE:StealthDiscovered, sounds) is the client's and is not run");
+		StealthReveal::note(m_logic, *obj, out.detector, out.detector ? 2 : 1, StealthReveal::templateEvents(*obj)); // RW 0x81BD05 .. 0x81BD16
 		const unsigned until = m_logic.getFrame() + s.reinvisibilityDelay; // RW 0x81A751
 		if (until > e.notBefore)
 		{
@@ -943,8 +943,8 @@ std::vector<std::string> InvisibilityManager::stopLines()
 {
 	return { "[S-1040] invisibility (lane STEALTH-1): the InvisibilityManager (TheGameLogic + 0x178) runs as RW 0x81BE85 / 0x81C217 / 0x81C32C do; not ported: the camouflage "
 		"detector (RW 0x81B758, with the +0x10 multiplier) and TREE (RW 0x81AC56) queries run on ThePartitionManager (lanes MODULES-2 / STEALTH-2) with the same-map "
-		"filter always passing, the terrain tree list holds the map's TREE map objects (no toppling), the client notification of a reveal (RW 0x81ACD7) and the "
-		"opacity pulse (RW 0x81AA85) are the client's, TAKING_DAMAGE reads the "
+		"filter always passing, the terrain tree list holds the map's TREE map objects (no toppling), the "
+		"opacity pulse (RW 0x81AA85) is the client's, TAKING_DAMAGE reads the "
 		"last damaging hit frame only, the script's stealth switch (Object + 0x457 bit 8) is absent, and RW "
 		"0x694C0D's draw module slot 0xF0 is read as AffectedByStealth",
 		"[S-1042] stealth look (lanes STEALTH-1 / STEALTHLOOK-1, client): the drawable's look runs RW 0x6760F9 / 0x673114 (the pulse, the blend, the horde "

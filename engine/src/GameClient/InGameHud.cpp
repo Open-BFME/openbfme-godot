@@ -948,6 +948,7 @@ void InGameHud::updateRadarEvents()
 		m_radarLocalPlayer = radarLocalPlayer;
 		m_radar->noteAttacks(m_config.game.logic()); // the logic is idle here (update's gate)
 		m_radar->noteLogicEvents(m_config.game.logic()); // lane BACKLOG3 (S-2452): the scripts' and the dozer's events
+		m_radar->noteStealthReveals(m_config.game.logic(), m_config.game.drawables());
 	}
 	m_config.game.drawables().updateRadarMarkers(*m_radar); // RW 0x8CE116: the crates' markers stand where their drawables do
 	int pic[4];
