@@ -5,11 +5,79 @@
 
 #include "doctest.h"
 
+#include "Common/ArchiveFile.h"
+#include "Common/ArchiveFileSystem.h"
 #include "GameClient/KeyBindings.h"
 #include "GameClient/MessageStream/MetaEvent.h"
 
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
+#include <map>
+#include <memory>
 #include <string>
+
+namespace
+{
+std::string lowerStr(std::string s)
+{
+	std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+	return s;
+}
+
+class Keybind5Archive : public ArchiveFile
+{
+public:
+	Keybind5Archive()
+	{
+		const std::string ini =
+			"CommandMap SELECT_ALL\n"
+			"  Key = KEY_Q\n"
+			"  Transition = DOWN\n"
+			"  Modifiers = NONE\n"
+			"  UseableIn = GAME\n"
+			"End\n";
+		put("data\\ini\\", "commandmap.ini", ini);
+		put("", "commandmap.ini", ini);
+	}
+	bool readFile(const std::string &path, std::vector<std::uint8_t> &out, std::string *error) override
+	{
+		const auto it = m_files.find(lowerStr(path));
+		if (it == m_files.end())
+		{
+			if (error) *error = "not found: " + path;
+			return false;
+		}
+		out.assign(it->second.begin(), it->second.end());
+		return true;
+	}
+	std::string getName() const override { return "keybind5-memory"; }
+	std::string getPath() const override { return getName(); }
+
+private:
+	void put(const std::string &dir, const std::string &name, const std::string &text)
+	{
+		ArchivedFileInfo f;
+		f.m_filename = name;
+		f.m_archiveFilename = getName();
+		f.m_size = (std::uint32_t)text.size();
+		addFile(dir, &f);
+		m_files[dir + name] = text;
+	}
+	std::map<std::string, std::string> m_files;
+};
+
+class Keybind5Fs : public ArchiveFileSystem
+{
+public:
+	Keybind5Fs() { mountArchive(std::make_unique<Keybind5Archive>(), "keybind5-memory", true); }
+	std::unique_ptr<ArchiveFile> openArchiveFile(const std::string &, std::string *error) override
+	{
+		if (error) *error = "no archives on disk";
+		return nullptr;
+	}
+};
+} // namespace
 
 TEST_CASE("keybind5: setBindingText validates, applies, refuses conflicts, and clears to NONE")
 {
@@ -77,6 +145,35 @@ TEST_CASE("keybind5: serialize and save/load round-trip non-default bindings")
 	CHECK(KeyBindings::bindingText(reloaded.binding(KeyBindings::CameraZoomOut)) == "NONE");
 	CHECK(KeyBindings::bindingText(reloaded.binding(KeyBindings::ToggleFreeCamera)) == "CTRL+SHIFT+KEY_F");
 	CHECK(KeyBindings::bindingText(reloaded.binding(KeyBindings::CameraScrollDown)) == "KEY_DOWN");
+
+	std::filesystem::remove_all(tmpPath.parent_path(), ec);
+}
+
+TEST_CASE("keybind5: saveForGame and validateForGame are order-independent and report invalid pending overrides")
+{
+	Keybind5Fs fs;
+	const auto tmpPath = std::filesystem::temp_directory_path() / "openbfme_test_keybind5_swap" / "OpenBFMEKeys.ini";
+	std::error_code ec;
+	std::filesystem::remove_all(tmpPath.parent_path(), ec);
+
+	// Order-independent: CameraScrollUp takes KEY_DOWN before CameraScrollDown frees it to NONE
+	std::vector<KeyBindings::Row> rows;
+	std::string err;
+	const std::vector<std::pair<std::string, std::string>> swapOverrides = {
+		{ "CameraScrollUp", "KEY_DOWN" },
+		{ "CameraScrollDown", "NONE" },
+	};
+	REQUIRE(KeyBindings::saveForGame(fs, tmpPath.string(), swapOverrides, rows, &err));
+	CHECK(rows[KeyBindings::CameraScrollUp].key == "KEY_DOWN");
+	CHECK(rows[KeyBindings::CameraScrollDown].key == "NONE");
+
+	// validateForGame: invalid pending override is reported, never silently ignored
+	KeyBindings::Row outRow;
+	const std::vector<std::pair<std::string, std::string>> badPending = {
+		{ "NotARealAction", "KEY_W" },
+	};
+	CHECK_FALSE(KeyBindings::validateForGame(fs, KeyBindings::CameraScrollUp, "KEY_W", badPending, outRow, &err));
+	CHECK(err == "unknown action \"NotARealAction\"");
 
 	std::filesystem::remove_all(tmpPath.parent_path(), ec);
 }

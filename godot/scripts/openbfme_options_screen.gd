@@ -377,6 +377,7 @@ func reset_defaults() -> void:
 		var r: Dictionary = shell.openbfme_menu_reset() # lane OPTS-5: RotWK's Reset of the original game's settings
 		if not r.get("ok", false):
 			printerr("GAME OPTIONS the Options menu: ", r.get("error", "?"))
+	_ensure_keys_loaded()
 	if not _keys_rows.is_empty():
 		_capturing_action = ""
 		_keys_error = ""
@@ -391,7 +392,10 @@ func reset_defaults() -> void:
 					_keys_rows[i].display = String(vr.display)
 					_keys_rows[i].changed = false
 		_hotkeys.clear()
-	_sync()
+	if _tab == "Controls":
+		_show_tab("Controls")
+	else:
+		_sync()
 
 
 ## lane OPTS-2: an extra (or mirrored retail) setting changed on the page: applied at once, written by ACCEPT
@@ -820,6 +824,19 @@ func _action_label(action: String) -> String:
 	return action
 
 
+func _ensure_keys_loaded() -> void:
+	if not _keys_rows.is_empty() or shell == null or not shell.has_method("get_command_map"):
+		return
+	var r: Dictionary = shell.get_command_map(key_bindings_path)
+	if not r.get("ok", false):
+		return
+	for k in r.get("keys", []):
+		var row: Dictionary = k.duplicate()
+		_keys_rows.append(row)
+		_keys_original[String(row.action)] = String(row.key)
+		_keys_pending[String(row.action)] = String(row.key)
+
+
 func _on_controls_activate(row_index: int) -> void:
 	if _keys_list_offset < 0:
 		return
@@ -829,7 +846,7 @@ func _on_controls_activate(row_index: int) -> void:
 	_capturing_action = String(_keys_rows[idx].action)
 	_keys_error = ""
 	_hotkeys.clear()
-	_sync()
+	_show_tab("Controls")
 
 
 func _input(event: InputEvent) -> void:
@@ -847,7 +864,7 @@ func _input(event: InputEvent) -> void:
 		_capturing_action = ""
 		_keys_error = ""
 		_hotkeys.clear()
-		_sync()
+		_show_tab("Controls")
 		return
 	if kev.keycode == KEY_BACKSPACE:
 		_apply_key_capture("NONE")
@@ -857,7 +874,7 @@ func _input(event: InputEvent) -> void:
 		_keys_error = "That key is not supported by OpenBFMEKeys.ini."
 		_capturing_action = ""
 		_hotkeys.clear()
-		_sync()
+		_show_tab("Controls")
 		return
 	_apply_key_capture(key_text)
 
@@ -868,13 +885,13 @@ func _apply_key_capture(key_text: String) -> void:
 	if shell == null or not shell.has_method("validate_key_binding"):
 		_keys_error = "Key binding validation is not available."
 		_hotkeys.clear()
-		_sync()
+		_show_tab("Controls")
 		return
 	var vr: Dictionary = shell.validate_key_binding(action, key_text, _keys_pending)
 	if not vr.get("ok", false):
 		_keys_error = str(vr.get("error", "Invalid key binding"))
 		_hotkeys.clear()
-		_sync()
+		_show_tab("Controls")
 		return
 	_keys_error = ""
 	_keys_pending[action] = String(vr.key)
@@ -890,7 +907,7 @@ func _apply_key_capture(key_text: String) -> void:
 			}
 			break
 	_hotkeys.clear()
-	_sync()
+	_show_tab("Controls")
 
 
 static func _godot_key_to_binding_text(kev: InputEventKey) -> String:
@@ -925,7 +942,6 @@ static func _godot_keycode_name(code: int) -> String:
 		KEY_PAUSE: return "KEY_PAUSE"
 		KEY_SPACE: return "KEY_SPACE"
 		KEY_ENTER: return "KEY_ENTER"
-		KEY_KP_ENTER: return "KEY_KPENTER"
 		KEY_HOME: return "KEY_HOME"
 		KEY_END: return "KEY_END"
 		KEY_PAGEUP: return "KEY_PGUP"
@@ -944,10 +960,6 @@ static func _godot_keycode_name(code: int) -> String:
 		KEY_PERIOD: return "KEY_PERIOD"
 		KEY_SLASH: return "KEY_SLASH"
 		KEY_KP_DIVIDE: return "KEY_KPSLASH"
-		KEY_KP_MULTIPLY: return "KEY_KPASTERISK"
-		KEY_KP_SUBTRACT: return "KEY_KPMINUS"
-		KEY_KP_ADD: return "KEY_KPPLUS"
-		KEY_KP_PERIOD: return "KEY_KPDEL"
 		_: return ""
 
 

@@ -555,9 +555,76 @@ bool KeyBindings::loadForGame(ArchiveFileSystem &fs, const std::string &path, Ke
 	return true;
 }
 
+namespace
+{
+bool applyOverridesOrderIndependent(const std::vector<std::pair<std::string, std::string>> &overrides,
+	const MetaMap *commandMap, KeyBindings::Binding out[KeyBindings::ActionCount], std::string *error)
+{
+	for (int a = 0; a < KeyBindings::ActionCount; ++a)
+	{
+		out[a] = KeyBindings::defaultBinding((KeyBindings::Action)a);
+	}
+	for (const auto &ov : overrides)
+	{
+		const int idx = KeyBindings::actionByName(ov.first);
+		if (idx < 0)
+		{
+			if (error) *error = "unknown action \"" + ov.first + "\"";
+			return false;
+		}
+		const KeyBindings::Action a = (KeyBindings::Action)idx;
+		KeyBindings::Binding b;
+		std::string why;
+		if (!parseBinding(ov.second, b, &why))
+		{
+			if (error) *error = std::string(KeyBindings::actionName(a)) + ": " + why;
+			return false;
+		}
+		out[a] = b;
+	}
+	for (int a = 0; a < KeyBindings::ActionCount; ++a)
+	{
+		const KeyBindings::Action act = (KeyBindings::Action)a;
+		const KeyBindings::Binding &b = out[a];
+		if (KeyBindings::isHeld(act) && b.modState != MOD_NONE)
+		{
+			if (error) *error = std::string(KeyBindings::actionName(act)) + " is a held camera key: it acts whatever modifier is down and takes no modifier";
+			return false;
+		}
+		if (b.key == KEY_NONE)
+		{
+			continue;
+		}
+		for (int other = 0; other < KeyBindings::ActionCount; ++other)
+		{
+			if (other != a && overlap(act, b, (KeyBindings::Action)other, out[other]))
+			{
+				if (error) *error = std::string(KeyBindings::actionName(act)) + " = " + KeyBindings::bindingText(b) + ": the key is " + KeyBindings::actionName((KeyBindings::Action)other) + "'s";
+				return false;
+			}
+		}
+		if (commandMap && b != KeyBindings::defaultBinding(act))
+		{
+			const std::string record = commandMapConflict(*commandMap, b, KeyBindings::isHeld(act), KeyBindings::takesMoreModifiers(act));
+			if (!record.empty())
+			{
+				if (error) *error = std::string(KeyBindings::actionName(act)) + " = " + KeyBindings::bindingText(b) + ": the CommandMap binds the key to " + record;
+				return false;
+			}
+		}
+	}
+	return true;
+}
+} // namespace
+
 bool KeyBindings::validateForGame(ArchiveFileSystem &fs, Action action, const std::string &keyText,
 	const std::vector<std::pair<std::string, std::string>> &pendingOverrides, Row &outRow, std::string *error)
 {
+	if (action < 0 || action >= ActionCount)
+	{
+		if (error) *error = "unknown action";
+		return false;
+	}
 	INIEnvironment env;
 	env.fileSystem = &fs;
 	MetaMap map;
@@ -567,21 +634,22 @@ bool KeyBindings::validateForGame(ArchiveFileSystem &fs, Action action, const st
 	{
 		return false;
 	}
-	KeyBindings keys;
+	std::vector<std::pair<std::string, std::string>> combined;
+	combined.reserve(pendingOverrides.size() + 1);
 	for (const auto &ov : pendingOverrides)
 	{
-		const int idx = actionByName(ov.first);
-		if (idx >= 0 && idx != (int)action)
+		if (actionByName(ov.first) != (int)action)
 		{
-			std::string ignored;
-			keys.setBindingText((Action)idx, ov.second, &map, &ignored);
+			combined.push_back(ov);
 		}
 	}
-	if (!keys.setBindingText(action, keyText, &map, error))
+	combined.emplace_back(actionName(action), keyText);
+	Binding finalBindings[ActionCount];
+	if (!applyOverridesOrderIndependent(combined, &map, finalBindings, error))
 	{
 		return false;
 	}
-	const Binding &b = keys.binding(action);
+	const Binding &b = finalBindings[action];
 	outRow.action = actionName(action);
 	outRow.label = actionLabel(action);
 	outRow.key = bindingText(b);
@@ -603,19 +671,15 @@ bool KeyBindings::saveForGame(ArchiveFileSystem &fs, const std::string &path,
 	{
 		return false;
 	}
-	KeyBindings keys;
-	for (const auto &ov : overrides)
+	Binding finalBindings[ActionCount];
+	if (!applyOverridesOrderIndependent(overrides, &map, finalBindings, error))
 	{
-		const int idx = actionByName(ov.first);
-		if (idx < 0)
-		{
-			if (error) *error = "unknown action \"" + ov.first + "\"";
-			return false;
-		}
-		if (!keys.setBindingText((Action)idx, ov.second, &map, error))
-		{
-			return false;
-		}
+		return false;
+	}
+	KeyBindings keys;
+	for (int a = 0; a < ActionCount; ++a)
+	{
+		keys.m_bindings[a] = finalBindings[a];
 	}
 	if (!keys.save(path, error))
 	{
