@@ -43,6 +43,8 @@ struct AISquad
 	// RW 0x8DB149 squadFromTeam(team, clearSquadFirst): the ids emptied first when asked (RW 0x98B95B), then every member of the team in its member order
 	// (RW 0x66362D) appended (RW 0x5487BB)
 	void squadFromTeam(const Team &team, bool clearSquadFirst);
+	// RW 0x8DB1A7 squadFromHorde(horde, clearSquadFirst): the horde's members and then those on their way to it (horde interface slot 0x10C)
+	void squadFromHorde(Object &horde, bool clearSquadFirst);
 	// RW 0x8DB103(1): an id that finds no object (RW 0x449681) leaves the squad (RW 0x8DB0AB), then the objects found that are not selectable (RW 0x68DE58)
 	// are dropped from the answer (they stay members)
 	std::vector<Object *> getLiveObjects(GameLogic &logic);
@@ -208,13 +210,14 @@ public:
 	bool exactGoal() const { return m_exactGoal; }
 	void setExactGoal(bool on) { m_exactGoal = on; }
 	void clearGoalAngle() { m_haveGoalAngle = false; m_goalAngle = 0.0f; }
-	void setGoalObject(ObjectID id) { m_goalObjectID = id; }
+	void setGoalObject(ObjectID id); ///< RW 0x8DB7E9: an object's position becomes the goal position too
 	Object *goalObject() const;
 	const std::vector<Coord3D> &goalPath() const { return m_goalPath; }
 	// lane BFME2CAMP1: RotWK AIStateMachine + 0x4C (ZH AIStateMachine::m_goalSquad): the squad privateAttackTeam sets (RW 0x751E97: made when there is none,
 	// then filled from the team, emptied first), deleted by the machine's clear (RW 0x75464E) and by nothing else; null when there is none
 	AISquad *goalSquad() const { return m_goalSquad.get(); }
 	void setGoalSquadFromTeam(const Team &team);
+	void setGoalSquadFromHorde(Object &horde); ///< RW 0x7546AA with the squad RW 0x66BE1B makes
 	void setGoalPath(const std::vector<Coord3D> &path) { m_goalPath = path; }
 	void addToGoalPath(const Coord3D &p);
 	const Coord3D *goalPathPosition(int index) const;
@@ -273,6 +276,8 @@ class AIIdleState : public AIState
 public:
 	explicit AIIdleState(AIStateMachine &m);
 	StateReturnType onEnter() override;
+	/// RW 0x7489B6, what any machine's idle state does on entry (the inner attack-then-idle machines' too); returns the drawn sleep offset
+	static unsigned short enterIdle(AIUpdateInterface &ai);
 	StateReturnType update() override;
 	bool isIdle() const override { return true; }
 	void crc(class StateHasher &hasher) const override;
@@ -302,13 +307,14 @@ public:
 	void onTemporaryStateEnded() override; // RW 0x740C97
 
 protected:
+	virtual void onMoveMade(AIMoveToState &move) { (void)move; } // a derived state's own computePath
 	std::unique_ptr<AIMoveToState> m_move;
 	Coord3D m_goalPosition{ 0.0f, 0.0f, 0.0f };
 	bool m_adjustsDestination = true;
 };
 
-// AIFollowPathState (ZH AIStates.cpp:3253-3420): walks the machine's goal path node by node; the exit-production variant (id 7) does not
-// adjust the destination and lets the unit path through units (ZH AI_FOLLOW_EXITPRODUCTION_PATH).
+// AIFollowPathState (RW vtable 0xC29228: onEnter 0x74F88C, update 0x74FA18, onExit 0x74B77D; ZH AIStates.cpp:3253-3420): walks the machine's goal path node by
+// node; the exit-production variant (id 7) starts without adjusting the destination and lets the unit path through units (ZH AI_FOLLOW_EXITPRODUCTION_PATH).
 class AIFollowPathState : public AIState
 {
 public:
@@ -317,13 +323,18 @@ public:
 	StateReturnType update() override;
 	void onExit(StateExitType status) override;
 	void crc(class StateHasher &hasher) const override;
+	void crcPersistent(class StateHasher &hasher) const override;
+	bool hasPersistentCrc() const override { return true; }
 	void xfer(class Xfer &x) override;
 	void onTemporaryStateEnded() override; // RW 0x740C97
 
 private:
-	StateReturnType enterSegment();
+	static const int kRetries = 10; // RW 0x74476A (+ 0x54)
+	float extraDistance() const;
 	bool m_exitProduction;
 	int m_index = 0;
+	int m_retries = kRetries; // the constructor's only: used up over the state's life, as retail does (onEnter RW 0x74F88C does not restore it)
+	bool m_adjusts = true;    // + 0x48, kept between uses
 	bool m_adjustFinal = true;
 	std::unique_ptr<AIMoveToState> m_move;
 	Coord3D m_goalPosition{ 0.0f, 0.0f, 0.0f };

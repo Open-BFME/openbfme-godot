@@ -23,7 +23,7 @@
 //     (tier A, open-bfme-2 GameLogic.cpp placeNetworkBuildingsForPlayer): both editions.  A unit then gets Player::onUnitCreated
 //     (RW 0x6AA688).
 // INFERENCE / not ported (S-272): Player::onStructureCreated / ConstructionComplete / onUnitCreated, the team activation, the pathfinder registration and the
-// adjusted destination of mobile units, the waypoint flag, the CRT parity of acos / sin / cos (S-081 / S-167).
+// adjusted destination of mobile units, the waypoint flag, the CRT parity of sin / cos (S-081 / S-167).
 
 #pragma once
 

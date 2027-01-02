@@ -237,7 +237,8 @@ func _run() -> void:
 	for d in [["v0.4.5", "Alpha 0.4.5"], ["v0.5.0", "Alpha 0.5.0"], ["v0.4.0-alpha.3", "v0.4.0 Alpha 3"], ["v0.3.0-preview.6", "v0.3.0-preview.6"],
 			["v0.0.0-dev", "v0.0.0-dev"], ["0af8b6b84c-dirty", "0af8b6b84c-dirty"], ["", ""]]:
 		_check(Semver.display(d[0]) == d[1], "display %s: %s, not %s" % [d[0], d[1], Semver.display(d[0])])
-	# a launcher installed from v0.4.5 starts on stable and offers every later plain release, a full release (not a pre-release)
+	# Alpha builds (v0.x) default to Nightly ("preview") so all alpha testers share one unified stream;
+	# Nightly includes both pre-releases and plain numbered milestones (v0.4.5, v0.4.6, v0.5.0).
 	var rels45 := [{"tag": "v0.4.5", "prerelease": false}, {"tag": "v0.4.6", "prerelease": false}, {"tag": "v0.5.0", "prerelease": false},
 		{"tag": "v0.4.0-alpha.4", "prerelease": true}, {"tag": "v0.3.0-preview.6", "prerelease": true}]
 	rels45.sort_custom(func(a, b): return Semver.compare(a.tag, b.tag) > 0)
@@ -246,8 +247,10 @@ func _run() -> void:
 	var u45 = Updater.new(bi45)
 	u45.state = ConfigFile.new()
 	var offered45: Array = u45.in_channel(rels45, u45.channel())
-	_check(u45.channel() == "stable" and offered45.map(func(r): return r.tag) == ["v0.5.0", "v0.4.6", "v0.4.5"],
-		"a v0.4.5 launcher on its default channel offers the plain releases: %s" % [offered45.map(func(r): return r.tag)])
+	_check(u45.channel() == "preview" and offered45.map(func(r): return r.tag) == ["v0.5.0", "v0.4.6", "v0.4.5", "v0.4.0-alpha.4", "v0.3.0-preview.6"],
+		"an alpha v0.4.5 launcher defaults to preview (Nightly) and offers plain and nightly releases: %s" % [offered45.map(func(r): return r.tag)])
+	_check(u45.in_channel(rels45, "stable").map(func(r): return r.tag) == ["v0.5.0", "v0.4.6", "v0.4.5"],
+		"the stable channel still filters to plain releases only")
 	var bia4 = BuildInfo.new()
 	bia4.version = "v0.4.0-alpha.4"
 	var ua4 = Updater.new(bia4)
@@ -277,9 +280,10 @@ func _run() -> void:
 		_check(not Semver.is_valid(bad), "semver rejects '%s'" % bad.c_escape())
 	_check(Semver.channel_of("v1.0.0") == "stable" and Semver.channel_of("v1.0.0-preview.3") == "preview", "channels")
 	_check(Semver.channel_of("v1.0.0-preview.0") == "preview", "preview.0 is a preview")
-	# lane RELTEST-1: until the player picks a channel, a launcher follows its own version's channel (a v0.3.0-preview.1 launcher on Stable
-	# told a new player "There is no stable release yet." with Play off); a pick is kept; a development run (v0.0.0-dev) stays on stable
-	for v in [["v0.3.0-preview.1", "preview"], ["v1.0.0", "stable"], ["v0.0.0-dev", "stable"]]:
+	# Until the player picks a channel, alpha releases (v0.x, plain or pre-release) default to preview (Nightly),
+	# v1.0.0+ follows its own release channel, and a development run (v0.0.0-dev) stays on stable.
+	for v in [["v0.3.0-preview.1", "preview"], ["v0.4.13", "preview"], ["v0.4.14-nightly.261231100", "preview"],
+			["v1.0.0-nightly.270101100", "preview"], ["v1.0.0", "stable"], ["v0.0.0-dev", "stable"]]:
 		var bi = BuildInfo.new()
 		bi.version = v[0]
 		var u = Updater.new(bi)
@@ -287,6 +291,58 @@ func _run() -> void:
 		_check(u.channel() == v[1], "a %s launcher starts on %s, not %s" % [v[0], v[1], u.channel()])
 		u.state.set_value("launcher", "channel", "stable" if v[1] == "preview" else "preview")
 		_check(u.channel() != v[1], "the player's channel pick wins over the %s launcher's default" % v[0])
+	# One-time alpha channel migration: an existing state.cfg with channel="stable" migrates once to preview (Nightly),
+	# while a subsequent manual switch back to stable persists across restarts, and v1.0.0 / v0.0.0-dev never migrate.
+	var mdir := OS.get_user_data_dir().path_join("test_alpha_channel_migration")
+	DirAccess.make_dir_recursive_absolute(mdir)
+	var mcfg := mdir.path_join("state.cfg")
+	DirAccess.remove_absolute(mcfg)
+	var pre := ConfigFile.new()
+	pre.set_value("launcher", "channel", "stable")
+	pre.save(mcfg)
+	var bi_dev := BuildInfo.new()
+	bi_dev.version = "v0.0.0-dev"
+	var u_dev := Updater.new(bi_dev)
+	u_dev.data_dir = mdir
+	u_dev.state = ConfigFile.new()
+	u_dev.state.load(mcfg)
+	_check(not u_dev.migrate_alpha_channel() and u_dev.channel() == "stable", "v0.0.0-dev does not migrate a saved stable channel")
+	var bi_v1 := BuildInfo.new()
+	bi_v1.version = "v1.0.0"
+	var u_v1 := Updater.new(bi_v1)
+	u_v1.data_dir = mdir
+	u_v1.state = ConfigFile.new()
+	u_v1.state.load(mcfg)
+	_check(not u_v1.migrate_alpha_channel() and u_v1.channel() == "stable", "v1.0.0 does not migrate a saved stable channel")
+	var bi_a := BuildInfo.new()
+	bi_a.version = "v0.4.13"
+	var u_a := Updater.new(bi_a)
+	u_a.data_dir = mdir
+	u_a.state = ConfigFile.new()
+	u_a.state.load(mcfg)
+	_check(u_a.migrate_alpha_channel() and u_a.channel() == "preview", "v0.4.13 migrates saved stable channel to preview once")
+	_check(not u_a.migrate_alpha_channel() and u_a.channel() == "preview", "repeating migration is a no-op")
+	u_a.set_channel("stable")
+	var u_a2 := Updater.new(bi_a)
+	u_a2.data_dir = mdir
+	u_a2.state = ConfigFile.new()
+	u_a2.state.load(mcfg)
+	_check(not u_a2.migrate_alpha_channel() and u_a2.channel() == "stable", "manual switch back to stable persists after migration")
+	# Calling set_channel("stable") before the first migration marks migrated so an explicit CLI choice is never overwritten.
+	DirAccess.remove_absolute(mcfg)
+	var u_cli := Updater.new(bi_a)
+	u_cli.data_dir = mdir
+	u_cli.state = ConfigFile.new()
+	u_cli.set_channel("stable")
+	_check(not u_cli.migrate_alpha_channel() and u_cli.channel() == "stable", "explicit set_channel before migration is preserved")
+	# Failed save must not report a successful migration or mutate in-memory state.
+	var u_fail := Updater.new(bi_a)
+	u_fail.data_dir = mdir.path_join("missing_parent/state_dir")
+	u_fail.state = ConfigFile.new()
+	u_fail.state.set_value("launcher", "channel", "stable")
+	_check(not u_fail.migrate_alpha_channel() and u_fail.channel() == "stable", "failed state.cfg save does not claim migration")
+	DirAccess.remove_absolute(mcfg)
+	DirAccess.remove_absolute(mdir)
 	# lane RELTEST-1: release notes as the launcher shows them: autorelease.py's Markdown escapes undone, once, nothing else rendered
 	for t in [["Movies play\\: the start\\-up movies\\.", "Movies play: the start-up movies."], ["Ctrl\\+number \\(off\\)", "Ctrl+number (off)"],
 			["a &lt;b&gt; &amp; c", "a <b> & c"], ["&amp;lt; stays", "&lt; stays"], ["\\\\\\- two", "\\- two"], ["C:\\Games é\\x", "C:\\Games é\\x"],

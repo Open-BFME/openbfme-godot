@@ -4,7 +4,9 @@
 // and writes only its own event list, never simulation state.
 
 #include "GameClient/ClientEvents.h"
+#include "GameClient/InGameHeroSelect.h"
 #include "GameClient/LogicSnapshot.h"
+#include "GameLogic/AI/AIHunt.h"
 #include "GameLogic/Module/AIUpdate.h"
 
 #include "Common/Player.h"
@@ -181,7 +183,7 @@ void ClientEventRecorder::deselectLocal(Object &obj)
 	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
 }
 
-// RW 0x6A03A9 (from RW 0x6A1C9E / 0x6A1CE2): only a template of kind HERO (its KindOf + 0x108, bit 90) is announced. Retail tests the local player at the
+// RW 0x6A03A9 (from RW 0x6A1C9E / 0x6A1CC0 / 0x6A1CE2): only a template of kind HERO (its KindOf + 0x108, bit 90) is announced. Retail tests the local player at the
 // call; the event keeps the controlling player of that moment for the client's test
 void ClientEventRecorder::heroNotice(Object &obj, const char *type)
 {
@@ -193,11 +195,26 @@ void ClientEventRecorder::heroNotice(Object &obj, const char *type)
 	e.name = type;
 	const Player *owner = obj.getControllingPlayer();
 	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
+	// the name (RW 0x68FA0F) and the image (RW 0x73D0BA) are taken at the call: the object may be gone when the client reads the event
+	e.tmpl = obj.getTemplate();
+	e.heroImage = InGameHeroSelect::buttonImage(obj);
+	if (owner && obj.isKindOfName("CREATE_A_HERO"))
+	{
+		if (const CreateAHeroHero *own = m_logic.createAHeroes().heroOf(*owner))
+		{
+			e.heroName = own->name;
+		}
+	}
 }
 
 void ClientEventRecorder::announceBirth(Object &obj)
 {
 	heroNotice(obj, "HeroInitialSpawn");
+}
+
+void ClientEventRecorder::announceRespawn(Object &obj)
+{
+	heroNotice(obj, "HeroRespawn");
 }
 
 void ClientEventRecorder::announceDeath(Object &obj)
@@ -517,6 +534,12 @@ void ClientEventRecorder::resolveMemberWalks(const LogicSnapshot &snapshot)
 	static const int hordeBit = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
 	// Capture flags have gameplay callbacks on flush. Never add a flush for one.
 	static const int captureBit = ObjectTemplateInfoBuilder::kindOfIndex("CAPTUREFLAG");
+	// an attack order is being carried out. AIUpdateInterface::isAttacking is the simulation's question (RW 0x662B3C), which a guard answers with yes
+	const auto attacking = [](const AIUpdateInterface &ai) {
+		const unsigned id = ai.currentStateId();
+		return id == (unsigned)AI_ATTACK_OBJECT || id == (unsigned)AI_FORCE_ATTACK_OBJECT || id == (unsigned)AI_ATTACK_POSITION || id == (unsigned)AI_ATTACK_SQUAD ||
+			(id == (unsigned)AI_FOLLOW_PATH_AS_TEAM_ATTACK && ai.isStateActive());
+	};
 	const auto waiting = [&](const Object &member) {
 		const ObjectSnapshot *s = snapshot.find(member.getID());
 		const Object *horde = member.getContainedBy();
@@ -525,13 +548,13 @@ void ClientEventRecorder::resolveMemberWalks(const LogicSnapshot &snapshot)
 			(captureBit >= 0 && member.isKindOf((unsigned)captureBit))) return false;
 		const auto *ai = member.getAIUpdateInterface();
 		const auto *owner = horde->getAIUpdateInterface();
-		if (!ai || !owner || ai->isAttacking() || ai->attackMoveActive() || ai->mover().path()) return false;
+		if (!ai || !owner || attacking(*ai) || ai->attackMoveActive() || ai->mover().path()) return false;
 		// An assault can reissue an explicit melee position every tick.
 		// Keep idle explicit poses and turn-in-place animations intact.
 		const bool unchanged = s->lastMovedFrame != snapshot.frame;
-		if (ai->mover().goalType() == AIGOAL_EXPLICIT) return unchanged && owner->isAttacking();
+		if (ai->mover().goalType() == AIGOAL_EXPLICIT) return unchanged && attacking(*owner);
 		if (ai->mover().goalType() != AIGOAL_EXPLICIT_WITH_PATH || owner->attackMoveActive()) return false;
-		if (owner->isAttacking()) return unchanged && !ai->isMoving();
+		if (attacking(*owner)) return unchanged && !ai->isMoving();
 		// isMoving can reflect a goal and lastMovedFrame also counts
 		// turns. For a formation slot, only a step across the ground
 		// warrants playing the walk cycle.
@@ -600,6 +623,12 @@ std::vector<ClientEvent> ClientEventRecorder::take(bool endOfFrame)
 	}
 	std::vector<ClientEvent> out;
 	out.swap(m_events);
+	if (m_logic.uber())
+	{
+		// lane UBER-MT (Enhanced only: memory, not state): the next batch is about as long; a big battle's tens of thousands of events moved a dozen times
+		// while their vector grew
+		m_events.reserve(std::min(out.size() + out.size() / 8, kReservedEvents));
+	}
 	return out;
 }
 

@@ -5,12 +5,11 @@
 
 #include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
-#include "Common/Thing/ThingTemplate.h"
 #include "Common/Xfer.h"
 #include "GameLogic/AI/AIXfer.h"
+#include "GameLogic/ActionManager.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/GameLogic.h"
-#include "GameLogic/Module/ConstructionModules.h"
 #include "GameLogic/Module/DozerAIUpdate.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/UnportedModule.h"
@@ -18,9 +17,7 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
-#include "GameLogic/System/ShroudManager.h"
 
-#include <variant>
 #include <vector>
 
 namespace
@@ -29,14 +26,6 @@ HordeContainInterface *hordeContainOf(const Object &horde)
 {
 	ContainModuleInterface *contain = horde.getContain();
 	return contain ? contain->getHordeContainInterface() : nullptr; // RW 0x68C866
-}
-
-bool keepsSelectableWhenDead(const Object &o) // template + 0x642
-{
-	const ThingTemplate *tt = static_cast<const ThingTemplate *>(o.getTemplate());
-	const FieldValue *v = tt ? tt->getFinalOverride()->findField("KeepSelectableWhenDead") : nullptr;
-	const bool *b = v ? std::get_if<bool>(v) : nullptr;
-	return b && *b;
 }
 
 // the horde contain's slot 0x94, RW 0x86D3F3: a member has the status ENCLOSED
@@ -71,50 +60,6 @@ bool hasMemberOnTheWay(const HordeContainInterface &contain, const GameLogic &lo
 	return false;
 }
 } // namespace
-
-// RW 0x82D7F2 (its null tests aside), in its order
-bool HordeWorkerAIUpdate::canRepairObject(const Object &horde, const Object &structure, CommandSourceType source)
-{
-	if (horde.getTemplate()->getName() == "MordorWorker" || horde.getRelationship(structure) != ALLIES)
-	{
-		return false;
-	}
-	if (horde.getControllingPlayer() != structure.getControllingPlayer())
-	{
-		return false; // S-1282: not retail's, see the header
-	}
-	if (structure.isDestroyed() || (structure.isEffectivelyDead() && !keepsSelectableWhenDead(structure)))
-	{
-		return false;
-	}
-	if (structure.isKindOfName("BRIDGE") || structure.isKindOfName("BRIDGE_TOWER") || horde.isUnderConstruction() || structure.isUnderConstruction() ||
-	    structure.isKindOfName("REBUILD_HOLE") || !horde.isKindOfName("DOZER") || !structure.isKindOfName("STRUCTURE"))
-	{
-		return false;
-	}
-	const BodyModuleInterface *body = structure.getBodyModule();
-	if (!body || body->getHealth() == body->getMaxHealth() || structure.isKindOfName("WALL_UPGRADE"))
-	{
-		return false;
-	}
-	// GettingBuiltBehavior slot 9, RW 0x8564F6: a structure without a WorkerName (a wall) builds itself
-	const auto *built = dynamic_cast<const GettingBuiltBehavior *>(structure.findModule("GettingBuiltBehavior"));
-	if (built && built->data()->m_workerName.empty())
-	{
-		return false;
-	}
-	if (source != CMD_FROM_SCRIPT && ShroudManager::isShroudedForAction(horde, structure)) // RW 0x82C167
-	{
-		return false;
-	}
-	if (horde.getContainedBy()) // + 0x27C
-	{
-		return false;
-	}
-	// RW 0x68B8D3
-	const ObjectID healer = horde.logic().getFrame() > structure.soleHealingBenefactorExpiry() ? (ObjectID)INVALID_ID : structure.soleHealingBenefactor();
-	return healer == INVALID_ID || healer == horde.getID();
-}
 
 void HordeWorkerAIUpdate::stopWorking()
 {
@@ -160,7 +105,7 @@ void HordeWorkerAIUpdate::sendMembersToRepair(Object &structure, CommandSourceTy
 {
 	Object &horde = *getObject();
 	HordeContainInterface *contain = hordeContainOf(horde);
-	if (!contain || !canRepairObject(horde, structure, source))
+	if (!contain || !ActionManager::canRepairObject(&horde, &structure, source))
 	{
 		return;
 	}
@@ -257,7 +202,7 @@ bool HordeWorkerAIUpdate::aiEnter(Object *container, CommandSourceType source)
 	}
 	stopWorking();
 	const BodyModuleInterface *body = container->getBodyModule();
-	if (body && body->getHealth() < body->getMaxHealth() && canRepairObject(*getObject(), *container, source))
+	if (body && body->getHealth() < body->getMaxHealth() && ActionManager::canRepairObject(getObject(), container, source))
 	{
 		m_enterTarget = container->getID();
 		moveToStructure(*container, source);

@@ -759,7 +759,7 @@ void HudDevice::drawPlaceholder(const AptCanvasOp &op, RID item)
 	if (op.symbolName == "AptPalantir::RenderRadar")
 	{
 		Radar &radar = hud->radar();
-		if (!radar.ready() || !radar.drawn(false)) // lane RADAR-1: RW 0x44FE0B (Player::hasRadar not ported, S-2453)
+		if (!radar.ready() || !hud->radarDrawn()) // lane RADAR-1: RW 0x44FE0B
 		{
 			return;
 		}
@@ -892,7 +892,7 @@ void HudDevice::drawPlaceholder(const AptCanvasOp &op, RID item)
 		// RenderRadar drew this frame, the band (RW 0x503C33) as two triangles per edge textured with the mapped image RadarViewBoxEdge, white (RW 0x50431F)
 		Radar &radar = hud->radar();
 		float corners[8];
-		if (!radar.ready() || !radar.drawn(false) || radarPicture.size.x <= 0.0f ||
+		if (!radar.ready() || !hud->radarDrawn() || radarPicture.size.x <= 0.0f ||
 		    !radar.viewBoxCorners(radarPicture.position.x, radarPicture.position.y, (int)radarPicture.size.x, (int)radarPicture.size.y, corners))
 		{
 			return;
@@ -1166,6 +1166,15 @@ void HudDevice::drawIconOps(RID parent)
 			}
 			case IconUIOp::TEXT:
 			{
+				if (!op.font.name.empty())
+				{
+					if (!hud6)
+					{
+						continue;
+					}
+					hud6->drawIconText(iconItem, op, k);
+					break;
+				}
 				if (font.is_null())
 				{
 					continue;
@@ -1304,6 +1313,7 @@ void InGameHudNode::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_frame_timings"), &InGameHudNode::get_frame_timings);
 	ClassDB::bind_method(D_METHOD("get_placement"), &InGameHudNode::get_placement);
 	ClassDB::bind_method(D_METHOD("take_misc_sounds"), &InGameHudNode::take_misc_sounds);
+	ClassDB::bind_method(D_METHOD("take_hero_notices"), &InGameHudNode::take_hero_notices);
 	ClassDB::bind_method(D_METHOD("get_cursor_image"), &InGameHudNode::get_cursor_image);
 	ClassDB::bind_method(D_METHOD("get_placement_ghost_state"), &InGameHudNode::get_placement_ghost_state);
 	ClassDB::bind_static_method("InGameHudNode", D_METHOD("image_mode_shader", "mode"), &InGameHudNode::image_mode_shader); // community PR #37
@@ -3568,6 +3578,26 @@ PackedStringArray InGameHudNode::take_misc_sounds()
 	for (const std::string &f : d->hud->input().ui().takeMiscSounds())
 	{
 		out.push_back(toGodot(f));
+	}
+	return out;
+}
+
+Array InGameHudNode::take_hero_notices()
+{
+	Array out;
+	if (!d->hud)
+	{
+		return out;
+	}
+	for (const HeroNotice &n : d->hud->takeHeroNotices())
+	{
+		Dictionary r;
+		r["kind"] = "show_text";
+		r["type"] = toGodot(n.type);
+		r["message"] = String::utf16(n.message.c_str(), (int64_t)n.message.size());
+		r["image"] = toGodot(n.image);
+		r["timeout_ms"] = (int64_t)n.timeoutMs;
+		out.push_back(r);
 	}
 	return out;
 }

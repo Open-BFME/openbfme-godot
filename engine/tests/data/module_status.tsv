@@ -18,7 +18,7 @@ AllowBannerSpawnUpgrade	Behavior	ported
 
 AnimalAIUpdate	Behavior	ported
 
-AnimatedParticleSysBoneClientUpdate	ClientUpdate	missing
+AnimatedParticleSysBoneClientUpdate	ClientUpdate	ported
 
 AnimationSoundClientBehavior	ClientBehavior	ported
 
@@ -28,9 +28,9 @@ ArmorUpgrade	Behavior	ported
 
 ArrowStormUpdate	Behavior	ported
 
-AssaultTransportAIUpdate	Behavior	base-ai
+AssaultTransportAIUpdate	Behavior	ported
 
-AssistedTargetingUpdate	Behavior	missing
+AssistedTargetingUpdate	Behavior	ported
 
 AttachUpdate	Behavior	ported
 
@@ -46,7 +46,7 @@ AutoAbilityBehavior	Behavior	ported
 
 AutoDepositUpdate	Behavior	ported
 
-AutoFindHealingUpdate	Behavior	missing
+AutoFindHealingUpdate	Behavior	ported
 
 AutoHealBehavior	Behavior	ported
 
@@ -56,7 +56,7 @@ BannerCarrierUpdate	Behavior	ported
 
 BaseUpgrade	Behavior	ported
 
-BattlePlanUpdate	Behavior	missing
+BattlePlanUpdate	Behavior	ported
 
 BeaconClientUpdate	ClientUpdate	ported
 
@@ -64,27 +64,27 @@ BezierProjectileBehavior	Behavior	ported
 
 BloodthirstyUpdate	Behavior	ported
 
-BoneFXDamage	Behavior	missing
+BoneFXDamage	Behavior	ported
 
-BoneFXUpdate	Behavior	missing
+BoneFXUpdate	Behavior	ported
 
 BoredUpdate	Behavior	ported
 
-BridgeBehavior	Behavior	missing
+BridgeBehavior	Behavior	ported
 
-BridgeScaffoldBehavior	Behavior	missing
+BridgeScaffoldBehavior	Behavior	ported
 
-BridgeTowerBehavior	Behavior	missing
+BridgeTowerBehavior	Behavior	ported
 
-BroadcastStealthUpdate	Behavior	missing
+BroadcastStealthUpdate	Behavior	ported
 
 BuildableHeroListUpgrade	Behavior	ported
 
 BuildingBehavior	Behavior	ported
 
-CallHelpOnDamage	Behavior	missing
+CallHelpOnDamage	Behavior	ported
 
-CashHackSpecialPower	Behavior	missing
+CashHackSpecialPower	Behavior	ported
 
 CastleBehavior	Behavior	ported
 
@@ -92,7 +92,7 @@ CastleMemberBehavior	Behavior	ported
 
 CastleUpgrade	Behavior	ported
 
-CaveContain	Behavior	missing
+CaveContain	Behavior	ported
 
 CitadelSlaughterHordeContain	Behavior	ported
 
@@ -116,11 +116,11 @@ CommandSetUpgrade	Behavior	ported
 
 CostModifierUpgrade	Behavior	ported
 
-CreateCrateDie	Behavior	missing
+CreateCrateDie	Behavior	ported
 
 CreateObjectDie	Behavior	ported
 
-CreateObjectDieIfEldestKindof	Behavior	missing
+CreateObjectDieIfEldestKindof	Behavior	ported
 
 CritterEmitterUpdate	Behavior	ported
 
@@ -136,7 +136,7 @@ DarknessSpecialPower	Behavior	ported
 
 DefaultProductionExitUpdate	Behavior	ported
 
-DefectorSpecialPower	Behavior	missing
+DefectorSpecialPower	Behavior	ported
 
 DeflectSpecialPower	Behavior	ported
 
@@ -144,13 +144,13 @@ DelayedDeathBody	Behavior	ported
 
 DelayedLuaEventUpdate	Behavior	ported
 
-DelayedUpgrade	Behavior	missing
+DelayedUpgrade	Behavior	ported
 
-DelayedWeaponSetUpgradeUpdate	Behavior	missing
+DelayedWeaponSetUpgradeUpdate	Behavior	ported
 
 DeletionUpdate	Behavior	ported
 
-DemoTrapUpdate	Behavior	missing
+DemoTrapUpdate	Behavior	ported
 
 DeployStyleAIUpdate	Behavior	ported
 
@@ -180,15 +180,15 @@ ElvenWoodSpecialPower	Behavior	ported
 
 EmotionTrackerUpdate	Behavior	ported
 
-EnragedBehavior	Behavior	missing
+EnragedBehavior	Behavior	ported
 
-EntEnragedUpdate	Behavior	missing
+EntEnragedUpdate	Behavior	ported
 
 EvaAnnounceClientCreate	ClientUpdate	ported
 
 EvacuateDamage	Behavior	ported
 
-EvacuateGarrisonSpecialPower	Behavior	missing
+EvacuateGarrisonSpecialPower	Behavior	ported
 
 ExperienceLevelCreate	Behavior	ported
 
@@ -216,19 +216,19 @@ FlammableUpdate	Behavior	ported
 
 FlingPassengerSpecialAbilityUpdate	Behavior	ported
 
-FloatUpdate	Behavior	missing
+FloatUpdate	Behavior	ported
 
 FloodUpdate	Behavior	ported
 
 FoundationAIUpdate	Behavior	ported
 
-FreeLifeBody	Behavior	missing
+FreeLifeBody	Behavior	ported
 
 FreezingRainSpecialPower	Behavior	ported
 
 GarrisonContain	Behavior	ported
 
-GarrisonUpgrade	Behavior	missing
+GarrisonUpgrade	Behavior	ported
 
 GateOpenAndCloseBehavior	Behavior	ported
 
@@ -242,21 +242,21 @@ GiantBirdAIUpdate	Behavior	ported
 
 GiantBirdSlowDeathBehavior	Behavior	ported
 
-GiveOrRestoreUpgradeSpecialPower	Behavior	missing
+GiveOrRestoreUpgradeSpecialPower	Behavior	ported
 
 GiveUpgradeUpdate	Behavior	ported
 
-GloriousChargeUpdate	Behavior	missing
+GloriousChargeUpdate	Behavior	ported
 
 GrabPassengerSpecialPower	Behavior	ported
 
 GrantUpgradeCreate	Behavior	ported
 
-HealContain	Behavior	missing
+HealContain	Behavior	ported
 
 HealCrateCollide	Behavior	ported
 
-HeightDieUpdate	Behavior	missing
+HeightDieUpdate	Behavior	ported
 
 HeroDie	Behavior	ported
 
@@ -264,7 +264,7 @@ HeroModeSpecialAbilityUpdate	Behavior	ported
 
 HighlanderBody	Behavior	ported
 
-HijackerUpdate	Behavior	missing
+HijackerUpdate	Behavior	ported
 
 HitReactionBehavior	Behavior	ported
 
@@ -308,7 +308,7 @@ LargeGroupAudioUpdate	Behavior	ported
 
 LargeGroupBonusUpdate	Behavior	ported
 
-LaserUpdate	ClientUpdate	missing
+LaserUpdate	ClientUpdate	ported
 
 LevelGrantSpecialPower	Behavior	ported
 
@@ -324,9 +324,9 @@ ManTheWallsSpecialPower	Behavior	ported
 
 MaxHealthUpgrade	Behavior	ported
 
-MineshaftPortalBehaviour	Behavior	missing
+MineshaftPortalBehaviour	Behavior	ported
 
-MissileUpdate	Behavior	missing
+MissileUpdate	Behavior	ported
 
 ModelConditionAudioLoopClientBehavior	ClientBehavior	ported
 
@@ -340,7 +340,7 @@ MoneyCrateCollide	Behavior	ported
 
 MonitorConditionUpdate	Behavior	ported
 
-MonsterDockUpdate	Behavior	missing
+MonsterDockUpdate	Behavior	ported
 
 NotifyTargetsOfImminentProbableCrushingUpdate	Behavior	ported
 
@@ -348,7 +348,7 @@ OCLSpecialPower	Behavior	ported
 
 OCLUpdate	Behavior	ported
 
-OathbreakerBody	Behavior	missing
+OathbreakerBody	Behavior	ported
 
 OathbreakersFadeAwayBehavior	Behavior	ported
 
@@ -356,9 +356,9 @@ ObjectCreationUpgrade	Behavior	ported
 
 OilSpillUpdate	Behavior	ported
 
-OneRingPenaltyUpdate	Behavior	missing
+OneRingPenaltyUpdate	Behavior	ported
 
-OpenContain	Behavior	missing
+OpenContain	Behavior	ported
 
 PartTheHeavensUpdate	Behavior	ported
 
@@ -378,7 +378,7 @@ PoisonedBehavior	Behavior	ported
 
 PorcupineFormationBodyModule	Behavior	ported
 
-PreorderCreate	Behavior	missing
+PreorderCreate	Behavior	ported
 
 ProductionQueueHordeContain	Behavior	ported
 
@@ -390,23 +390,23 @@ ProjectileStreamUpdate	Behavior	ported
 
 ProneUpdate	Behavior	ported
 
-PropagandaTowerBehavior	Behavior	missing
+PropagandaTowerBehavior	Behavior	ported
 
 QueueProductionExitUpdate	Behavior	ported
 
-RadarMarkerClientUpdate	ClientUpdate	missing
+RadarMarkerClientUpdate	ClientUpdate	ported
 
-RadarUpdate	Behavior	missing
+RadarUpdate	Behavior	ported
 
-RadarUpgrade	Behavior	missing
+RadarUpgrade	Behavior	ported
 
 RadiateFearUpdate	Behavior	ported
 
-RadiusDecalUpdate	Behavior	missing
+RadiusDecalUpdate	Behavior	ported
 
-RainOfFireUpdate	Behavior	missing
+RainOfFireUpdate	Behavior	ported
 
-RampageBehavior	Behavior	missing
+RampageBehavior	Behavior	ported
 
 RandomSoundSelectorClientBehavior	ClientBehavior	ported
 
@@ -420,7 +420,7 @@ RefundDie	Behavior	ported
 
 RemoveUpgradeUpgrade	Behavior	ported
 
-RepairDockUpdate	Behavior	missing
+RepairDockUpdate	Behavior	ported
 
 RepairSpecialPower	Behavior	ported
 
@@ -434,7 +434,7 @@ RespawnBody	Behavior	ported
 
 RespawnUpdate	Behavior	ported
 
-RiderChangeContain	Behavior	missing
+RiderChangeContain	Behavior	ported
 
 RousingSpeechUpdate	Behavior	ported
 
@@ -444,7 +444,7 @@ RunOffMapBehavior	Behavior	ported
 
 SalvageCrateCollide	Behavior	ported
 
-ScaleWallSpecialAbilityUpdate	Behavior	missing
+ScaleWallSpecialAbilityUpdate	Behavior	ported
 
 ScavengerSpecialPower	Behavior	ported
 
@@ -478,7 +478,7 @@ SpawnPointProductionExitUpdate	Behavior	ported
 
 SpawnUnitBehavior	Behavior	ported
 
-SpawnedModelConditionCreate	Behavior	missing
+SpawnedModelConditionCreate	Behavior	ported
 
 SpecialAbilityUpdate	Behavior	ported
 
@@ -486,7 +486,7 @@ SpecialDisguiseUpdate	Behavior	ported
 
 SpecialEnemySenseUpdate	Behavior	ported
 
-SpecialPowerCompletionDie	Behavior	missing
+SpecialPowerCompletionDie	Behavior	ported
 
 SpecialPowerCreate	Behavior	ported
 
@@ -504,7 +504,7 @@ StancesBehavior	Behavior	ported
 
 StatusBitsUpgrade	Behavior	ported
 
-StatusBitsUpgradeIfEldestKindof	Behavior	missing
+StatusBitsUpgradeIfEldestKindof	Behavior	ported
 
 StealthDetectorUpdate	Behavior	ported
 
@@ -534,13 +534,13 @@ SupplyCenterDockUpdate	Behavior	ported
 
 SupplyCenterProductionExitUpdate	Behavior	ported
 
-SupplyTruckAIUpdate	Behavior	base-ai
+SupplyTruckAIUpdate	Behavior	ported
 
 SupplyWarehouseCreate	Behavior	ported
 
-SupplyWarehouseCripplingBehavior	Behavior	missing
+SupplyWarehouseCripplingBehavior	Behavior	ported
 
-SupplyWarehouseDockUpdate	Behavior	missing
+SupplyWarehouseDockUpdate	Behavior	ported
 
 SwayClientUpdate	ClientUpdate	ported
 
@@ -572,7 +572,7 @@ ToppleUpdate	Behavior	ported
 
 TransitionDamageFX	Behavior	ported
 
-TransportAIUpdate	Behavior	base-ai
+TransportAIUpdate	Behavior	ported
 
 TransportContain	Behavior	ported
 
@@ -592,11 +592,11 @@ UpgradeSoundSelectorClientBehavior	ClientBehavior	ported
 
 VeterancyCrateCollide	Behavior	ported
 
-W3DBoatWakeModelDraw	Draw	missing
+W3DBoatWakeModelDraw	Draw	parsed-only
 
 W3DBuffDraw	Draw	missing
 
-W3DDebrisDraw	Draw	missing
+W3DDebrisDraw	Draw	parsed-only
 
 W3DDefaultDraw	Draw	parsed-only
 
@@ -604,17 +604,17 @@ W3DFloorDraw	Draw	parsed-only
 
 W3DHordeModelDraw	Draw	parsed-only
 
-W3DLaserDraw	Draw	missing
+W3DLaserDraw	Draw	parsed-only
 
 W3DLightDraw	Draw	parsed-only
 
-W3DProjectileStreamDraw	Draw	missing
+W3DProjectileStreamDraw	Draw	parsed-only
 
 W3DPropDraw	Draw	parsed-only
 
 W3DQuadrupedDraw	Draw	parsed-only
 
-W3DRopeDraw	Draw	missing
+W3DRopeDraw	Draw	parsed-only
 
 W3DSailModelDraw	Draw	parsed-only
 
@@ -636,9 +636,9 @@ WallHubBehavior	Behavior	ported
 
 WallUpgradeUpdate	Behavior	ported
 
-WanderAIUpdate	Behavior	base-ai
+WanderAIUpdate	Behavior	ported
 
-WargBehavior	Behavior	missing
+WargBehavior	Behavior	ported
 
 WeaponBonusUpgrade	Behavior	ported
 
@@ -648,10 +648,10 @@ WeaponFireSpecialAbilityUpdate	Behavior	ported
 
 WeaponModeSpecialPowerUpdate	Behavior	ported
 
-WeaponSetSpecialAbilityUpdate	Behavior	missing
+WeaponSetSpecialAbilityUpdate	Behavior	ported
 
 WeaponSetUpgrade	Behavior	ported
 
 WorkerAIUpdate	Behavior	ported
 
-WoundArrowUpdate	Behavior	missing
+WoundArrowUpdate	Behavior	ported

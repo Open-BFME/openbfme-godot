@@ -611,6 +611,7 @@ const char *shellActionName(ShellAction a)
 		case ShellAction::OnlineLoadWar: return "OnlineLoadWar";
 		case ShellAction::LanLoadWar: return "LanLoadWar";
 		case ShellAction::SaveGameFile: return "SaveGameFile"; // lane SAVE-2
+		case ShellAction::SaveReplayFile: return "SaveReplayFile";
 		case ShellAction::LoadGameFile: return "LoadGameFile";
 		case ShellAction::DeleteGameFile: return "DeleteGameFile";
 		case ShellAction::QuitMenuSave: return "QuitMenuSave";
@@ -1927,6 +1928,7 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(now)), " (", toGodot(sm->options.get(now)), ")");
 	}
 	sm->environment.options = &sm->options;
+	sm->environment.availableLinearCampaigns = world->object_world()->linearCampaigns().availableNames(); // EDITION-1: value snapshot; survives RetailObjectWorld::reloadState()
 	// lane CAMPSAVE-1: GlobalData::applyOptionPreferences (RW 0x641DED -> RW 0x6E5E16): TheGlobalData + 0xAF5 = Options.ini's BCU compared with "true" by
 	// _strcmpi (a missing key: false)
 	sm->environment.bonusCampaignUnlocked = sm->options.has("BCU") && AsciiStringUtil::compareNoCase(sm->options.get("BCU"), "true") == 0;
@@ -3054,6 +3056,20 @@ Dictionary AptMenuPlayer::notification_box(const Dictionary &request)
 		n.opaque = (bool)request.get("opaque", false);
 		box.open(n);
 	}
+	else if (kind == "show_text") // a hero's notice (RW 0x6A03A9, InGameHudNode.take_hero_notices): always the main place, not opaque (RW 0x6A04BB)
+	{
+		InGameNotificationBoxMovieClip::Notice n;
+		const Char16String message = String(request.get("message", "")).utf16();
+		if (!InGameNotificationBoxMovieClip::makeTextNotice(sm.notificationSettings, sm.environment.gameText, toNative(String(request.get("type", ""))),
+				UnicodeString(message.get_data(), (size_t)message.length()), (unsigned)(int64_t)request.get("timeout_ms", (int64_t)0),
+				toNative(String(request.get("image", ""))), n))
+		{
+			out["error"] = "unknown notification type '" + String(request.get("type", "")) + "' (RW 0x621E3A: nothing is shown)";
+			out["state"] = box.state();
+			return out;
+		}
+		box.open(n);
+	}
 	else if (kind == "update")
 	{
 		out["audio"] = toGodot(box.update((unsigned)(int64_t)request.get("now_ms", (int64_t)0), (bool)request.get("letterboxed", false)));
@@ -3558,6 +3574,7 @@ Dictionary AptMenuPlayer::lobby_state()
 		d["team"] = (int64_t)s.teamNumber;
 		d["start"] = (int64_t)s.startPos;
 		d["handicap"] = (int64_t)s.handicap; // lane OWNERFIX-2
+		d["preorder"] = s.isPreorder;
 		d["name"] = s.isOccupied() ? toGodot(u16ToUtf8(s.name)) : String();
 		slots.push_back(d);
 	}
@@ -3829,6 +3846,17 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 			if (!screen->strategicMode() || !screen->pickStartRegion(slot, (int)(int64_t)sd["start_region"]))
 			{
 				errors.push_back(toGodot("slot " + std::to_string(slot) + ": the start region " + std::to_string((int)(int64_t)sd["start_region"]) + " cannot be picked"));
+			}
+		}
+		if (sd.has("preorder"))
+		{
+			if (sd["preorder"].get_type() != Variant::BOOL)
+			{
+				errors.push_back(toGodot("slot " + std::to_string(slot) + ": preorder must be a bool"));
+			}
+			else if (!screen->setSlotPreorder(slot, (bool)sd["preorder"]))
+			{
+				errors.push_back(toGodot("slot " + std::to_string(slot) + ": preorder could not be set"));
 			}
 		}
 		if (sd.has("hero"))

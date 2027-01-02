@@ -21,9 +21,10 @@ This file is the design for getting there, the budget per system, the phases,
 and the recorded measurements from UBER-1 / RENDERWAIT-1. The dated numbers below
 are historical measurements, not a fresh benchmark of this checkout. Documented
 phase sections delivered so far include `U1`, `PATHPERF-4`, `UBER-2A`,
-`UBER-3P`, `PERF-HD`, `UBER-PATH`, and `PERF-WS` (the first piece of `U4`),
-alongside additional landed code lanes (`UBER-2B`, `UBER-2C`, `UBER-3W`,
-`UBER-HASH`); `U2–U3`, `U5`, and the remainder of `U4` remain planned work.
+`UBER-3P`, `PERF-HD`, `UBER-PATH`, `PERF-WS` (the first piece of `U4`), and
+`UBER-MT` (`U2`'s parallel queries and paths), alongside additional landed code
+lanes (`UBER-2B`, `UBER-2C`, `UBER-3W`, `UBER-HASH`); the rest of `U2`, `U3`,
+`U5`, and the remainder of `U4` remain planned work.
 
 ## What the mode is
 
@@ -634,17 +635,18 @@ Nearly every horde attack search toward its victim failed: the victim's own
 members refused the attacker's goal cell and its way in, so the search flooded
 to its limit and gave the closest free cell or no path, and the horde asked
 again next frame. Retail's movement check (checkForMovement, RW 0x6EBAA0, the
-enemy branch) lets an enemy pass when it is the searcher's target; the port
-left the rule out (stop S-164, `ObjectPathfindAdapter::ignoresAsTarget`).
+enemy branch) lets an enemy pass when it is the searcher's target. The earlier
+port applied this rule only in Enhanced; Slice 4 now applies it in both
+profiles.
 
-- **Uber rule change:** the Uber pathfinder applies retail's target rule: an
-  enemy does not refuse a cell when it is the searcher's goal object
+- **Retail parity:** both pathfinder profiles apply the target rule: an enemy
+  does not refuse a cell when it is the searcher's goal object
   (RW 0x8DBACE) or current victim (RW 0x668303), contained in one (a horde's
   member), or the target's own container and its members; every other enemy
-  still refuses. Faithful keeps S-164 for now: on its own the rule brings the
-  Rivendell campaign's starting horde (bfme2camp1) onto a path whose patch
-  doubles back along one line, where retail's follower tie stalls it (next
-  bullet). The relation is the same code in both profiles;
+  still refuses. Slice 4 also ports the retail path rebuild, including release
+  of the raw search chain before rebuilding from optimized nodes; the old
+  note that this rebuild was missing is resolved. The relation is the same
+  code in both profiles;
   test_path_target_rule.cpp pins it (a horde's target horde and its members
   pass, another enemy horde's members do not, nothing passes without a target;
   a lone unit's victim, its horde and the horde's other members; the goal
@@ -669,9 +671,9 @@ left the rule out (stop S-164, `ObjectPathfindAdapter::ignoresAsTarget`).
   PR #182 found that RotWK frees a finished path's raw node chain
   (RW 0x767B0E) while the port keeps it (AIPathfindSearch.cpp, the search's
   end; AIPathfindPatch.cpp), so a later blocked-unit detour can be offered raw
-  nodes retail no longer has. Porting that is the likely Faithful fix for both
-  stops and is not in this lane; once it is in, the target rule should move to
-  Faithful and the follower tie can go.
+  nodes retail no longer has. Slice 4 ports the raw-chain release and rebuild
+  in `AIPathfindRebuild.cpp`, and applies the retail target rule in Faithful as
+  well as Enhanced. The follower tie remains an Enhanced-only path behavior.
 - The Uber pin vector was regenerated; the Faithful pins (perf1, perf2, the
   retail-data tests) are unchanged. What a player can notice: attacking hordes
   reach their victims instead of milling at the edge; a unit on a doubled-back
@@ -707,7 +709,126 @@ later one computes.
   compute-then-apply shape, pure reads on the pool and a serial commit in
   list order, is the one the other phases will take.
 
+### UBER-MT: paths, scans and searches on every core (done)
+
+Enhanced only. An Original game runs the serial code, and its hashes are those
+of the build before. The module lists still apply their updates one after
+another; what moved to the logic job pool is the expensive reading in front of
+them.
+
+**What runs on the pool now**
+
+- **Path searches** (`AIPathfindParallel.*`, `AIMovePlan.cpp`). The queue takes
+  up to 32 requests at a time. Each waiting unit names the search it will ask
+  for, the searches run at once against the grid as it stands, and the requests
+  are then served one by one in queue order by the unchanged code, which takes
+  a finished search only for exactly the arguments it asks with. Every thread
+  searches in its own copy of the cells it visits. A search is bounded by cells
+  as before, never by time.
+- **Range scans and target searches** (`UpdateModule::prepareUpdate`,
+  `ParallelUpdate.*`). Before a module list's pass, the modules that are due do
+  the reading half of their update: taunt and alert scans, hero ability target
+  searches, area scans, the melee reach checks and the marching places of
+  horde members. The pass takes the answers in list order.
+- **The pass itself** goes from one due module to the next instead of walking
+  past the sleeping ones, and asks the cache for the next few early.
+- **Splash damage** asks the pool for the objects near the hit instead of
+  measuring every object of the game.
+- **Collisions**: pairs whose touch can do nothing (friends no crusher rides
+  over, soldiers already in melee with each other) are dropped on the pool.
+- The team threat walk, the shroud statuses, the transform records, the end of
+  frame checks and the search for queued hits.
+- **The state hash** already ran one job per section. The longest sections (the
+  pathfinder's cells and units, the module lists, the partition) are now cut
+  into runs (`Common/StateHashRuns.h`), so no thread waits for one long job.
+
+**What Enhanced plays differently for it** (each marked `enhanced-only` in the
+code)
+
+- A frame asks the path queue six times, once per phase. The six budgets are
+  one allowance, given at the first call. A search does not see the
+  reservations that requests before it in the same batch made; when one of them
+  took its last cell, the search runs again in its turn.
+- A prepared scan or search is of the start of its list's pass (each half of
+  the list the phases 3 and 4 share), not of the module's turn. What died or
+  changed sides since is searched for again or left out.
+- A marching member's place is checked against the grid of the start of the
+  pass, and a team's threat is of the start of the pass over the teams.
+- Splash damage meets the objects the partition holds, as RotWK's does. One
+  that is in the world but not in the partition (a projectile in flight) is
+  not met; the Original profile's walk of the whole object list asks it too.
+- The local player's "under attack" voice looks for the units that share its
+  timeout once a second per stretch of ground, not for every hit. This is
+  sound, not state.
+- The state hash takes the pathfinder, the module lists and the partition in
+  runs, so an Enhanced hash differs from the one of earlier builds. Peers of
+  the same build agree.
+
+**Measured**
+
+One logic tick (the frame plus its state hash) on `uber bench`, 50 warm-up
+frames and then 30 measured ones, main `4f046256` before and after the change.
+Linux, i7-14700K (20 cores, 28 threads), desktop in use, before and after run
+in turns. The best run's mean, and in brackets the median of all runs (six with
+16 threads, three with one).
+
+| troops | logic threads | before | after | gain | cores used |
+|---|---|---|---|---|---|
+| 10,000 | 1 | 88 ms (94) | 81 ms (96) | 1.1x | 1.0 -> 1.0 |
+| 10,000 | 16 | 68 ms (81) | 37 ms (50) | 1.8x | 2.6 -> 5.0 |
+| 20,000 | 1 | 156 ms (157) | 137 ms (146) | 1.1x | 1.0 -> 1.0 |
+| 20,000 | 16 | 106 ms (135) | 57 ms (61) | 1.9x | 3.1 -> 6.0 |
+| 40,000 | 1 | 276 ms (336) | 236 ms (239) | 1.2x | 1.0 -> 1.0 |
+| 40,000 | 16 | 150 ms (177) | 86 ms (106) | 1.7x | 4.0 -> 7.2 |
+
+So 16 threads were worth 1.3 / 1.5 / 1.8 times one thread before, and are worth
+2.2 / 2.4 / 2.7 times now. Against one thread of the build before, a tick is
+2.4 / 2.8 / 3.2 times as fast. Of the 540 ticks measured with 16 threads, 66
+took longer than 200 ms before (64 of them with 40,000 troops) and 2 do now
+(both with 40,000).
+
+**How it is checked**
+
+- `uber1: the Uber battle hashes as its pin vector ...` (1, 4 and 16 threads)
+  and `test_uber_parallel_sim.cpp`: the same battle, the same path batches and
+  the same hash in every frame with 1, 4 and 16 threads.
+- `test_uber_parallel_passes.cpp`: the pass over the due modules and the pass
+  over the queued hits do what the serial passes do, whatever wakes, joins,
+  leaves or is hit meanwhile.
+- `test_uber_parallel_queries.cpp`: the partition's near copies give the
+  objects' own answers, the splash candidates hold every object the walk of the
+  whole list accepts, and the pairs that are dropped are those that do nothing.
+- ThreadSanitizer (8 logic threads): the ten `uber-mt` cases and 12 frames of a
+  3,000-troop battle, no report. The battle's hashes are the normal build's.
+- One Linux machine only. The two machines and the native Windows run that
+  "How determinism is proven" asks for are still to do.
+
+### Enhanced rule: every unit of an order gets a place of its own
+
+- Uber only, a wanted rule change. Retail's destination adjustment
+  (RW 0x6FE456) tries `MaxCellsAdjustDestination` = 400 cells around the
+  clicked point. That holds about three warships of 20 x 6 cells; the rest
+  of the group stops on the clicked point, on top of each other
+  (RW 0x94DF97). Faithful keeps that.
+- Uber tries up to 10,000 cells (50 each way) when other units, not the
+  terrain, are what makes the point unsuitable. An order to a point the
+  unit cannot stand on or reach (a ship onto land, infantry into deep
+  water, a plateau without a way up) keeps retail's search.
+- Only a group's move order to one point searches further. A formation's
+  or a waypoint move, which has a place for each unit already, and a unit
+  that corrects its own place (the start of a move, the melee back-off, a
+  rally point) keep retail's search.
+- A ship, siege engine or other LARGE_RECTANGLE_PATHFIND unit of a player's
+  move order looks for its place, reserves it and stops at one heading (one
+  of the 12 a reservation has), so its hull lies where it was reserved. A
+  horde looks for and reserves its place that way too, but is not turned.
+- Code: `AIPathfindSpread.cpp`, `AIGroup::planningMoveToPosition`; tests:
+  `test_enhanced_own_destination.cpp`.
+
 ### U2: parallel queries and paths, GPU animation (next)
+
+The first two points are done: UBER-MT above. The GPU animation and the game
+gate on the reference PC are not.
 
 - **Snapshot queries.** Before each module phase, the queries a module will
   ask (taunt scans, target acquisition, the large group bonus, the

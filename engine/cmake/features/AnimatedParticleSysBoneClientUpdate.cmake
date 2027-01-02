@@ -1,0 +1,4 @@
+list(APPEND OPENBFME_CLIENT_SOURCES
+  src/GameClient/AnimatedParticleSysBoneClientUpdate.cpp
+)
+openbfme_logic_module(AnimatedParticleSysBoneClientUpdate GameClient/AnimatedParticleSysBoneClientUpdate.h)

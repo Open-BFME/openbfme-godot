@@ -107,12 +107,10 @@ On Windows and Linux, whichever one you start keeps OpenBFME up to date
 You don't need to download anything: it updates itself and the game.
 The Mac package has the separate update requirements below.
 
-Releases have plain numbers: Alpha 0.4.5, then 0.4.6 and so on; the middle
-number goes up (0.5.0) when a big new feature lands. The launcher has two
-channels: **Stable** (the tested releases, shown as Alpha 0.4.5) and
-**Nightly** (a build of everything merged, published twice a day; it
-may break). Nightly also gets every stable release, and you can switch in
-Settings.
+During alpha (`0.x`), everyone uses the unified **Nightly** channel by default
+(a build of everything merged, published twice a day, which also includes
+numbered milestone releases). Older numbered releases (such as Alpha 0.4.12)
+live on **Stable**, and you can switch channels in Settings at any time.
 
 The menu on the left has **Play** (the installed version, whether it is up to
 date, your games and What's New from the version's release notes), **News**
@@ -385,6 +383,8 @@ The full list is in
   nearest builder" and "select all heroes" (from your CommandMap.ini) do the
   same. A hero who dies leaves the bar and is revived from the fortress, as
   in the original.
+- When one of your heroes arrives, comes back or falls, a box with its picture
+  says so for two seconds (RotWK and BFME2 data).
 - **Selection rings.** Selected units show the original's ring under them in
   your colour; a battalion gets one outline around all its soldiers, a hero
   the rune ring. Pointing at a unit without clicking shows no ring, and
@@ -494,7 +494,7 @@ the keys are the original game's. In particular:
 | Right click | give an order (move, attack, ...) | same: the original's default |
 | Right drag while placing a building | scroll the map; the placement stays | same |
 | *Alternate mouse setup* option | left click orders instead | same setting (`AlternateMouseSetup` in `Options.ini`); `-- --classic-mouse` forces it for one run |
-| Ctrl+1 ... 9 | make a control group | same |
+| Ctrl+1 ... 9 | make a control group; its number stands beside the selected units of the group | same |
 | 1 ... 9 | select the group; press twice quickly to look at it | same (the double press is the original's 5 game frames) |
 | Shift+1 ... 9 | add the group to the selection | same |
 | Ctrl+F1 ... F8, then F1 ... F8 | store a camera position, jump back to it | same |
@@ -502,7 +502,7 @@ the keys are the original game's. In particular:
 | Ctrl held + click | force-attack a unit, building or the ground (also your own) | **OpenBFME only**: 2.01 has no force-attack, see [below](#force-attack) |
 | S | stop | same |
 | D / F / G | stances | same |
-| Space | jump to the last radar event | same key; it jumps to a mission script's radar ping and to your [pings](#ping-wheel). Other events don't feed it yet, so in a skirmish it jumps only to your pings (S-1674) |
+| Space | jump to the last radar event | same key; it jumps to where the announcer's last message happened (an attack on your units or buildings, for example), a mission script's radar ping or one of your [pings](#ping-wheel). Pressed again within 2 seconds it goes to the one before; after a minute they are forgotten |
 | \` | open the spell book (powers) | same |
 | F12 | screenshot | same |
 | Esc | the game menu (Resume, Options, Restart; LAN: Forfeit, Exit) | same |
@@ -795,8 +795,9 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   and water detail rows are greyed out (S-3402). A texture quality, terrain
   or shader detail change shows from the next game.
 - Replays can be watched from *Load Replay*, with caster playback controls
-  (pause, speed and seeking), but a replay cannot be saved under a name
-  (S-1125). The score screen's graphs are simplified (S-1063).
+  (pause, speed and seeking). After a LAN or online game the score screen's
+  *Save Replay* keeps the last replay under a name of its own. The score
+  screen's graphs are simplified (S-1063).
 - Online: when a player's game crashes, the others drop that player when the
   disconnect screen's bar runs out, but only if the game's first player still
   in it (the packet router) runs this version or later: everyone in an online
@@ -806,8 +807,7 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   bar runs out (S-4811).
 
 **In-game interface**
-- Radar: the Ring and beacon markers and the stealth alerts are missing
-  (S-2451, S-2452).
+- Radar: the stealth alerts are missing (S-2452).
 - Hero bar: a Create-a-Hero hero shows its class's icon, not its own picture
   (S-2521).
 - Help boxes and tool tips: a hero's help does not count battles fought, the
@@ -819,8 +819,6 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
 - Build bubbles don't flash yet; queued-unit counts are drawn (S-2701).
 - Selection rings always use the highest-detail look, whatever the detail
   setting (S-2522).
-- Turning a hero's autocast on or off doesn't play the hero's voice line
-  (S-3460).
 
 There are many more, smaller stops; the README gives the current count.
 

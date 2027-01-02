@@ -33,7 +33,7 @@
 //     classification RW 0x936B7D asks the drawable for); the simulation's wall surfaces are the template's draw module data (lane WALL-1, AIWorld.h), so a
 //     GeometryUpgrade naming a mesh (RotWK: the Gondor / Rohan wall towers' trebuchet upgrades, the dwarven fortress' catapult) is counted, not applied;
 //   * WallUpgradeUpdate is not ported (an UnportedModule): its RW 0x8AEC79 (the units on the wall moved away) is counted, not run;
-//   * Object::geometryChanged's collision manager entry and cells (RW 0xB6C700, RW 0x68836C / 0x688354) are not ported (S-363 / S-780, S-142).
+//   * Object::geometryChanged's cells (RW 0x68836C / 0x688354) are not ported (S-142); its collision manager entry (RW 0xB6C700) is (Original mode).
 
 #pragma once
 

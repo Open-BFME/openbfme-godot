@@ -150,7 +150,7 @@ void HordeContain::standInFiles(int files)
 	updateFormation();
 }
 
-bool AIUpdateInterface::aiMoveToPlace(const Coord3D &pos, float angle, CommandSourceType source, Coord3D *takenGoal)
+bool AIUpdateInterface::aiMoveToPlace(const Coord3D &pos, float angle, CommandSourceType source, bool attackMove)
 {
 	Pathfinder &pf = world().pathfinder();
 	bool exact = world().mapReady();
@@ -161,7 +161,7 @@ bool AIUpdateInterface::aiMoveToPlace(const Coord3D &pos, float angle, CommandSo
 		exact = cell && cell->getType() == PathfindCell::CELL_CLEAR && pf.clientSafeQuickDoesPathExist(info, getObject()->getPosition(), &pos, &adapter());
 	}
 	m_machine->setExactGoal(exact);
-	const bool accepted = aiMoveToPositionAndOrientate(pos, angle, source, takenGoal);
+	const bool accepted = attackMove ? aiAttackMoveToPositionAndFaceDirection(pos, angle, source) : aiMoveToPositionAndOrientate(pos, angle, source);
 	m_machine->setExactGoal(false);
 	if (accepted && exact)
 	{

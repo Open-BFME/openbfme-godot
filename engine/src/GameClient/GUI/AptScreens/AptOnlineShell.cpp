@@ -1451,6 +1451,20 @@ void AptOnlineShell::sortBy(int column)
 	m_listDirty = true;
 }
 
+void AptOnlineShell::offerJoinGame()
+{
+	// RotWK 0x005AECF2 (the list's selection) and 0x005A9FCB (the list filled again), BFME1 1.03 0x0053FF10 and 0x0053FC00: the movie starts with Join Game
+	// disabled; a selected game that is not full enables it, any other selection disables it, each only on a change. A REJOIN / WATCH row (S-4077) is never full
+	int selected = -1;
+	GadgetListBoxGetSelected(m_gameList, &selected);
+	const bool offered = selected >= 0 && selected < (int)m_rowFull.size() && !m_rowFull[(size_t)selected];
+	if (offered != m_joinOffered)
+	{
+		m_joinOffered = offered;
+		callPage(offered ? "EnableButtonJoinGame" : "DisableButtonJoinGame");
+	}
+}
+
 void AptOnlineShell::fillGamesList()
 {
 	prune();
@@ -1528,6 +1542,7 @@ void AptOnlineShell::fillGamesList()
 	m_rowIds.clear();
 	m_rowKinds.clear();
 	m_rowModes.clear();
+	m_rowFull.clear();
 	m_rowOtherBuild.clear();
 	for (const OnlineLobbyClient::Listing &g : games)
 	{
@@ -1569,6 +1584,7 @@ void AptOnlineShell::fillGamesList()
 		m_gameRows.push_back(narrow(g.name) + "|" + narrow(map) + "|" + players + "|" + (g.password ? "lock" : "") + (g.state == "join" ? "" : "|" + g.state) +
 			(g.gameMode == 1 ? "|war" : "") + (g.resume ? "|resume" : "") +
 			(g.mode == SimulationProfile::Uber ? "|uber" : "") + (g.cheatMode ? "|cheat" : "") + (other ? "|other-version" : ""));
+		m_rowFull.push_back(g.state == "join" && g.openSlots == 0);
 		m_rowOtherBuild.push_back(other);
 		m_rowIds.push_back(g.id);
 		m_rowKinds.push_back(g.state);
@@ -1582,6 +1598,7 @@ void AptOnlineShell::fillGamesList()
 	{
 		showSelectedGameMap(); // The listing may have changed maps or disappeared.
 	}
+	offerJoinGame();
 }
 
 std::u16string AptOnlineShell::mapTitle(const std::string &key)
@@ -1973,6 +1990,7 @@ void AptOnlineShell::backToList()
 	callPage("GotoAndPlay", { "_lobby" });
 	callPage("EnableButtonCreateGame");
 	callPage("DisableButtonJoinGame");
+	m_joinOffered = false;
 	m_state = 1;
 	m_ready = false;
 	m_startSent = false;
@@ -2032,18 +2050,21 @@ bool AptOnlineShell::stageSavedWar(const SkirmishGameInfo &saved, const std::vec
 	m_savedSeats = seats;
 	m_client->setSetup(info);
 	const auto &host = info.slots[0];
-	m_client->setOwnSlot(host.playerTemplate, host.color, host.startPos, host.teamNumber, host.handicap);
+	m_client->setOwnSlot(host.playerTemplate, host.color, host.startPos, host.teamNumber, host.handicap, host.isPreorder);
 	for (int s = 1; s < info.serializedSlotCount(); ++s)
 	{
 		const auto &slot = info.slots[s];
 		if (slot.isHuman())
 		{
 			// A scenario that originally allowed only the host can leave this seat closed. A saved player must be able to reclaim it.
-			m_client->setOtherSlot(s, SLOT_OPEN, slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, u"");
+			// SLOT_OPEN sends no slot choices on the wire; startPressed() enforces the reclaimed seat's saved choices including isPreorder.
+			m_client->setOtherSlot(s, SLOT_OPEN, slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, u"", OnlineLobbyClient::kKeep);
 		}
 		else
+		{
 			m_client->setOtherSlot(s, slot.state == SLOT_OPEN ? SLOT_CLOSED : slot.state,
-				slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, slot.name);
+				slot.playerTemplate, slot.color, slot.startPos, slot.teamNumber, slot.handicap, slot.name, slot.isPreorder);
+		}
 	}
 	return true;
 }
@@ -2083,6 +2104,8 @@ void AptOnlineShell::startPressed()
 			else if (slot.isOccupied() && (slot.playerTemplate != saved.playerTemplate || slot.color != saved.color ||
 				slot.startPos != saved.startPos || slot.teamNumber != saved.teamNumber || slot.handicap != saved.handicap))
 				refusal = narrow(slot.name) + "'s faction, colour, region, team or handicap differs from the saved war";
+			else if (slot.isOccupied() && slot.isPreorder != saved.isPreorder)
+				refusal = narrow(slot.name) + "'s preorder entitlement differs from the saved war";
 			else if (s > 0 && slot.isHuman())
 			{
 				const auto &check = m_client->slotViews()[(size_t)s].resumeCheck;
@@ -2642,6 +2665,7 @@ WindowMsgHandledType AptOnlineShell::gadgetMessage(GameWindow *from, std::uint32
 		if (msg == GLM_SELECTED || msg == GLM_DOUBLE_CLICKED)
 		{
 			showSelectedGameMap(); // lane ONLINEUX-1
+			offerJoinGame();
 		}
 		if (msg == GLM_DOUBLE_CLICKED && m_state == 2)
 		{
@@ -2723,14 +2747,14 @@ void AptOnlineShell::lobbyChanged()
 		const SkirmishGameSlot &a = now.slots[i];
 		const SkirmishGameSlot &b = was.slots[i];
 		const bool changed = a.state != b.state || a.playerTemplate != b.playerTemplate || a.color != b.color || a.startPos != b.startPos ||
-			a.teamNumber != b.teamNumber || a.handicap != b.handicap;
+			a.teamNumber != b.teamNumber || a.handicap != b.handicap || a.isPreorder != b.isPreorder;
 		if (!changed)
 		{
 			continue;
 		}
 		if (i == m_client->localSlot())
 		{
-			m_client->setOwnSlot(a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap); // lane ONLINEMENU-1: the handicap too (S-4552)
+			m_client->setOwnSlot(a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap, a.isPreorder); // lane ONLINEMENU-1: the handicap too (S-4552)
 		}
 		else if (m_client->amIHost() && !b.isHuman())
 		{
@@ -2738,7 +2762,7 @@ void AptOnlineShell::lobbyChanged()
 			{
 				continue; // a player's place is taken by a join, never set
 			}
-			m_client->setOtherSlot(i, a.state, a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap);
+			m_client->setOtherSlot(i, a.state, a.playerTemplate, a.color, a.startPos, a.teamNumber, a.handicap, a.name, a.isPreorder);
 		}
 	}
 }

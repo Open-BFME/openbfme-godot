@@ -321,6 +321,7 @@ void ShroudManager::loadPostProcess()
 	m_countY = p->m_countY;
 	m_cells = std::move(p->m_cells);
 	m_ghosts.clear(); // the replaced game's, on its cells (S-561: a save has none)
+	m_ghostPlaces.clear();
 	m_pending = std::move(p->m_pending);
 	m_records = std::move(p->m_records);
 	m_slotById.clear();
@@ -340,4 +341,14 @@ void ShroudManager::loadPostProcess()
 	m_registration = std::move(p->m_registration);
 	m_freeSlots = std::move(p->m_freeSlots);
 	m_stats = p->m_stats;
+	// S-561: a save has no ghosts, so what stands in the local player's fog has its place taken again
+	for (std::uint32_t slot : m_registration)
+	{
+		const Record &r = m_records[slot];
+		const Object *obj = m_logic.findObjectByID(r.id);
+		if (obj && m_localPlayer >= 0 && m_localPlayer < kMaxPlayers && r.previous[(size_t)m_localPlayer] == (std::uint8_t)OBJECTSHROUD_FOGGED)
+		{
+			takeGhostPlace(*obj);
+		}
+	}
 }

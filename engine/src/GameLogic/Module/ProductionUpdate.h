@@ -23,6 +23,7 @@
 // RW 0x780AD3 / 0x7812B2), the pause pass (RW 0x8A0669), the ready entry of currentEntry (RW 0x8A078A), the record's progress as the completion gate with the
 // hero countdown (RW 0x8A1F12), the object from the record (RW 0x78142F) and the revive hand-off (RW 0x8A2C98: RespawnUpdate::onRevived, the level cap,
 // countdown 4 * LOGICFRAMES_PER_SECOND, NO_COLLISIONS RW 0x6907D7), cancel by index (RW 0x8A047B / 0x8A03EC) and the record's cancel (RW 0x8A1460).
+// The two games' differences (which entry runs, the PRODUCTION rate, the upgrade cost kept on the producer) are in EconomyEditionRules.h.
 // Lane PRODUCTION1: the producer's experience from a made unit and a finished upgrade (RW 0x8A27F9 / 0x8A2015), VeteranUnitsFromVeteranFactory (RW 0x8A27D4),
 // the PRODUCTION rate (RW 0x8A1EBC), the entry's upgrade bit and the upgrade modules of the new unit (RW 0x8A2922 .. 0x8A2946).
 // NOT PORTED (stop S-203): audio (speed bonus loop, voices), the EVA messages, the speed bonus model condition (a player bonus map), the entry name /

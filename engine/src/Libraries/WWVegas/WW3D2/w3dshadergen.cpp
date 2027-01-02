@@ -157,11 +157,474 @@ std::string W3DShaderKey::Id() const
 	if (Vegetation) id += "_veg";
 	if (ObjectShroud) id += "_shr";
 	if (ParticleMaterial) id += "_prt";
+	if (EnhancedPbr) id += "_epbr";
 	return id;
 }
 
+namespace
+{
+// Enhanced-only native Godot 4.7 Forward+ PBR spatial shader generator for opaque W3D surfaces.
+// Runs with ZERO ambient_light_disabled and ZERO custom light() so every unit, hero, fortress,
+// bridge, rock, and tree receives native ProceduralSkyMaterial IBL cubemap reflections & hemisphere
+// ambient, native SSAO/SSIL/SSR/VolumetricFog, 4096 PCSS DirectionalLight3D shadows, and 64 clustered
+// OmniLight3D lights — while using only 6 user varyings (well inside Intel Arc DG2's 29-slot budget).
+std::string generateEnhancedPbrW3DShader(const W3DShaderKey &k, W3DSamplerPolicy samplers)
+{
+	std::string c;
+	auto line = [&](const std::string &s) { c += s; c += "\n"; };
+	const std::string repeatMipFilter = samplers == W3DSamplerPolicy::Metal16 ? "filter_linear_mipmap" : "filter_linear_mipmap_anisotropic";
+
+	line("shader_type spatial;");
+	std::string modes = k.CullDisabled ? "cull_disabled" : "cull_back";
+	if (!k.DepthWrite) modes += ", depth_draw_never";
+	if (k.DepthTestDisabled) modes += ", depth_test_disabled";
+	line("render_mode " + modes + ";");
+
+	line("#include \"res://shaders/enhanced_pbr.gdshaderinc\"");
+	line("#include \"res://shaders/enhanced_detail.gdshaderinc\"");
+	line("#include \"res://shaders/selection_decals.gdshaderinc\"");
+	line("#include \"res://shaders/radius_cursor.gdshaderinc\"");
+	line("instance uniform bool w3d_receive_shadows : instance_index(1) = false;");
+	line("uniform sampler2D w3d_palette : filter_nearest, repeat_disable;");
+	line("uniform vec4 w3d_diffuse = vec4(1.0);");
+	line("uniform vec3 w3d_ambient_mat = vec3(1.0);");
+	line("uniform vec3 w3d_emissive = vec3(0.0);");
+	line("uniform vec3 w3d_spec_color = vec3(0.0);");
+	line("uniform float w3d_shininess = 1.0;");
+	line("uniform float w3d_alpha_ref = 0.376;");
+	line("uniform float w3d_bump = 1.0;");
+	line("instance uniform vec3 w3d_tint : instance_index(0) = vec3(0.0);");
+	line("global uniform float w3d_fogged_frac;");
+
+	const bool objectShroud = k.ObjectShroud;
+	if (objectShroud)
+	{
+		line("uniform sampler2D w3d_shroud_tex : filter_linear, repeat_disable, hint_default_white;");
+		line("uniform vec4 w3d_shroud_rect = vec4(0.0);");
+	}
+	if (!k.Skin && k.Camera == 0)
+	{
+		for (int i = 1; i <= 10; ++i)
+		{
+			line("global uniform vec4 w3d_sway" + std::to_string(i) + ";");
+		}
+	}
+	for (int s = 0; s < 2; ++s)
+	{
+		if (k.Tex[s])
+		{
+			const bool clamp = k.ClampU[s] && k.ClampV[s];
+			std::string hint = k.NoLod[s] ? "filter_linear" : (clamp ? "filter_linear_mipmap_anisotropic" : repeatMipFilter);
+			hint += clamp ? ", repeat_disable" : ", repeat_enable";
+			line("uniform sampler2D w3d_tex" + std::to_string(s) + " : " + hint + ";");
+		}
+		line("uniform vec4 w3d_m" + std::to_string(s) + "r0 = vec4(1.0, 0.0, 0.0, 0.0);");
+		line("uniform vec4 w3d_m" + std::to_string(s) + "r1 = vec4(0.0, 1.0, 0.0, 0.0);");
+	}
+	if (k.NormalMap)
+	{
+		line("uniform sampler2D w3d_normal : " + repeatMipFilter + ", repeat_enable;");
+	}
+	if (k.HouseColor)
+	{
+		line("uniform sampler2D w3d_hc_tex : " + repeatMipFilter + ", repeat_enable;");
+	}
+	if (k.Tex[0] && !k.Vegetation)
+	{
+		// Synthesized per-texture PBR + multi-scale Height/Normal/AO/Roughness/Metallic/Class maps (cached on disk).
+		line("uniform sampler2D w3d_epbr_nrmh : " + repeatMipFilter + ", repeat_enable, hint_default_black;");
+		line("uniform sampler2D w3d_epbr_orm : " + repeatMipFilter + ", repeat_enable, hint_default_black;");
+		line("uniform float w3d_epbr_has_maps = 0.0;");
+	}
+
+	// Only 6 user varyings total (18/29 on Intel Arc DG2).
+	line("varying vec4 v_uv;");
+	line("varying vec4 v_pack_pos;"); // xyz: v_vpos, w: v_fade
+	line("#define v_vpos v_pack_pos.xyz");
+	line("#define v_fade v_pack_pos.w");
+	line("varying vec3 v_vnrm;");
+	line("varying vec3 v_wnrm;");
+	line("varying vec3 v_tint;");
+	line("varying flat vec4 v_instance;"); // x: flags, y: fogged_frac, z: house/particle packed, w: unused
+
+	line("vec4 w3d_row(int base, int bone, int r) {");
+	line("\tint idx = base + bone * 3 + r;");
+	line("\treturn texelFetch(w3d_palette, ivec2(idx & " + std::to_string(W3D_PALETTE_WIDTH - 1) + ", idx >> " + std::to_string(W3D_PALETTE_WIDTH_LOG2) + "), 0);");
+	line("}");
+	line("vec3 w3d_point(int base, int bone, vec3 p) {");
+	line("\tvec4 a = w3d_row(base, bone, 0); vec4 b = w3d_row(base, bone, 1); vec4 c = w3d_row(base, bone, 2);");
+	line("\treturn vec3(dot(a.xyz, p) + a.w, dot(b.xyz, p) + b.w, dot(c.xyz, p) + c.w);");
+	line("}");
+	line("vec3 w3d_dir(int base, int bone, vec3 d) {");
+	line("\tvec4 a = w3d_row(base, bone, 0); vec4 b = w3d_row(base, bone, 1); vec4 c = w3d_row(base, bone, 2);");
+	line("\treturn vec3(dot(a.xyz, d), dot(b.xyz, d), dot(c.xyz, d));");
+	line("}");
+	line("vec3 w3d_to_godot(vec3 v) { return vec3(v.x, v.z, -v.y); }");
+	line("vec3 w3d_to_linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }");
+	for (int s = 0; s < 2; ++s)
+	{
+		if (k.Tex[s] && (k.ClampU[s] != k.ClampV[s]))
+		{
+			line("vec2 w3d_fix" + std::to_string(s) + "(vec2 uv) {");
+			line("\tvec2 h = 0.5 / vec2(textureSize(w3d_tex" + std::to_string(s) + ", 0));");
+			line(std::string("\t") + (k.ClampU[s] ? "uv.x = clamp(uv.x, h.x, 1.0 - h.x);" : "uv.y = clamp(uv.y, h.y, 1.0 - h.y);"));
+			line("\treturn uv;");
+			line("}");
+		}
+	}
+
+	// ---- vertex ----
+	line("void vertex() {");
+	line("\tfloat px = INSTANCE_CUSTOM.x;");
+	line("\tint base = px < 0.0 ? int(-px + 0.5) - 1 : int(px + 0.5);");
+	line("\tint wi = int(INSTANCE_CUSTOM.w + 0.5);");
+	line("\tv_instance.x = (px < 0.0 ? 1.0 : 0.0) + ((wi & " + std::to_string(W3D_NO_SCENE_FOG_BIT) + ") != 0 ? 2.0 : 0.0);");
+	line("\tv_instance.y = (wi & 16384) != 0 ? w3d_fogged_frac : 1.0;");
+	line("\tv_instance.z = " + std::string((k.HouseColor || k.ParticleMaterial) ? "INSTANCE_CUSTOM.z;" : "0.0;"));
+	line("\tv_instance.w = 0.0;");
+	line("\tvec3 p; vec3 n;");
+	if (k.Skin)
+	{
+		line("\tint b0 = int(CUSTOM0.x + 0.5);");
+		line("\tfloat w0 = CUSTOM0.z;");
+		line("\tp = w3d_point(base, b0, VERTEX) * w0;");
+		line("\tn = w3d_dir(base, b0, NORMAL) * w0;");
+		if (k.Tangents)
+		{
+			line("\tvec3 tg = w3d_dir(base, b0, TANGENT) * w0;");
+			line("\tvec3 bn = w3d_dir(base, b0, BINORMAL) * w0;");
+		}
+		if (k.Dual)
+		{
+			line("\tif (CUSTOM0.w > 0.0) {");
+			line("\t\tint b1 = int(CUSTOM0.y + 0.5);");
+			line("\t\tp += w3d_point(base, b1, CUSTOM1.xyz) * CUSTOM0.w;");
+			line("\t\tn += w3d_dir(base, b1, CUSTOM2.xyz) * CUSTOM0.w;");
+			line("\t}");
+		}
+	}
+	else
+	{
+		line("\tint b = wi & 1023;");
+		if (k.Camera != 0)
+		{
+			line("\tvec3 pos = w3d_point(base, b, vec3(0.0));");
+			line("\tvec3 camg = (inverse(MODEL_MATRIX) * (MAIN_CAM_INV_VIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0))).xyz;");
+			line("\tvec3 camw = vec3(camg.x, -camg.z, camg.y);");
+			if (k.Camera == MESH_CAMERA_ORIENTED)
+			{
+				line("\tvec3 fx = normalize(camw - pos);");
+			}
+			else
+			{
+				line("\tvec3 zg = (inverse(MODEL_MATRIX) * (MAIN_CAM_INV_VIEW_MATRIX * vec4(0.0, 0.0, 1.0, 0.0))).xyz;");
+				line("\tvec3 fx = normalize(vec3(zg.x, -zg.z, zg.y));");
+			}
+			line("\tvec3 zz = normalize(vec3(0.0, 0.0, 1.0) - fx * fx.z);");
+			line("\tvec3 yy = cross(zz, fx);");
+			line("\tp = pos + fx * VERTEX.x + yy * VERTEX.y + zz * VERTEX.z;");
+			line("\tn = fx * NORMAL.x + yy * NORMAL.y + zz * NORMAL.z;");
+		}
+		else
+		{
+			line("\tp = w3d_point(base, b, VERTEX);");
+			line("\tn = w3d_dir(base, b, NORMAL);");
+			if (k.Tangents)
+			{
+				line("\tvec3 tg = w3d_dir(base, b, TANGENT);");
+				line("\tvec3 bn = w3d_dir(base, b, BINORMAL);");
+			}
+		}
+	}
+	line("\tVERTEX = w3d_to_godot(p);");
+	if (!k.Skin && k.Camera == 0)
+	{
+		line("\tint sway = (wi >> 10) & 15;");
+		line("\tif (sway > 0) {");
+		line("\t\tvec4 sw = sway == 1 ? w3d_sway1 : sway == 2 ? w3d_sway2 : sway == 3 ? w3d_sway3 : sway == 4 ? w3d_sway4 : sway == 5 ? w3d_sway5 : sway == 6 ? w3d_sway6 : sway == 7 ? w3d_sway7 : sway == 8 ? w3d_sway8 : sway == 9 ? w3d_sway9 : w3d_sway10;");
+		line("\t\tfloat h = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y - MODEL_MATRIX[3].y;");
+		line("\t\tVERTEX += inverse(mat3(MODEL_MATRIX)) * (w3d_to_godot(sw.xyz) * h);");
+		line("\t}");
+	}
+	line("\tNORMAL = normalize(w3d_to_godot(n));");
+	if (k.Tangents)
+	{
+		line("\tTANGENT = normalize(w3d_to_godot(tg));");
+		line("\tBINORMAL = normalize(w3d_to_godot(bn));");
+	}
+	line(k.Uv2 ? "\tv_uv = vec4(UV, UV2);" : "\tv_uv = vec4(UV, UV);");
+	line("\tint tint_slot = int(INSTANCE_CUSTOM.y * 0.5);");
+	line("\tv_fade = INSTANCE_CUSTOM.y - 2.0 * float(tint_slot);");
+	line("\tvec3 tint = w3d_tint;");
+	line("\tif (tint_slot > 0) { tint += texelFetch(w3d_palette, ivec2(tint_slot, 0), 0).rgb; }");
+	line("\tv_tint = tint;");
+	line("\tv_vpos = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;");
+	line("\tv_vnrm = normalize((MODELVIEW_NORMAL_MATRIX * NORMAL));");
+	line("\tv_wnrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);");
+	line("}");
+
+	// ---- fragment ----
+	line("void fragment() {");
+	for (int s = 0; s < 2; ++s)
+	{
+		if (!k.Tex[s]) continue;
+		const std::string ss = std::to_string(s);
+		std::string in;
+		switch ((W3DTexGen)k.TexGen[s])
+		{
+		case W3D_TEXGEN_UV:
+			in = std::string("vec4(") + (s == 0 ? "v_uv.xy" : "v_uv.zw") + ", 1.0, 0.0)";
+			break;
+		case W3D_TEXGEN_CAMERA_NORMAL:
+			in = k.ViewDependent[s] ? "vec4(vec3(v_wnrm.x, -v_wnrm.z, v_wnrm.y), 1.0)" : "vec4(v_vnrm.x, v_vnrm.y, -v_vnrm.z, 1.0)";
+			break;
+		case W3D_TEXGEN_CAMERA_REFLECTION:
+			if (k.ViewDependent[s])
+			{
+				line("\tvec3 wv" + ss + " = mat3(INV_VIEW_MATRIX) * normalize(v_vpos);");
+				line("\tvec3 rw" + ss + " = reflect(wv" + ss + ", normalize(v_wnrm));");
+				in = "vec4(rw" + ss + ".x, -rw" + ss + ".z, rw" + ss + ".y, 1.0)";
+			}
+			else
+			{
+				line("\tvec3 rv" + ss + " = reflect(normalize(v_vpos), normalize(v_vnrm));");
+				in = "vec4(rv" + ss + ".x, rv" + ss + ".y, -rv" + ss + ".z, 1.0)";
+			}
+			break;
+		case W3D_TEXGEN_CAMERA_POSITION_PROJECTED:
+			line("\tvec4 clip" + ss + " = PROJECTION_MATRIX * vec4(v_vpos, 1.0);");
+			in = "vec4(clip" + ss + ".xy / clip" + ss + ".w, 1.0, 0.0)";
+			break;
+		}
+		line("\tvec4 in" + ss + " = " + in + ";");
+		line("\tvec2 uvs" + ss + " = vec2(dot(w3d_m" + ss + "r0, in" + ss + "), dot(w3d_m" + ss + "r1, in" + ss + "));");
+		if (k.ClampU[s] != k.ClampV[s]) line("\tuvs" + ss + " = w3d_fix" + ss + "(uvs" + ss + ");");
+	}
+	line("\tvec4 t0 = vec4(1.0);");
+	line("\tvec4 t1 = vec4(1.0);");
+	if (k.Tex[0] && !k.Vegetation)
+	{
+		// Compute exact UV-aligned screen-space derivatives and view distance unconditionally before branches.
+		// Never shift UVs with POM on packed 2006 W3D building atlases (keeps stonework, arches & emblems razor-sharp).
+		line("\tvec2 epbr_uv0 = uvs0;");
+		line("\tvec2 epbr_uv0_dx = dFdx(uvs0);");
+		line("\tvec2 epbr_uv0_dy = dFdy(uvs0);");
+		line("\tfloat epbr_cam_d = length(v_vpos);");
+		line("\tt0 = textureGrad(w3d_tex0, epbr_uv0, epbr_uv0_dx, epbr_uv0_dy);");
+	}
+	else if (k.Tex[0])
+	{
+		line("\tt0 = texture(w3d_tex0, uvs0);");
+	}
+	if (k.Tex[1]) line("\tt1 = texture(w3d_tex1, uvs1);");
+	line(k.HasDCG ? "\tvec4 vc = COLOR;" : "\tvec4 vc = vec4(1.0);");
+	line("\tvec4 pd = w3d_diffuse; vec3 pe = w3d_emissive;");
+	if (k.ParticleMaterial)
+	{
+		line("\tfloat pz = v_instance.z;");
+		line("\tif (abs(pz) > 0.875) {");
+		line("\t\tfloat pv = abs(pz) - 1.0;");
+		line("\t\tvec3 pc = vec3(floor(pv / 65536.0), floor(mod(pv, 65536.0) / 256.0), mod(pv, 256.0)) / 255.0;");
+		line("\t\tif (pz > 0.0) { pd.rgb = pc; } else { pe = pc; }");
+		line("\t} else if (pz > 0.0) { pd.a = (pz - 0.25) * 2.0; }");
+	}
+
+	const bool houseColor = k.HouseColor && k.Tex[0] && k.Texturing && !k.Fx && !k.SimpleFx;
+	const std::string hcUv = (k.Tex[0] && !k.Vegetation) ? "epbr_uv0" : "uvs0";
+	if (houseColor && k.HouseColorBaked)
+	{
+		line("\tvec4 hc = texture(w3d_hc_tex, " + hcUv + ");");
+	}
+	else if (houseColor)
+	{
+		line("\tvec4 hc = vec4(0.0);");
+		line("\tbool hc_on = v_instance.z > 0.5;");
+		line("\tif (hc_on) {");
+		line("\t\tfloat hv = v_instance.z - 1.0;");
+		line("\t\tvec3 team = vec3(floor(hv / 65536.0), floor(mod(hv, 65536.0) / 256.0), mod(hv, 256.0));");
+		line("\t\tvec4 hr = texture(w3d_hc_tex, " + hcUv + ");");
+		line("\t\thc = vec4(floor(hr.r * 255.0 * team / 256.0) / 255.0, hr.a);");
+		line("\t}");
+	}
+
+	line("\tfloat a = " + std::string(k.Fx || k.SimpleFx ? "t0.a;" : (k.Vegetation ? "t0.a * vc.a;" : "t0.a * vc.a * pd.a;")));
+	if (k.Tex[1] && k.Texturing && !houseColor && k.DetailAlpha != W3D_DETAILALPHA_DISABLE)
+	{
+		line("\t{ vec4 l = vec4(t0.rgb, a); vec4 o = t1; a = " + detailAlphaExpr(k.DetailAlpha) + "; }");
+	}
+	if (objectShroud)
+	{
+		line("\tvec4 w3d_shroud = vec4(1.0);");
+		line("\tif (w3d_shroud_rect.z > 0.0 && !IN_SHADOW_PASS) {");
+		line("\t\tvec3 shroud_world = (INV_VIEW_MATRIX * vec4(v_vpos, 1.0)).xyz;");
+		line("\t\tw3d_shroud = textureLod(w3d_shroud_tex, (vec2(shroud_world.x, -shroud_world.z) - w3d_shroud_rect.xy) / w3d_shroud_rect.zw, 0.0);");
+		line("\t\tif (w3d_shroud.a <= 0.0) { discard; }");
+		if (k.Vegetation)
+		{
+			line("\t\ta *= w3d_shroud.a;");
+			line("\t\tif (w3d_shroud.a < 1.0 && a < 95.5 / 255.0) { discard; }");
+		}
+		line("\t}");
+	}
+	if (k.AlphaTest)
+	{
+		line(std::string("\tif (") + (k.AlphaTestLessEqual ? "a > w3d_alpha_ref" : "a < w3d_alpha_ref") + ") { discard; }");
+	}
+
+	// Build true unlit gamma albedo (no 2006 Gouraud baking!).
+	line("\tvec3 base = " + std::string(k.Texturing ? "t0.rgb;" : "vec3(1.0);"));
+	if (!k.Vegetation && !k.SimpleFx && k.PriGradient != W3D_GRADIENT_DISABLE)
+	{
+		line("\tbase *= clamp(pd.rgb, vec3(0.0), vec3(1.0)) * vc.rgb;");
+	}
+	else if (k.Vegetation)
+	{
+		line("\tbase *= vc.rgb;");
+	}
+	if (k.Tex[1] && k.Texturing && !houseColor && k.DetailColor != W3D_DETAILCOLOR_DISABLE)
+	{
+		line("\t{ vec4 l = vec4(base, a); vec4 o = t1; base = clamp(" + detailColorExpr(k.DetailColor) + ", 0.0, 1.0); }");
+	}
+	if (houseColor)
+	{
+		line(k.HouseColorBaked ? "\t{" : "\tif (hc_on) {");
+		line("\t\tbase = mix(base, hc.rgb, hc.a);");
+		line("\t}");
+	}
+
+	line("\tvec3 wpos = (INV_VIEW_MATRIX * vec4(v_vpos, 1.0)).xyz;");
+	line("\tvec3 wnrm = normalize(v_wnrm);");
+	line(std::string("\tbase = gfx_apply_snow_dust(base, wpos, wnrm, gfx_snow_dust * ") + (k.Skin ? "0.22" : "0.82") + ");");
+	line("\tvec3 base_lin = w3d_to_linear(clamp(base, 0.0, 1.0));");
+
+	// Per-texel PBR properties + synthesized multi-scale normal/height/AO + hardware-mipmapped micro-detail grain!
+	line("\tfloat pbr_r; float pbr_m; vec3 pbr_em;");
+	line(std::string("\tgfx_classify_w3d_surface(base, base, w3d_spec_color, w3d_shininess, pe, ") +
+		(k.NormalMap ? "true" : "false") + ", " + (k.Vegetation ? "true" : "false") + ", " + (k.Skin ? "true" : "false") + ", pbr_r, pbr_m, pbr_em);");
+	line("\tfloat pbr_ao = mix(" + std::string(k.Vegetation ? "0.72" : "0.68") + ", 1.0, smoothstep(0.04, 0.38, gfx_luma(base)));");
+
+	if (k.Tex[0] && !k.Vegetation)
+	{
+		if (k.Fx && k.NormalMap && k.Tangents)
+		{
+			line("\tvec3 nt = textureGrad(w3d_normal, epbr_uv0, epbr_uv0_dx, epbr_uv0_dy).rgb * 2.0 - 1.0;");
+			line("\tnt.xy *= w3d_bump;");
+			line("\tnt = normalize(nt);");
+			line("\tvec3 base_vn = normalize(-BINORMAL * nt.x - TANGENT * nt.y + v_vnrm * nt.z);");
+		}
+		else
+		{
+			line("\tvec3 base_vn = normalize(v_vnrm);");
+		}
+		// Build a UV-aligned cotangent frame outside the branch so synthesized normals & micro-detail
+		// always align strictly with diffuse +u/+v axes on both classic and FX meshes.
+		line("\tmat3 epbr_uv_tbn = gfx_cotangent_frame(base_vn, v_vpos, epbr_uv0);");
+		line("\tvec3 pbr_vn = base_vn;");
+		line("\tif (w3d_epbr_has_maps > 0.5) {");
+		line("\t\tvec4 synth_nh = textureGrad(w3d_epbr_nrmh, epbr_uv0, epbr_uv0_dx, epbr_uv0_dy);");
+		line("\t\tvec4 synth_orm = textureGrad(w3d_epbr_orm, epbr_uv0, epbr_uv0_dx, epbr_uv0_dy);");
+		line("\t\tvec2 snxy = synth_nh.rg * 2.0 - 1.0;");
+		line("\t\tvec3 synth_nt = normalize(vec3(snxy * " + std::string((k.Fx && k.NormalMap && k.Tangents) ? "0.28" : "1.0") + ", sqrt(max(1.0 - dot(snxy, snxy), 0.08))));");
+		// Sample fine high-frequency hardware-mipmapped micro-detail atlas matching this texel's material class.
+		line("\t\tfloat det_layer = floor(synth_orm.b * 3.0 + 0.5);");
+		line("\t\tfloat det_tile = " + std::string(k.Skin ? "12.0" : "16.0") + ";");
+		line("\t\tfloat det_w = smoothstep(380.0, 75.0, epbr_cam_d) * gfx_enhanced_detail;");
+		line("\t\tvec3 det_nt; float det_h; float det_rd;");
+		line("\t\tgfx_sample_detail_grain(epbr_uv0 * det_tile, epbr_uv0_dx * det_tile, epbr_uv0_dy * det_tile, det_layer, det_nt, det_h, det_rd);");
+		line("\t\tvec3 det_scaled = normalize(vec3(det_nt.xy * (" + std::string(k.Skin ? "0.16" : "0.26") + " * det_w), max(det_nt.z, 0.35)));");
+		line("\t\tvec3 final_nt = gfx_blend_rnm(synth_nt, det_scaled);");
+		line("\t\tpbr_vn = normalize(epbr_uv_tbn * final_nt);");
+		// Blend synthesized per-texel roughness & metallic cleanly with subtle close-up micro-grain!
+		line("\t\tpbr_r = clamp(mix(pbr_r, synth_orm.r, 0.78) + det_rd * (0.07 * det_w), 0.14, 0.96);");
+		line("\t\tpbr_m = clamp(mix(pbr_m, synth_orm.g, 0.75), 0.0, 0.92);");
+		line("\t\tpbr_ao = clamp(min(pbr_ao, mix(0.72, 1.0, synth_nh.a)) * mix(1.0, mix(0.95, 1.03, det_h), det_w), 0.52, 1.0);");
+		line("\t\tbase_lin = max(base_lin * mix(1.0, mix(0.96, 1.04, det_h), det_w * 0.65), vec3(0.0));");
+		line("\t} else {");
+		if (k.Fx && k.NormalMap && k.Tangents)
+		{
+			line("\t\tpbr_vn = gfx_cotangent_bump(v_vpos, base_vn, gfx_luma(base), 0.14 * gfx_enhanced_detail);");
+		}
+		else
+		{
+			line(std::string("\t\tpbr_vn = gfx_cotangent_bump(v_vpos, base_vn, gfx_luma(base), ") +
+				(k.Skin ? "0.38" : "0.36") + " * gfx_enhanced_detail);");
+		}
+		line("\t}");
+	}
+	else if (k.Vegetation)
+	{
+		line("\tvec3 up_vn = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);");
+		line("\tvec3 soft_vn = normalize(mix(v_vnrm, up_vn, 0.28));");
+		line("\tvec3 pbr_vn = gfx_cotangent_bump(v_vpos, soft_vn, gfx_luma(base), 0.16 * gfx_enhanced_detail);");
+	}
+	else
+	{
+		line("\tvec3 pbr_vn = gfx_cotangent_bump(v_vpos, v_vnrm, gfx_luma(base), 0.42 * gfx_enhanced_detail);");
+	}
+
+	line("\tNORMAL = pbr_vn;");
+	line("\tROUGHNESS = pbr_r;");
+	line("\tMETALLIC = pbr_m;");
+	line("\tSPECULAR = " + std::string(k.Vegetation ? "0.24;" : (k.Skin ? "0.52;" : "0.38;")));
+	line("\tAO = pbr_ao;");
+	line("\tAO_LIGHT_AFFECT = 0.35;");
+
+	const bool selfUnlit = k.SimpleFx || k.PriGradient == W3D_GRADIENT_DISABLE;
+	if (selfUnlit)
+	{
+		line("\tvec3 self_col = w3d_to_linear(clamp(base * " + std::string(k.SimpleFx ? "clamp(pe, 0.0, 1.0)" : "vec3(1.0)") + ", 0.0, 1.0));");
+		line("\tALBEDO = self_col * 0.18;");
+		line("\tEMISSION = self_col * (1.25 + 1.45 * gfx_night_factor) + pbr_em;");
+	}
+	else
+	{
+		line("\tALBEDO = base_lin;");
+		line("\tEMISSION = pbr_em;");
+	}
+	if (k.Vegetation)
+	{
+		// Real native Godot 4.7 backlit subsurface scattering through tree & shrub canopies.
+		line("\tBACKLIGHT = base_lin * vec3(0.55, 0.68, 0.28) * (1.0 - 0.72 * gfx_night_factor);");
+	}
+	// Apply drawable tint (hit flash, heal shimmer, frost/poison tint).
+	line("\tEMISSION += max(v_tint, vec3(0.0)) * base_lin * 1.4;");
+	line("\tALBEDO *= clamp(vec3(1.0) + min(v_tint, vec3(0.0)), vec3(0.25), vec3(1.0));");
+
+	// Fog-of-war dim & object shroud.
+	line(objectShroud ? "\tfloat vis_mul = v_instance.y * w3d_shroud.r;" : "\tfloat vis_mul = v_instance.y;");
+	line("\tALBEDO *= vis_mul;");
+	line("\tEMISSION *= vis_mul;");
+	if (k.Vegetation)
+	{
+		line("\tBACKLIGHT *= vis_mul;");
+	}
+
+	// Selection decals & targeting radius cursor on walkable wall tops & bridges (always crisp above shadows).
+	line("\tbool sel_up = wnrm.y >= SEL_WALL_MIN_UP;");
+	line("\tvec3 sel_at = vec3(wpos.x, -wpos.z, wpos.y);");
+	if (k.Vegetation) line("\tvec4 sela = vec4(0.0);");
+	else line(std::string("\tvec4 sela = sel_up ? sel_alpha_projected_at(sel_at, ") + (k.SelectionDecals ? "true" : "false") + ", true, clamp(base, 0.0, 1.0)) : vec4(0.0);");
+	if (k.SelectionDecals) line("\tvec4 sel = sel_up ? sel_merge_at(sel_at, true) : vec4(0.0);");
+	else line("\tvec4 sel = vec4(0.0);");
+	line("\tif (sela.a > 0.0 || any(greaterThan(sela.rgb, vec3(0.0)))) { ALBEDO *= (1.0 - sela.a); EMISSION += w3d_to_linear(clamp(sela.rgb, 0.0, 1.0)); }");
+	line("\tif (sel.a > 0.0) { ALBEDO *= (1.0 - sel.a); EMISSION = mix(EMISSION, w3d_to_linear(clamp(sel.rgb, 0.0, 1.0)), sel.a); }");
+	line("\tvec4 cursor = sel_up ? radius_cursor_sample(sel_at.xy) : vec4(0.0);");
+	line("\tif (cursor.a > 0.0) {");
+	line("\t\tif (radius_cursor_params.y > 0.5) { ALBEDO *= (1.0 - cursor.a); EMISSION = mix(EMISSION, w3d_to_linear(cursor.rgb), cursor.a); }");
+	line("\t\telse { EMISSION += w3d_to_linear(cursor.rgb) * cursor.a; }");
+	line("\t}");
+	line("}");
+	return c;
+}
+} // namespace
+
 std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy samplers)
 {
+	const bool alphaOverridePre = (k.AlphaOverride || k.OpaqueFade) && k.Blend == W3D_GODOT_BLEND_OPAQUE;
+	if (k.EnhancedPbr && !k.OcclusionPass && k.Blend == W3D_GODOT_BLEND_OPAQUE && !alphaOverridePre)
+	{
+		return generateEnhancedPbrW3DShader(k, samplers);
+	}
 	std::string c;
 	auto line = [&](const std::string &s) { c += s; c += "\n"; };
 	// Godot 4.7.2 Forward+: shared anisotropic-repeat uses Metal slot 17, even with one texture.
@@ -206,6 +669,8 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	const bool shadowReceiver = !k.OcclusionPass && k.Blend == W3D_GODOT_BLEND_OPAQUE && !alphaOverride;
 	// lane SELWALL-1: only an opaque surface of its own (an occlusion pass or a translucent drawable's surface draws no decal)
 	const bool selectionDecals = k.SelectionDecals && shadowReceiver;
+	const bool additiveEnhanced = !k.OcclusionPass &&
+		(k.Blend == W3D_GODOT_BLEND_ADD || k.Blend == W3D_GODOT_BLEND_ADD_ALPHA || k.Blend == W3D_GODOT_BLEND_APPROX_ADD);
 	if (k.OcclusionPass)
 	{
 		// lane OCCLUDE-1: drawn in the transparent pass after the opaque scene; writes no depth
@@ -217,7 +682,6 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	else if (shadowReceiver)
 	{
 		mode("ambient_light_disabled");
-		mode("specular_disabled");
 	}
 	else
 	{
@@ -236,6 +700,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("stencil_mode read, write, compare_less, " + std::to_string(W3D_OCCLUSION_STENCIL_DONE) + ";");
 	}
 	if (shadowReceiver) line("#include \"res://shaders/object_shadow.gdshaderinc\"");
+	if (shadowReceiver || additiveEnhanced) line("#include \"res://shaders/enhanced_pbr.gdshaderinc\"");
 	if (shadowReceiver) line("instance uniform bool w3d_receive_shadows : instance_index(1) = false;");
 	if (shadowReceiver) line("#include \"res://shaders/selection_decals.gdshaderinc\""); // lane SELWALL-1
 	if (shadowReceiver) line("#include \"res://shaders/radius_cursor.gdshaderinc\"");
@@ -888,6 +1353,35 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		// after the fog: the effect multiplies its own output, the material pass what the frame buffer holds
 		line(k.Vegetation ? "\tcur.rgb = cur.rgb * w3d_shroud.r;" : "\tcur.rgb = clamp(cur.rgb, 0.0, 1.0) * w3d_shroud.r;");
 	}
+	if (shadowReceiver)
+	{
+		// Enhanced-only presentation pass (gfx_enhanced > 0.5): snow dusting, cotangent micro-bump / normal-map
+		// G-buffer normals, PBR roughness/metallic classification, foliage translucency, and selective HDR glow.
+		line("\tvec3 gfx_em = vec3(0.0);");
+		line("\tif (gfx_enhanced > 0.5) {");
+		line("\t\tvec3 gfx_wpos = (INV_VIEW_MATRIX * vec4(v_vpos, 1.0)).xyz;");
+		line("\t\tvec3 gfx_wnrm = normalize(v_wnrm);");
+		line("\t\tcur.rgb = gfx_apply_snow_dust(cur.rgb, gfx_wpos, gfx_wnrm, gfx_snow_dust);");
+		if (k.Vegetation)
+		{
+			line("\t\tcur.rgb += gfx_foliage_sss(t0.rgb, gfx_wnrm, v_wview) * gfx_enhanced_detail;");
+		}
+		line(std::string("\t\tfloat gfx_r; float gfx_m; gfx_classify_w3d_surface(t0.rgb, cur.rgb, w3d_spec_color, w3d_shininess, w3d_emissive, ") +
+			(k.NormalMap ? "true" : "false") + ", " + (k.Vegetation ? "true" : "false") + ", " + (k.Skin ? "true" : "false") + ", gfx_r, gfx_m, gfx_em);");
+		if (k.Fx && k.NormalMap && k.Tangents)
+		{
+			line("\t\tvec3 gfx_base_vn = normalize(-BINORMAL * nt.x - TANGENT * nt.y + NORMAL * nt.z);");
+			line("\t\tvec3 gfx_vn = gfx_cotangent_bump(v_vpos, gfx_base_vn, gfx_luma(t0.rgb), 0.16 * gfx_enhanced_detail);");
+		}
+		else
+		{
+			line(std::string("\t\tvec3 gfx_vn = gfx_cotangent_bump(v_vpos, v_vnrm, gfx_luma(t0.rgb), ") +
+				(k.Vegetation ? "0.18" : (k.Skin ? "0.48" : "0.38")) + " * gfx_enhanced_detail);");
+		}
+		line("\t\tGFX_ROUGH = gfx_r; GFX_METAL = gfx_m; GFX_SPEC = 0.38; GFX_NRM = gfx_vn;");
+		line(objectShroud ? "\t\tgfx_em *= v_instance.y * w3d_shroud.r;" : "\t\tgfx_em *= v_instance.y;");
+		line("\t}");
+	}
 	// the D3D9 frame buffer saturates; the gamma space result is handed to Godot as linear (sRGB-encoded again on output)
 	// RENDER-3 (S-831): a blended surface draws in the transparent pass, which composites in retail's gamma space (GodotGammaComposite.h): it
 	// hands over the gamma value itself; an opaque one is converted once here
@@ -907,7 +1401,9 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		// only where the surface faces up (SEL_WALL_MIN_UP: the walkable top, a ramp, a stair's tread; not the wall's side faces)
 		line("\tbool sel_up = normalize(v_wnrm).y >= SEL_WALL_MIN_UP;");
 		line("\tvec3 sel_at = vec3(sel_world.x, -sel_world.z, sel_world.y);");
-		line(std::string("\tvec4 sela = sel_up ? sel_alpha_projected_at(sel_at, ") + (selectionDecals ? "true" : "false") + ", true, clamp(cur.rgb, 0.0, 1.0)) : vec4(0.0);");
+		// Upward-facing leaves are not raised ground. Keep claims on the terrain below trees and shrubs.
+		if (k.Vegetation) line("\tvec4 sela = vec4(0.0);");
+		else line(std::string("\tvec4 sela = sel_up ? sel_alpha_projected_at(sel_at, ") + (selectionDecals ? "true" : "false") + ", true, clamp(cur.rgb, 0.0, 1.0)) : vec4(0.0);");
 		if (selectionDecals) line("\tvec4 sel = sel_up ? sel_merge_at(sel_at, true) : vec4(0.0);");
 		else line("\tvec4 sel = vec4(0.0);");
 		line("\tvec3 sel_ground = ALBEDO;");
@@ -952,6 +1448,11 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		break;
 	case W3D_GODOT_BLEND_NONE: break;
 	}
+	if (additiveEnhanced)
+	{
+		// Enhanced-only: gently push additive flames, hero auras, and ice magic over 1.0 for selective HDR bloom.
+		line("\tif (gfx_enhanced > 0.5) { ALBEDO *= 1.0 + 0.65 * gfx_enhanced_detail; }");
+	}
 	if (shadowReceiver)
 	{
 		line("\tv_shadow_color = sel_shadow;");
@@ -959,13 +1460,19 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\tfloat shadow_enabled = w3d_receive_shadows ? w3d_shadow.w : 0.0;");
 		// The overlays remain above object shadows, as on terrain.gdshader.
 		line("\tEMISSION = ALBEDO - sel_ground * sel_keep * shadow_enabled;");
+		line("\tif (gfx_enhanced > 0.5) { EMISSION += gfx_em * gfx_enhanced_detail; }");
 		line("\tALBEDO = vec3(sel_keep * shadow_enabled);");
 	}
 	line("}");
 	if (shadowReceiver)
 	{
 		line("void light() {");
-		line("\tif (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += shadow_to_linear(v_shadow_color * mix(w3d_shadow.rgb, vec3(1.0), ATTENUATION) + v_shadow_over);");
+		line("\tif (LIGHT_IS_DIRECTIONAL) {");
+		line("\t\tDIFFUSE_LIGHT += shadow_to_linear(v_shadow_color * mix(w3d_shadow.rgb, vec3(1.0), ATTENUATION) + v_shadow_over);");
+		line("\t\tif (gfx_enhanced > 0.5) SPECULAR_LIGHT += gfx_pbr_sun_spec(NORMAL, VIEW, LIGHT, shadow_to_linear(v_shadow_color), GFX_ROUGH, GFX_METAL, LIGHT_COLOR, ATTENUATION) * gfx_enhanced_detail;");
+		line("\t} else if (gfx_enhanced > 0.5) {");
+		line("\t\tSPECULAR_LIGHT += gfx_pbr_local_light(NORMAL, VIEW, LIGHT, shadow_to_linear(v_shadow_color), GFX_ROUGH, GFX_METAL, LIGHT_COLOR, ATTENUATION);");
+		line("\t}");
 		line("}");
 	}
 	return c;

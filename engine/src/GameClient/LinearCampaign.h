@@ -60,6 +60,9 @@
 // GameLogic/CampaignCarryover.h).
 #pragma once
 
+#include "Common/GameEdition.h"
+
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -84,20 +87,25 @@ struct LinearCampaign
 	std::string overallIntroMovie;            ///< +0x8 OverallCampaignIntroMovie
 	std::vector<std::string> carryoverUnits;  ///< +0xC CarryoverUnit
 	std::vector<LinearCampaignMission> missions; ///< +0x18 Mission, in file order
+	std::optional<GameEdition> sourceEdition; ///< the mounted data edition whose subsystem legend loaded this campaign; empty for BFME1
 };
 
 class LinearCampaignManager
 {
 public:
 	void registerBlock(INIBlockRegistry &registry);
+	void setEdition(std::optional<GameEdition> edition) { m_edition = edition; }
+	std::optional<GameEdition> edition() const { return m_edition; }
 	void parseLinearCampaign(INI *ini); ///< RW 0x5ECCB9
 	const LinearCampaign *find(const std::string &name) const; ///< RW 0x5EB010 (case-insensitive)
+	std::vector<std::string> availableNames() const; ///< value snapshot of campaign names belonging to m_edition
 	const std::vector<LinearCampaign> &campaigns() const { return m_campaigns; }
 	// the campaign flow's stops (S-1360 progress / CampaignMenu, S-1364 the bonus unlock and the fade-up)
 	static std::vector<std::string> stopLines();
 
 private:
 	std::vector<LinearCampaign> m_campaigns;
+	std::optional<GameEdition> m_edition;
 };
 
 // the manager the LinearCampaign block fills (RetailObjectWorld installs its own); nullptr when none

@@ -4,10 +4,26 @@
 #include "Common/Thing/RwGrammar.h"
 
 #include "Common/AsciiString.h"
+#include "Common/INIException.h"
+#include "Common/IniEditionRules.h"
 #include "Common/INI/Msvcr71Real.h"
 
 #include <cstdio>
 #include <stdexcept>
+
+namespace
+{
+// A ThreatBreakdown's AIKindOf (RW 0x8ED575, BFME2 0x8E8E57). The grammar keeps the line raw and the AI reads it later, outside the INI load; a kind RotWK
+// added to the list must stop BFME2 1.06's data here, as in its own parser (Common/IniEditionRules.h)
+constexpr unsigned kAIKindOfFn = 0x8ED575;
+void parseAIKindOfLine(INI *ini, void *, void *, const void *)
+{
+	if (!IniEditionRules::loadHasListName("INFANTRY", ini->getNextAsciiString().c_str()))
+	{
+		throw INIException(2, "invalid AI_KINDOF\n");
+	}
+}
+} // namespace
 
 RwGrammar::RwGrammar(const RwBinaryData &data)
 	: m_data(data)
@@ -32,7 +48,7 @@ RwGrammar::RwGrammar(const RwBinaryData &data)
 			switch (f.kind)
 			{
 				case RwFunction::Line:
-					fp.parse = &RwGrammar::parseLine;
+					fp.parse = r.fn == kAIKindOfFn ? &parseAIKindOfLine : &RwGrammar::parseLine;
 					break;
 				case RwFunction::Block:
 					fp.parse = &RwGrammar::parseBlock;

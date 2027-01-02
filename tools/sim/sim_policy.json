@@ -13,7 +13,6 @@
   "SimMath::sind",
   "SimMath::cosf32",
   "SimMath::sinf32",
-  "SimMath::atanDetUnit",
   "SimMath::acosDet"
  ],
  "excluded": [
@@ -266,7 +265,7 @@
   },
   {
    "glob": "src/GameClient/TerrainRoads.cpp",
-   "reason": "road geometry: rendering"
+   "reason": "road geometry: rendering. The logic's bridges (GameLogic/Map/LogicBridge) read the Bridge blocks it scans: names, a count and one height read by Msvcr71Real, no arithmetic"
   },
   {
    "glob": "src/GameClient/WaterGeometry.cpp",

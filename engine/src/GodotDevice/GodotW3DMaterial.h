@@ -40,6 +40,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -107,6 +108,9 @@ struct W3DTextureCache
 	int64_t HouseBytes = 0;
 	void rememberHouseSource(const std::string &path, const HouseSource &source);
 	std::size_t SweepAt = 256; // Export_Texture drops the dead entries when Entries reaches this size
+	// Fast archive-byte content hashes (keyed by Texture2D instance id) so Enhanced PBR warm-cache
+	// hits never stall Vulkan with GPU-to-CPU ImageTexture::get_image() readbacks.
+	std::unordered_map<uint64_t, uint64_t> SourceHashes;
 };
 
 // What sets two surfaces' materials apart in the picture, "" when nothing does: the shader without its vertex layout, the textures and the colours.
@@ -146,6 +150,13 @@ public:
 	// W3DFloorDraw: the surfaces this factory builds belong to a floor model, drawn with the floor buffer's state (W3D_Apply_Floor_State); off by default
 	void Set_Floor(bool on) { Floor = on; }
 	bool Is_Floor() const { return Floor; }
+	// Enhanced-only presentation mode: emit native Godot 4.7 Forward+ PBR spatial shaders for opaque surfaces built by this factory.
+	// Scoped per factory so Apt View3D UI previews and Original mode stay 100% untouched retail D3D9.
+	void Set_Enhanced_Pbr(bool on) { EnhancedPbr = on; }
+	bool Is_Enhanced_Pbr() const { return EnhancedPbr; }
+	// Synthesize (or load from local user cache) multi-scale tangent normal/height/AO, roughness/metallic/class,
+	// and optional 2x upscaled albedo for an Enhanced PBR W3D material; restores exact original diffuse when disabled.
+	void Apply_Enhanced_Pbr_Maps(const Ref<ShaderMaterial> &mat, const W3DShaderKey &key, bool enabled);
 	// RW 0x531C77 applied to the texture `name` (its A8R8G8B8 texels; another format stays as it is, as retail's switch leaves it), then mipmaps; cached
 	// by "#<path>#<kind>&<c0>&<c1>&<c2>" (retail names the new texture "#<texture>#<options>", RW 0x54BDE0). Invalid when the texture is missing.
 	Ref<Texture2D> Recolored_House_Texture(const std::string &name, const HouseColorParams &params, std::vector<std::string> &errors, std::vector<std::string> &notes);
@@ -207,6 +218,7 @@ private:
 	bool ObjectShroud = false;
 	bool ParticleMaterial = false;
 	bool Floor = false;
+	bool EnhancedPbr = false;
 	// Shared entries live while a requesting factory owns them; the process lookup
 	// holds weak pointers and cannot keep GPU resources alive at shutdown.
 	std::vector<std::shared_ptr<const Ref<Shader>>> ShaderOwners;
@@ -214,6 +226,15 @@ private:
 	std::map<std::string, Ref<Texture2D>> Textures; // by virtual path
 	std::map<std::string, std::string> PackedHouseTextureNotes; // retain S-1482 on cache hits
 	std::map<std::string, std::string> PackedTextureNotes; // retain S-1482 on cache hits
+	struct EnhancedPbrTextures
+	{
+		Ref<Texture2D> NrmHeightAo;
+		Ref<Texture2D> OrmClass;
+		Ref<Texture2D> UpscaledAlbedo;
+	};
+	std::unordered_map<uint64_t, EnhancedPbrTextures> EnhancedPbrCache;
+	std::unordered_map<uint64_t, EnhancedPbrTextures> EnhancedPbrByTexKey;
+	std::unordered_map<uint64_t, uint64_t> LocalSourceHashes;
 	std::vector<std::string> TextureErrors;
 };
 

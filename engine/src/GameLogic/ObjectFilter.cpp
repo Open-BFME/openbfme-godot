@@ -6,6 +6,7 @@
 #include "GameLogic/ObjectFilter.h"
 
 #include "Common/AsciiString.h"
+#include "Common/IniEditionRules.h"
 
 #include <cstring>
 
@@ -48,13 +49,14 @@ bool eqNoCase(const std::string &a, const char *b)
 	return AsciiStringUtil::compareNoCase(a.c_str(), b) == 0;
 }
 
-// RW 0x6AAD1A: stricmp over TheKindOfNames, -1 when absent.
+// RW 0x6AAD1A (BFME2 0x6AA2F9): stricmp over TheKindOfNames, -1 when absent. A kind RotWK added is absent from BFME2 1.06's list, so there its
+// name is an object's name, as any other word
 int kindOfIndex(const char *name)
 {
 	const char *const *names = KindOfTokens::names(); // lane MODS-3: the table in force
 	for (int i = 0; names[i]; ++i)
 	{
-		if (AsciiStringUtil::compareNoCase(names[i], name) == 0)
+		if (AsciiStringUtil::compareNoCase(names[i], name) == 0 && IniEditionRules::loadHasListName(names[0], names[i]))
 		{
 			return i;
 		}

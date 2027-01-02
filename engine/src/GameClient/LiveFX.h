@@ -43,6 +43,7 @@
 #include "GameClient/BuffDraw.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/FXPlayback.h"
+#include "GameClient/LaserUpdate.h"
 #include "GameClient/ParticleBoneFollow.h"
 #include "GameLogic/FXEvents.h"
 
@@ -56,7 +57,7 @@ class LiveGame;
 class WW3DAssetManager;
 class Object;
 
-class LiveFX : public FXEventSink, public FXPlaybackWorld, public DrawableFXHost
+class LiveFX : public FXEventSink, public FXPlaybackWorld, public DrawableFXHost, private LaserUpdate::Client
 {
 public:
 	// installs itself as the logic's sink, the drawables' FX host and the playback's world; the destructor uninstalls. Both must outlive it.
@@ -106,6 +107,10 @@ public:
 	bool turnOffBuff(const FXObject &obj, int type) override;
 	bool tintDrawable(const FXObject &obj, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency,
 		float amplitude) override; ///< lane TINT-1
+	// a Laser nugget's laser (RW 0x5DFC2E / 0x5DFD29): a drawable of the template with no object, run by its LaserUpdate once per client frame until that ends it
+	bool laser(const std::string &laserTemplate, const FXObject *parent, const Coord3D *start, const Coord3D *end, const FXObject *secondary) override;
+	void clientStep() override;
+	const std::vector<DrawableID> &lasers() const { return m_lasers; }
 	// every model the FXLists' BuffNuggets can show, once each, for the load; a template turnOnBuff would refuse is left out (it reports it at its use)
 	std::vector<std::string> buffModelNames();
 	// lane FX-4: the ViewShake calls the effects made (W3DView::shake RW 0x486D86 with the client stream's angle), for the view: the HUD takes them before its
@@ -138,6 +143,7 @@ public:
 		std::map<std::string, unsigned long long> played;   ///< FXLists played, per site (logic sites, "EnteringStateFX")
 		std::map<std::string, unsigned long long> skipped;  ///< calls not played, per reason ("no drawable", "suspended", ...)
 		std::set<std::string> missingFXLists;               ///< names the FXList store does not hold (retail rejects them at parse time)
+		std::set<std::string> laserErrors;                  ///< Laser nuggets that made no laser: no such template, or one without a LaserUpdate (retail: silent)
 		std::set<std::string> unresolvedParticleSystems;    ///< ParticleSysBone systems the FXParticleSystem store does not hold (RW 0x73AECB: NULL, not played)
 		unsigned long long fireFXAtBone = 0;                ///< fire FX played at a barrel's fire FX bone
 		unsigned long long fireFXOnObject = 0;              ///< fire FX played through doFXObj (no draw module took it)
@@ -199,7 +205,18 @@ private:
 	void frameEvents(Drawable &d, size_t entryIndex, const DrawEntry &e, FrameEventMap::iterator &pos);
 	void fireFrameEvent(Drawable &d, const FXEventInfo &ev, const RenderObjPrototype *model);
 
+	// LaserUpdate::Client
+	std::uint32_t laserFrame() const override { return m_playback.clientFrame(); }
+	FXParticleSystem::ParticleSystemManager &laserParticleSystems() override { return m_playback.particles(); }
+	const FXParticleSystem::ParticleSystemTemplate *laserParticleTemplate(const std::string &name) override;
+	bool laserLogicBone(std::uint32_t parentObject, const std::string &bone, bool onTurret, Coord3D &out) override;
+	bool laserDrawablePosition(std::uint32_t drawable, Coord3D &out) override;
+	bool laserDrawableBone(std::uint32_t drawable, const std::string &bone, Coord3D &out) override;
+	bool laserObjectHeight(std::uint32_t drawable, float &out) override;
+	bool drawableBoneWorldMatrix(const Drawable &d, const std::string &boneName, Matrix3D &out); ///< RW 0x672B5B
+
 	LiveGame &m_game;
+	std::vector<DrawableID> m_lasers; ///< the lasers' drawables, oldest first
 	int m_mapWeather = 0; ///< lane WEATHER-1: the map's WorldInfo weather (GameLogicSettings::snowy), read at construction (the logic is idle then)
 	FXPlayback &m_playback;
 	ClientBuffs m_buffs;                 // lane SPELL-4

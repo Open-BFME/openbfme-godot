@@ -43,7 +43,12 @@ TEST_CASE("siege1 attack retail: Isengard's battering ram breaks Helm's Deep's m
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): first damage 249 -> 248
 	// pin: lane WALLMELEE-1 (adjustToMeleeDestination RW 0x6EEBC1 searches the destination's layer for the unit, RW 0x680A75: the approach point beside the gate, moved by 5 in x and y for the even footprint (RW 0x6EE62D), falls in a side cell of HelmsDeepGatehouseRight's ramp, layer 0x10 (RW 0x93527F), whose layer RW 0x6EE600 answers with no height test; the spiral's first cell is (269, 263) on that ramp, about 187 high, where the ground-layer search refused every cell. That goal is out of reach: FindClosestPath (RW 0x6FB869) moves the unit about 40 toward it before the attack falls back to a path to the gate itself, as on main, so it reaches the gate later; measured once on the merged tree, with that one rule switched off main's frames come back, the lane's other rules switched off change nothing, #220's goal layer switched back changes nothing): the ram gives way inside the gate (5.4; main: at 20.4) and strikes from 48.4 (main: 67.7); first damage 248 -> 288, death 315 -> 354
 	// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b): first damage 288 -> 277
-	CHECK(r.firstHit == 277); // the drive round to the causeway, then the PreAttackDelay
+	// pin: accuracy/simmath-terrain-geometry (the closest-enemy search measures to the target's 2D bounding circle: type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0, pushed at
+	// RW 0x700A9B / BFME2 0x6FF43F; the AI defender's fights and the random stream move; with that one caller switched back the old frames hold): first damage 277 -> 284
+	// pin: accuracy/construction-dozer-action: two rules move this file's values: a castle makes its parts with the plots' own function, RW 0x858701 / BFME2 0x85569D, whose draws at the game start shift the random stream, and the AI defender's idle builder turns towards its unfinished building
+	// (RW 0x857DEA / BFME2 0x854D6C). With these two switched back the old values hold: first damage 284 -> 285
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): first damage 285 -> 283, death 351 -> 349
+	CHECK(r.firstHit == 283); // the drive round to the causeway, then the PreAttackDelay
 	CHECK(r.healthAfterFirst == 3000.0f); // ISENGARD_BATTERINGRAM_DAMAGE 1000, the gate's armour full
 	// merge queue q27: death 335 -> 366, GATEPUSH-1 (the gate repels the units colliding with it when it opens or closes, RepelCollidingUnits; measured
 	// at each merge point)
@@ -51,7 +56,10 @@ TEST_CASE("siege1 attack retail: Isengard's battering ram breaks Helm's Deep's m
 	// merge queue q32 (#159's ramp cells (RW 0x93527F: Helm's Deep's ramps meet the ground and the wall tops only at their two ends) move the AI defender and the random stream; measured once on the merged tree, the change appears at #159's merge point): death 364 -> 359
 	// pin: #207 (ClassifyWall's edge pass RW 0x936686 .. 0x936811: the wall tops' rims refuse every locomotor, the closest height layer RW 0x9362A3, every ramp stamped again newest first RW 0x935BFF; routes and the random stream move at Helm's Deep), measured once on the merged tree and at each merge point (#211, QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it): death 355 -> 315
 	// pin: #712 (as above): death 354 -> 343
-	CHECK(r.deathFrame == 343);
+	// pin: accuracy/simmath-terrain-geometry (as above): death 343 -> 350
+	// pin: accuracy/construction-dozer-action (as above): death 350 -> 351
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): death 351 -> 349
+	CHECK(r.deathFrame == 349);
 	CHECK(r.dead);
 }
 
@@ -68,8 +76,12 @@ TEST_CASE("siege1 attack retail: the battering ram hits a Helm's Deep wall with 
 	// target); the approximate search stopped short of it, in reach at the causeway's foot, the exact one drives up the ramp: first damage 43 -> 397, the wall's
 	// health after 600 frames 1 -> 3500 (no longer down to its ImmortalBody floor in the window)
 	// pin: #712 (as above): first damage 397 -> 392
-	CHECK(r.firstHit == 392); // lane WARG-1 (FindClosestPath RW 0x6FB869 at the attack path's adjust RW 0x666E51 and computePath's fallback, the unclamped cells RW 0x6E8CE6; measured once on the lane's tree after the archive merge, a CI host): 47 -> 48
+	// pin: accuracy/construction-dozer-action (as above): first hit 392 -> 398
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the attack aims in the order's own frame (RW 0x7486FD / BFME2 0x746D17) and the AI machines' starts draw the generator (RW 0x753755, RW 0x7489B6),
+	// so the ram and the AI defender start and move otherwise: first damage 398 -> 398, health 3500 -> 3500
+	CHECK(r.firstHit == 398); // lane WARG-1 (FindClosestPath RW 0x6FB869 at the attack path's adjust RW 0x666E51 and computePath's fallback, the unclamped cells RW 0x6E8CE6; measured once on the lane's tree after the archive merge, a CI host): 47 -> 48
 	CHECK(r.healthAfterFirst == 5750.0f); // 1000 x SIEGE 25%
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): as above
 	CHECK(r.healthAfter == 3500.0f);
 	CHECK_FALSE(r.dead);
 }
@@ -85,6 +97,8 @@ TEST_CASE("siege1 attack retail: Gondor's trebuchet hits a Helm's Deep wall from
 	// merge queue q31 (#68's ambient wanderers draw from the game's random numbers; measured at each merge point): 16 / 5974.28516 / 5597.16553 -> 17 / 5929.73 / 5557.55
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): first damage 17 -> 16
 	// pin: #712 (as above): first damage 16 -> 15
+	// pin: accuracy/construction-dozer-action (as above): first hit 15 -> 16
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): first hit 16 -> 15
 	CHECK(r.firstHit == 15); // in range at once: no drive, the PreAttackDelay and the stone's flight
 	// lane FBSIM-1 (the scene's computer players build through their dozers, whose sites are now RotWK's phantoms until placed, RW 0x88D272 / 0x88D44F: the shared random stream and the AIs' play move), measured on the lane's tree (a CI host) with the AI defender: 5929.4707 / 5506.29492 -> 5974.28516 / 5597.16553
 	// lane MODCOMPAT-MOD1 (GeometryUpgrade: every object reads its own GeometryInfo, RW Object + 0xA8, for its combat circle and sphere (+ 0xB8 / + 0xBC), partition cells and pathfinder footprint, and the gate's open / closed switch runs the full refresh RW 0x68B244; measured at its commit, a CI host):
@@ -95,7 +109,9 @@ TEST_CASE("siege1 attack retail: Gondor's trebuchet hits a Helm's Deep wall from
 	// merge queue q38 (LOCODIST-1's retail locomotor distance to the goal, RW 0x664127, moves the AI defender and the random stream; measured once on the merged tree and at each merge point, #172 keeps it): 5929.73486 -> 5959.89404
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): 5959.89404 -> 5929.73389
 	// pin: #712 (as above): 5929.73389 -> 5978.55127
-	CHECK(r.healthAfterFirst == 5978.55127f); // the stone's damage (its scatter and splash: PROJ-2)
+	// pin: accuracy/construction-dozer-action (as above): health after the first stone 5978.55127 -> 5929.73389 (its scatter)
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the AI machines' draws (RW 0x753755, RW 0x7489B6) scatter the stones otherwise: 5929.73389 -> 5929.73486
+	CHECK(r.healthAfterFirst == 5929.73486f); // the stone's damage (its scatter and splash: PROJ-2)
 	// merge queue q34 (#161's block search, block zones RW 0x9389A6 and raised branch RW 0x9389CE, gives the siege engine and the AI defender other routes at Helm's Deep;
 	// measured once on the merged tree and at each merge point, SPELLFIX-1 and #160 keep the archive's values): 5565.90918 -> 5530.59473
 	// lane PATH-REBUILD (the found paths rebuilt from their optimised nodes, RW 0x767B0E; a WHEELS_FOUR unit's first leg bent from its facing or reversed, RW 0x766F7F / 0x767800; the AI defender and the random stream move with every unit's lines; measured twice on the lane's tree): 5530.59473 -> 5581.5; with the optimiser's layer rule (RW 0x766532: the causeway's ramp keeps its anchors) 5596.86768
@@ -107,7 +123,9 @@ TEST_CASE("siege1 attack retail: Gondor's trebuchet hits a Helm's Deep wall from
 	// pin: lane VISIONDEF-1 (the vision height bonus with RotWK's ThingTemplate defaults and per-object ground reference, RW 0x73FB7A / 0x69264D: every unit's sight, its targets and the AI's moves change; measured on the lane's tree): 5578.68506 -> 5527.08496
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): 5527.08496 -> 5568.33496
 	// pin: #712 (as above): 5568.33496 -> 5613.49951
-	CHECK(r.healthAfter == 5613.49951f); // with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree): 5596.86768 -> 5547.61523
+	// pin: accuracy/construction-dozer-action (as above): health at the end 5613.49951 -> 5553.60498
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): as above: 5553.60498 -> 5565.17969
+	CHECK(r.healthAfter == 5565.17969f); // with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree): 5596.86768 -> 5547.61523
 }
 
 TEST_CASE("siege1 attack retail: Grond breaks Minas Tirith's gate with its ram (PRIMARY MordorGrondRam, OnlyAgainst BLOCKING_GATE): one blow")
@@ -116,17 +134,27 @@ TEST_CASE("siege1 attack retail: Grond breaks Minas Tirith's gate with its ram (
 	// review prtrko (#220): Grond starts 500 out (was 300). 300 out its centre lands in a Minas Tirith wall-top cell (layer 20, z 104 over the ground 51): the
 	// archive's search tunnelled it onto that top and down a ramp, which bit 17 forbids a CanPathThroughGates = No unit; with #220's same-layer tunnelling (RW
 	// 0x6F9B7E .. 0x6F9C28) it has no path out of the cell, as in RotWK. From 500 it starts on the ground and drives there the whole way
-	const AttackResult r = siegeAttack(*s, kMinasTirith, "Gate", "MordorGrond", false, 500.0f, 900, true);
+	// pin: accuracy/attack-approach-move-ability: the gate stands open on the map, and RotWK lets a MACHINE with CanPathThroughGates = No attack a STRUCTURE only when it has a way to
+	// it (RW 0x68D6B9 .. 0x68D6F1 -> 0x6F5F65 / BFME2 0x6F4B33): the open passage is closed to Grond, so nothing happens to the open gate (test_siege1_gate.cpp).
+	// The blow is the closed gate's now (was: the open gate, one blow in frame 230)
+	const AttackResult open = siegeAttack(*s, kMinasTirith, "Gate", "MordorGrond", false, 500.0f, 900, true);
+	print("MordorGrond, the gate open", open);
+	CHECK(open.ordered);
+	CHECK(open.firstHit == -1);
+	CHECK_FALSE(open.dead);
+	const AttackResult r = siegeAttack(*s, kMinasTirith, "Gate", "MordorGrond", false, 500.0f, 900, true, true);
 	print("MordorGrond", r);
 	CHECK(r.ordered);
 	CHECK(r.target == "MinisGateDoor");
 	CHECK(r.slotAtHit == 0);
 	// pin: #207 (ClassifyWall's edge pass RW 0x936686 .. 0x936811: the wall tops' rims refuse every locomotor, the closest height layer RW 0x9362A3, every ramp stamped again newest first RW 0x935BFF; routes and the random stream move at Helm's Deep), measured once on the merged tree and at each merge point (#211, QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it): first damage 291 -> 206
 	// pin: #220 (the start moved from 300 to 500, above): first damage 206 -> 230
-	CHECK(r.firstHit == 230); // Grond (CanPathThroughGates No) keeps off Minas Tirith's wall and ramp cells (bit 17, lane WALL-2): the longer drive (q26: 297 -> 291)
+	// pin: accuracy/attack-approach-move-ability: the closed gate, from its closing on: 230 -> 261
+	CHECK(r.firstHit == 261); // Grond (CanPathThroughGates No) keeps off Minas Tirith's wall and ramp cells (bit 17, lane WALL-2): the longer drive (q26: 297 -> 291)
 	// pin: #207 (ClassifyWall's edge pass RW 0x936686 .. 0x936811: the wall tops' rims refuse every locomotor, the closest height layer RW 0x9362A3, every ramp stamped again newest first RW 0x935BFF; routes and the random stream move at Helm's Deep), measured once on the merged tree and at each merge point (#211, QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it): death 291 -> 206
 	// pin: #220 (the start moved from 300 to 500, above): death 206 -> 230
-	CHECK(r.deathFrame == 230);
+	// pin: accuracy/attack-approach-move-ability: as above
+	CHECK(r.deathFrame == 261);
 	CHECK(r.dead);
 }
 
@@ -143,7 +171,8 @@ TEST_CASE("siege1 attack retail: Mordor's catapult made inside its MinimumAttack
 	// lane PATH-REBUILD (the found paths rebuilt from their optimised nodes, RW 0x767B0E; a WHEELS_FOUR unit's first leg bent from its facing or reversed, RW 0x766F7F / 0x767800; the AI defender and the random stream move with every unit's lines; measured twice on the lane's tree): 59 -> 57, at the end 2935.87988 -> 2935.84985; with the optimiser's layer rule (RW 0x766532) 56 and 2869.33984
 	// pin: merge queue q49 (DECOMPFIX-1109's FLEECHASE-1: a horde's melee wait state and a lone unit's melee approach give up on a fleeing target, RW 0x7469FD / 0x746F51, so the chase goes on; measured once on the merged tree, the only item): 56 -> 58
 	// pin: #712 (as above): first damage 58 -> 54
-	CHECK(r.firstHit == 54); // merge queue q26: 47 -> 63; lane MODCOMPAT-MOD1 (GeometryUpgrade's own GeometryInfo per object, RW 0x68B244): 63 -> 66
+	// pin: accuracy/attack-approach-move-ability: the attack aims first and its approach plans the way back otherwise (RW 0x7486FD, RW 0x749D46): 54 -> 58
+	CHECK(r.firstHit == 58); // merge queue q26: 47 -> 63; lane MODCOMPAT-MOD1 (GeometryUpgrade's own GeometryInfo per object, RW 0x68B244): 63 -> 66
 	CHECK(r.distAtHit > 150.0f); // tolerance: it fired from outside its minimum range (the drive ends where the attack state's approach puts it: 243.2)
 	// merge queue q26 (the archive's pair rule, SIEGE-1 / test_siege1_gate.cpp): from its backed-off spot most stones are caught before the gate; at frame 600
 	// the gate still stands at 2935.86 (a follow-up: test_siege1_gate.cpp's back-off case)
@@ -164,7 +193,11 @@ TEST_CASE("siege1 attack retail: Mordor's catapult made inside its MinimumAttack
 	// or the geometry overlap from radius 10, instead of the 2D circle) changes which stones of the catapult's splash reach the gate; #391 .. #394 keep it: 2935.83984 -> 2991.98999
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): 2991.98999 -> 2987.96997
 	// pin: #712 (as above): 2987.96997 -> 2925.47998
-	CHECK(r.healthAfter == 2925.47998f); // with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree): 2869.33984 -> 2869.35986; lane FBSIM-1 (the AI defender's phantom sites move the random stream): 2935.85986 -> 2935.87988
+	// pin: the wall tops' rim zones join as CLEAR (the zone descriptor's three type bits, RW 0x937B14): the AI defender reaches more of Helm's Deep's wall
+	// tops, so its units and the random stream move; the catapult's first damage (54) keeps; measured in two runs, on main without it 2925.47998 -> 2933.48999
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild parity (RW 0x6F0195 / 0x6F74D0 / 0x6FD1FE / 0x441C56) moves the AI defender and random stream at Helm's Deep: 2933.48999 -> 2929.48999
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the AI machines' draws (RW 0x753755, RW 0x7489B6) scatter the stones otherwise: 2929.48999 -> 2979.94995
+	CHECK(r.healthAfter == 2979.94995f); // with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree): 2869.33984 -> 2869.35986; lane FBSIM-1 (the AI defender's phantom sites move the random stream): 2935.85986 -> 2935.87988
 }
 
 TEST_CASE("siege1 attack retail: a mumak and the Dwarven demolisher break Helm's Deep's main gate; Mordor's catapult from 500 toward Player_2_Start hits the flanking tower")
@@ -190,17 +223,24 @@ TEST_CASE("siege1 attack retail: a mumak and the Dwarven demolisher break Helm's
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): the mumak's first damage 138 -> 142
 	// pin: #712 (as above): the mumak's first damage 142 -> 139
 	// pin: fix/map-object-properties-first (a transport makes its passengers when it is complete, RW 0x869ED4, so they are made after it and where it stands; measured with the old moment switched back on, which gives the old value): the mumak's first damage 139 -> 142
-	CHECK(m.firstHit == 142);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild parity moves the mumak's approach and the AI defender: first damage 142 -> 139
+	// pin: accuracy/construction-dozer-action (as above): the mumak's first hit 139 -> 138
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): an attack starts by aiming (RW 0x7486FD): first damage 138 -> 134
+	CHECK(m.firstHit == 134);
 	// merge queue q38 (LOCODIST-1's retail locomotor distance to the goal, RW 0x664127, moves the AI defender and the random stream; measured once on the merged tree and at each merge point, #172 keeps it): the mumak's graze 3997.75 -> 3997
 	// pin: #207 (ClassifyWall's edge pass RW 0x936686 .. 0x936811: the wall tops' rims refuse every locomotor, the closest height layer RW 0x9362A3, every ramp stamped again newest first RW 0x935BFF; routes and the random stream move at Helm's Deep), measured once on the merged tree and at each merge point (#211, QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it): the mumak's graze 3997 -> 3997.75
 	// pin: #220 (a goal in a ramp or wall-top cell is searched on its own layer, RW 0x6FD2B2 -> 0x680A75 and validMovementPosition RW 0x6EA52E .. 0x6EA547; the corridor's +1000 on every ground-grid layer RW 0x6F9DC7 / 0x76550F), measured once on the merged tree with #207 and #211: the AI defender and the random stream move with the wall-top and ramp goals: the mumak's graze 3997.75 -> 3998.5
 	// pin: merge queue q42 (#220's wall-top and ramp goals on top of q41's DECOMPFIX-1104B; measured once on the merged tree and at each merge point, #216 keeps the archive's value, CASTLEATK-1 and #225 keep #220's): the mumak's graze 3997.75 (#220 alone: 3998.5) -> 3997.75
 	// pin: merge queue q66 (as above): the mumak's graze 3997.75 -> 3999.25
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): the mumak's graze 3999.25 -> 3997
-	CHECK(m.healthAfterFirst == 3997.0f);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): the mumak's graze 3997 -> 3999.25
+	// pin: accuracy/construction-dozer-action (as above): health after it 3999.25 -> 3997.75
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): as above: the graze 3997.75 -> 3999.25
+	CHECK(m.healthAfterFirst == 3999.25f);
 	// merge queue q33 (#133's straight production exits move the scene's computer players; measured at each merge point): death 423 -> 407
 	// pin: lane VISIONDEF-1 (the vision height bonus with RotWK's ThingTemplate defaults and per-object ground reference, RW 0x73FB7A / 0x69264D: every unit's sight, its targets and the AI's moves change; measured on the lane's tree): death 366 -> 372
-	CHECK(m.deathFrame == 372);
+	// pin: accuracy/attack-approach-move-ability: as above: 372 -> 371
+	CHECK(m.deathFrame == 371);
 	const AttackResult d = siegeAttack(*s, kHelmsDeep, "Main Gate", "DwarvenDemolisher", false, 250.0f, 600, true);
 	print("DwarvenDemolisher", d);
 	CHECK(d.slotAtHit == 1); // DwarvenBatteringRamGate
@@ -216,14 +256,22 @@ TEST_CASE("siege1 attack retail: a mumak and the Dwarven demolisher break Helm's
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): first damage 242 -> 250
 	// pin: merge queue q43 (#231's DEFENSIVE tactic; measured once on the merged tree and at each merge point, the later items keep it): first damage 250 -> 249
 	// pin: lane WALLMELEE-1 (adjustToMeleeDestination RW 0x6EEBC1 searches the destination's layer for the unit, RW 0x680A75: the approach point beside the gate, moved by 5 in x and y for the even footprint (RW 0x6EE62D), falls in a side cell of HelmsDeepGatehouseRight's ramp, layer 0x10 (RW 0x93527F), whose layer RW 0x6EE600 answers with no height test; the spiral's first cell is (269, 263) on that ramp, about 187 high, where the ground-layer search refused every cell. That goal is out of reach: FindClosestPath (RW 0x6FB869) moves the unit about 40 toward it before the attack falls back to a path to the gate itself, as on main, so it reaches the gate later; measured once on the merged tree, with that one rule switched off main's frames come back, the lane's other rules switched off change nothing, #220's goal layer switched back changes nothing): the demolisher strikes once from 5.4 against the gate, gives way and strikes on from 48.0 (main: every blow from 48.1); first damage 250 -> 241, death 318 -> 354 (on main; port onto merge queue q44's base, after q43's DEFENSIVE tactic: first damage 249 -> 241, death 317 -> 353)
-	CHECK(d.firstHit == 241);
+	// pin: accuracy/simmath-terrain-geometry (as above): the demolisher's first damage 241 -> 247
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): the demolisher's first damage 247 -> 246
+	// pin: accuracy/construction-dozer-action (as above): the demolisher's first hit 246 -> 270
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): the attack aims first and the machines' draws move the AI defender and the random stream (RW 0x7486FD, RW 0x753755): first damage 270 -> 271
+	CHECK(d.firstHit == 271);
 	CHECK(d.healthAfterFirst == 3000.0f);
 	// pin: #207 (ClassifyWall's edge pass RW 0x936686 .. 0x936811: the wall tops' rims refuse every locomotor, the closest height layer RW 0x9362A3, every ramp stamped again newest first RW 0x935BFF; routes and the random stream move at Helm's Deep), measured once on the merged tree and at each merge point (#211, QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it): its death 312 -> 309
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): death 309 -> 318
 	// pin: merge queue q43 (#231's DEFENSIVE tactic; measured once on the merged tree and at each merge point, the later items keep it): death 318 -> 317
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): the demolisher's death 353 -> 352
 	// pin: #712 (as above): the demolisher's death 352 -> 351
-	CHECK(d.deathFrame == 351);
+	// pin: accuracy/simmath-terrain-geometry (as above): the demolisher's death 351 -> 313
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): the demolisher's death 313 -> 312
+	// pin: accuracy/construction-dozer-action (as above): the gate's death 312 -> 336
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): as above: death 336 -> 338
+	CHECK(d.deathFrame == 338);
 	const AttackResult c = siegeAttack(*s, kHelmsDeep, "Main Gate", "MordorCatapult", false, 500.0f, 600, true);
 	print("MordorCatapult", c);
 	// on the archive (SIEGE-1, test_siege1_gate.cpp): from 500 toward Player_2_Start the catapult's stones meet HelmsDeepGatehouseRight in their line of fire,

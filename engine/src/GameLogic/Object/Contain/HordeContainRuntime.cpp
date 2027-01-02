@@ -135,6 +135,18 @@ void HordeContain::setMeleeEngaged(bool on)
 	}
 }
 
+void HordeContain::prepareUpdate()
+{
+	if (!m_meleeEngaged)
+	{
+		prepareMemberDestinations();
+	}
+	else if (HordeAIUpdate *hai = m_movementEnabled ? dynamic_cast<HordeAIUpdate *>(getObject()->getAIUpdateInterface()) : nullptr)
+	{
+		hai->prepareMelee();
+	}
+}
+
 UpdateSleepTime HordeContain::update()
 {
 	if (!m_movementEnabled)
@@ -421,21 +433,35 @@ bool HordeContain::isPassengerAllowedToFire() const
 	return c && c->isPassengerAllowedToFire();
 }
 
+// RW 0x872D0A up to 0x872D33: the status, the contain list, the horde as his producer
+void HordeContain::enlist(Object &man)
+{
+	const int bit = hordeMemberStatusBit();
+	if (bit >= 0)
+	{
+		man.setStatus((unsigned)bit, true);
+	}
+	m_members.push_back(&man);
+	man.friend_setContainedBy(getObject());
+	man.setProducer(getObject());
+}
+
+void HordeContain::takeOn(Object &man)
+{
+	enlist(man);
+	if (menJoinAtItsRank(getObject()->logic().edition()))
+	{
+		raiseToOwnRank(man); // RW 0x872D38 .. 0x872D50
+	}
+}
+
 bool HordeContain::addToContain(Object *obj)
 {
 	if (std::find(m_members.begin(), m_members.end(), obj) != m_members.end())
 	{
 		return false;
 	}
-	m_members.push_back(obj);
-	obj->friend_setContainedBy(getObject());
-	// RW 0x872D0A: onContaining records the horde as the member's producer.
-	obj->setProducer(getObject());
-	const int bit = hordeMemberStatusBit();
-	if (bit >= 0)
-	{
-		obj->setStatus((unsigned)bit, true);
-	}
+	takeOn(*obj);
 	// lane GARRISON-3: HordeContain::onContaining (RW 0x872D0A) gives a slot and puts the member on it only when memberIndex (H+0x17C) has no entry for it
 	// (RW 0x872D87); a member that kept its slot on the way into or out of a garrison / transport rejoins where it stands (the member pass walks it)
 	if (m_core->rejoinMember(obj->getID(), obj->getTemplate()->getName()))
@@ -482,14 +508,7 @@ bool HordeContain::acceptCreatedMember(Object *obj)
 		getObject()->logic().destroyObject(obj);
 		return false;
 	}
-	m_members.push_back(obj);
-	obj->friend_setContainedBy(getObject());
-	obj->setProducer(getObject());
-	const int bit = hordeMemberStatusBit();
-	if (bit >= 0)
-	{
-		obj->setStatus((unsigned)bit, true);
-	}
+	takeOn(*obj); // INFERENCE: his rank too, now and not when he reaches the formation, where RW 0x872D0A runs for a produced man
 	m_core->addMember(obj->getID(), obj->getTemplate()->getName());
 	m_producedMembers.push_back(obj->getID());
 	// lane AI-2: a produced horde has its members now (createPayload made none for it): the "dies with its last member" rule of removeFromContain applies to it
@@ -823,7 +842,8 @@ void HordeContain::removeMember(Object *obj, bool keepSlot)
 	}
 	else
 	{
-		m_core->removeMember(obj->getID(), false);
+		static const int kMachine = CombatNames::kindOf("MACHINE");
+		m_core->removeMember(obj->getID(), obj->isKindOf((unsigned)kMachine)); // RW 0x86C4D8: template + 0x109 bit 3
 		// RW 0x8737EE / 0x873885: remember the removed member's source at removal time, not hit time.
 		if (const auto *body = dynamic_cast<const ActiveBody *>(obj->getBodyModule()))
 		{
@@ -1203,6 +1223,36 @@ bool HordeContain::affectedByUpgrade(const UpgradeTemplate *upgrade) const
 bool HordeContain::hasMemberWithUpgrade(const UpgradeTemplate &upgrade) const
 {
 	return anyMember([&](const Object &man) { return man.hasUpgrade(&upgrade); });
+}
+
+// every upgrade in the mask's order, each man in list order: the contained men, then the ones on their way into or out of a garrison
+void HordeContain::handDownUpgrades()
+{
+	const UpgradeMaskType &mask = getObject()->getUpgradeMask();
+	std::vector<const UpgradeTemplate *> upgrades;
+	for (unsigned bit = 0; TheUpgradeCenter && bit < UpgradeMaskType::BITS; ++bit)
+	{
+		if (const UpgradeTemplate *u = mask.test(bit) ? TheUpgradeCenter->findUpgradeByMaskBit((int)bit) : nullptr)
+		{
+			upgrades.push_back(u);
+		}
+	}
+	const auto give = [&](Object *man) {
+		for (const UpgradeTemplate *u : upgrades)
+		{
+			if (man && man->affectedByUpgrade(u))
+			{
+				man->giveUpgrade(u);
+			}
+		}
+	};
+	const std::vector<Object *> men(m_members.begin(), m_members.end()); // an upgrade may change the lists
+	const std::vector<ObjectID> entering = membersEntering();
+	std::for_each(men.begin(), men.end(), give);
+	for (const ObjectID id : entering)
+	{
+		give(getObject()->logic().findObjectByID(id));
+	}
 }
 
 // RW 0x871A90 (HordeContainInterface slot 0xB8): grant the upgrade to the horde and eligible members.

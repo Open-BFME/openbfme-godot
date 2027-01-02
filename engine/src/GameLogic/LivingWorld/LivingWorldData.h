@@ -27,7 +27,8 @@
 //     0x42F13E colour int, 0x73B217 audio event name.
 // INFERENCE: the nested parsers not decompiled (Act, the condition blocks, OwnershipSet, StartingRestriction, SpawnBuildings / SpawnArmies, Teams
 //   RW 0x9015CE, the icon / sound / anim-object blocks) follow their field tables with the ZH initFromINI pattern; fields whose retail parser was not
-//   ported (RegionBonus, ConcurrentRegionBonus, the act scripting rows, Tutorial, AddPlayer ...) throw a stop (S-1321) instead of being skipped.
+//   ported (RegionBonus, ConcurrentRegionBonus, the act scripting rows ...) throw a stop (S-1321) instead of being skipped.
+// AddPlayer and Tutorial (the two rows only BFME2 1.06's WOTRTutorial campaign uses) are read from both games' code: see CampaignPlayer and Tutorial.
 // Rule 6: nothing here names retail content; counts and names are whatever the mounted INI defines.
 
 #pragma once
@@ -316,6 +317,51 @@ struct Act
 	std::string jumpToAct;
 };
 
+// AddPlayer <UniqueName> (RW 0x6E309A / BFME2 0x6E1D22; table RW 0xC1AE70 / BFME2 0xC049D8; record 0x28 bytes, constructor RW 0x6E2229 / BFME2 0x6E0EF7).
+// The same code in both games; only BFME2 1.06's own data has the row
+struct CampaignPlayer
+{
+	std::string uniqueName;     // +0x08
+	std::string playerTemplate; // +0x0C a LivingWorldPlayerTemplate
+	std::string aiTemplate;     // +0x10 a LivingWorldAITemplate
+	std::string baseRegion;     // +0x14
+	int slotColorIndex = 0;     // +0x18 MP_SlotColorIndex
+	int teamNumber = -1;        // +0x1C
+	int handicap = 0;           // +0x20 LWHandicap
+	bool isDumb = false;        // +0x24
+};
+
+// The strategic tutorial's script: Tutorial > Turn <n> > Phase <name> > Session > TaskAfterAudio. The same code and tables in both games; only BFME2 1.06's
+// data has the block. It is read and kept, not played (S-7880)
+struct TutorialTask // TaskAfterAudio: RW 0x7FA715 / BFME2 0x7F8F2B, table RW 0xC4D870 / BFME2 0xC373D8
+{
+	int task = 13;                   // +0x08 an index of tutorialTaskNames(); INVALID until the Task row (constructor RW 0x7FA68C / BFME2 0x7F8EA2)
+	std::vector<std::string> params; // +0x0C
+	std::string text;                // +0x18
+};
+struct TutorialSession // RW 0x7FA865 / BFME2 0x7F907B, table RW 0xC4D900 / BFME2 0xC37468
+{
+	std::string audio, text;            // +0x08 (an audio event name, kept unvalidated: S-1322), +0x10
+	bool clearPreviousText = false;     // +0x19
+	std::unique_ptr<TutorialTask> task; // +0x14; a second TaskAfterAudio replaces the first (RW 0x7F93FC / BFME2 0x7F7C0C)
+};
+struct TutorialPhase // RW 0x7FA8CE / BFME2 0x7F90E4, table RW 0xC4D984 / BFME2 0xC374EC
+{
+	int phase = 0; // an index of tutorialPhaseNames()
+	std::vector<TutorialSession> sessions;
+};
+struct TutorialTurn // RW 0x7FA98E / BFME2 0x7F91A4, table RW 0xC4D9AC / BFME2 0xC37514
+{
+	int turn = 0;
+	std::vector<TutorialPhase> phases;
+};
+struct Tutorial // RW 0x7FAA42 / BFME2 0x7F9258, table RW 0xC4D9F8 / BFME2 0xC37560
+{
+	std::vector<TutorialTurn> turns;
+};
+const char *const *tutorialTaskNames();  // RW 0xC4D60C / BFME2 0xC37174
+const char *const *tutorialPhaseNames(); // RW 0xC83EF0 / BFME2 0xC6CC10 (the strategic turn phases)
+
 // LivingWorldCampaign (RW 0xC7F898)
 struct Campaign
 {
@@ -326,8 +372,13 @@ struct Campaign
 	float initialRevivalCostMultiplier = 2.0f, initialRevivalTimeMultiplier = 1.0f;
 	bool isScriptedCampaign = false, isEvilCampaign = false, forceAdvanceTurnPhase = false;
 	std::vector<VictoryType> victoryTypes;
-	std::unique_ptr<Scenario> scenario;
+	std::vector<CampaignPlayer> players; // AddPlayer, file order (RW +0x30 / BFME2 +0x24)
+	std::unique_ptr<Scenario> scenario;  // +0x1C
+	std::unique_ptr<Tutorial> tutorial;  // +0x20; a second Tutorial block replaces the first (RW 0x7F93D9 / BFME2 0x7F7BE9)
 	std::vector<Act> acts;
+
+	// RW 0x7B9551 / BFME2 0x7B8B2A: may the setup screens offer this campaign? Not a scripted campaign, no tutorial, and it has a Scenario
+	bool isSelectable() const { return !isScriptedCampaign && !tutorial && scenario; }
 };
 
 // LivingWorldMapInfo (RW 0xBFA838): the strategic map's model and presentation
@@ -463,7 +514,8 @@ public:
 	const RegionCampaign *findRegionCampaign(const std::string &name) const;
 	const Campaign *findCampaign(const std::string &name) const;
 	const IconTemplate *findIcon(IconTemplate::Kind kind, const std::string &name) const;
-	// The scenarios (campaigns with a Scenario block) in definition order: the setup screen's list (RiskCampaign.ini's #include order)
+	// The selectable campaigns (Campaign::isSelectable, as RW 0x7B9D2C and RW 0x7B9D80 collect them) in definition order: the setup screen's list
+	// (RiskCampaign.ini's #include order)
 	std::vector<const Campaign *> scenarios() const;
 	// RW 0x975D3F in the War of the Ring mode: may a player start in `region` (an index of the scenario's region campaign)? The region exists, DisableRegions
 	// has not turned it off (+ 0x1C2) and it is not in DisallowStartInRegions (RW 0x97572C -> RW 0x902035). INFERENCE (S-1333): none in a historical scenario.

@@ -177,6 +177,19 @@ func _set_global(name: String, value: Variant) -> void:
 	RenderingServer.global_shader_parameter_set(name, value)
 
 
+## the shaders' noise texture, handed to the renderer only when it is another one. Setting a sampler global makes Godot build every material that reads it
+## again, and with them the draw records of every model and ground tile in the scene, also when the texture is the same: a quarter of the render thread's
+## time in Enhanced mode, whatever the weather. One memory for the whole game: the Christmas mod shares the global
+static var _noise_set := RID()
+static var noise_sets := 0 # how often the renderer got one (tests)
+static func share_noise(texture: Texture2D) -> void:
+	if texture.get_rid() == _noise_set:
+		return
+	_noise_set = texture.get_rid()
+	noise_sets += 1
+	RenderingServer.global_shader_parameter_set("wfx_noise_tex", texture)
+
+
 func _set_globals_off() -> void:
 	for g in GLOBALS:
 		_set_global(g, Vector2.ZERO if g == "wfx_cloud_offset" else 0.0)
@@ -274,7 +287,7 @@ func _process(delta: float) -> void:
 	_update_snow(dt, wind, light)
 	_update_mist(dt, light)
 	_apply_grade(_snow if _on("snow") or _on("snowcover") else 0.0)
-	_set_global("wfx_noise_tex", _noise_tex)
+	share_noise(_noise_tex)
 	_set_global("wfx_enabled", 1.0)
 	_set_global("wfx_time", _time)
 	_set_global("wfx_wet", _wet if _on("wet") else 0.0)

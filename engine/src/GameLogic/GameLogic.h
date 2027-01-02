@@ -46,6 +46,7 @@
 
 #pragma once
 #include "GameClient/ProjectedShadowManager.h"
+#include "Common/StateHashRuns.h"
 #include "Common/TextureSwap.h"
 
 #include "GameLogic/LivingWorld/LivingWorldBattleTags.h"
@@ -110,9 +111,18 @@ class DOTManager;
 class TerrainTrees;
 class ThreatFinderManager; // PORT 17
 class TaintManager;
+class CaveSystem;
+class LogicBridges;
+class MineshaftPortalNetworkManager;
 class SkirmishAIManager;
 class ShroudManager;
 class PartitionManager;
+class CollisionManager;
+class ParallelUpdate; // lane UBER-MT
+namespace EvaDamage
+{
+class ScanMemory; // lane UBER-MT
+}
 class EmotionWorld;
 class ScriptEngine;
 class GameState;
@@ -162,8 +172,10 @@ public:
 	// RW 0x69560B: profile statistics are recorded before the normal kill-score gates.
 	virtual void createAHeroKill(Object &, Object &) {}
 	virtual void heroAttacked(Object &obj) { (void)obj; }
-	// AnnounceBirthAndDeathBehavior (RW 0x888439 / 0x888453): the InGameUI's hero notices HeroInitialSpawn and HeroDeath (RW 0x6A1C9E / 0x6A1CE2)
+	// the InGameUI's hero notices HeroInitialSpawn, HeroRespawn and HeroDeath (RW 0x6A1C9E / 0x6A1CC0 / 0x6A1CE2): RespawnUpdate's for every hero (RW 0x8B3923,
+	// 0x8B3958, 0x8B381F) and AnnounceBirthAndDeathBehavior's for the ring heroes (RW 0x888439 / 0x888453)
 	virtual void announceBirth(Object &obj) { (void)obj; }
+	virtual void announceRespawn(Object &obj) { (void)obj; }
 	virtual void announceDeath(Object &obj) { (void)obj; }
 	virtual void deselectDrawable(Object &obj) { (void)obj; }
 	// lane EVADAMAGE-1, RW 0x67B4B7's Eva half: a qualifying hit (ShouldPlayUnderAttackEva) on a local object, with the logic's part of the choice
@@ -257,6 +269,10 @@ struct GameLogicSettings
 	// (AIFollowWaypointPathState::update RW 0x755A20, asm RW 0x755B77 .. 0x755C08)
 	float chaseFromBehindLimit = 50.0f;
 	float skirmishGroupFudgeDistance = 0.0f;
+	// AICrushesInfantry + 0x8C (row RW 0xC1CDA0 / BFME2 0xC068D0, parseBool; ctor 1 RW 0x6FFD70): a computer player's turreted crushers drive over what they
+	// shoot at (RW 0x745901 / 0x746058). AllowForestFires + 0xBC (row RW 0xC1CE80 / BFME2 0xC069B0): a TREE is an enemy (RW 0x6C9390)
+	bool aiCrushesInfantry = true;
+	bool allowForestFires = false;
 	// lane PORT-40: AIData MaxRecruitRadius + 0x5C (row RW 0xC1CCD0, parseReal RW 0x42ED00; the constructor's 0.0, RW 0x6FFD04 with xmm0 zeroed at
 	// RW 0x6FFC01): the radius a team recruits units within — the script action TEAM_RECRUIT_UNITS (RW 0x7C2BFB -> Team RW 0x7A491C); the AI player
 	// reads it for its own team building too (RW 0x8F8E2C / RW 0x8F9530 -> Team RW 0x7A41D4), which is not ported (S-412)
@@ -532,6 +548,14 @@ public:
 	// while a cell is painted
 	TaintManager &taint() { return *m_taint; }
 	const TaintManager &taint() const { return *m_taint; }
+	// TheCaveSystem (GameLogic/System/CaveSystem.h), TheTerrainLogic's bridges (GameLogic/Map/LogicBridge.h) and TheMineshaftPortalNetworkManager
+	// (GameLogic/Module/MineshaftPortalNetworkManager.h): each is hashed (its own section) and saved (block obfme:TunnelTracker) only while it is not empty
+	CaveSystem &caves() { return *m_caves; }
+	const CaveSystem &caves() const { return *m_caves; }
+	LogicBridges &bridges() { return *m_bridges; }
+	const LogicBridges &bridges() const { return *m_bridges; }
+	MineshaftPortalNetworkManager &mineshafts() { return *m_mineshafts; }
+	const MineshaftPortalNetworkManager &mineshafts() const { return *m_mineshafts; }
 	// lane TAINTAREA-1: TheTerrainLogic's radius clear RW 0x683393 (BFME2 TerrainLogic::rva00282CFB): the grid's cells of `mode` (every painter's for -1)
 	// within `radius` turn neutral, the TAINTEFFECT objects within it are destroyed and the map's trees within it are retired (GameLogic/Map/TerrainTaint.cpp)
 	void clearTaintArea(const Coord3D &pos, float radius, int mode);
@@ -606,6 +630,14 @@ public:
 	// (a view: the hot callers pass literals, and a noted text is found without building a std::string)
 	void noteStop(std::string_view text)
 	{
+		if (t_deferredStops) // lane UBER-MT: a chunk of the job pool keeps its lines for the logic thread
+		{
+			if (t_deferredStops->empty() || t_deferredStops->back() != text)
+			{
+				t_deferredStops->emplace_back(text);
+			}
+			return;
+		}
 		// performance (diagnostics only): hot callers note the same literal every frame (eight times per stepping amoeba member); a text seen before is
 		// found by its address and its content confirmed, instead of two ordered-tree walks over keys of ~250 characters. The ordered maps are never
 		// cleared, so the kept iterator stays valid
@@ -762,6 +794,8 @@ public:
 	void setSimulationProfile(SimulationProfile p) { m_simulationProfile = p; }
 	SimulationProfile simulationProfile() const { return m_simulationProfile; }
 	bool uber() const { return m_simulationProfile == SimulationProfile::Uber; }
+	ParallelUpdate &parallelUpdate() { return *m_parallelUpdate; } ///< lane UBER-MT
+	EvaDamage::ScanMemory &evaScans() { return *m_evaScans; }      ///< lane UBER-MT (Enhanced only; the client's, not state)
 	// lane BFME2MODE-0 (AGENTS.md, docs/EDITIONS.md): the game edition, decided by the mounted data (Common/GameEdition.h isBfme2Data) when the game loads.
 	// The one accessor every edition variant reads (per system, e.g. SkirmishAI/SkirmishAIEditionRules.h); not hashed in Phase 0 (the data identity already
 	// differs between the editions)
@@ -965,6 +999,13 @@ public:
 	// INERT or PROJECTILE template), a transform or team change marks it, the partition row re-links the marked entries before the collisions (RW 0x62E93B)
 	PartitionManager &partition() { return *m_partition; }
 	const PartitionManager &partition() const { return *m_partition; }
+	// TheCollisionManager of this game (GameLogic/Object/CollisionManager.h; RW 0xDE4360): which objects touch. An Original game updates it in the partition
+	// row (AIWorld::attach); the Uber profile has its own passes
+	CollisionManager &collision() { return *m_collision; }
+	const CollisionManager &collision() const { return *m_collision; }
+	// the object's place, geometry or owner changed: both spatial managers look at it again in their next update (Object + 0x4E8 -> RW 0xA39570,
+	// + 0x4EC -> RW 0xB6C700)
+	void markMoved(Object &obj);
 	// lane MODULES-2: the game's side of TheEmotionSystem (GameLogic/System/EmotionSystem.h): the SCARY / HERO object list the fear and hero scans walk
 	EmotionWorld &emotions() { return *m_emotions; }
 	const EmotionWorld &emotions() const { return *m_emotions; }
@@ -1002,10 +1043,10 @@ public:
 	typedef std::function<void(StateHasher &)> StateHashContributor;
 	// returns a token for removeStateHashContributor (the contributor's owner removes it when it goes first)
 	// `name` (lane MP-1) labels the contributor's section of the desync report's per-subsystem breakdown ("" = "contributor N")
-	int addStateHashContributor(StateHashContributor c, std::string name = std::string())
+	int addStateHashContributor(StateHashContributor c, std::string name = std::string(), const StateHashRuns *runs = nullptr)
 	{
 		const int token = ++m_nextListenerToken;
-		m_hashContributors.push_back(HashContributor{ token, std::move(c), std::move(name) });
+		m_hashContributors.push_back(HashContributor{ token, std::move(c), std::move(name), runs });
 		return token;
 	}
 	void removeStateHashContributor(int token)
@@ -1144,6 +1185,12 @@ private:
 	void prepareWeaponStatusWork(const std::vector<UpdateModule *> &vec); // lane PERF-WS: the final list's conditions on the logic job pool
 	void migrateForeverModules(int vectorIndex);
 	void endOfFrameObjectChecks();
+	void endOfFrameObjectCheck(Object &obj); ///< of one object
+	// lane UBER-MT: the Enhanced frame's work on the logic job pool; asked only when uber()
+	friend class ParallelUpdate;
+	std::unique_ptr<ParallelUpdate> m_parallelUpdate;
+	std::unique_ptr<EvaDamage::ScanMemory> m_evaScans;
+	static inline thread_local std::vector<std::string> *t_deferredStops = nullptr; ///< ParallelUpdate::StopScope
 	void buildPhaseWorkTable();
 	void removeUpdateModule(UpdateModule *u);
 
@@ -1172,6 +1219,9 @@ private:
 	std::unique_ptr<TerrainTrees> m_trees;               // lane SPELL-3
 	std::unique_ptr<ThreatFinderManager> m_threatFinders; // PORT 17: RW 0xDE8888
 	std::unique_ptr<TaintManager> m_taint;               // lane TAINTAREA-1
+	std::unique_ptr<CaveSystem> m_caves;
+	std::unique_ptr<LogicBridges> m_bridges;
+	std::unique_ptr<MineshaftPortalNetworkManager> m_mineshafts;
 	std::unique_ptr<ScriptEngine> m_scriptEngine;        // lane SCRIPT-1
 	CastleTemplateStore m_castleTemplates;
 	std::set<std::string, std::less<>> m_notedStops;
@@ -1205,10 +1255,11 @@ private:
 	// lane UBER-1: the Uber profile's "objects" section: every object's own hash on the logic job pool, then (count, id, hash) in list order
 	void hashObjectsUber(StateHasher &x) const;
 	void chainObjectsUber(StateHasher &x) const;
+	void gatherHashObjects() const;
 	size_t listHashObjects() const;
 	static constexpr size_t kHashObjectsPerJob = 64;
 	mutable std::vector<const Object *> m_uberHashObjects;  ///< scratch of hashObjectsUber (the logic owner thread only)
-	mutable std::vector<std::uint32_t> m_uberHashValues;
+	mutable std::vector<std::pair<ObjectID, std::uint32_t>> m_uberHashValues; ///< scratch: each of those objects' id and hash (hashObjectsUber)
 	// lane PERF-HD: the Faithful hash's tapes (StateHasher recording): one per section, one per object (kept between frames for their capacity)
 	void hashObjectsTaped(StateHasher &x) const;
 	void gatherObjectTapes() const;
@@ -1219,6 +1270,7 @@ private:
 		int token;
 		StateHashContributor fn;
 		std::string name;
+		const StateHashRuns *runs = nullptr;
 	};
 	std::vector<ExtraHooks> m_extraWorldHooks;
 	std::vector<HashContributor> m_hashContributors;
@@ -1236,7 +1288,8 @@ private:
 	std::vector<SnapshotLink> *m_snapshotLinks = nullptr;   // lane SAVE-4b: see stagingSnapshotLinks
 	bool m_creatingSnapshotObjects = false;                 // see creatingSnapshotObjects
 	void installSnapshotLinks(std::vector<SnapshotLink> &links); // lane SAVE-4b: validate both sides of every staged link, then install them
-	void validateTunnelNetworks(const std::vector<std::unique_ptr<TunnelTracker>> &networks); // lane SAVE-4b (obfme:TunnelTracker)
+	void validateTunnelNetworks(const std::vector<const TunnelTracker *> &networks, bool ofCaves); // lane SAVE-4b (obfme:TunnelTracker): by player, or by cave index
+	void xferSharedNetworks(Xfer &x); // version 2 of obfme:TunnelTracker: the caves, the bridges, the mineshafts
 	void deleteObjectForLoad(Object *obj); // lane SAVE-4b: the object goes without its death (GameLogic::reset's per-object step)
 	void registerSave4dBlocks(GameState &gs); // lane SAVE-4d (GameLogicSnapshot4d.cpp)
 public:
@@ -1246,6 +1299,7 @@ private:
 	AIWorld *m_aiWorld = nullptr;
 	ShroudManager *m_shroud = nullptr;
 	std::unique_ptr<PartitionManager> m_partition; // lane MODULES-2
+	std::unique_ptr<CollisionManager> m_collision;
 	std::unique_ptr<EmotionWorld> m_emotions;      // lane MODULES-2
 	int m_inertBit = -1, m_projectileBit = -1;     // the KindOf bits RW 0x68E31F tests (template + 0x110 bit 25, + 0x108 bit 25)
 	void partitionEnter(Object &obj);
@@ -1290,6 +1344,7 @@ private:
 		UpdateModule *module = nullptr;
 		ObjectWeapons *weapons = nullptr;
 		std::array<int, 6> cond{};
+		bool settled = false; ///< lane UBER-MT (Enhanced): no condition to change: the pass goes past the module
 	};
 	std::vector<WeaponStatusWork> m_weaponStatusWork;
 	unsigned long long m_weaponStatusSerialFrames = 0; ///< lane PERF-WS: frames the pre-pass was discarded (Report::weaponStatusSerialFrames)

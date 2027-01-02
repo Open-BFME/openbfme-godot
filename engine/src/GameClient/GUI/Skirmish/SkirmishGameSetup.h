@@ -100,6 +100,7 @@ public:
 	// lane OWNERFIX-2: RW 0x840485 (BFME2 decomp Rva0043E0C5.cpp, tier B same-shape) hands the combo's item data to the owner's MpOwnerSelectHandicap (vslot 5):
 	// the slot's + 0x20. False for a slot out of range or a value the combo never offers
 	bool setSlotHandicap(int slot, int handicap);
+	bool setSlotPreorder(int slot, bool preorder);
 	// lane CAH-1: the slot's Create-a-Hero from the lobby's Hero combo (BFME2 0x43DD34 stores the choice on the GameSlot; the record travels whole,
 	// SkirmishGameSlot::setCreateAHero); null clears it. False + *error when the record does not fit the setup
 	bool setSlotCreateAHero(int slot, const CreateAHeroHero *hero, std::string *error);

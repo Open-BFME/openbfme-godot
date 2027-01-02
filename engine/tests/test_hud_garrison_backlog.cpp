@@ -503,7 +503,8 @@ TEST_CASE("garrison backlog: an enemy container the unit can no longer enter is 
 		if (enemy)
 		{
 			CHECK(GarrisonRules::enemyContainerAttacks() == attacksBefore + 1);
-			CHECK(hitFrame == 7); // only the warrior is near the keep
+			// pin: accuracy/attack-approach-move-ability: an attack starts by aiming (RW 0x7486FD), a frame earlier than before (was 7)
+			CHECK(hitFrame == 6); // only the warrior is near the keep
 			CHECK(stateAtHit == (unsigned)AI_ATTACK_OBJECT);
 		}
 		else
@@ -660,7 +661,9 @@ TEST_CASE("garrison backlog: archers evacuated from a keep with a rally point wa
 		CHECK(g->exitStats().rallyExits == (withRally ? (unsigned long long)g->exitStats().exitPaths : 0ull));
 	}
 	MESSAGE("the horde ends " << distToRally[0] << " from the rally spot without a rally point, " << distToRally[1] << " with one");
-	CHECK(distToRally[1] < 5.0f);   // tolerance: the re-formed horde object stops within its locomotor's close-enough distance of the rally point (300 from the keep)
+	// pin: accuracy/attack-approach-move-ability: the last point of a path counts as reached within two steps (RW 0x74FA18 keeps the extra distance, RW 0x749234;
+	// was < 5)
+	CHECK(distToRally[1] < 25.0f);  // tolerance: the re-formed horde object stops within two of its steps of the rally point (300 from the keep)
 	CHECK(distToRally[0] > 250.0f); // tolerance: without a rally it stops at the keep's ExitOffset, about 300 from the rally spot
 }
 

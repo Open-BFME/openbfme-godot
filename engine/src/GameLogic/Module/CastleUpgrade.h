@@ -12,7 +12,7 @@
 //     +0x74 BASE_DEFENSE_FOUNDATION, RW 0x7972D3 in BFME2: Rva003972D3Apply.cpp) gets it and so does the occupant of a taken plot that lacks it and
 //     is affected by it; each other member (+0x5C) that lacks it and is affected gets it; "gets it" is Object::giveUpgradeSelf RW 0x693817), then
 //     the castle object itself giveUpgradeSelf (RW 0x8BAB55). Last, the radius pass (RW 0x8BA9EC, tier B of BFME2 0x4B68B6): every object within
-//     WallUpgradeRadius of the object (ThePartitionManager, distance type 1: FROM_CENTER_3D, RW 0x8BAA42) that is ANY of WALL_SEGMENT, WALL_HUB,
+//     WallUpgradeRadius of the object (ThePartitionManager, distance type 1: FROM_BOUNDINGSPHERE_2D, RW 0x8BAA42) that is ANY of WALL_SEGMENT, WALL_HUB,
 //     WALL_UPGRADE, DEFENSIVE_WALL (the KindOf mask RW 0x46E771(0, 0xBD, 0x9C, 0x96, 0x3D); filter vtable RW 0xC309B4 -> RW 0x660DC6) and has the
 //     same controlling player gets Object::giveUpgrade (RW 0x69388B).
 //   * INFERENCE: the occupant of a taken foundation is the CastleMemberBehavior's occupant (the object RW 0x68C3A3's interface answers, slot 0x18

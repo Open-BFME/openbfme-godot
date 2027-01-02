@@ -394,7 +394,7 @@ void runVersus(starttest::Shared &s, const NewGameMessage &message, int frames, 
 					" victim " + (v ? v->getTemplate()->getName() : std::string("-"));
 				if (ObjectWeapons *w = const_cast<Object *>(near)->getWeapons())
 				{
-					Object *amt = nu ? nu->attackMoveTarget() : nullptr;
+					Object *amt = nu ? nu->getNextMoodTarget(true, false) : nullptr;
 					float vr = -1.0f;
 					if (const FieldValue *fv = near->getTemplate()->getFinalOverride()->findField("VisionRange"))
 					{
@@ -988,7 +988,26 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8: the pools are update modules, a list that runs out ends) moves the AIs' play: seed 2
 	// ends with Mordor's defeat (start position 0) at 6933 (open at 9000 before), seed 7 stays open, seed 1234 ends with Mordor's defeat (start position 0) at 7511
 	// (7223). With the pools unscheduled and unhashed and the removal's side effects off, the three old games hold. Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 6933 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 7511 } })
+	// pin: fix/replacement-soldiers (HordeContainCore::removeMember free-list front push RW 0x86DC96, bannerCheck combine RW 0x870204 -> 0x876481,
+	// spawnReplacementMember random free-slot draw + upgrade hand-down RW 0x873AE3, takeOn rank-on-join RW 0x872D50) moves the AIs' fights: seed 2 stays open at
+	// 9000 (Mordor defeat at 6933 before) with an updated progress table, seed 7 ends with Men's defeat (start position 0) at 6729 (open before), seed 1234 ends
+	// with Mordor's defeat (start position 0) at 5871 (7511 before). Measured on main 6bdf7bac + the change. Engine pins, not retail values.
+	// pin: accuracy/simmath-terrain-geometry: two changes each move the AIs' play: the partition's distance types 1 and 2 (RW 0xDBDAF8 / BFME2 0xDD7EC0: the
+	// closest-enemy search, pushed at RW 0x700A9B / BFME2 0x6FF43F, measures to the target's 2D bounding circle) and the CRT's arc cosine (MSVCR71 0x7C34394E).
+	// Seed 2 stays open at 9000 with a new table, seed 7 ends with Mordor's defeat (start position 1) at 4821 (the Men's at 6729 before), seed 1234 with Mordor's
+	// defeat (start position 0) at 3311 (5871). The branch's other rules alone keep the three old games, and with all of them switched back they hold. Measured on
+	// main 51f7c283c + the change. Engine pins, not retail values.
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity (RW 0x6F0195 / 0x6F74D0 / 0x6FD1FE / 0x6EF3C3 / 0x441C56) moves all three 30-minute Evendim games; all three stay open at 9000 with active attacks, builds, and combat on both sides. Engine pins, not retail values.
+	// pin: accuracy/collision-manager: RotWK's collision manager (RW 0xDE4360) decides every contact: real shapes (RW 0xAD2CE0), objects without an AI, the horde
+	// objects at crates, the critter emitters' draws (RW 0x8CD297) (re-measured on merged main c118a8217). Engine pins, not retail values.
+	// pin: accuracy/construction-dozer-action: the castles', plots', builders' and base builder's rules (RW 0x858701, 0x85826C, 0x857DEA, 0x97DCC4, 0x96190B, 0x88E17F / BFME2
+	// 0x85569D, 0x8551B3, 0x854D6C, 0x973D26, 0x95ADE2, RotWK only) move the AIs' play from the first frames on: seed 2 stays open at 9000 with a new table, seed 7 ends with
+	// Mordor's defeat (start position 1) at 4395 (open before), seed 1234 stays open at 9000. In all three games both sides attack, build and destroy. Measured on main
+	// 3f294b73e + the change. Engine pins, not retail values.
+	// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f): an attack starts by aiming (RW 0x7486FD / BFME2 0x746D17), the AIs' attack-moves are the state 0x21 with a fight of their own (RW
+	// 0x755798 / BFME2 0x753C8B), a battalion's man keeps his detour (RW 0x66CC8C .. 0x66CCD0) and every AI machine draws as it is made (RW 0x753755): all three games end now, seed 2
+	// with Mordor's defeat (start position 0) at 5165, seed 7 with the Men's (start position 0) at 4408, seed 1234 with Mordor's (start position 0) at 4032. Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 5165 }, Game{ "FactionMen", "FactionMordor", 7u, 0, 4408 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 4032 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1060,13 +1079,18 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) + AIMeleeReAcquireState outer goal sync: updated seed 2 progress table (still open at 9000)
 			// pin: #712 (measured on both sides of its merge; see above): a new table from the first window on; the game stays open at 9000
 			// pin: AttributeModifierPoolUpdate's update (see above): a new table from the first window on; the game ends with Mordor's defeat at 6933
+			// pin: fix/replacement-soldiers (see above): a new table from the first window on; the game stays open at 9000
+			// pin: accuracy/simmath-terrain-geometry (see above): a new table from the first window on; the game stays open at 9000
+			// pin: PATHFIND-RECT-SEARCH-UNITS (see above): a new table from the first window on; the game stays open at 9000
+			// pin: accuracy/collision-manager (see above): a new table from the first window on merged main c118a8217; all three games stay open at 9000
+			// pin: accuracy/construction-dozer-action (see above): a new table from the first window on; the game stays open at 9000
+			// pin: accuracy/attack-approach-move-ability (re-measured on merged main ef065815f, see above): a new table from the first window on; the game ends with Mordor's defeat at 5165
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 1 built 98u/7s destroyed 7u/1s] [1 attacks 1 built 40u/7s destroyed 13u/2s]\n"
-		"frame 2000: [0 attacks 2 built 196u/11s destroyed 78u/2s] [1 attacks 2 built 117u/9s destroyed 111u/4s]\n"
-		"frame 3000: [0 attacks 5 built 270u/14s destroyed 172u/3s] [1 attacks 4 built 238u/13s destroyed 172u/10s]\n"
-		"frame 4000: [0 attacks 7 built 357u/17s destroyed 264u/3s] [1 attacks 7 built 332u/14s destroyed 279u/11s]\n"
-		"frame 5000: [0 attacks 8 built 438u/17s destroyed 351u/4s] [1 attacks 9 built 463u/17s destroyed 360u/13s]\n"
-		"frame 6000: [0 attacks 9 built 454u/17s destroyed 460u/7s] [1 attacks 11 built 491u/21s destroyed 429u/17s]\n");
+		"frame 1000: [0 attacks 2 built 90u/8s destroyed 8u/1s] [1 attacks 0 built 90u/8s destroyed 8u/2s]\n"
+		"frame 2000: [0 attacks 3 built 275u/11s destroyed 118u/2s] [1 attacks 2 built 192u/10s destroyed 198u/4s]\n"
+		"frame 3000: [0 attacks 6 built 494u/11s destroyed 226u/2s] [1 attacks 2 built 295u/15s destroyed 466u/6s]\n"
+		"frame 4000: [0 attacks 8 built 628u/15s destroyed 342u/2s] [1 attacks 3 built 417u/16s destroyed 613u/12s]\n"
+		"frame 5000: [0 attacks 9 built 661u/17s destroyed 462u/2s] [1 attacks 4 built 535u/19s destroyed 664u/14s]\n");
 		}
 	}
 }
@@ -1120,12 +1144,15 @@ TEST_CASE("skirmish ai dozers: the factory sort is retail's (RW 0x9A21DB: 16 equ
 TEST_CASE("skirmish ai vs ai: produced members catch up with their horde (RW 0x87468B makes a member walking its own exit path busy)")
 {
 	// before lane AI-2 r2, Mordor's archers produced after their horde had left stayed at the Orc Pit in AI_FOLLOW_EXITPRODUCTION_PATH (up to 1100 from the horde);
-	// engine pin: every living member is within 300 of its horde after 2400 frames of Medium Mordor against Medium Men (seed 2)
+	// engine pin: every living member is within 300 of its horde after 2450 frames of Medium Mordor against Medium Men (seed 2)
+	// pin: accuracy/construction-dozer-action (the AIs' play moves, as above): 2400 -> 2450 frames. A horde of Corsairs is on a long march at 2400; on such a march the horde's
+	// own object walks 10 to 11 a frame and its men 9, so they fall behind (up to 441 here; main's game shows the same up to 264 at frame 2200) until it turns or stops. By
+	// 2450 every man is within 180 again.
 	OPENBFME_REQUIRE_START(s);
 	VersusRun run;
-	runVersus(*s, versusMessage(*s, "FactionMordor", 1, "FactionMen", 1, 2u), 2400, run, false, 0);
+	runVersus(*s, versusMessage(*s, "FactionMordor", 1, "FactionMen", 1, 2u), 2450, run, false, 0);
 	MESSAGE("worst member spread " << run.worstSpread << " (" << run.worstSpreadHorde << ")");
-	CHECK(run.worstSpread < 300.0f);
+	CHECK(run.worstSpread < 300.0f); // tolerance: a man left behind at the Orc Pit is up to 1100 away, one that keeps up well within 300
 }
 
 TEST_CASE("skirmish ai targetless: the generator's FarmKillSquad draw at creation, the per-frame pick and the squads' counters (RW 0x9BB3CA / 0x90C5E2 / 0x9BC39F / 0x9BB1C4 / 0x9BB479)")
@@ -1143,6 +1170,8 @@ TEST_CASE("skirmish ai targetless: the generator's FarmKillSquad draw at creatio
 	// there, so the game moves to seed 1241 (the test's draws below hold)
 	// pin: #712 (the original's draws before frame 1 shift the shared random stream; measured on both sides of its merge): with seed 1241 the frame-10 pick
 	// draws 1 (the FarmKillSquad first); of the seeds 1240 .. 1255, 1242, 1245 .. 1247, 1249, 1251, 1252 and 1254 draw 0 there, so the game moves to seed 1242
+	// pin: accuracy/construction-dozer-action (the castles' workers and the push out of the starting units draw at the game start, RW 0x858701 / BFME2 0x85569D): with seed
+	// 1242 the frame-10 pick draws 1; of the seeds 1240 .. 1255, all but 1242, 1246, 1247, 1251 and 1254 draw 0 there, so the game moves to seed 1240
 	OPENBFME_REQUIRE_START(s);
 	static std::vector<MapCacheEntry> cache;
 	std::string error;
@@ -1151,7 +1180,7 @@ TEST_CASE("skirmish ai targetless: the generator's FarmKillSquad draw at creatio
 		REQUIRE_MESSAGE(IniSkirmishSetupSource::loadMapCache(*s->mount->fs, cache, &error), error);
 	}
 	NewGameStart start(RandomAlgorithm::ZH_CarryChain);
-	REQUIRE_MESSAGE(NewGame::prepareNewGame(versusMessage(*s, "FactionMen", -1, "FactionMordor", 1, 1242u), s->world->playerTemplates(), s->settings, cache,
+	REQUIRE_MESSAGE(NewGame::prepareNewGame(versusMessage(*s, "FactionMen", -1, "FactionMordor", 1, 1240u), s->world->playerTemplates(), s->settings, cache,
 						RandomAlgorithm::ZH_CarryChain, start, &error),
 		error);
 	ArchiveW3DFileSource source(*s->mount->fs);
@@ -1529,7 +1558,7 @@ TEST_CASE("skirmish ai vs ai (S-420): an unfinished structure whose builder is g
 	REQUIRE(ai != nullptr);
 	// lane TARGET-1: the attack-move scan is RotWK's mood scan (RW 0x66844A(1, 0)), which keeps its own cadence (AI + 0x21C): it is made due now
 	ai->setNextMoodCheckTime(logic.getFrame());
-	CHECK(ai->attackMoveTarget() == cage);
+	CHECK(ai->getNextMoodTarget(true, false) == cage);
 }
 
 TEST_CASE("skirmish ai tactics: the waypoint distances carry retail's bases (Flank 600 + Real(0, 400) RW 0x9B4647, Pincer 450 + Real(0, 150) RW 0x9B406C)")

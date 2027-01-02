@@ -23,6 +23,7 @@
 
 class InGameHud;
 class MappedImageCollection;
+struct IconUIOp;
 struct Image;
 
 namespace godot
@@ -44,6 +45,8 @@ public:
 	// the ring, under the Palantir movie (after the drawable decorations)
 	void drawRadial(RID parent);
 	void drawMessages(RID parent);
+	// a decoration's text in a game font (IconUIOp::font), `op.x` / `op.y` its cell's upper left corner; `scale` the UI scale's enlargement
+	void drawIconText(RID item, const IconUIOp &op, float scale);
 	// { radial: { object, count, radius, centre, buttons: [{ slot, rect, state, hilited }] }, help: { state, shown, name, width, calls } }
 	Dictionary state() const;
 

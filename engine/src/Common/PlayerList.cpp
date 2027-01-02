@@ -144,6 +144,7 @@ std::vector<std::string> PlayerList::newGame(const SidesList &sides, std::uint32
 		}
 		p->init(pt, defaultStartingCash);
 		p->initScience(m_spellModeForMaps); // SPELL-1
+		p->setPlayerPreorder(d.getBool("playerIsPreorder"));
 		bool exists = false;
 		const std::int32_t color = d.getInt("playerColor", &exists);
 		if (exists)
@@ -294,6 +295,7 @@ std::vector<std::string> PlayerList::setupSkirmish(const SkirmishSetup &setup)
 			p->getMoney()->setPlayerIndex(p->getPlayerIndex());
 		}
 		p->setPlayerType(sp.human ? PLAYER_HUMAN : PLAYER_COMPUTER, !sp.human);
+		p->setPlayerPreorder(sp.isPreorder);
 		p->setMultiplayerStartIndex(sp.startIndex);
 		if (sp.human && !setLocal)
 		{
@@ -360,6 +362,7 @@ std::vector<std::string> PlayerList::applySkirmishSlots(const SkirmishSetup &set
 			p->getMoney()->setPlayerIndex(p->getPlayerIndex());
 		}
 		p->setPlayerType(sp.human ? PLAYER_HUMAN : PLAYER_COMPUTER, !sp.human);
+		p->setPlayerPreorder(sp.isPreorder);
 		p->setMultiplayerStartIndex(sp.startIndex);
 		if (sp.human && m_local == getNeutralPlayer())
 		{

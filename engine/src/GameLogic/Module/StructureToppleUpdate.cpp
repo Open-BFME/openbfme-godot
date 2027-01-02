@@ -358,13 +358,12 @@ void StructureToppleUpdate::doDamageLine(Object *building, const WeaponTemplate 
 {
 	GameLogic &logic = building->logic();
 	const bool allowed = damageFXAllowed();
-	const float s = SimMath::sinf32(toppleAngle);
-	const float c = SimMath::cosf32(toppleAngle);
+	const double s = SimMath::sind(toppleAngle), c = SimMath::cosd(toppleAngle); // fsin / fcos stay in the register: * i, + the position, + the line's offset
 	Coord3D target;
 	for (float i = -facingWidth; i < facingWidth; i = pc24Add(i, kWeaponSpacing))
 	{
-		target.x = pc24Add(pc24Add(building->getPosition()->x, jcos), pc24Mul(i, s));
-		target.y = pc24Add(pc24Add(building->getPosition()->y, jsin), pc24Mul(i, c));
+		target.x = pc24Add(pc24Add(SimMath::pc24MulD(s, (double)i), building->getPosition()->x), jcos);
+		target.y = pc24Add(pc24Add(SimMath::pc24MulD(c, (double)i), building->getPosition()->y), jsin);
 		target.z = logic.getGroundHeight(target.x, target.y);
 		ObjectWeapons::createAndFireTempWeapon(wt, building, target);
 		if (allowed)
@@ -372,8 +371,8 @@ void StructureToppleUpdate::doDamageLine(Object *building, const WeaponTemplate 
 			doFX(true, "ToppleCrushingFX", m_data->m_crushingFX, &target);
 		}
 	}
-	target.x = pc24Add(pc24Add(building->getPosition()->x, jcos), pc24Mul(facingWidth, s));
-	target.y = pc24Add(pc24Add(building->getPosition()->y, jsin), pc24Mul(facingWidth, c));
+	target.x = pc24Add(pc24Add(SimMath::pc24MulD(s, (double)facingWidth), building->getPosition()->x), jcos);
+	target.y = pc24Add(pc24Add(SimMath::pc24MulD(c, (double)facingWidth), building->getPosition()->y), jsin);
 	target.z = logic.getGroundHeight(target.x, target.y);
 	ObjectWeapons::createAndFireTempWeapon(wt, building, target);
 	if (allowed)
@@ -403,8 +402,8 @@ void StructureToppleUpdate::applyCrushingDamage(float theta)
 	{
 		throw std::logic_error("StructureToppleUpdate: the toppling object has no geometry (RW 0x8A950A reads Object + 0xCC / + 0xD0)");
 	}
-	const float minorComponent = pc24Mul(shapes[0].minorRadius, SimMath::cosf32(angle));
-	const float majorComponent = pc24Mul(shapes[0].majorRadius, SimMath::sinf32(angle));
+	const float minorComponent = SimMath::pc24MulD(SimMath::cosd(angle), (double)shapes[0].minorRadius);
+	const float majorComponent = SimMath::pc24MulD(SimMath::sind(angle), (double)shapes[0].majorRadius);
 	const float facingWidth = pc24Div(SimMath::fstpDword(SimMath::sqrtPC24((double)pc24Add(pc24Mul(majorComponent, majorComponent), pc24Mul(minorComponent, minorComponent)))),
 		2.0f); // Coord3D::length (z = 0) / 2
 	const WeaponTemplate *wt = TheWeaponStore ? TheWeaponStore->findWeaponTemplate(m_data->m_crushingWeaponName) : nullptr;
@@ -412,15 +411,14 @@ void StructureToppleUpdate::applyCrushingDamage(float theta)
 	{
 		return; // RW 0x8A950A: an unknown CrushingWeaponName finds NULL and crushes nothing (like ExtraDieModules' DeathWeapon)
 	}
-	const float maxDistance = SimMath::fstpDword(SimMath::pc24MulD((double)m_buildingHeight, SimMath::pc24SubD(1.0, (double)SimMath::sinf32(theta))));
-	const float c = SimMath::cosf32(toppleAngle);
-	const float s = SimMath::sinf32(toppleAngle);
+	const float maxDistance = SimMath::fstpDword(SimMath::pc24MulD((double)m_buildingHeight, SimMath::pc24SubD(1.0, SimMath::sind(theta))));
+	const double c = SimMath::cosd(toppleAngle), s = SimMath::sind(toppleAngle);
 	float j;
 	for (j = m_lastCrushedLocation; j < maxDistance; j = pc24Add(j, kWeaponSpacing))
 	{
-		doDamageLine(building, wt, pc24Mul(j, c), pc24Mul(j, s), facingWidth, toppleAngle);
+		doDamageLine(building, wt, SimMath::pc24MulD(c, (double)j), SimMath::pc24MulD(s, (double)j), facingWidth, toppleAngle);
 	}
-	doDamageLine(building, wt, pc24Mul(maxDistance, c), pc24Mul(maxDistance, s), facingWidth, toppleAngle);
+	doDamageLine(building, wt, SimMath::pc24MulD(c, (double)maxDistance), SimMath::pc24MulD(s, (double)maxDistance), facingWidth, toppleAngle);
 	m_lastCrushedLocation = j;
 }
 
@@ -452,7 +450,7 @@ UpdateSleepTime StructureToppleUpdate::update()
 	{
 		const unsigned now = logic.getFrame();
 		const float toppleAcceleration =
-			pc24Mul(m_data->m_toppleAccelerationFactor, pc24Mul(SimMath::sinf32(m_accumulatedAngle), pc24Sub(1.0f, m_structuralIntegrity)));
+			pc24Mul(m_data->m_toppleAccelerationFactor, SimMath::pc24MulD(SimMath::sind(m_accumulatedAngle), (double)pc24Sub(1.0f, m_structuralIntegrity)));
 		m_toppleVelocity = pc24Add(m_toppleVelocity, toppleAcceleration);
 		if (m_structuralIntegrity > 0.0f)
 		{
@@ -546,8 +544,8 @@ void StructureToppleUpdate::beginStructureTopple(const DieModuleInterface::Event
 	}
 	const float averageRadius = pc24Div(pc24Add(shapes[0].majorRadius, shapes[0].minorRadius), 2.0f);
 	const float explosionRadius = SimMath::fstpDword(SimMath::pc24MulD((double)averageRadius, 0.90));
-	m_delayBurstLocation.x = pc24Add(building->getPosition()->x, pc24Mul(explosionRadius, SimMath::cosf32(toppleAngle)));
-	m_delayBurstLocation.y = pc24Add(building->getPosition()->y, pc24Mul(explosionRadius, SimMath::sinf32(toppleAngle)));
+	m_delayBurstLocation.x = pc24Add(building->getPosition()->x, SimMath::pc24MulD(SimMath::cosd(toppleAngle), (double)explosionRadius));
+	m_delayBurstLocation.y = pc24Add(building->getPosition()->y, SimMath::pc24MulD(SimMath::sind(toppleAngle), (double)explosionRadius));
 	m_delayBurstLocation.z = logic.getGroundHeight(m_delayBurstLocation.x, m_delayBurstLocation.y);
 	doToppleStartFX(building);
 	m_nextBurstFrame = now + (unsigned)logic.random().getValue((int)m_data->m_minToppleBurstDelay, (int)m_data->m_maxToppleBurstDelay, kFile, 181);

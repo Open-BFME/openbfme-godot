@@ -35,10 +35,15 @@
 #include "GameClient/StealthLook.h"
 #include "GameClient/TintEnvelope.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawModules.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DBoatWakeModelDraw.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDebrisDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLaserDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLightDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLuaDrawScriptHost.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DScriptedModelDraw.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DProjectileStreamDraw.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DRopeDraw.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 #include "Libraries/WWVegas/WWMath/matrix3d.h"
 
@@ -109,6 +114,11 @@ struct DrawEntry
 	std::string notDrawnReason;       ///< why a non-model entry draws nothing
 	std::unique_ptr<W3DScriptedModelDraw> draw; ///< MODEL kind
 	std::unique_ptr<W3DLightDraw> lightDraw;    ///< lane LOCAL-28: the W3DLightDraw runtime of a NOT_DRAWN entry whose data is a W3DLightDrawModuleData (lights are not a model)
+	std::unique_ptr<W3DBoatWakeModelDraw> boatWakeDraw;
+	std::unique_ptr<W3DDebrisDraw> debrisDraw;
+	std::unique_ptr<W3DLaserDraw> laserDraw;
+	std::unique_ptr<W3DProjectileStreamDraw> projectileStreamDraw;
+	std::unique_ptr<W3DRopeDraw> ropeDraw;
 	bool animated = false;            ///< advance() would change the draw (W3DScriptedModelDraw::needsAdvance, set at creation and on every flag change, never lowered by an advance: the pose after a blend's promotion is still pushed): advance() each render frame
 	bool missingModel = false;        ///< the model is not in the mounted archives (a retail data defect): not drawn
 	std::string lastModel;            ///< the model last handed to the device layer (the device layer keeps its own handle)
@@ -276,6 +286,7 @@ public:
 	void flushPendingCapturePresentation();
 	void advanceTires(DrawEntry &e, double elapsedMs); ///< lane COMBAT-4: W3DTruckDraw's tire spin (RW 0x4CBFFB)
 	void stepLightDraw(DrawEntry &e, double elapsedMs); ///< lane LOCAL-28: the W3DLightDraw entry's flicker / pulse step (DrawableLight.cpp)
+	void stepLaserDraw(DrawEntry &e); ///< W3DLaserDraw consumes the client LaserUpdate's endpoint / width snapshot
 
 	// RW 0x6789B4 Drawable::showModule: the draw module whose tag is `name` (exact, case sensitive) takes the request (true: a module exists; the
 	// module-first rule: no fall through to a sub object of the same name) and its entry is hidden / shown (DrawEntry::moduleHidden).
@@ -305,6 +316,8 @@ public:
 		bool sameBasis = false; ///< a rotation about Z already set on this basis: no new orientation
 		float c = 0.0f, s = 0.0f;
 		bool committed = false; ///< lane PERF-HD: commitSync ran on the job pool with the reaction held back (DrawableManager::syncTransforms)
+		bool stealthSynced = false;  ///< syncStealthLookLocal ran on the job pool
+		bool physicsApplied = false; ///< applyPhysicsXformLocal ran on the job pool
 	};
 	// lane PERF-HD: while muted, a transform change does not reach the client modules (syncTransforms makes the reaction afterwards, in slot order)
 	void setReactionMuted(bool muted) { m_reactionMuted = muted; }
@@ -315,6 +328,9 @@ public:
 	bool calcPitchRoll(const Coord3D &pos, const Coord3D &dir, const LocomotorTemplate *loco, float &pitch, float &roll);
 	bool calcPhysicsXform(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose, PhysicsXformInfo &info);
 	void applyPhysicsXform(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose);
+	// The same where it touches nothing but this drawable (no locomotor, no step due, or a locomotor without a physics part: every soldier on foot), so
+	// several drawables may run it at once. False, and nothing done, for the others: they draw the shared client random or read the terrain
+	bool applyPhysicsXformLocal(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose);
 	void getPresentationPose(float outBasis[9], Coord3D &outPos) const;
 	Coord3D getPresentationPosition() const;
 	bool hasPhysicsXform() const { return m_hasPhysicsXform; }
@@ -409,6 +425,12 @@ public:
 	// the snapshot's look drives the setter (retail's callers hand it (look, min, max, cycle) unconditionally); the object's HORDE parent
 	// (ObjectSnapshot::stealthParent, RW 0x693A1A) makes the drawable imitate instead. `mgr` resolves the parent drawable
 	void syncStealthLook(const ObjectSnapshot &rec);
+	// The same where it touches nothing but this drawable, so several drawables may run it at once. False, and nothing done, when it would draw the pulse's
+	// phase from the shared client random or reach the game's light pool
+	bool syncStealthLookLocal(const ObjectSnapshot &rec);
+	// Whether the client frame's fade step and stealth step (updateFade, updateStealthLook) would both change nothing; `parent` as updateStealthLook has
+	// it. Holds for the whole of DrawableManager::advance, whatever the order: a parent that is itself about to step answers false
+	bool clientStepIsIdle(const Drawable *parent) const;
 	// lane LOCAL-28: the light modules take the drawable's hidden state of this record right away (ZH Drawable::updateHiddenStatus -> setHidden,
 	// RW 0x4CF29D): hidden by stealth (its own look or the imitated parent's), by the logic (ObjectSnapshot::drawableHidden) or by this client.
 	// syncStealthLook ends with it, after the record's look is set (DrawableLight.cpp)

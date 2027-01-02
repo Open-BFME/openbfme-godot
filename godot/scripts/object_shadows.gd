@@ -29,6 +29,9 @@ static func configure(sun: DirectionalLight3D, lighting: Dictionary, lod: int = 
 	# Expand pose culling by 800 SAGE units around the frustum while shadow maps are active (covers a 200-unit structure at a 15-degree
 	# sun while still culling distant armies and props across the rest of the map).
 	ClassDB.class_call_static("W3DInstancer", "set_shadow_pose_margin", 800.0 if enabled else -1.0)
+	# The way the light travels: with it the instancers draw (and pose) only the casters whose shadow can fall on something in the picture. Without a
+	# direction every caster of the map is drawn into the shadow map.
+	ClassDB.class_call_static("W3DInstancer", "set_shadow_light_direction", lighting.direction if enabled and lighting.has("direction") else Vector3.ZERO)
 	# lane MAPCAST-1: RotWK's own shadow map (ShadowLOD High / UltraHigh) draws every visible object, so the models that throw no volume shadow
 	# (SHADOW_DECAL infantry, cavalry, trees; SHADOW_NONE) cast into the map too; at Medium only the volume casters' substitute is drawn
 	ClassDB.class_call_static("W3DInstancer", "set_retail_shadow_mapping", enabled and lod >= 3)
@@ -40,5 +43,6 @@ static func disable() -> void:
 	RenderingServer.global_shader_parameter_set("w3d_shadow", Vector4(1.0, 1.0, 1.0, 0.0))
 	ClassDB.class_call_static("W3DInstancer", "set_shadow_maps_enabled", false)
 	ClassDB.class_call_static("W3DInstancer", "set_shadow_pose_margin", -1.0)
+	ClassDB.class_call_static("W3DInstancer", "set_shadow_light_direction", Vector3.ZERO)
 	ClassDB.class_call_static("W3DInstancer", "set_retail_shadow_mapping", false)
 	ClassDB.class_call_static("GameWorld", "set_shadow_decals", false, false)

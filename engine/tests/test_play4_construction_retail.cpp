@@ -351,6 +351,8 @@ TEST_CASE("play4 construction retail: a castle pad's tower rises in its build va
 	CHECK(exclusive);
 	logic.destroyObject(t);
 	logic.runLogicFrame();
+	CHECK(pad->isDrawableHidden()); // the destroyed tower keeps its id until the frame's end, so the plot still has its occupant (RW 0x8585EC .. 0x858601 / BFME2 0x855588 .. 0x85559D)
+	logic.runLogicFrame();
 	CHECK_FALSE(pad->isDrawableHidden());
 	CHECK_FALSE(has(*pad, "CONSTRUCTION_COMPLETE"));
 	CHECK_FALSE(hud.buttonsOf(pad->getID()).empty());

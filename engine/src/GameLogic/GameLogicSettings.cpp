@@ -457,6 +457,9 @@ const FieldParse kAIDataFields[] = {
 	{ "SideInfo", parseSideInfoBlock, nullptr, 0 },
 	// lane AIDATA-1: ChaseFromBehindLimit (row RW 0xC1CEF0, + 0xD0) and SkirmishGroupFudgeDistance (row RW 0xC1CC30, + 0x58), parseReal RW 0x42ED00
 	{ "ChaseFromBehindLimit", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.chaseFromBehindLimit) },
+	// AICrushesInfantry (row RW 0xC1CDA0 / BFME2 0xC068D0, + 0x8C) and AllowForestFires (row RW 0xC1CE80 / BFME2 0xC069B0, + 0xBC), parseBool
+	{ "AICrushesInfantry", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.aiCrushesInfantry) },
+	{ "AllowForestFires", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.allowForestFires) },
 	{ "SkirmishGroupFudgeDistance", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.skirmishGroupFudgeDistance) },
 	// lane PORT-40: MaxRecruitRadius (row RW 0xC1CCD0, parseReal RW 0x42ED00, AIData + 0x5C): the recruit radius of TEAM_RECRUIT_UNITS (RW 0x7C2BFB
 	// -> RW 0x7A491C) and of the AI player's own team building (RW 0x8F8E2C -> RW 0x7A41D4, not ported)
@@ -848,6 +851,11 @@ void GameLogicSettings::crc(StateHasher &h) const
 	h.addFloat(attackPriorityDistanceModifier);
 	h.addBool(attackUsesLineOfSight);
 	h.addBool(attackIgnoreInsignificantBuildings);
+	if (!aiCrushesInfantry || allowForestFires) // both retail games keep the constructor's values, so only a mod that changes one is hashed
+	{
+		h.addBool(aiCrushesInfantry);
+		h.addBool(allowForestFires);
+	}
 	h.addFloat(artilleryMaxFriendlyFire);
 	if (maxRecruitRadius != 400.0f)
 	{

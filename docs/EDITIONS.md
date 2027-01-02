@@ -8,7 +8,8 @@ The engine is growing two editions with their own rules (owner decision,
   decompilation is the reading aid.
 - **RotWK 2.01** is BFME2 plus its differences (`RW 0x...` cites).
 
-Today every game runs RotWK's rules. BFME1 is frozen in maintenance-only
+Today a BFME2 game runs RotWK's rules except for the variants listed under
+"The edition variants so far". BFME1 is frozen in maintenance-only
 experimental mode (RotWK's rules on BFME1 data, stop `S-5017`; see
 `docs/BFME1.md#scope--maintenance-freeze`).
 
@@ -25,7 +26,8 @@ player-visible option yet. The data decides the edition: `isBfme2Data`
 (`engine/src/Common/GameEdition.h`) recognises BFME2 1.06's archives by their
 legend (`SubsystemLegend.ini` and `AwardSystem.ini` without RotWK's
 `SubsystemLegendExpansion1.ini`). The INI load then reads BFME2's legend; the
-rules are still RotWK's. Any other value of the switch is an error.
+rules are RotWK's, but for the variants listed below. Any other value of the
+switch is an error.
 
 Because the data identity already covers every mounted archive, a BFME2 game
 and a RotWK game can never join, replay or load each other's saves by mistake.
@@ -37,8 +39,8 @@ The tests are `engine/tests/test_bfme2mode0.cpp` (BFME2_INSTALL) and
 `tools/re/test_edition_census.py`.
 
 1. **BFME2 1.06 alone loads.** Every INI, every template and every BFME2
-   map's object list load with one named error. The named list in the test
-   (`namedIniErrors`) holds it; its history is below.
+   map's object list load without an error. The named list in the test
+   (`namedIniErrors`) is empty; its history is below.
 2. **A BFME2-map AI-vs-AI skirmish is deterministic.** Two Medium computers
    play on BFME2's own Evendim for 3000 frames. They play twice, and the two
    runs agree on every frame hash. The same digest comes out on two CI hosts.
@@ -50,11 +52,17 @@ The tests are `engine/tests/test_bfme2mode0.cpp` (BFME2_INSTALL) and
 
 BFME2 1.06 alone loads 4,238 templates with **no INI error**. Its 120 maps
 place 123,461 objects, and every one of them resolves (no unresolved template,
-no `map.ini` or read error). Since merge queue q34 the named list in the test
-has one line: the War of the Ring branch's Living World parser reads
-`Data\INI\Campaigns\RiskCampaign.ini`, and its `AddPlayer` row is one of
-S-1321's unported Living World rows (RW 0x6E309A's table), so the file stops
-there as retail stops a file on a row it cannot parse.
+no `map.ini` or read error). The named list in the test is empty.
+
+The last named error was `Data\INI\Campaigns\RiskCampaign.ini`. Its
+`WOTRTutorial` campaign has the rows `AddPlayer` and `Tutorial`, which no
+other campaign of either game uses and the Living World parser had left as
+stop S-1321. Both games have the same code for them, so both are now read in
+both editions: `AddPlayer` (RW `0x6E309A`, BFME2 `0x6E1D22`) and `Tutorial`
+(RW `0x7FAA42`, BFME2 `0x7F9258`). The campaign is read, not played (S-7880):
+it is not in the list of scenarios, as in retail, where a campaign with a
+tutorial is never offered (RW `0x7B9551`, BFME2 `0x7B8B2A`). BFME2 1.06
+therefore offers 43 scenarios. RotWK 2.01 still offers its 15.
 
 The first run with RotWK's field tables had two errors, both from one cause.
 `BezierProjectileBehavior`'s row `PreLandingEmotionAffectsAllies` is in BFME2
@@ -76,15 +84,174 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 | System | Variant | RotWK 2.01 | BFME2 1.06 | Checked by |
 |---|---|---|---|---|
 | skirmish AI | FarmKillSquad team priority (`SkirmishAIEditionRules.h`) | 500 (RW `0x9BB49D`) | 30 (`0x9AD00B`) | `tools/retail_oracle/test_edition_oracle.py` (both game.dat files) |
+| War of the Ring | the strategic game's rules (`LivingWorldEditionRules.h`, 20 rows; the table is in [WOTR-EDITIONS.md](WOTR-EDITIONS.md), section 1.1) | the treasury, its costs and income (RW `0x6E1A40`); a hero army moves two regions (RW `0x6B57B0`) | no treasury, recruits limited by world command points (`0x8FA83E`); every army moves one region (`0x6B27B5`); its own AI plans (`0x99DD3F`, `0x99D2DA`, `0x99BB50`, `0x99C93C`) | `test_bfme2_livingworld_edition.cpp` |
 | projectiles | pre-landing scare relationship mask (`BezierProjectileBehaviorModuleData::preLandingRelationshipMask`) | 7, every object (RW `0x85F31A`) | 3 (enemies, neutral), or 7 with `PreLandingEmotionAffectsAllies` (`0x85C2B8 .. 0x85C2D4`) | `test_bfme2mode0.cpp`; the one BFME2 user, `MordorCatapultHumanHeadsProjectile`, says `No` |
+| structures | a produced horde and the building's rally point (`StructureEditionRules.h`, as all the structure rows) | ordered there as soon as its last man is out of the door (RW `0x8A3D23 .. 0x8A3D32`) | stands until its men have walked to their places, then goes; an order given before that wins (`0x8A065C .. 0x8A0665`, `0x89ABEB .. 0x89AC28`) | `test_bfme2_castles_structures_parity.cpp` |
+| structures | `buildObjectNow` of a horde by a builder | completed without its producer, so its men stand at once (RW `0x7979D4 .. 0x797A02`) | completed with its producer: no men from `InitialPayload` (`0x795511`) | the same test |
+| structures | command set slots looked at for a Sell button or an offered unit | 33 (RW `0x793D8E`, `0x7950E2`) | 32 (`0x7919CB`, `0x792C81`) | the same test |
+| structures | the computer's open gate with none of its units near | closes (RW `0x8B4DA6`) | closes only when an enemy is near (`0x8B0C9E`) | the same test |
+| structures | an object put somewhere by `Object::teleportTo` (foundations, production exits) | its AI idles as on a player's order, unless it is leaving a factory (RW `0x696EE3 .. 0x696EF7`) | always as on the AI's own (`0x69668B`) | the same test |
+| hordes | a man who joins a horde takes its rank (`HordeContain::menJoinAtItsRank`) | yes (RW `0x872D50`) | no: only his kind's experience in the horde counts (`0x86FA46` has no such call) | `test_horde_replacement_men.cpp` |
+| INI data | field rows RotWK added (`IniEditionRules.h`, 40 names in 20 tables) | read, each by its parser (for example `FreezeAnimation`, RW `0xC7B2B8`) | "Unknown field" (`0x42DA1D`), as its tables do not have them (`0xC64450`) | `test_bfme2_ini_client_parity.cpp` |
+| INI data | names RotWK added to 14 name lists (`IniEditionRules.h`, 47 names) | in the list (KindOf has 222 names, RW `0xDA0E68`) | not a member of the list (218 names, `0xDBBE18`): the list's own error, no value for the two AI lists that have none, an object's name in an object filter | the same test |
+| INI data | the module class `SummonReplacementSpecialAbilityUpdate` | registered (RW `0x659991`) | not registered: the unknown module error (S-075) | the same test |
+| client drawing | the subtractive shadow decal (type `0x10000`) and the frozen animation | drawn and held (RW `0x50977A`, `0x4BF62A`) | no such code (`0x509E11`, `0x4BFDFE`): only the rows and names above ask for them, so a BFME2 game never does | the same test |
+| script engine | the map script action `NAMED_STOP_FLUSH` (599) (`ScriptEngineEditionRules.h`, as all the script engine rows) | stops the unit (RW `0x7C9CA2`; dispatch bound RW `0x7CAFCA`) | does not exist: the record does nothing (`0x7CA4E3`, `0x7B5FA8`) | `test_bfme2_script_engine_parity.cpp` |
+| script engine | the map script condition `PLAYER_HAS_UNIT_TYPE_IN_TRIGGER_AREA_UNDER_ATTACK` (202) | exists (RW `0x7EA042`; the engine does not evaluate it yet and reports it) | does not exist: always false, even with NOT (`0x7EA9BD`, `0x7B6E07`) | the same test |
+| script engine | command set slots the scripts walk (button edits, auto abilities, hunts, use-button actions, castle unpack test, computer upgrades) | 33 (for example RW `0x7C62B3`, `0x7C47AC`, `0x7E5248`) | 32 (`0x7C5819`, `0x7C3D16`, `0x7E466B`) | the same test |
+| script engine | an object status named in a map script (`UNIT_CHANGE_OBJECT_STATUS`, `UNIT_HAS_OBJECT_STATUS` and the three for teams) | 106 names (RW `0x68CE4F`, `0xD8AFF0`) | the first 101 of them (`0x68C819`, `0xDA5F30`): `USER_DEFINED_1` and four more are unknown names | the same test |
+| script engine | what a unit counts for in `SKIRMISH_VALUE_IN_AREA` and the threat level scripts | its own threat, by rank and health (RW `0x7E7EDB`, `0x69609F`, `0x7A5B03`) | its template's `ThreatLevel` (`0x7E7303`, `0x695844`, `0x7A2DBB`) | the same test; `test_script_threat.cpp` |
+| script engine | a team whose units are all `SUPPORT` | joins its owner's default team (RW `0x7A2508 .. 0x7A2560`) | stays as it is (`0x79F0E3`) | the same test |
+| script engine | a team's order list and threat order | written and expired every frame (RW `0x7A2567 .. 0x7A2577`) | no such list (`0x7A3C1E`) | the same test |
+| combat | a SUICIDE weapon that hits its own shooter (`CombatEditionRules.h`, as all the combat rows without a name) | kills it, whatever the damage (RW `0x90E603 .. 0x90E61A`) | deals it the damage, no more (`0x908493 .. 0x908497`) | `test_bfme2_combat_weapons_parity.cpp` |
+| combat | `MetaImpactNugget`'s `AffectHordes` | a shock wave also takes the battalion object (RW `0x9100A3`, `0x910128`, `0x9109A9 .. 0x9109EC`) | no such row: the men alone (`0x909E76 .. 0x909E81`) | the same test |
+| combat | `AffectHordeMembers` of `AttributeModifierNugget` and `ParalyzeNugget` | the nugget goes on to every man (RW `0x90EB15`, `0x90F193`) | no such row: the object that was hit (`0x908987`, `0x908FA8`). A battalion still hands modifiers that are not `LEVEL` to its men, in both games (RW `0x870EB5`, `0x86DBD8`) | the same test |
+| combat | `ParalyzeNugget` and the status `IGNORE_PARALYZE_NUGGET` | protects (RW `0x90F0F4`) | no such status (`0x908F1E`) | the same test |
+| combat | `ParalyzeNugget`'s `FreezeAnimation` | `USER_FROZEN` in place of `USER_PARALYZED` (RW `0x90F356`) | always `USER_PARALYZED` (`0x908FA8`) | the same test |
+| combat | `SlowDeathBehavior`'s `DoNotRandomizeMidpoint` | the middle of the death is at half its length (RW `0x86107E`) | always drawn between 35% and 65% (`0x85E04A .. 0x85E08B`) | the same test |
+| combat | `WeaponChangeSpecialPowerModule` on a battalion | every man changes too (RW `0x8C8420`) | the battalion object alone (`0x8C40BA`) | the same test |
+| combat | the model condition of a battalion's special weapon | also for its men (RW `0x895F4A .. 0x895FBF`, `0x8960B6`; not ported, `S-859`) | the battalion object alone (`0x89283E`, `0x892930`) | the same test |
+| combat | a plain `WALL_SEGMENT` in the search for a target | passed over (RW `0x700C55`) | a target like any other (`0x6FF5F9`) | the same test |
+| combat | a player's orders and the speeds of a group | an attack-move matches them (RW `0x77AAEE`), the next order frees them (RW `0x76FD04`, `0x77A342`) | neither (`0x778584`, `0x778596`, `0x779693`, `0x778608`, `0x777EDB`, `0x777F55`, `0x778A65`) | the same test |
+| combat | a unit near its target and its group's speed (`AIAttackState::leavesGroupSpeedNearTarget`) | a human player's unit leaves it (RW `0x75110F .. 0x7511D7`) | stays at it (`0x74F758`) | `test_attack_approach_move_parity.cpp` |
+| skirmish AI | the attack tactics it draws from (`SkirmishAIEditionRules.h`) | ten, with `FormationAttack`, `PincerAttack` and `FeintAttack` (RW `0x90BE31`) | five, each once (`0x905E5D .. 0x905F6E`); what its siege and base tactics ask is not ported (`S-7940`) | `test_bfme2_combat_weapons_parity.cpp` |
 | client shell | absent GameData `ShellMapOn` | an error (RotWK's data sets it) | GlobalData's constructor default 1 (`0x6369FD`) | `test_bfme2mode0.cpp` |
+| audio | enter-action voice response ids (`AudioEditionRules.h`) | enter `0xB9`, contest `0xBA`, slaughter `0xCB`, deliver ring `0xCC` (RW `0x82CEFB`, picker RW `0x8DEDBB`) | enter `0xAF`, contest `0xB0`, slaughter `0xC1`, deliver ring `0xC2` (`0x81C5F6`, picker `0x8DAAFD`) | `test_bfme2_audio_campaign_edition.cpp`, `test_unit_voice.cpp` |
+| audio | a sound-effect loop refused at its due-time play check | rolls another delay and stays queued (RW `0x461A83`) | drops the request (`0x46236D`) | `test_bfme2_audio_campaign_edition.cpp`, `test_audio3.cpp` |
+| linear campaigns | campaign records and carry-over use the mounted data edition | expansion legend owns Angmar; persistent-upgrade scan is `0x480` bits (RW `0x5EBD4F`) | BFME2 legend owns Good/Evil; scan is `0x400` bits (`0x5EC616`) | `test_bfme2_audio_campaign_edition.cpp`, `test_camp1.cpp`, `test_bfme2camp1.cpp` |
+| economy | command points in a multiplayer game (`EconomyEditionRules.h`, as all the economy rows) | the multiplayer pair of the player count only for game kind 3; the two player pair for the other kinds; the solo and AI numbers in a War of the Ring battle (RW `0x6A7C86`) | the pair of the live player count in every multiplayer game (`0x6A71BC`) | `test_bfme2_edition_economy_fields.cpp` |
+| economy | `AutoDepositUpdate` income | truncated once, after the multiplayer multiplier (RW `0x89DC9C`) | truncated before the multiplier and again after it, so it can pay 1 less (`0x89A4E3`) | the same test |
+| economy | a Create-a-Hero's build cost | its template's cost plus its powers (RW `0x73C28F`) | its template's cost (`0x73A69A`) | the same test |
+| economy | a dead Create-a-Hero's revival cost | its build cost times `HeroRevivalDiscount` (RW `0x780F21`) | its `RespawnRules` cost, as any hero (`0x77EA7B`) | the same test |
+| economy | a PRODUCTION modifier on a producer | is added to the progress each frame (RW `0x8A1EBC`) | divides the total time, truncated (`0x89CDBC`, `0x89E6D8`) | the same test |
+| economy | which entry of a production queue runs | first one that has made a part of its units (RW `0x8A0732`) | no such pass: a dozer or a ready hero goes in front of it (`0x89CFEB`) | the same test |
+| economy | the price of an OBJECT upgrade | kept on the producer (RW `0x8A1106`) | not kept (`0x89D867`) | the same test |
+| economy | command points of an object that changes its owner | move in every owner change, for this object alone (RW `0x696F2D`) | stay with the old owner (`0x6966A0`), except when a player's assets (`0x6AEBE7`), a team (`0x79D9AE`) or a unit by script (`0x7BD8E6`) are handed over, each with all it contains (`0x690DBB`) | the same test |
+| engine core | a unit that changes sides while it attacks (`CoreEditionRules.h`, as all the engine core rows) | loses its three attack model conditions and five attack statuses at once (RW `0x69948B .. 0x6994FD`) | keeps them until its own AI clears them (`0x698A97`) | `test_bfme2_engine_core_edition.cpp` |
+| engine core | the kinds of objects a player's handicap reaches | ships too (RW `0x6940D2 .. 0x6940D9`) | no ships: the last kind is HERO (`0x6938A4 .. 0x6938AB`) | the same test |
+| engine core | the favourite unit of the score screen | mines count; laid mines and monster hordes do not (RW `0x9CD60C`, `0x79E30C .. 0x79E31E`) | none of the three rules (`0x6618FA`, `0x79BE0F .. 0x79BE18`) | the same test |
+| engine core | a Create-a-Hero's powers after an empty slot | unlocked and shown (RW `0x80AB3F`, `0x80A0D5`) | neither: both loops end at the first empty slot (`0x8082F5`, `0x807833`) | the same test |
+| engine core | the order of a Create-a-Hero's levels, whose last one his bounty is measured against | level by level (RW `0x80ABEC`, `0x689045`) | the levels that unlock a power, then the others (`0x808302`, `0x688940`) | the same test |
+| engine core | mounting, the Balrog's wings and Gimli's leap to a cell the map closes to players | refused (RW `0x82E1BB`) | allowed; a cliff is refused in both games (`0x81D7A0`, `0x81D7AB`) | the same test |
+| engine core | a death by the instant damage type (`BECOME_UNDEAD`) whose killer is gone | the body is removed (RW `0x889307 .. 0x88932F`) | the body stays and dies as usual (`0x886066 .. 0x8860E2`) | the same test |
+| engine core | the logic random numbers | open: the `game.dat` at hand is a patched one (S-001) with another generator (RW `0x6D315D`, S-080) | the six word carry chain (`0x633EC3`, `0x633F3A`), which every game here uses | the same test, against values run from BFME2's own code |
+
+The other functions the economy, hero cost and production code cites were
+compared in both `game.dat` files too, and behave the same: the supply center,
+the warehouses, the terrain resources, `RefundDie`, the cost modifiers, the
+money crate, the bounty, and the upgrade and hero prices and times. The census
+still counts some of them as divergent, because their mapped ranges also hold
+small neighbouring functions or changed struct sizes.
+
+The INI parser, the templates and the client's drawing code were compared the
+same way. Every difference comes from the longer lists and tables of RotWK:
+the rows above, and array sizes, field offsets and "invalid" numbers that grow
+with a list (36 words of upgrade bits against 32, 28 damage types against 27,
+33 command slots against 32). Those sizes change nothing a BFME2 game can see.
+The parsers themselves, and all other field rows, behave the same.
+Two readers outside this step still know RotWK's names in a BFME2 game: the
+building nugget type `IncreaseTreasury` of the living world (its only field,
+`TreasureAmount`, is refused, so it adds nothing), and the object status names
+of Lua's status events, which never fire yet (`S-129`). BFME2's own data uses
+none of them.
+
+Every function the script engine cites was compared in both files as well. The
+ones that only look different in the census (struct sizes, folded accessors,
+line numbers) are listed at the top of `test_bfme2_script_engine_parity.cpp`.
 
 What still plays by RotWK's rules in a BFME2 game is everything else,
-including the 573 divergent functions below.
+including the other divergent functions below.
 
 Under the switch the real client runs a BFME2 skirmish end to end on BFME2
 1.06's archives alone: BFME2's menus, its skirmish lobby, the load screen and
 the game with the HUD. No load error and no client error.
+
+### Castles and structures
+
+Every function the castle, construction, production exit, gate and wall code
+cites was compared in both `game.dat` files. The real differences are the
+`structures` rows above, and one in code that is not ported in either edition:
+the wall between two standing hubs (`S-7910`). The castle, castle member,
+foundation, self-building, rebuild hole, collapse, topple, gate door and wall
+upgrade code behaves the same in both games. The census still counts some of it
+as divergent or RotWK-only, because the mapped ranges also hold small
+neighbouring functions, line numbers or changed struct sizes.
+
+### Combat and weapons
+
+Every function the combat, weapon, armour, damage and attack code cites was
+compared in both `game.dat` files. The real differences are the `combat` rows
+above, the two rows in code of their own (the pre-landing scare and the attack
+tactics), and BFME2's siege and base tactics (`S-7940`). The damage amount, the
+armour, the damage effects, the rate of fire, range and pre-attack of a weapon,
+the choice of a weapon set, the firing tracker and the projectiles behave the
+same in both games. The census still counts many of them as divergent or
+RotWK-only. RotWK has one more damage type (28, BFME2 27), six more damage
+effect types and a wider upgrade mask, so its structs and tables are larger;
+and the mapped ranges also hold small neighbouring functions, line numbers or
+vtable slots. The functions the census lists as BFME2-only in this code hold no
+rule of their own: RotWK has the same code under another address, or they are
+getters, constructors and the sizes of name lists.
+
+The audit also read two differences that belong to other systems. They still
+run by RotWK's rules in a BFME2 game:
+
+- `PlayerHealSpecialPower` starts its own recharge in RotWK only (RW
+  `0x8CC5D2 .. 0x8CC5DC`, BFME2 `0x8C8198`; special powers);
+- BFME2's own group speed has no band for leaders (BFME2 `0x76DF92`, RW
+  `0x77005F`; AI).
+
+### Engine core
+
+The census counts 132 real divergences, 87 RotWK-only and 69 BFME2-only
+functions under `engine core / system`. All of them were listed and compared in
+both `game.dat` files. Those that only AI, combat, horde, script, sound or
+interface code uses belong to those parts of the census. The rest is objects,
+players, teams, the score, sciences, upgrades, special powers, experience, the
+partition and the shroud, stealth, ghosts, the random numbers, Create-a-Hero
+and the message dispatcher. The real differences a BFME2 game can meet there
+are the `engine core` rows above and two that are not ported: the size of the
+computer's pool of team prototypes (`S-7960`) and the fifth rule of the War of
+the Ring lobby (`S-7961`).
+
+Compared, and the same in both games:
+
+- **Special powers.** `canDoSpecialPowerAtLocation` (RW `0x82DFB7`, BFME2
+  `0x81D60B`) has the same test for every power type both games name; only the
+  impassable cell of the row above differs. The object and targetless forms
+  differ by `UnitCost` alone, a field BFME2's own table does not have.
+- **Create-a-Hero.** The level button (RW `0x80A190`, BFME2 `0x8078A8`) and the
+  copy of a level (RW `0x68AB07`, BFME2 `0x68A473`) behave the same. Reading
+  them showed one mistake in both editions here, now corrected: a weapon toggle
+  unlocks the upgrade in its button's `NeededUpgrade` list (RW `0x80A1E2`, BFME2
+  `0x8078FA`), not the one in `Upgrade`, which retail's toggles leave empty. A
+  subclass without a faction is Neutral in both: 8 in RotWK's list, 6 in
+  BFME2's.
+- **Experience and rewards.** The bounty of a kill (RW `0x68DDF1`, BFME2
+  `0x68D796`), the skill points and the victory conditions.
+- **Teams.** The one difference in the team's update is its end, which the
+  `script engine` rows above hold (the `SUPPORT` team and the order list).
+- **BFME2-only functions.** 80 were read for this group (the census counts 69).
+  77 have a RotWK function with the same body that the map had not paired. The
+  other three read and write the army summary, which belongs to the War of the
+  Ring rows.
+
+Different in the code, but out of reach in a BFME2 game:
+
+- **Names RotWK added.** The object status `SUMMONING_REPLACEMENT` (RW
+  `0x693928`, `0x697061`; BFME2 `0x693105`, `0x6967DC`), the damage sub type
+  `BECOME_UNDEAD_ONCE` (RW `0x889141`), the Angmar skill points (RW
+  `0x5FFB02`) and Angmar's faction upgrade (RW `0x6AF8A6`). BFME2's lists do
+  not have them, and the INI rows above refuse them.
+- **A frozen unit.** Only RotWK's `FreezeAnimation` disables a unit this way.
+- **Ten messages that add a selection to a team** (RW `0x77CDDB`) exist only in
+  RotWK.
+- **Default numbers that grow with a list**: the side of a player without a
+  template (9 and 7), the command slots (33 and 32).
+
+Not ported in either edition, so without an edition row yet: the recharge of a
+science bought in a game kind the port does not have (RW `0x6AE27D`, BFME2
+`0x6AD745`, `S-525`).
 
 ### The oracle check (deliverable d)
 
@@ -127,21 +294,30 @@ check, and no game file goes to a hosted runner.
      `test_edition_identity.cpp`. The online lobby compares digests only, so its
      refusal does not name the edition yet;
    - a player-visible choice in the launcher and skirmish setup;
-   - BFME2 campaigns moved onto the BFME2 edition.
-2. **BFME2 field tables** (small): BFME2 1.06 data needs only one BFME2 row
-   today (`PreLandingEmotionAffectsAllies`, done in Phase 0). Mods for BFME2
-   need the rest: a table diff between the binaries, one BFME2 row per field
-   RotWK dropped.
+   - **done (EDITION-1):** BFME2 Good/Evil campaigns load from BFME2 1.06's
+     own subsystem legend and carry the edition through lookup; RotWK's Angmar
+     campaigns remain in RotWK's expansion legend.
+2. **BFME2 field tables** (**done**): every INI field table of BFME2 1.06's
+   `game.dat` (570 tables) was paired with its RotWK 2.01 table (574) and
+   compared row by row, 5,260 rows with the same token. RotWK dropped exactly
+   one row: `PreLandingEmotionAffectsAllies`, registered in Phase 0. So no
+   other BFME2 row is needed, for BFME2 1.06's own data or for its mods. The
+   other direction is done too: a row, a list name or a module class RotWK
+   added stops BFME2 data with the parser's own error, as in BFME2 1.06
+   (`engine/src/Common/IniEditionRules.h`). BFME2's own data uses none of them.
 3. **Real divergences: 573 functions**, ported per subsystem:
    - AI 148
    - objects / modules 124
-   - engine core 107
-   - combat 45
-   - script engine 35
+   - engine core 107 (**done** but the team pool and a lobby rule, `S-7960` and
+     `S-7961`; see "Engine core" above)
+   - combat 45 (**done** but BFME2's siege and base tactics, `S-7940`; see the
+     `combat` variants above)
+   - script engine 35 (**done**, see the variants above)
    - horde 27
-   - INI 20
-   - castles 15
-   - economy 8
+   - INI 20 (**done**, see the variants above; the client's drawing too)
+   - castles 15 (**done** but the wall between two hubs, `S-7910`; see the
+     `structures` variants above)
+   - economy 8 (**done**, see the variants above)
    - ...
 
    They break down into 319 edited (branches), 90 constants, 67 calls and 86
@@ -195,7 +371,7 @@ Regenerate this section on a machine with the xmap and both binaries:
 
 ```sh
 python3 tools/re/edition_census.py --rotwk "$ROTWK_INSTALL/game.dat" --bfme2 "$BFME2_INSTALL/game.dat" \
-    --json workspace/rebuild/xmap/edition_census.json --doc docs/EDITIONS.md
+    --json edition_census.json --doc docs/EDITIONS.md
 ```
 
 <!-- edition_census:begin (generated by tools/re/edition_census.py; do not edit by hand) -->

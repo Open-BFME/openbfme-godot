@@ -172,8 +172,7 @@ TEST_CASE("LANAPI: large GAME_START (> 9,216 B) fragments into <= 1,200 B datagr
 	std::uint64_t clock = 1000;
 	bool accepted = false;
 	bool startedCall = false;
-	for (int step = 0; step < 80 && (!host.started() || !joiner.started()); ++step)
-	{
+	const bool bothStarted = soon([&]() {
 		clock += 50;
 		host.update(clock);
 		pumpProxy();
@@ -190,10 +189,10 @@ TEST_CASE("LANAPI: large GAME_START (> 9,216 B) fragments into <= 1,200 B datagr
 			REQUIRE_MESSAGE(host.hostStartGame(&why), why);
 			startedCall = true;
 		}
-	}
+		return host.started() && joiner.started();
+	});
 
-	REQUIRE(host.started());
-	REQUIRE(joiner.started());
+	REQUIRE(bothStarted);
 	CHECK(droppedOneFragment);
 	CHECK(exceededBudget == 0);
 	CHECK(maxWireBytes == LANAPI::kMaxWireDatagramBytes);
@@ -437,7 +436,7 @@ TEST_CASE("LANLobby: fragment version mismatch is refused by name and send failu
 		NetByteReader r(reply);
 		CHECK(r.u16() == 0x4C42);
 		CHECK(r.u8() == 3); // LOBBY_REFUSE
-		CHECK(r.str() == "lobby version 12 (the host speaks 14)");
+		CHECK(r.str() == "lobby version 12 (the host speaks 16)");
 		CHECK(r.atEnd());
 	}
 
@@ -461,7 +460,7 @@ TEST_CASE("LANLobby: fragment version mismatch is refused by name and send failu
 			CHECK_FALSE(client.poll());
 			return !client.error().empty();
 		}));
-		CHECK(client.error() == "lobby fragment version 12 (this build speaks 14)");
+		CHECK(client.error() == "lobby fragment version 12 (this build speaks 16)");
 	}
 
 	// 3. Unbound socket causes UDP::sendTo to fail -> client reports the fragment send failure in error()

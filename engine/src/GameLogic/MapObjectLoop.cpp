@@ -12,6 +12,7 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/System/InvisibilityManager.h"
+#include "GameLogic/Map/LogicBridge.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Map/TerrainTrees.h"
 #include "Common/Upgrade.h"
@@ -206,6 +207,10 @@ MapObjectLoopResult MapObjectLoop::create(GameLogic &logic, const LoadedMap &map
 			{
 				obj->setOrientation(d.angle);
 				obj->setPosition(&d.position);
+			}
+			if (d.info->isBridge)
+			{
+				logic.bridges().addLandmarkBridge(*obj); // GameLogic's map object loop: TheTerrainLogic's addLandmarkBridgeToLogic RW 0x681A58
 			}
 			applyMapProperties(*obj, o.m_properties, result);
 			AIWorld *const ai = logic.aiWorld();

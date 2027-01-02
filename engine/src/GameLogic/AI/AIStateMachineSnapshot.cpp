@@ -144,10 +144,20 @@ void AIMoveToMachineState::xfer(Xfer &x)
 
 void AIFollowPathState::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 1 };
+	XferVersion v{ 1, 2 }; // 2: the retries and + 0x48
 	x.xferVersion(v);
 	x.xferInt(&m_index);
 	x.xferBool(&m_adjustFinal);
 	AIXfer::coord(x, m_goalPosition);
 	xferMove(x, ai().mover(), m_move);
+	if (v.current >= 2)
+	{
+		x.xferInt(&m_retries);
+		x.xferBool(&m_adjusts);
+	}
+	else if (x.isLoading())
+	{
+		m_retries = kRetries;
+		m_adjusts = true;
+	}
 }

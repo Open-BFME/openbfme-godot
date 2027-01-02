@@ -391,6 +391,10 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 				}
 			}
 		}
+		if (s.radar.stealth == Radar::STEALTH_LEFT_OUT && (!local || (teamVision && s.stealthLook != 5)))
+		{
+			s.radar.stealth = Radar::STEALTH_BLINKS; // a spectator of every player or of a whole side (no retail counterpart) sees what they see
+		}
 		logic.invisibility().clientOpacityRange(*o, &s.stealthOpacityMin, &s.stealthOpacityMax, &s.stealthCycleSeconds); // lane STEALTHLOOK-1: every look
 		if (const Object *horde = o->getHordeObject(false); horde && horde != o) // lane STEALTHLOOK-1: the drawable imitates (RW 0x673114)
 		{

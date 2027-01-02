@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include "Common/GameEdition.h"
 #include "Common/INIDataTypes.h"
 #include "GameLogic/Module/UpdateModule.h"
 
@@ -169,6 +170,7 @@ public:
 	virtual float getVisionSideOverride() const = 0;
 	virtual bool affectedByUpgrade(const UpgradeTemplate *upgrade) const = 0; // RW 0x86ECAB (slot 0xAC)
 	virtual void giveUpgrade(const UpgradeTemplate *upgrade, bool allMembers) = 0; // RW 0x871A90 (slot 0xB8)
+	virtual void handDownUpgrades() = 0; // the contain's slot 0x174 (RW 0x87566B): the horde object's upgrades to every man they affect
 	virtual bool hasMemberWithUpgrade(const UpgradeTemplate &upgrade) const = 0; // RW 0x86BDC0 (slot 0xB4) -> 0x86EC2D (slot 0xB0): the men, not the horde object
 	virtual void setInitialHealth(int percent) = 0; // RW 0x872AF5 (slot 0x198): the share of its InitialPayload a map's horde starts with
 };
@@ -192,6 +194,8 @@ public:
 	void crc(StateHasher &hasher) const override;
 	// UpdateModule
 	UpdateSleepTime update() override;
+	bool preparesUpdate() const override { return m_movementEnabled; } // lane UBER-MT: the melee's reach checks, or the marching members' destinations
+	void prepareUpdate() override;
 	// lane IDLE-1 r2: HordeContain's / HorseHordeContain's / AODHordeContain's vslot 0x30 is RW 0x490AC4 (`xor eax, eax; inc eax; ret`): updates[1], run in
 	// phase 5 after every AI update of updates[0], so the member pass and its hub (which clear MOVING, RW 0x8750B8 / 0x877BB8) have the last word in the frame
 	SleepyUpdatePhase getUpdatePhase() const override { return PHASE_PHYSICS; }
@@ -218,6 +222,8 @@ public:
 	ObjectID leader() const; ///< H + 0x264 (LeadersAllowed), 0 when none
 	void applyMemberFormationState(Object &member) const; ///< RW 0x86DA02 (HordeFormation.cpp)
 	static const char *combineStopLine();
+	// a man who joins a horde takes its rank: RW 0x872D50. BFME2 1.06's onContaining (0x86FA46) has no such call: his rank is his kind's experience in the horde
+	static constexpr bool menJoinAtItsRank(GameEdition e) { return e != GameEdition::BFME2_106; }
 	void containReactToTransformChange() override;
 	HordeContainInterface *getHordeContainInterface() override { return this; }
 	// CreateModuleInterface
@@ -239,7 +245,7 @@ public:
 	void gainMemberLevel() override;
 	void addAttributeModifier(const std::string &listName, int duration) override;
 	// RW 0x870F75 (slot 0x1DC, name, filter; the stances pass no filter): every member (contain slot 0x118) loses the list (Object::removeAttributeModifier), the
-	// second list's members are not ported (S-486), then the horde's own AttributeModifierPoolUpdate (RW 0x8052FB) (lane INTEG-1)
+	// men on their way into or out of a garrison are not ported (S-486), then the horde's own AttributeModifierPoolUpdate (RW 0x8052FB) (lane INTEG-1)
 	void removeAttributeModifier(const std::string &listName) override;
 	// lane GARRISON-1 (HordeGarrisonLink.cpp)
 	bool isMemberOrEntering(const Object &member) const override;
@@ -257,6 +263,7 @@ public:
 	std::vector<ObjectID> membersEntering() const override { return std::vector<ObjectID>(m_garrisonEntering.begin(), m_garrisonEntering.end()); }
 	bool affectedByUpgrade(const UpgradeTemplate *upgrade) const override;
 	void giveUpgrade(const UpgradeTemplate *upgrade, bool allMembers) override;
+	void handDownUpgrades() override;
 	bool hasMemberWithUpgrade(const UpgradeTemplate &upgrade) const override;
 	void setInitialHealth(int percent) override;
 	void setMembersTeam(Team *team) override;
@@ -430,6 +437,8 @@ public:
 	bool canToggleFormation() const;
 	// RW 0x86C7DE (interface slot 0x58): the next template, not the current formation.
 	const ThingTemplate *alternateFormationTemplate() const;
+	// RW 0x872B69 (HordeContainInterface slot 0xEC): the formation the horde stands in now is the main one (module data + 0x1D8)
+	bool isMainFormation() const;
 	// RW 0x86C7F6 / 0x875FB2 (slots 0x60 / 0x68): the horde object keeps its id, AI, selection and transform and takes the AlternateFormation template's HordeContain;
 	// the members (and the banner carrier) move into it and walk to their new slots. Returns the new contain (this module is gone afterwards), null when nothing happened
 	HordeContain *toggleFormation();
@@ -463,8 +472,8 @@ public:
 	// with nothing contained, the same pick over the members on their way into a garrison (interface + 0x54, by id); null when there is none
 	Object *firstMemberNotKindOf(unsigned kindOfBit) const;
 	unsigned lastMemberDamageFrame() const; ///< RW 0x86EB60, interface slot 0x26C.
-	// RW HordeContainInterface slot 0x18C (RW 0x873AE3): a new member of the payload template joins at `pos` facing `orientation` (the matrix), with the horde's
-	// weapon set flags, experience pool, attribute modifiers and lifetime (null when the horde is full or has no single payload template)
+	// RW HordeContainInterface slot 0x18C (RW 0x873AE3): the horde gets a man back, of the kind one of its free places (drawn at random) is for. He joins at `pos`
+	// facing `orientation` with the horde's upgrades, weapon set flags, experience, attribute modifiers, lifetime and temporary side; null without a free place
 	Object *spawnReplacementMember(const Coord3D &pos, float orientation);
 	const std::vector<float> &flankHistory() const { return m_flankAngles; }
 
@@ -485,6 +494,9 @@ private:
 	void reassignMembersToNearestSlots();
 	bool slotCellClear(Object &member) const;
 	bool isMemberAheadOfSlot(const Object &member, const Coord3D &slotPos) const;
+	// lane UBER-MT (Enhanced only): adjustMemberDestination's answers for the slots of the horde as it stands, on the job pool before the list's pass
+	void prepareMemberDestinations();
+	bool takePreparedDestination(const Object &member, Coord3D &dest) const;
 	// lane MODULES-3: the emotion branches of the member pass (RW 0x873FE8 .. 0x874671): 0 order the member at `pos` / `angle`, 1 skip it, 2 the quarrel ended (the
 	// pass stops)
 	int emotionMemberOrder(Object &member, Object *scarer, Coord3D &pos, float &angle);
@@ -517,6 +529,16 @@ private:
 	PassStats m_stats;
 	std::vector<ObjectID> m_leashedInLastPass; // lane IDLEMOTION-1: diagnostics (see leashedInLastPass)
 	unsigned m_lastPassFrame = 0;
+	struct PreparedDestination
+	{
+		ObjectID member;
+		int memberLayer;
+		Coord3D slot, dest;
+	};
+	std::vector<PreparedDestination> m_preparedDestinations; ///< lane UBER-MT, not state: used in the frame that made it, for the same slot and horde position
+	unsigned m_preparedDestinationsFrame = 0;
+	Coord3D m_preparedHordePosition{ 0.0f, 0.0f, 0.0f };
+	int m_preparedHordeLayer = 0;
 	// HORDE-2 flank state: RW H+0x2CC vector<float> of orientations, H+0x2D8 ring index, H+0x2DC map<ObjectID, expiry frame>, H+0x2E8 can-flank byte
 	std::vector<float> m_flankAngles;
 	unsigned m_flankIndex = 0;
@@ -535,7 +557,9 @@ private:
 	bool m_joiningNonSlot = false; // lane COMBINE-1: RW 0x876394's add is running (its memberIndex entry is set first: not a rejoin for the counters; not state)
 	AttackStats m_attackStats; // lane ARCHER-1 (counters, not state)
 	std::shared_ptr<MeleeBehaviorModuleData> m_stanceMeleeBehavior; // lane INTEG-1: the stance's MeleeBehavior given through slot 0x260 (null: the module data's)
-	bool bannerMemberSlot(const Object &member, Coord3D &pos) const;
+	void enlist(Object &man);
+	void takeOn(Object &man); // RW 0x872D0A: enlist, then the horde's rank
+	void raiseToOwnRank(Object &man) const;
 	// lane COMBINE-1 (HordeCombine.cpp)
 	bool combineSlotAccepts(const Object &other, ObjectID holder, const std::vector<std::string> &allowed, bool flag) const; // slot 0x6C (RW 0x86C81E)
 	void joinNonSlotMember(Object &other, bool asLeader, int slot);                                                       // RW 0x876394

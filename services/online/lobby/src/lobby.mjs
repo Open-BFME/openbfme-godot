@@ -159,7 +159,7 @@ const ROOM_CODE = /^[A-Za-z0-9_-]{6,32}$/; // ONLINEHUB-1: a private room's code
 // PLATFORMICON-1: the one short value a client says about its system, shown beside its name (display only: nothing else about the machine). Absent
 // (an older client) or null is no icon; anything else is refused by name
 export const PLATFORMS = Object.freeze(['windows', 'linux', 'macos']);
-const NO_CHOICES = Object.freeze({ faction: -1, color: -1, startPos: -1, team: -1, handicap: 0, cah: null, link: null, resumeCheck: null });
+const NO_CHOICES = Object.freeze({ faction: -1, color: -1, startPos: -1, team: -1, handicap: 0, preorder: false, cah: null, link: null, resumeCheck: null });
 // WOTR-9: a war's start position is a region of its scenario (0 .. 63; the client checks the scenario's region count, LANAPI warRegionCount)
 const WAR_REGIONS = 64;
 // WOTR-9: a war's phases (battles and returns to the map) at most; bounds the stored records of one war
@@ -1333,6 +1333,7 @@ export class Lobby {
         startPos: s.startPos,
         team: s.team,
         handicap: s.handicap ?? 0,
+        ...(s.preorder ? { preorder: true } : {}),
         cah: s.state === 'player' ? s.cah ?? null : null,
         resumeCheck: s.state === 'player' ? s.resumeCheck ?? null : null, // WOTR-9
         ready: !!s.ready,
@@ -1482,6 +1483,10 @@ export class Lobby {
       out.handicap = intIn(body.handicap, -95, 0, 'handicap');
       if (out.handicap % 5 !== 0) throw bad('bad_field', 'handicap must be 0 or -5 .. -95 in steps of 5');
     }
+    if (body.preorder !== undefined) {
+      if (s.state !== 'player' && !AI_STATES.has(s.state)) throw bad('bad_field', 'only an occupied slot has preorder state');
+      out.preorder = boolOf(body.preorder, 'preorder');
+    }
     // ONLINEMENU-1: a human player's own Create-a-Hero (null: none); an AI's or an empty slot's is refused (RotWK's lobby hands a hero to a player's slot:
     // the owner's applySlotHero, BFME2 MpGameSetup owner vslot 6)
     if (body.cah !== undefined) {
@@ -1615,7 +1620,7 @@ export class Lobby {
     const slots = body.setup.slots.map((s, i) => {
       if (!SLOT_STATES.includes(s?.state)) throw bad('bad_field', `setup.slots[${i}].state must be one of ${SLOT_STATES.join(', ')}`);
       if (i >= capacity && s.state !== 'closed') throw bad('bad_field', `setup.slots[${i}] is beyond the map's ${capacity} start positions: it must be "closed"`);
-      const slot = { state: s.state, faction: -1, color: -1, startPos: -1, team: -1, handicap: 0, cah: null, ready: false };
+      const slot = { state: s.state, faction: -1, color: -1, startPos: -1, team: -1, handicap: 0, preorder: false, cah: null, ready: false };
       if (AI_STATES.has(s.state)) slot.name = str(s.name ?? 'Computer', 24, `setup.slots[${i}].name`);
       const choices = this.checkSlotChoice(slot, s, null, -1, capacity, setup.gameMode === 1);
       if (s.state === 'player' || AI_STATES.has(s.state)) Object.assign(slot, choices); // Sol r1: an open or closed slot keeps none
@@ -1623,7 +1628,7 @@ export class Lobby {
     });
     // ONLINE-5: two occupied slots of a new game never share a start position or a colour either
     for (const [i, sl] of slots.entries()) this.checkSlotChoice(sl, sl.state === 'player' || AI_STATES.has(sl.state) ? { startPos: sl.startPos, color: sl.color } : {}, slots, i, capacity, setup.gameMode === 1);
-    while (slots.length < placesOf(capacity)) slots.push({ state: 'closed', faction: -1, color: -1, startPos: -1, team: -1, handicap: 0, cah: null, ready: false });
+    while (slots.length < placesOf(capacity)) slots.push({ state: 'closed', faction: -1, color: -1, startPos: -1, team: -1, handicap: 0, preorder: false, cah: null, ready: false });
     const hostSlot = intIn(body.hostSlot ?? 0, 0, capacity - 1, 'hostSlot');
     if (slots[hostSlot].state !== 'player') throw bad('bad_field', `the host's slot ${hostSlot} must be "player"`);
     for (const [i, s] of slots.entries()) {
@@ -1803,7 +1808,8 @@ export class Lobby {
     const willHold = after.state === 'player' || AI_STATES.has(after.state);
     if (!willHold) {
       // (-1, "none", is what a client that sends the whole row says for them)
-      if (['faction', 'color', 'startPos', 'team'].some((k) => body[k] !== undefined && body[k] !== -1) || (body.handicap !== undefined && body.handicap !== 0) || (body.cah !== undefined && body.cah !== null)) {
+      if (['faction', 'color', 'startPos', 'team'].some((k) => body[k] !== undefined && body[k] !== -1) || (body.handicap !== undefined && body.handicap !== 0) ||
+          (body.preorder !== undefined && body.preorder !== false) || (body.cah !== undefined && body.cah !== null)) {
         throw bad('bad_field', 'an open or closed slot has no faction, color, startPos, team or handicap');
       }
       Object.assign(change, NO_CHOICES);
@@ -1992,7 +1998,8 @@ export class Lobby {
       ...(candidate.setup.cheatMode ? { cheatMode: candidate.hostSlot } : {}),
       ...(candidate.setup.scaleCommandPoints ? { scaleCommandPoints: true } : {}),
       slots: candidate.slots.slice(0, last).map((s) => (s.state === 'player' || AI_STATES.has(s.state)
-        ? { state: s.state, name: s.name, faction: s.faction, color: s.color, startPos: s.startPos, team: s.team, handicap: s.handicap ?? 0, ...(s.state === 'player' && s.cah ? { cah: s.cah } : {}) }
+        ? { state: s.state, name: s.name, faction: s.faction, color: s.color, startPos: s.startPos, team: s.team, handicap: s.handicap ?? 0,
+          ...(s.preorder ? { preorder: true } : {}), ...(s.state === 'player' && s.cah ? { cah: s.cah } : {}) }
         : { state: s.state })),
     });
     // PLATFORMICON-1: each player's system, by slot (null: not told, an AI, no one): display data for the running game's player list. It rides in each

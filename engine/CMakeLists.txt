@@ -205,6 +205,7 @@ include(cmake/Upgrade.cmake)
 include(cmake/Render2.cmake)
 include(cmake/Render3.cmake)
 include(cmake/Render4.cmake)
+include(cmake/EnhancedGraphics.cmake)
 include(cmake/Glow1.cmake)
 include(cmake/Path2.cmake)
 include(cmake/Net.cmake)
@@ -677,7 +678,8 @@ add_library(openbfme SHARED
     ${OPENBFME_HUD4_GODOT_SOURCES}
     ${OPENBFME_HUD6_GODOT_SOURCES}
     ${OPENBFME_CAH1_GODOT_SOURCES}
-    ${OPENBFME_WEATHER1_GODOT_SOURCES})
+    ${OPENBFME_WEATHER1_GODOT_SOURCES}
+    ${OPENBFME_ENHANCED_GFX_GODOT_SOURCES})
 target_sources(openbfme PRIVATE ${OPENBFME_SIM_SOURCES_GODOT}) # the simulation sources of the extension (listed in the manifest)
 target_link_libraries(openbfme PRIVATE openbfme_core godot-cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -731,6 +733,7 @@ endif()
 # ---- unit tests --------------------------------------------------------------------------
 if(OPENBFME_BUILD_TESTS)
 include(cmake/AudioFixtures.cmake)
+include(cmake/TestProgram.cmake) # OPENBFME_TEST_HALF, openbfme_tests_run()
 # Every .cpp of tests/ is built into the test program, so a new test file needs no entry here (the glob is checked again at every build). The ones named
 # below are programs of their own.
 file(GLOB OPENBFME_TEST_SOURCES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} tests/*.cpp)
@@ -741,12 +744,13 @@ if(UNIX AND NOT APPLE)
 else()
     list(REMOVE_ITEM OPENBFME_TEST_SOURCES tests/test_linux_runtime_shims.cpp)
 endif()
+openbfme_select_test_half(OPENBFME_TEST_SOURCES)
 add_executable(openbfme_tests ${OPENBFME_TEST_SOURCES})
 target_link_libraries(openbfme_tests PRIVATE openbfme_core)
 # a separate process for the independent-process determinism test of lua_pushusertag userdata (tests/test_lua_runtime.cpp)
 add_executable(openbfme_lua_probe tests/lua_userdata_probe.cpp)
 target_link_libraries(openbfme_lua_probe PRIVATE openbfme_lua)
-add_dependencies(openbfme_tests openbfme_lua_probe)
+openbfme_tests_run(openbfme_lua_probe)
 target_compile_definitions(openbfme_tests PRIVATE OPENBFME_LUA_PROBE_EXE="$<TARGET_FILE:openbfme_lua_probe>")
 if(WIN32)
     # the real shlwapi path calls are the oracle for Win32Path (tests/test_win32path.cpp)

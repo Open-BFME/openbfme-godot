@@ -6,6 +6,7 @@
 #include "Common/AsciiString.h"
 #include "Common/INI.h"
 #include "Common/INIException.h"
+#include "GameClient/CampaignEditionRules.h"
 #include "GameLogic/ContainParseHooks.h"
 
 #include <cstddef>
@@ -91,6 +92,7 @@ void LinearCampaignManager::parseLinearCampaign(INI *ini)
 	}
 	LinearCampaign c;
 	c.name = ini->getNextToken();
+	c.sourceEdition = m_edition;
 	m_campaigns.push_back(c); // RW 0x5ECC82
 	ini->initFromINI(&m_campaigns.back(), kCampaignParse); // RW 0x5ECA71
 }
@@ -99,12 +101,25 @@ const LinearCampaign *LinearCampaignManager::find(const std::string &name) const
 {
 	for (const LinearCampaign &c : m_campaigns)
 	{
-		if (AsciiStringUtil::compareNoCase(c.name, name) == 0)
+		if (CampaignEditionRules::campaignBelongsToEdition(m_edition, c.sourceEdition) && AsciiStringUtil::compareNoCase(c.name, name) == 0)
 		{
 			return &c;
 		}
 	}
 	return nullptr;
+}
+
+std::vector<std::string> LinearCampaignManager::availableNames() const
+{
+	std::vector<std::string> names;
+	for (const LinearCampaign &c : m_campaigns)
+	{
+		if (CampaignEditionRules::campaignBelongsToEdition(m_edition, c.sourceEdition))
+		{
+			names.push_back(c.name);
+		}
+	}
+	return names;
 }
 
 std::vector<std::string> LinearCampaignManager::stopLines()
@@ -122,10 +137,10 @@ std::vector<std::string> LinearCampaignManager::stopLines()
 		"under CampaignMenu.apt (RW 0x925699 restarts the shell's music for the types 2 / 3 only)",
 		"[S-4903] the campaign's carry-over between missions (lane BFME2CAMP1: RW 0x5EBAEE's records of a won mission, RW 0x5EC5D1's restore, the next "
 		"mission's spawn and the delayed one) keeps no battle statistics of a carried unit (its record's + 0xA4 block, Object + 0x488: S-852)",
-		"[S-4904] the BFME2 campaigns (lane BFME2CAMP1): GOOD_CAMPAIGN / EVIL_CAMPAIGN come from BFME2's legend's LinearCampaign.ini, loaded after RotWK's own "
-		"campaigns (an OpenBFME addition: RotWK's legend names LinearCampaignExpansion1.ini only) and play with RotWK 2.01's rules; the carry-over heroes "
-		"are spawned (RW 0x5EBD76) one formation slot only (the WalkOnTemplate formation, S-4460, is not ported); the BFME2 menu's tutorials "
-		"(AptMainMenu::OnTutorial RW 0x91B825: a new game of mode 6) are not ported",
+		"[S-4904] the BFME2 campaigns (lane EDITION-1): GOOD_CAMPAIGN / EVIL_CAMPAIGN are loaded from BFME2 1.06's own LinearCampaign.ini and run with "
+		"BFME2 1.06 rules; RotWK's LinearCampaignExpansion1.ini stays in RotWK 2.01. The carry-over heroes "
+		"are spawned (RW 0x5EBD76) one formation slot only (the WalkOnTemplate formation, S-4460, is not ported); later campaign mission pieces and "
+		"the War of the Ring Strategic tutorial are not ported",
 		"[S-1711] the military caption (SHOW_MILITARY_CAPTION) is typed as retail types it (RW 0x69CE5F, lane CAMPUI-1) with InGameUI.ini's MilitaryCaption* "
 		"settings and language.ini's caption font; the incoming character's slide (RW 0x69B7BE's + 0x28 string) is not drawn",
 	};

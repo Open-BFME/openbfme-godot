@@ -126,8 +126,8 @@ protected:
 // INFERENCE / NOT PORTED (stop S-1189): the crate (no AI crate in the port, as S-1188); AI + 0x3C7 (the idle and attack-move states' flag, unported there
 // too); the attack machine's idle state is the hunt machine's (makeHuntIdleState), whose onEnter draws the logic generator as RW 0x7489B6 does but
 // skips its mood-check push (RW 0x7489D0 -> RW 0x662DD9), so a unit whose last mood scan is long past may take its first target sooner than retail (review
-// round 3; the hunt and attack-area machines share it); the attack machine is made at the first entry, not by the AI machine's constructor: retail's constructor enters its idle state, whose onEnter (RW
-// 0x7489B6) draws the logic generator (AIStates.cpp line 0x94A) for both states of every AI machine it builds, which the port does not draw.
+// round 3; the hunt and attack-area machines share it); the attack machine is made at the first entry, not by the AI machine's constructor: retail's constructor enters its idle state, whose
+// onEnter (RW 0x7489B6) draws the logic generator (AIStates.cpp line 0x94A); AIUpdateInterface::drawNestedMachineStarts makes those draws.
 class AIAttackFollowWaypointPathState : public AIFollowWaypointPathState
 {
 public:

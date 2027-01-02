@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/EnhancedMaterialSynth.cpp",
+  "reason": "Enhanced-mode client-only PBR normal/height/roughness/metallic map synthesizer, 2x edge-directed texture upscaler, micro-detail atlas generator, and local disk cache; strictly presentation-only, never mutates simulation state or consumes simulation RNG"
+ }
+]

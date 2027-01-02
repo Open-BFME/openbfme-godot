@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DBoatWakeModelDraw.cpp",
+  "reason": "Client-only W3DBoatWakeModelDraw module data and wake anchor calculation; does not mutate simulation state or consume simulation RNG"
+ }
+]

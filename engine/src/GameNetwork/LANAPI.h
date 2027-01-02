@@ -105,7 +105,8 @@ public:
 	// 9: MTU-safe LAN message fragmentation (LANMessageType::FRAGMENT, <= 1,200 bytes on the wire)
 	// 10 (EDITION-1): JOIN_DENY names the host's game edition after the reason. OpenBFME's own field: Zero Hour's denial (LANAPI.h LANMessage
 	// GameNotJoined) holds the game's name, the two addresses and the reason, RET_CRC_MISMATCH for another exe or INI
-	static constexpr std::uint8_t kProtocolVersion = 10;
+	// 11 (Batch E): GameInfo slot snapshots and OPT_SLOT_REQUEST carry the preorder entitlement used by PreorderCreate.
+	static constexpr std::uint8_t kProtocolVersion = 11;
 	static constexpr size_t kMaxWireDatagramBytes = 1200; ///< MTU-safe UDP datagram budget (also below macOS's 9,216-byte maxdgram default)
 	enum ReturnType // ZH LANAPIInterface::ReturnType
 	{
@@ -206,8 +207,9 @@ public:
 	void requestChat(const std::u16string &text, bool system = false);
 	// a player's own slot (ZH LanGameOptionsMenu: the host checks and re-broadcasts); kKeep leaves a field as it is (-1 is random / none)
 	static constexpr int kKeep = -1000;
-	// lane OWNERFIX-2: `handicap` is the slot's GameSlot + 0x20 (0, -5 .. -95), refused by the host outside that set
-	void requestSlotOptions(int playerTemplate, int color, int team, int startPos, int handicap = kKeep);
+	// lane OWNERFIX-2: `handicap` is the slot's GameSlot + 0x20 (0, -5 .. -95), refused by the host outside that set.
+	// protocol 11: `preorder` is kKeep, 0, or 1 (refused by the host outside that set).
+	void requestSlotOptions(int playerTemplate, int color, int team, int startPos, int handicap = kKeep, int preorder = kKeep);
 	// lane HERO-2: the local player's Create-a-Hero for its own slot (nullptr: none), the whole record: the host checks it (Options::validateCreateAHero) and
 	// re-broadcasts it in the options (every player's accept is cleared when it changed); false + *error when it is refused here already
 	bool requestSlotCreateAHero(const CreateAHeroHero *hero, std::string *error);
@@ -298,9 +300,9 @@ private:
 	void sendPlatform(bool all);
 	void syncPlatforms();
 	void resetPlatforms();
-	static void applySlotRequest(SkirmishGameInfo &info, int slot, int playerTemplate, int color, int team, int startPos, int handicap);
+	static void applySlotRequest(SkirmishGameInfo &info, int slot, int playerTemplate, int color, int team, int startPos, int handicap, int preorder = kKeep);
 	// lane MP-2 (review): a field of a slot request is kKeep, -1 or within its range; a GameInfo's every slot field is -1 or within its range
-	bool slotRequestValid(const SkirmishGameInfo &info, int playerTemplate, int color, int team, int startPos, int handicap, std::string *why) const;
+	bool slotRequestValid(const SkirmishGameInfo &info, int playerTemplate, int color, int team, int startPos, int handicap, int preorder, std::string *why) const;
 	bool gameInfoValid(const SkirmishGameInfo &info, std::string *why) const;
 	int slotOf(const NetAddress &lobbyAddress) const;
 	void event(Event e) { m_events.push_back(std::move(e)); }

@@ -183,7 +183,7 @@ a later translation; the hover-text lane HOVER-1 can find both there).
 The pairing of a row with a TOOLTIP:Options/tooltip<x> text is an inference (S-4670): RotWK 2.01's movie has tooltip areas only for EAX3, High
 Audio Quality and Send Delay, but its string file still carries BFME2's texts for the others.
 
-Proof: `workspace/rebuild/proof/OPTS-5/` (each tab at 2560 x 1440 and 1280 x 800, the main menu's and the in-game entry points).
+Proof captures: each tab at 2560 x 1440 and 1280 x 800, the main menu's and the in-game entry points.
 
 ## OpenBFME's screen (not retail)
 
@@ -396,24 +396,13 @@ movie's difficulty choice, and its Easy / Medium / Hard button sends
 0x91AFAF) to `campaign_flow.gd`. RotWK has no Continue Campaign button;
 you continue a campaign from Load Game (its auto-saves).
 
-BFME2's 1.06 `MainMenu.apt` (the BFME2 style) has no Angmar buttons; OpenBFME
-adds them (lane BFME2CAMP1, an OpenBFME addition): while the Solo Play list is
-open, copies of its Good Campaign row named `Expansion1Campaign` ("ANGMAR
-CAMPAIGN") and `BonusCampaign` ("EPILOGUE", disabled until the bonus unlock as
-in RotWK) sit between Good Campaign and Load Game, the list's frame stretched to
-hold them; they open the movie's own difficulty choice, which sends RotWK's
-`AptMainMenu::Expansion1Campaign` / `BonusCampaign` (`AptMainMenu.h`
-`ExtraRows`). BFME2's own Good / Evil campaign buttons
-show in the BFME2 style (lane BFME2CAMP1 turned `game.gd`'s
-`BFME2_CAMPAIGNS` on) and start `GOOD_CAMPAIGN` / `EVIL_CAMPAIGN` with the
-chosen difficulty, as RotWK's own unregistered starters do (RW 0x91AF46 /
-0x91AF69 -> RW 0x91BE05 / 0x91BDA6). Those campaigns come from BFME2's
-legend's `LinearCampaign.ini`, which OpenBFME loads after RotWK's campaigns
-(an OpenBFME addition: RotWK's legend names only
-`LinearCampaignExpansion1.ini`). They play with RotWK 2.01's rules and data.
-With the switch off, or with data that has no such campaign,
-`game.gd.start_bfme2_campaign(alignment, difficulty)` shows the main menu's
-"not available" box instead.
+Campaign rows follow the mounted edition's campaign legend. BFME2 1.06 loads
+`GOOD_CAMPAIGN` and `EVIL_CAMPAIGN` from its own `LinearCampaign.ini` and runs
+them with BFME2 1.06 rules. RotWK 2.01 loads Angmar and its bonus from
+`LinearCampaignExpansion1.ini`. When a player selects the other menu skin,
+OpenBFME adds rows for campaigns present in the mounted edition; missing
+campaign records never appear or start. BFME1's Living World campaigns remain
+separate.
 
 ### Checks
 
@@ -435,11 +424,11 @@ saved choice to run the walk.
 
 ## Earlier proof
 
-Lane UI-6: `workspace/rebuild/proof/UI-6/widescreen-<size>-<original|wider>.png`
-(1920 x 1080, 2560 x 1080, 3440 x 1440, 5120 x 1440), the radar's view box at
+Lane UI-6: widescreen proof captures at 1920 x 1080, 2560 x 1080, 3440 x 1440,
+and 5120 x 1440, the radar's view box at
 2560 x 1080 in both, and the menus, the lobby and the game at 21:9 and 32:9.
 
-`workspace/rebuild/proof/OPTS-3/<size>/` at 1280 x 720, 1920 x 1080, 2560 x 1440
+OPTS-3 proof captures at 1280 x 720, 1920 x 1080, 2560 x 1440
 and 3840 x 2160: `before-*` (the OPTS-2 tree, 709942a6) and `after-*` of every
 tab and of the retail basic and custom settings pages, plus a zoomed pair at
 2560 x 1440. A retail screenshot cannot be taken on the build machines; the
@@ -448,6 +437,6 @@ and `tests/opts2_test.gd` drive the page by its gadgets and real clicks;
 `test_fb7_menus.cpp` "opts3" checks the button's place, the page's gadgets and
 events, and the bottom bar.
 
-ZOOM-1: `workspace/rebuild/proof/ZOOM-1/` (the same spot at 1x .. 3x, the map's
+ZOOM-1 proof captures (the same spot at 1x .. 3x, the map's
 edge and Umbar's sea before / after the shroud border, the health bars retail /
 Always).

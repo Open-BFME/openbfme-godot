@@ -32,6 +32,14 @@ float wrapAngle(float a)
 }
 } // namespace
 
+Coord2D Thing::getUnitDirectionVector2D() const
+{
+	Coord2D d;
+	d.x = SimMath::cosf32(m_angle);
+	d.y = SimMath::sinf32(m_angle);
+	return d;
+}
+
 void Thing::setOrientation(float angle)
 {
 	const float c = SimMath::cosf32(angle);

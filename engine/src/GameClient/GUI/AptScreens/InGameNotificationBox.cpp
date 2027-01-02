@@ -304,6 +304,23 @@ bool InGameNotificationBoxMovieClip::makeNotice(const NotificationBoxSettings &s
 	return true;
 }
 
+bool InGameNotificationBoxMovieClip::makeTextNotice(const NotificationBoxSettings &settings, const GameTextSource *text, const std::string &type,
+	const UnicodeString &message, unsigned timeoutMs, const std::string &image, Notice &out)
+{
+	if (!makeNotice(settings, nullptr, type, std::string(), 0, true, image, out))
+	{
+		return false;
+	}
+	const NotificationBoxType *t = settings.find(type);
+	if (!t->title.empty() && text)
+	{
+		text->fetch(t->title, out.title);
+	}
+	out.message = message;
+	out.timeoutMs = timeoutMs;
+	return true;
+}
+
 void InGameNotificationBoxMovieClip::open(const Notice &notice)
 {
 	if (!m_enabled) // RW 0x8EB66D: + 0x50

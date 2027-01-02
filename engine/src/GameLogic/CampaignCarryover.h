@@ -4,8 +4,10 @@
 // spawned into the map), as far as the FIRST mission of a campaign needs them. MAP GOOD Rivendell's Glorfindel exists only through it: the map has no
 // such object and its scripts name the one the campaign spawns (SET_REF_TO_NEREST_TEAM_OF_TYPE_OWNED_BY_PLAYER "Glorfindel").
 //
-// TARGET FACTS (RotWK game.dat; the BFME2 decomp is the same code 0x8C7 higher, LinearCampaign/LinearCampaignAddCarryover.cpp 0x1EC63D,
-// LinearCampaignManager.cpp LinearCampaign::beginCampaign, ArmyPlacer*.cpp, tier B same-shape):
+// TARGET FACTS (direct comparison of RotWK 2.01 and BFME2 1.06 game.dat; the RotWK image has the S-001 provenance caveat):
+//   * onCurrentMissionWon: RW 0x5EBAEE / BFME2 0x5EC3B5. addCarryoverStuffToMap: RW 0x5EBD76 / BFME2 0x5EC63D. Their campaign path is paired;
+//     the persistent-upgrade scan is the real difference (RW 0x5EBD4F compares against 0x480; BFME2 0x5EC616 compares against 0x400).
+//   * the remaining detailed RotWK addresses below are the source instructions used by this port; paired campaign paths were checked in both binaries.
 //   * startCampaign RW 0x5EC63C(index, difficulty): a new LinearCampaign (ctor RW 0x5EB223: skill points + 0x10 = 0.0, sciences + 0x14 empty, the
 //     upgrade bits + 0x20 (0x480) clear, the bounty share + 0xB0 = 0.0, the records + 0xB4 / the used records + 0xC4 empty), then beginCampaign RW
 //     0x5EC4EC: one record (0xBC bytes, ctor RW 0x7803B6: experience + 8 = 0.0, upgrade mask + 0x10 clear, + 0xA4 zero) per CarryoverUnit, in INI order,

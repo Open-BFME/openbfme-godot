@@ -16,6 +16,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/HordeAIUpdate.h"
+#include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
@@ -45,10 +46,10 @@ class HuntIdleState : public AIState
 {
 public:
 	explicit HuntIdleState(AIStateMachine &m) : AIState(m, "AIIdleState") {}
-	// RW 0x748A4F (the idle state's onEnter, AIStates.cpp line 0x94A): the initial sleep offset draws the logic generator on every entry (review r1)
+	// RW 0x7489B6, the idle state's own entry: the next mood check moves back and is randomly offset again, and the sleep offset is drawn
 	StateReturnType onEnter() override
 	{
-		owner().logic().random().getValue(0, 2 * (int)LOGICFRAMES_PER_SECOND, "AIStates.cpp", 0x94A);
+		AIIdleState::enterIdle(ai());
 		return STATE_CONTINUE;
 	}
 	StateReturnType update() override { return STATE_CONTINUE; }
@@ -163,6 +164,7 @@ std::unique_ptr<AIStateMachine> makeAttackThenIdleMachineFor(AIUpdateInterface &
 	std::unique_ptr<AIStateMachine> m = ai.makeAttackThenIdleMachine(AI_ATTACK_OBJECT);
 	if (!m)
 	{
+		// RW 0x74D326: the same states as RW 0x74E083's, the attack first (the default)
 		m = std::make_unique<AIStateMachine>(ai, "AIAttackThenIdleStateMachine");
 		m->defineState(AI_ATTACK_OBJECT, std::make_unique<AIAttackState>(*m, false, true, false), AI_IDLE, AI_IDLE);
 		m->defineState(AI_IDLE, std::make_unique<HuntIdleState>(*m), AI_IDLE, AI_IDLE);
@@ -170,6 +172,14 @@ std::unique_ptr<AIStateMachine> makeAttackThenIdleMachineFor(AIUpdateInterface &
 	return m;
 }
 } // namespace
+
+std::unique_ptr<AIStateMachine> makeAttackThenIdleMachine(AIUpdateInterface &ai, const char *name)
+{
+	std::unique_ptr<AIStateMachine> m = std::make_unique<AIStateMachine>(ai, name);
+	m->defineState(AI_IDLE, std::make_unique<HuntIdleState>(*m), AI_IDLE, AI_IDLE);
+	m->defineState(AI_ATTACK_OBJECT, std::make_unique<AIAttackState>(*m, false, true, false), AI_IDLE, AI_IDLE);
+	return m;
+}
 
 std::unique_ptr<AIStateMachine> AIHuntState::makeHuntMachine()
 {
@@ -540,6 +550,30 @@ void AISquad::squadFromTeam(const Team &team, bool clearSquadFirst)
 	}
 }
 
+void AISquad::squadFromHorde(Object &horde, bool clearSquadFirst)
+{
+	if (clearSquadFirst)
+	{
+		objectIDs.clear();
+	}
+	const HordeContain *contain = dynamic_cast<const HordeContain *>(horde.getContain()); // + 0x258, vslot 0x7C
+	if (!contain)
+	{
+		return;
+	}
+	if (const auto *members = contain->getContainedItemsList())
+	{
+		for (const Object *o : *members)
+		{
+			objectIDs.push_back(o->getID());
+		}
+	}
+	for (ObjectID id : contain->membersEntering())
+	{
+		objectIDs.push_back(id);
+	}
+}
+
 std::vector<Object *> AISquad::getLiveObjects(GameLogic &logic)
 {
 	std::vector<Object *> live;
@@ -626,11 +660,11 @@ bool AIAttackSquadState::canChase(Object &owner)
 		}
 	}
 	// RW 0x745A18 .. 0x745A5C: a human player's unit with an AI whose machine is not in state 0x3E (not defined in the port), whose last command came from
-	// the AI (vslot 0x23C), without the AI byte + 0x3C1 and not charge-ordered (Object + 0x251) cannot chase (S-1186: the byte and the charge order are
-	// written by no ported code)
+	// the AI (vslot 0x23C), not allowed to chase (the AI byte + 0x3C1, an assault transport's members) and not charge-ordered (Object + 0x251) cannot chase
+	// (S-1186: the charge order is written by no ported code)
 	const Player *p = owner.getControllingPlayer();
 	const AIUpdateInterface *ai = owner.getAIUpdateInterface();
-	if (p && p->getPlayerType() == PLAYER_HUMAN && ai && ai->lastCommandSource() == CMD_FROM_AI)
+	if (p && p->getPlayerType() == PLAYER_HUMAN && ai && ai->lastCommandSource() == CMD_FROM_AI && !ai->isAllowedToChase())
 	{
 		return false;
 	}
@@ -664,7 +698,19 @@ Object *AIAttackSquadState::chooseVictim()
 	Object &obj = owner();
 	GameLogic &logic = obj.logic();
 	const unsigned mood = ai().moodMatrixValue(); // RW 0x7527B4
-	// RW 0x7527B9 .. 0x752801: the remembered victim (Object + 0x4A8) is never set in the port (S-1186): nothing kept
+	// RW 0x7527B9 .. 0x752801: the man a player pointed at (Object + 0x4A8) is kept while he lives and is one of the squad's; a dead one is forgotten
+	if (Object *ordered = ai().orderedVictim() == INVALID_ID ? nullptr : logic.findObjectByID(ai().orderedVictim()); ordered && !ordered->isEffectivelyDead())
+	{
+		const std::vector<Object *> live = squad->getLiveObjects(logic);
+		if (std::find(live.begin(), live.end(), ordered) != live.end())
+		{
+			return ordered;
+		}
+	}
+	else
+	{
+		ai().clearOrderedVictim();
+	}
 	if ((mood & 2u) && (mood & 0x2100u))
 	{
 		return nullptr; // RW 0x75280D: a computer player's, byte 1 & 0x21
@@ -689,7 +735,7 @@ Object *AIAttackSquadState::chooseVictim()
 			{
 				continue;
 			}
-			if (!w || !w->canAttackObject(*o, CMD_FROM_AI, false) || o->isEffectivelyDead())
+			if (!ObjectWeapons::possibleToAttack(obj, ATTACK_NEW_TARGET, o, CMD_FROM_AI) || o->isEffectivelyDead())
 			{
 				continue; // the filter 0xC0F368 (RW 0x660CA4), + 0x458 bit 0
 			}
@@ -755,7 +801,8 @@ StateReturnType AIAttackSquadState::onEnter()
 
 void AIAttackSquadState::onExit(StateExitType)
 {
-	ai().setCurrentVictim(nullptr); // RW 0x742F88: RW 0x6682B1(0); Object + 0x4A8 = 0 (never set here, S-1186)
+	ai().setCurrentVictim(nullptr); // RW 0x742F88: RW 0x6682B1(0)
+	ai().clearOrderedVictim();      // Object + 0x4A8 = 0
 	m_keptMachines.drop(m_attackMachine);
 }
 
