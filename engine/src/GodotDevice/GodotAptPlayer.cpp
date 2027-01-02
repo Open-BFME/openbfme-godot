@@ -1318,7 +1318,9 @@ void AptMenuPlayer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_option", "key", "value"), &AptMenuPlayer::set_option);    // lane OPTS-2
 	ClassDB::bind_method(D_METHOD("save_options"), &AptMenuPlayer::save_options);               // lane OPTS-2
 	ClassDB::bind_method(D_METHOD("get_detail_state"), &AptMenuPlayer::get_detail_state);       // lane OPTS-2
-	ClassDB::bind_method(D_METHOD("get_command_map"), &AptMenuPlayer::get_command_map);         // lane OPTS-2
+	ClassDB::bind_method(D_METHOD("get_command_map", "key_bindings_path"), &AptMenuPlayer::get_command_map, DEFVAL(String())); // lane OPTS-2 / KEYBIND-5
+	ClassDB::bind_method(D_METHOD("validate_key_binding", "action", "key_text", "pending_overrides"), &AptMenuPlayer::validate_key_binding); // lane KEYBIND-5
+	ClassDB::bind_method(D_METHOD("save_key_bindings", "overrides", "path"), &AptMenuPlayer::save_key_bindings, DEFVAL(String())); // lane KEYBIND-5
 	ClassDB::bind_method(D_METHOD("options_page"), &AptMenuPlayer::options_page);               // lane OPTS-2
 	ClassDB::bind_method(D_METHOD("set_openbfme_available", "available"), &AptMenuPlayer::set_openbfme_available); // lane OPTS-3
 	ClassDB::bind_method(D_METHOD("openbfme_page_open"), &AptMenuPlayer::openbfme_page_open);
@@ -10089,7 +10091,7 @@ Dictionary AptMenuPlayer::fetch_text(const String &label)
 	return r;
 }
 
-Dictionary AptMenuPlayer::get_command_map()
+Dictionary AptMenuPlayer::get_command_map(const String &key_bindings_path)
 {
 	// lane OPTS-2: the hot keys of the CommandMap (MetaMap::parseMetaMap RW 0x5DAD46; the files the HUD loads, GodotInGameHud: Data\INI\CommandMap.ini then
 	// CommandMap.ini) for the OpenBFME screen's read-only Controls tab, with the game text of each record's DisplayName / Description
@@ -10145,8 +10147,10 @@ Dictionary AptMenuPlayer::get_command_map()
 	Array keyRows, keyMessages;
 	error.clear();
 	int refused = 0;
-	if (!KeyBindings::loadForGame(*m->shell->environment.fileSystem, toNative(OS::get_singleton()->get_user_data_dir() + "/" + KeyBindings::kFileName),
-			keys, &error))
+	const String keysPath = key_bindings_path.is_empty()
+		? OS::get_singleton()->get_user_data_dir() + "/" + KeyBindings::kFileName
+		: key_bindings_path;
+	if (!KeyBindings::loadForGame(*m->shell->environment.fileSystem, toNative(keysPath), keys, &error))
 	{
 		keyMessages.push_back(toGodot(error));
 		++refused;
@@ -10169,6 +10173,89 @@ Dictionary AptMenuPlayer::get_command_map()
 	r["keys"] = keyRows;
 	r["key_messages"] = keyMessages;
 	r["keys_refused"] = refused + keys.refusedCount();
+	return r;
+}
+
+Dictionary AptMenuPlayer::validate_key_binding(const String &action, const String &key_text, const Dictionary &pending_overrides)
+{
+	Dictionary r;
+	r["ok"] = false;
+	if (!m->shell || !m->shell->environment.fileSystem)
+	{
+		r["error"] = "the shell is not booted (no archives)";
+		return r;
+	}
+	const int actionIdx = KeyBindings::actionByName(toNative(action));
+	if (actionIdx < 0)
+	{
+		r["error"] = "unknown action \"" + action + "\"";
+		return r;
+	}
+	std::vector<std::pair<std::string, std::string>> overrides;
+	const Array overrideKeys = pending_overrides.keys();
+	for (int i = 0; i < overrideKeys.size(); ++i)
+	{
+		overrides.emplace_back(toNative(String(overrideKeys[i])), toNative(String(pending_overrides[overrideKeys[i]])));
+	}
+	KeyBindings::Row row;
+	std::string error;
+	if (!KeyBindings::validateForGame(*m->shell->environment.fileSystem, (KeyBindings::Action)actionIdx, toNative(key_text), overrides, row, &error))
+	{
+		r["error"] = toGodot(error);
+		return r;
+	}
+	r["ok"] = true;
+	r["error"] = String();
+	r["action"] = toGodot(row.action);
+	r["label"] = toGodot(row.label);
+	r["key"] = toGodot(row.key);
+	r["display"] = toGodot(row.display);
+	r["default"] = toGodot(row.defaultKey);
+	r["changed"] = row.changed;
+	return r;
+}
+
+Dictionary AptMenuPlayer::save_key_bindings(const Dictionary &overrides, const String &path)
+{
+	Dictionary r;
+	r["ok"] = false;
+	if (!m->shell || !m->shell->environment.fileSystem)
+	{
+		r["error"] = "the shell is not booted (no archives)";
+		return r;
+	}
+	std::vector<std::pair<std::string, std::string>> list;
+	const Array overrideKeys = overrides.keys();
+	for (int i = 0; i < overrideKeys.size(); ++i)
+	{
+		list.emplace_back(toNative(String(overrideKeys[i])), toNative(String(overrides[overrideKeys[i]])));
+	}
+	const String targetPath = path.is_empty()
+		? OS::get_singleton()->get_user_data_dir() + "/" + KeyBindings::kFileName
+		: path;
+	std::vector<KeyBindings::Row> rows;
+	std::string error;
+	if (!KeyBindings::saveForGame(*m->shell->environment.fileSystem, toNative(targetPath), list, rows, &error))
+	{
+		r["error"] = toGodot(error);
+		return r;
+	}
+	Array keyRows;
+	for (const KeyBindings::Row &k : rows)
+	{
+		Dictionary d;
+		d["action"] = toGodot(k.action);
+		d["label"] = toGodot(k.label);
+		d["key"] = toGodot(k.key);
+		d["display"] = toGodot(k.display);
+		d["default"] = toGodot(k.defaultKey);
+		d["changed"] = k.changed;
+		keyRows.push_back(d);
+	}
+	r["ok"] = true;
+	r["error"] = String();
+	r["path"] = targetPath;
+	r["rows"] = keyRows;
 	return r;
 }
 
