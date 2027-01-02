@@ -287,6 +287,8 @@ func online_count_tick(game: Node) -> void:
 			game._stats.set_mode("")
 		var social: Dictionary = game._shell.online_social_status()
 		var stats: Dictionary = social.get("stats", {})
+		if stats.has("players") and not str(social.get("seq", "")).is_empty():
+			game._shell.online_set_counts(stats) # the home page's fields: a signed-in player's counts come with the social answers
 		var text := OnlineStats.line(stats, stats.has("games_open")) if not str(social.get("seq", "")).is_empty() and stats.has("players") and stack.has("OnlineShell.apt") and game._stats_off.is_empty() else ""
 		var ping := _online_ping_line(game) if stack.has("OnlineShell.apt") else ""
 		if not ping.is_empty():
@@ -352,7 +354,7 @@ func online_count_show(game: Node, text: String) -> void:
 		game._style_menu_texts() # lane MENUFIX-1
 	game._stats_label.text = text
 	game._stats_label.visible = not text.is_empty()
-	if game._stats != null:
+	if game._stats != null and not game._stats.mode.is_empty(): # signed in, its counts are old: online_count_tick gives the social answers'
 		game._shell.online_set_counts(game._stats.counts()) # lane ONLINEUX-1: the online home page's ticker (players online, games in progress)
 	print("GAME ONLINE count shown: %s" % (text if not text.is_empty() else "(nothing)"))
 

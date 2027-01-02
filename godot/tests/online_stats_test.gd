@@ -7,6 +7,27 @@ extends SceneTree
 
 const OnlineStats := preload("res://scripts/online_stats.gd")
 
+## what scripts/game_online_hub.gd asks of the game and its shell while a player is signed in
+class SignedInShell:
+	var social := {"seq": "", "stats": {"players": 0, "games_open": 0, "games_running": 0}}
+	var home := {} # the counts the home page shows
+	func shell_stack() -> PackedStringArray: return PackedStringArray(["MainMenu.apt", "OnlineShell.apt"])
+	func online_status() -> Dictionary: return {"signed_in": true}
+	func online_social_status() -> Dictionary: return social
+	func online_set_counts(c: Dictionary) -> void: home = c
+	func get_options() -> Dictionary: return {}
+
+
+class SignedInGame extends Node:
+	var _shell := SignedInShell.new()
+	var _stats: Node = null
+	var _stats_off := ""
+	var _stats_label: Label = null
+	var _online_social: Object = null
+	var _menu_text_top := 0.0
+	func _style_menu_texts() -> void: pass
+
+
 var _ok := true
 var _lobby := ""
 
@@ -116,6 +137,19 @@ func _run() -> void:
 		and texts[0] == 0 and run.text == "3 players online, 1 game open" and int(run.counts().get("games_running", -1)) == 5,
 		"requests %d counts %s text changes %d '%s'" % [run.requests_sent, str(seen_counts), texts[0], run.text])
 	run.set_mode("")
+	# a signed-in player's counts come with the social answers, and the home page shows those, not the last ones from before the sign-in
+	var signed := SignedInGame.new()
+	root.add_child(signed)
+	signed._stats = o
+	signed._shell.home = o.counts()
+	var hub: RefCounted = load("res://scripts/game_online_hub.gd").new()
+	hub.online_count_tick(signed)
+	_check("signed in, no social answer yet: the counts stay", signed._shell.home.get("players") == 3, str(signed._shell.home))
+	signed._shell.social = {"seq": "1", "stats": {"players": 7, "games_open": 2, "games_running": 4}}
+	hub.online_count_tick(signed)
+	_check("signed in: the line and the home page show the social answer's counts", signed._stats_label != null and signed._stats_label.text == "7 players online, 2 games open"
+		and signed._shell.home.get("players") == 7 and signed._shell.home.get("games_running") == 4, str(signed._shell.home))
+	signed.queue_free()
 	# r2 (Sol): a launcher setting that is not true / false is a damaged file: off, said by name; a missing key or an older file is on
 	for bad in ['"yes"', '"false"', '[1]', '{"a": 1}', '1', '0']:
 		var why: String = OnlineStats.disabled_reason(PackedStringArray(), "", {}, "[launcher]\nshow_online_count=%s\n" % bad, false)
