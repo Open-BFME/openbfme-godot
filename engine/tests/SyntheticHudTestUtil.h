@@ -2,9 +2,11 @@
 #pragma once
 
 #include "LogicTestUtil.h"
+#include "FlatTerrainTestUtil.h"
 #include "GameClient/HudInput.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/GameLogicDispatch.h"
+#include "GameLogic/Module/LogicModules.h"
 #include "GameLogic/PlayerCommands.h"
 #include <algorithm>
 
@@ -35,19 +37,28 @@ struct Rig : logictest::LogicWorld
 	CommandList commands;
 	GameLogicDispatch dispatch{ *logic };
 	PlayerCommands playerCommands;
+	std::unique_ptr<flatterrain::Flat> flat; // the AIWorld: without one an AIUpdateInterface is an unported module, no AI
 	std::unique_ptr<HudInput> input;
 	int modifiers = 0, timeMs = 1000;
 
+	~Rig()
+	{
+		input.reset();
+		logic->reset(); // the objects leave the pathfinder before the AIWorld goes
+	}
 	Rig()
 	{
+		LogicModules::registerAll(w.modules);
+		flat = std::make_unique<flatterrain::Flat>(*this, 110);
 		playerCommands.registerHandlers(dispatch);
 		REQUIRE_MESSAGE(loadError.empty(), loadError);
+		// units have an AI, as in the game: an object without one joins no selection (AIGroup::add, RW 0x770917)
 		REQUIRE(w.load(
-			"Object TestFighter\n KindOf = SELECTABLE INFANTRY\n WeaponSet\n  Conditions = None\n  Weapon = PRIMARY TestSword\n End\nEnd\n"
+			"Object TestFighter\n KindOf = SELECTABLE INFANTRY\n Behavior = AIUpdateInterface ModuleTag_AI\n End\n WeaponSet\n  Conditions = None\n  Weapon = PRIMARY TestSword\n End\nEnd\n"
 			"ChildObject TestArcher TestFighter\nEnd\n"
-			"Object TestHorde\n KindOf = SELECTABLE HORDE INFANTRY\nEnd\n"
-			"Object TestMember\n KindOf = SELECTABLE INFANTRY HORDE_MEMBER\nEnd\n"
-			"Object TestUnarmed\n KindOf = SELECTABLE INFANTRY\nEnd\n") == "");
+			"Object TestHorde\n KindOf = SELECTABLE HORDE INFANTRY\n Behavior = AIUpdateInterface ModuleTag_AI\n End\nEnd\n"
+			"Object TestMember\n KindOf = SELECTABLE INFANTRY HORDE_MEMBER\n Behavior = AIUpdateInterface ModuleTag_AI\n End\nEnd\n"
+			"Object TestUnarmed\n KindOf = SELECTABLE INFANTRY\n Behavior = AIUpdateInterface ModuleTag_AI\n End\nEnd\n") == "");
 		players.setLocalPlayer(players.findPlayerWithName("Alice"));
 		bind(CMSG_META_BEGIN_PREFER_SELECTION, KEY_NONE, MOD_SHIFT);
 		bind(CMSG_META_END_PREFER_SELECTION, KEY_NONE, MOD_SHIFT, TRANSITION_UP);

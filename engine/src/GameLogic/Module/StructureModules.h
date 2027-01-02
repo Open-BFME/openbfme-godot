@@ -63,7 +63,7 @@
 // INFERENCE / NOT PORTED (stop S-340): the FX lists and OCLs a phase fires are the client's / the OCL lane's (the names are kept, the logic random draw of the index is made and the use
 // counted); the drawable shudder of the waiting state and the instance matrix are the client's (RW draws the CLIENT generator there: not a logic input); the geometry height is the
 // maximum over the template's shapes that are active in the template (GeometryUpgrade modules switch shapes at run time: not ported); the BoneFXUpdate stop is not
-// ported; deselecting the object belongs to InGameUI (it forgets destroyed objects).
+// ported. A collapse takes the object from every player's selection when it starts (RW 0x8A7D08: GameLogic::deselectObject).
 
 #pragma once
 

@@ -224,6 +224,7 @@ InGameHud::~InGameHud()
 	m_config.game.drawables().setHeroFlashHandler(nullptr);
 	m_config.game.drawables().setDeselectLocalHandler(nullptr);
 	m_config.game.drawables().setHeroNoticeHandler(nullptr);
+	m_config.game.drawables().setDeselectHandler(nullptr);
 	m_heroSelect.reset();
 	// the screen before the window manager it registered on
 	m_ownedPalantir.reset();
@@ -363,7 +364,7 @@ bool InGameHud::boot(std::string *error)
 		m_resourceFeedback.collectSelection(m_config.game.logic(), local ? local->getPlayerIndex() : -1);
 	});
 	// lane POSTERNPLOT-1, RW 0x85834C .. 0x858389: the local player's object leaves the selection (the message, then TheInGameUI's deselectDrawable)
-	m_config.game.drawables().setDeselectLocalHandler([this](ObjectID id, int ownerIndex) {
+	m_config.game.drawables().setDeselectLocalHandler([this](ObjectID id, int ownerIndex, UnsignedInt frame) {
 		HudContext &ctx = m_input->context();
 		const Player *local = ctx.localPlayer();
 		if (!local || ownerIndex < 0 || local->getPlayerIndex() != ownerIndex)
@@ -371,7 +372,7 @@ bool InGameHud::boot(std::string *error)
 			return;
 		}
 		ctx.stream.append(MSG_REMOVE_FROM_SELECTED_GROUP).appendObjectID(id);
-		ctx.ui.deselectObject(id);
+		ctx.ui.deselectObject(id, frame);
 	});
 	// RW 0x6A03A9: a hero's arrival, return or death is told to its own player only
 	std::string noticeError;
@@ -391,6 +392,8 @@ bool InGameHud::boot(std::string *error)
 			m_heroNotices.push_back(std::move(notice));
 		}
 	});
+	// GameLogic::deselectObject's client half (RW 0x6257D3 .. 0x6257E8: TheInGameUI's deselectDrawable); the logic's selection has already lost the object
+	m_config.game.drawables().setDeselectHandler([this](ObjectID id, UnsignedInt frame) { m_input->context().ui.deselectObject(id, frame); });
 	m_palantirRef->setHeroSelectHandler([this](const std::string &clipPath, bool loaded) {
 		if (!loaded)
 		{

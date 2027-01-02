@@ -21,6 +21,7 @@
 #include "Common/BuildAssistant.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/ObjectGeometry.h"
+#include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
 
 #include <algorithm>
@@ -540,6 +541,13 @@ TEST_CASE("BACKLOG2 S-951: a captured camp flag's unpack (MSG_CASTLE_UNPACK) cos
 		CHECK(errors.back().find("MSG_CASTLE_PACK from player") == 0);
 		CHECK(errors.back().find("malformed") != std::string::npos);
 	}
+	// the unpacked flag is UNSELECTABLE (RW 0x79C07E): it stays selected, but the group of an order leaves it out (RW 0x8DB103), so a player's pack does nothing
+	const unsigned unselectable = (unsigned)ObjectTemplateInfoBuilder::objectStatusIndex("UNSELECTABLE");
+	REQUIRE(flag->testStatus(unselectable));
+	c.live->dispatch().dispatch(GameMessage(MSG_CASTLE_PACK, c.pi));
+	CHECK(cb->state() == CastleBehavior::STATE_UNPACKED);
+	// the handler itself, for a flag that is selectable
+	flag->setStatus(unselectable, false);
 	c.live->dispatch().dispatch(GameMessage(MSG_CASTLE_PACK, c.pi));
 	CHECK(cb->state() == CastleBehavior::STATE_ABANDONED);
 	for (int i = 0; i < 12; ++i)

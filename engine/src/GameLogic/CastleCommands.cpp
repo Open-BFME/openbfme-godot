@@ -7,6 +7,7 @@
 #include "Common/PlayerList.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/AI/AICommands.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameLogicDispatch.h"
 #include "GameLogic/Module/CastleModules.h"
@@ -22,20 +23,9 @@ CastleCommands::Stats g_stats;
 // RW 0x779A21 then RW 0x68BDA5(CastleBehavior's key): the castle module of the first selected object the player controls
 CastleBehavior *selectedCastle(GameLogic &logic, const GameMessage &m)
 {
-	Player *player = logic.players().getNthPlayer(m.getPlayerIndex());
-	if (!player)
-	{
-		return nullptr;
-	}
-	for (ObjectID id : player->selection())
-	{
-		Object *o = logic.findObjectByID(id);
-		if (o && !o->isDestroyed() && o->getControllingPlayer() == player)
-		{
-			return dynamic_cast<CastleBehavior *>(o->findModule("CastleBehavior"));
-		}
-	}
-	return nullptr;
+	const std::vector<ObjectID> group = AICommands::selection(logic, m.getPlayerIndex());
+	Object *first = group.empty() ? nullptr : logic.findObjectByID(group.front());
+	return first ? dynamic_cast<CastleBehavior *>(first->findModule("CastleBehavior")) : nullptr;
 }
 
 // a message whose arguments are not the layout the client builds is refused and named in the game's report, before anything of the world is read or changed

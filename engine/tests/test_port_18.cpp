@@ -12,6 +12,8 @@ namespace
 const char kObjects[] =
     "Object P18HordeNoContain\n"
     "  KindOf = HORDE SELECTABLE\n"
+    "  Behavior = AIUpdateInterface ModuleTag_AI\n"
+    "  End\n"
     "End\n"
     "Weapon P18SlaveWeapon\n"
     "  AttackRange = 100\n"

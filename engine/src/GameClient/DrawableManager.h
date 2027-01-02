@@ -50,7 +50,8 @@ public:
 	const EvaDamage::Stats &evaDamageStats() const { return m_evaDamage; }
 	void setHeroFlashHandler(std::function<void(const std::string &, int)> handler) { m_heroFlashHandler = std::move(handler); }
 	// lane POSTERNPLOT-1: DESELECT_LOCAL (object id, the owner's player index at the call)
-	void setDeselectLocalHandler(std::function<void(ObjectID, int)> handler) { m_deselectLocalHandler = std::move(handler); }
+	void setDeselectLocalHandler(std::function<void(ObjectID, int ownerIndex, UnsignedInt frame)> handler) { m_deselectLocalHandler = std::move(handler); }
+	void setDeselectHandler(std::function<void(ObjectID, UnsignedInt frame)> handler) { m_deselectHandler = std::move(handler); } // DESELECT; frame: the event's
 	// HERO_NOTICE (RW 0x6A03A9)
 	void setHeroNoticeHandler(std::function<void(const ClientEvent &)> handler) { m_heroNoticeHandler = std::move(handler); }
 	size_t eventsApplied() const { return m_eventsApplied; }
@@ -182,7 +183,8 @@ private:
 	EvaDamage::Stats m_evaDamage; ///< lane EVADAMAGE-1
 	EvaDamage::TemplateCache m_evaTemplates;
 	std::function<void(const std::string &, int)> m_heroFlashHandler;
-	std::function<void(ObjectID, int)> m_deselectLocalHandler;
+	std::function<void(ObjectID, int, UnsignedInt)> m_deselectLocalHandler;
+	std::function<void(ObjectID, UnsignedInt)> m_deselectHandler;
 	std::function<void(const ClientEvent &)> m_heroNoticeHandler;
 	size_t m_dependencyUpdates = 0; ///< lane COMBAT-4: dependent drawables whose shared flags changed (RW 0x4BF2D8)
 	std::uint32_t m_nextSeq = 0;

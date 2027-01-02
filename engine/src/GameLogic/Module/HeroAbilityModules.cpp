@@ -39,6 +39,7 @@
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/Weapon.h"
+#include "GameLogic/AI/AICommands.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameMessage.h"
 #include "GameLogic/GameLogicDispatch.h"
@@ -2421,7 +2422,7 @@ void HeroAbilityModules::registerAll(ModuleFactory &modules)
 
 void HeroAbilityModules::registerHandlers(GameLogicDispatch &d)
 {
-	d.registerHandler(MSG_SACRIFICE, "FACT-B", [&d](GameLogic &logic, const GameMessage &m) {
+	d.registerHandler(MSG_SACRIFICE, "FACT-B", [](GameLogic &logic, const GameMessage &m) {
 		const GameMessageArgument *a0 = m.getArgument(0);
 		if (!a0 || a0->type != ARGUMENTDATATYPE_OBJECTID || m.getArgument(1))
 		{
@@ -2433,16 +2434,8 @@ void HeroAbilityModules::registerHandlers(GameLogicDispatch &d)
 		{
 			return true;
 		}
-		Object *source = nullptr;
-		for (ObjectID id : d.selection(m.getPlayerIndex()))
-		{
-			Object *selected = logic.findObjectByID(id);
-			if (selected && selected->getControllingPlayer() == player)
-			{
-				source = selected;
-				break;
-			}
-		}
+		const std::vector<ObjectID> group = AICommands::selection(logic, m.getPlayerIndex());
+		Object *source = group.empty() ? nullptr : logic.findObjectByID(group.front());
 		BloodthirstyUpdate *module = source ? BloodthirstyUpdate::find(*source) : nullptr;
 		if (module && module->isSacrificeTargetFor(*player, target)) // OpenBFME (review DEVPORT-7e): the client's checks again, for the issuing player
 		{

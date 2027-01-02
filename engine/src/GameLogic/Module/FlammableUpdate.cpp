@@ -353,16 +353,7 @@ void FlammableUpdate::runToWaterSearch()
 	const Coord3D best{ bestX, bestY, bestZ };
 	ai->aiMoveToPosition(best, CMD_FROM_SCRIPT); // RW 0x8909CA: RW 0x66C4CA, source 1
 	m_runningToWater = true;                    // RW 0x8909CF: module + 0x40
-	// RW 0x8909E3: RW 0x625759(TheGameLogic, obj, 0xFFFFF, 1) drops it from every player's selection; the selection is the logic's lists here (the
-	// same loop as BuildAssistantSell.cpp; the client's deselectDrawable follows the UNSELECTABLE status)
-	for (int i = 0; i < obj->logic().players().getPlayerCount(); ++i)
-	{
-		if (Player *p = obj->logic().players().getNthPlayer(i))
-		{
-			std::vector<ObjectID> &sel = p->selection();
-			sel.erase(std::remove(sel.begin(), sel.end(), obj->getID()), sel.end());
-		}
-	}
+	obj->logic().deselectObject(*obj, 0xFFFFFu, true); // RW 0x8909E3
 	obj->setStatus(3, true);                     // RW 0x8909ED: UNSELECTABLE (TheObjectStatusNames[3])
 	obj->setStatus(5, true);                     // RW 0x8909F7: NO_ATTACK (TheObjectStatusNames[5])
 	// RW 0x890A04: the ent stays calm while it runs to water (RW 0x8B64B8(1)).

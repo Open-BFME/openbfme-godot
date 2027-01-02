@@ -642,6 +642,7 @@ TEST_CASE("move retail: a skirmish map's own units and hordes obey a move messag
 				(ai->curLocomotor()->getTemplate().m_surfaces & LOCOMOTORSURFACE_AIR) == 0 && ai->curLocomotor()->getTemplate().m_appearance != LOCO_SHIP &&
 				ai->curLocomotor()->getTemplate().m_appearance != LOCO_HOVER && ai->curLocomotor()->getTemplate().m_appearance != LOCO_WINGS)
 			{
+				obj->setScriptSelectable(true); // the map's animals (NATUREUNITS_KINDOF) are not SELECTABLE: an order would pass over them (RW 0x8DB103)
 				ours.push_back(obj);
 			}
 		}

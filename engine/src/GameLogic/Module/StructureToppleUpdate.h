@@ -10,7 +10,7 @@
 //     applyCrushingDamage RW 0x8A950A (A), update RW 0x8A96A0 (B); bound like StructureCollapseUpdate (RW 0x8A7D1D).
 // DONOR: Open-BFME-2 Code/GameEngine/Source/GameLogic/Object/Update/StructureToppleUpdateCrushing.cpp (BFME2 0x8A5628 .. 0x8A6042, byte-matched),
 //   StructureToppleUpdateCtor.cpp, StructureToppleUpdateModuleDataCtor.cpp, StructurePhaseListParsers.cpp, Common/StructureToppleUpdate_xfer.cpp; ZH StructureToppleUpdate.cpp.
-// Editions: both (the BFME2 bodies are the same shape; RotWK's addresses above). Stops: S-340 (the client's FX), S-345 (what is not exact: the script topple direction, onDie's RotWK address).
+// Editions: both (the BFME2 bodies are the same shape; RotWK's addresses above). Stops: S-340 (the client's FX), S-345 (what is not exact).
 #pragma once
 
 #include "Common/INI.h"

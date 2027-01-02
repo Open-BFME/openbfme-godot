@@ -923,6 +923,8 @@ public:
 	void setScriptEventProc(ScriptEventProc proc) { m_scriptEventProc = std::move(proc); }
 	void dispatchScriptEvent(int slot, Object &self, const LuaEventArgs &args);
 	void deselectObject(Object &obj, std::uint32_t playerMask, bool affectClient);
+	// RW 0x625685 GameLogic::selectObject for one player: `createNewSelection` replaces the selection and takes the object without the selectable test
+	void selectObject(Object &obj, bool createNewSelection, Player &player);
 	unsigned long long scriptEventsWithoutDispatch() const { return m_scriptEventsWithoutDispatch; }
 	// lane NUGGET-1: LuaEventNugget's events by name (RW 0x911EDC): TheLuaScriptEvents' FindEvent (RW 0x735388) answers whether the name is an event (internal slot,
 	// scripted event, model condition or object status record); then each receiver gets the dispatch RW 0x735F53. The live game installs both; with none

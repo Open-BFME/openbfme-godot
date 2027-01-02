@@ -222,6 +222,11 @@ void ClientEventRecorder::announceDeath(Object &obj)
 	heroNotice(obj, "HeroDeath");
 }
 
+void ClientEventRecorder::deselectDrawable(Object &obj)
+{
+	push(ClientEvent::DESELECT, obj);
+}
+
 void ClientEventRecorder::stopSway(Object &obj)
 {
 	push(ClientEvent::STOP_SWAY, obj);

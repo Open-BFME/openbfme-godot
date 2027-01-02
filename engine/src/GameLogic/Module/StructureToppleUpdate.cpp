@@ -553,7 +553,7 @@ void StructureToppleUpdate::beginStructureTopple(const DieModuleInterface::Event
 	setWakeFrame(building, UPDATE_SLEEP_NONE);
 }
 
-// BFME2 0x8A5E5B (no RotWK address in the decomp notes; S-345)
+// RW 0x8A94B9 (the die interface; BFME2 0x8A5E5B)
 void StructureToppleUpdate::onDie(const DieModuleInterface::Event &event)
 {
 	Object *obj = getObject();
@@ -565,7 +565,7 @@ void StructureToppleUpdate::onDie(const DieModuleInterface::Event &event)
 	{
 		ai->onDie(); // markAsDead
 	}
-	// GameLogic::deselectObject(obj, PLAYERMASK_ALL, true): the selection is InGameUI's, which forgets a destroyed object (S-340)
+	obj->logic().deselectObject(*obj, 0xFFFFFu, true); // RW 0x8A94F5
 	beginStructureTopple(event);
 }
 

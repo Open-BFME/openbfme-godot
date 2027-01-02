@@ -3,6 +3,7 @@
 
 #include "doctest.h"
 #include "ProdTestUtil.h"
+#include "FlatTerrainTestUtil.h"
 
 #include "GameLogic/GameLogicDispatch.h"
 #include "GameLogic/Module/ExitInterface.h"
@@ -124,21 +125,27 @@ TEST_CASE("production hash: a produced object's producer id, timed model conditi
 
 TEST_CASE("production hash: the player's selection (ordered ids) is hashed, by selection messages alone")
 {
-	// two selections of the same two barracks in a different order, nothing else changed: the first selected object is the producer
+	// two selections of the same two units in a different order, nothing else changed (of two structures only the first joins, RW 0x6256A2)
 	auto run = [](bool reversed) {
 		HashWorld w;
-		Object *second = w.make("Barracks", w.teamOf("Alice"));
+		flatterrain::Flat flat(w, 300); // the men need an AI to join a selection (AIGroup::add, RW 0x770917)
+		w.load("Object HashMan\n  KindOf = INFANTRY SELECTABLE\n  Behavior = AIUpdateInterface ModuleTag_AI\n  End\nEnd\n");
+		Object *first = w.make("HashMan", w.teamOf("Alice")), *second = w.make("HashMan", w.teamOf("Alice"));
+		REQUIRE(first != nullptr);
 		REQUIRE(second != nullptr);
 		CommandList list;
 		GameLogicDispatch dispatch(*w.logic);
 		dispatch.attach(list);
 		GameMessage sel(MSG_CREATE_SELECTED_GROUP, w.alice()->getPlayerIndex());
 		sel.appendBooleanArgument(true);
-		sel.appendObjectIDArgument(reversed ? second->getID() : w.barracks->getID());
-		sel.appendObjectIDArgument(reversed ? w.barracks->getID() : second->getID());
+		sel.appendObjectIDArgument(reversed ? second->getID() : first->getID());
+		sel.appendObjectIDArgument(reversed ? first->getID() : second->getID());
 		list.append(sel);
 		w.frames(1);
-		return w.hash();
+		REQUIRE(w.alice()->selection().size() == 2);
+		const std::uint32_t hash = w.hash();
+		w.logic->reset(); // the objects leave the pathfinder before the AIWorld goes
+		return hash;
 	};
 	CHECK(run(false) != run(true));
 	CHECK(run(false) == run(false));

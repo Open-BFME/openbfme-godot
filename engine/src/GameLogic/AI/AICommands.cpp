@@ -17,6 +17,7 @@
 #include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/PlayerCommands.h"
 
 #include <algorithm>
 #include <cmath>
@@ -77,7 +78,8 @@ void AICommands::registerHandlers(GameLogicDispatch &d)
 	d.registerHandler(MSG_DO_MOVE_AND_ORIENTATE_OBJECTTO, kLane, [this](GameLogic &l, const GameMessage &m) { return moveAndOrientate(l, m); });
 }
 
-// RW 0x6AAB85 / 0x76ED16: the player's selection as a group, the objects the player does not control removed (and the ones that are gone)
+// RW 0x6AAB85 / 0x76ED16: the player's selection as a group: Squad::getLiveObjects (RW 0x8DB103) leaves out the objects that are gone and those that are not
+// selectable now (RW 0x68DE58: a dying one, an UNSELECTABLE one; they stay in the selection), then the ones the player does not control go
 std::vector<ObjectID> AICommands::selection(GameLogic &logic, int playerIndex)
 {
 	std::vector<ObjectID> out;
@@ -89,7 +91,7 @@ std::vector<ObjectID> AICommands::selection(GameLogic &logic, int playerIndex)
 	for (ObjectID id : player->selection())
 	{
 		const Object *o = logic.findObjectByID(id);
-		if (o && !o->isDestroyed() && o->getControllingPlayer() == player)
+		if (o && PlayerCommands::isSelectable(*o) && o->getControllingPlayer() == player) // isSelectable: not a destroyed one either
 		{
 			out.push_back(id);
 		}
