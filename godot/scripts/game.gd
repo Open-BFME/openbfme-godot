@@ -354,6 +354,7 @@ var _pings: Node3D      # the ping wheel (not retail): scripts/ping_board.gd, th
 var _cheats: Node       # lane CHEAT-1: the open Cheat Mode (scripts/cheat_panel.gd): the lines, the marker and the host's panel
 var _weather_fx: Node3D # lane WEATHERFX-1: scripts/weather_fx.gd, the Enhanced look's weather of the game being played
 var _weather_fx_effects := PackedStringArray() # lane WEATHERFX-1: --weatherfx-effects=a,b,... (only these; default all)
+var _enhanced_gfx: Node3D # Enhanced Graphics Overhaul controller (scripts/enhanced_graphics.gd)
 var _godot_mods: Node3D # OpenBFME-native mod host (scripts/openbfme_mod_host.gd, e.g. Middle-earth Christmas)
 var _cheat_script := ""  # lane CHEAT-1: --cheat-script=FRAME:STEP;... (scripts/cheat_panel.gd)
 var _cheat_lobby := false # lane CHEAT-1: --cheat-lobby (the --auto lobby ticks the Rules tab's Cheat Mode box)
@@ -2240,6 +2241,8 @@ func _begin_game(message: Dictionary) -> void:
 		opts["record"] = _last_replay_path() # lane MP-2: every skirmish is recorded
 	if _pingwheel.has("hash"):
 		opts["hash_every_frame"] = true # the ping wheel's check: every logic frame's state hash, compared with a run without pings
+	if load("res://scripts/enhanced_graphics.gd").look_enhanced and (_game_options == null or _game_options.weather_fx_detail() > 0.01):
+		opts["enhanced_pbr"] = true
 	var rep: Dictionary = _world.start_new_game(opts)
 	_report = rep
 	print("GAME load: %d ms, ok=%s" % [Time.get_ticks_msec() - started, rep.ok])
@@ -2939,6 +2942,11 @@ func _remove_weather_fx() -> void:
 			_weather_fx.get_parent().remove_child(_weather_fx)
 		_weather_fx.free()
 	_weather_fx = null
+	if _enhanced_gfx != null and is_instance_valid(_enhanced_gfx):
+		if _enhanced_gfx.get_parent() != null:
+			_enhanced_gfx.get_parent().remove_child(_enhanced_gfx)
+		_enhanced_gfx.free()
+	_enhanced_gfx = null
 
 
 ## lane WEATHERFX-1: a new game's Enhanced weather (it draws only in Enhanced mode, scripts/weather_fx.gd)
@@ -2949,6 +2957,13 @@ func _install_weather_fx() -> void:
 	if _game_options != null and _game_options.has_method("weather_fx_detail"):
 		_weather_fx.detail = _game_options.weather_fx_detail()
 	add_child(_weather_fx)
+	_enhanced_gfx = load("res://scripts/enhanced_graphics.gd").new()
+	var terrain_node: Node3D = _world.find_child("Terrain", true, false) as Node3D if _world != null else null
+	var terrain_root: Node3D = (terrain_node.get_parent() as Node3D) if terrain_node != null and terrain_node.get_parent() is Node3D else _world
+	_enhanced_gfx.setup(_world, terrain_root, _camera, _env.environment if _env != null else null, _sun, _shadow_lighting)
+	if _game_options != null and _game_options.has_method("weather_fx_detail"):
+		_enhanced_gfx.detail = _game_options.weather_fx_detail()
+	add_child(_enhanced_gfx)
 
 
 func _remove_godot_mods() -> void:
@@ -2995,6 +3010,8 @@ func _apply_lighting(rep: Dictionary) -> void:
 	if dir.length() > 0.0001:
 		_sun.transform = Transform3D(Basis.looking_at(dir.normalized(), Vector3.UP if absf(dir.normalized().y) < 0.99 else Vector3.RIGHT), Vector3.ZERO)
 	add_child(_sun)
+	if _enhanced_gfx != null and is_instance_valid(_enhanced_gfx):
+		_enhanced_gfx.update_lighting(_sun, lit)
 
 
 func is_playing() -> bool:

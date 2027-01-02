@@ -130,10 +130,11 @@ void main() {
 		return;
 	}
 	vec4 c = imageLoad(color_image, uv);
+	vec3 hdr_excess = params.pad.x > 0.5 ? max(c.rgb - vec3(1.0), vec3(0.0)) : vec3(0.0);
 	vec3 frame = clamp(to_gamma(c.rgb), 0.0, 1.0);
 	vec3 g = textureLod(glow, (vec2(uv) + 0.5) / params.size, 0.0).rgb;
 	// SRCBLEND ONE, DESTBLEND INVSRCCOLOR (RW 0x4FA860)
-	c.rgb = to_linear(clamp(g + frame * (1.0 - g), 0.0, 1.0));
+	c.rgb = to_linear(clamp(g + frame * (1.0 - g), 0.0, 1.0)) + hdr_excess;
 	imageStore(color_image, uv, c);
 }
 )GLSL";
@@ -486,7 +487,7 @@ void GlowPostEffect::_render_callback(int32_t p_effect_callback_type, RenderData
 		PackedFloat32Array push;
 		push.push_back((float)size.x);
 		push.push_back((float)size.y);
-		push.push_back(0.0f);
+		push.push_back(LookupTablePostEffect::enhanced() ? 1.0f : 0.0f);
 		push.push_back(0.0f);
 		dispatch(rd, m_pipelineComposite, UniformSetCacheRD::get_cache(m_shaderComposite, 0, u), push, (size.x + 7) / 8, (size.y + 7) / 8);
 	}

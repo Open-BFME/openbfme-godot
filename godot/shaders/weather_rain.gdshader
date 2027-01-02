@@ -12,6 +12,8 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, world_vertex_coords, fog_disabled;
 
+#include "res://shaders/enhanced_pbr.gdshaderinc"
+
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform bool snow = false;
 uniform vec3 box_min = vec3(0.0);   // Godot frame
@@ -79,10 +81,12 @@ void vertex() {
 		float min_w = dist * px_world * 0.9;
 		if (snow) {
 			// small flakes, at least a pixel and dimmer far away; the flakes near the camera fade out entirely (readability: no big blurry
-			// flakes over the units, the owner 2026-10-29)
-			float size = mix(0.9, 1.8, r2.y);
-			float drawn = max(size, min_w * 1.4);
-			v_alpha = opacity * (size / drawn) * smoothstep(160.0, 320.0, dist) * under;
+			// flakes over the units, the owner 2026-10-29). In Enhanced mode, a subtle peripheral subset gets soft bokeh.
+			bool is_bokeh = gfx_enhanced > 0.5 && r2.z < 0.16 * visible_fraction;
+			float size = is_bokeh ? mix(2.8, 5.4, r2.y) : mix(0.9, 1.8, r2.y);
+			float drawn = max(size, min_w * (is_bokeh ? 2.2 : 1.4));
+			float near_fade = is_bokeh ? smoothstep(55.0, 155.0, dist) * smoothstep(540.0, 220.0, dist) : smoothstep(160.0, 320.0, dist);
+			v_alpha = opacity * (is_bokeh ? 0.42 : 1.0) * (size / drawn) * near_fade * under;
 			vec3 side = normalize(cross(view, vec3(0.0, 1.0, 0.0)));
 			vec3 upv = cross(side, view);
 			VERTEX = p + side * (UV.x - 0.5) * drawn + upv * (UV.y - 0.5) * drawn;
