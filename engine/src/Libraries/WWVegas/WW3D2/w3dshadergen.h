@@ -98,6 +98,8 @@ struct W3DShaderKey
 	// w3d_shroud_rect, W3DInstancer::set_object_shroud_texels) times the fogged colour. Vegetation.fx multiplies colour and alpha itself (vegetation.fxo ps_2_0
 	// `mul r0, r1, r0`, r1 = ShroudSampler); a prop gets the shroud material pass over its pixels (RW 0x4EE041). Set by W3DMaterialFactory::Set_Object_Shroud
 	bool ObjectShroud = false;
+	// W3DBuffBuffer (W3D_Apply_Buff_Pass): 0 = not a buff model, else W3D_BUFF_PASS_*
+	int BuffPass = 0;
 	// A DRAWABLE particle's render object (RenderObjectDraw, RW 0x964C00; GameClient/ParticleRenderObject.h): the instance replaces one value of every
 	// VertexMaterial, carried in INSTANCE_CUSTOM.z (W3D_Pack_Particle_Material). Classic surfaces only
 	bool ParticleMaterial = false;
@@ -108,6 +110,16 @@ struct W3DShaderKey
 	std::string Id() const;
 };
 
+// The glow model of a buff (GameClient/BuffDraw.h). Its W3DBuffDraw PreDraw picks the pass: drawn first with the depth test (Yes), or over everything (No)
+constexpr int W3D_BUFF_PASS_PREDRAW = 1;
+constexpr int W3D_BUFF_PASS_OVER = 2;
+
+// Turns a classic surface's key into W3DBuffBuffer's draw (RW 0x4D20C6, BFME2 0x4D28FA): blend ONE / ONE, no lighting, fog, alpha test, culling or depth
+// write; the depth test only with PreDraw (RW 0x4D20C6's ZENABLE = its PreDraw argument). The generated colour is the fill's (RW 0x4D1ACD): stage 0 =
+// texture 0 * (emissive * vertex colour * opacity), doubled for the primary gradient MODULATE2X (RW 0x4D28C2); stage 1 = texture 1 * current, doubled for the
+// detail colour SCALE2X (RW 0x4D2BBF). Both stages read the first coordinates. A mesh is moved by its pivot, not turned (RW 0x4D1D40): a plain mesh, the only kind
+// the games' buff models have (test_spell4_buffs.cpp); a camera facing or skinned one keeps its usual vertex path (stop S-4642). Any other key field is left alone
+void W3D_Apply_Buff_Pass(W3DShaderKey &key, int pass);
 // INSTANCE_CUSTOM.z of a ParticleMaterial surface: 0 the material as authored; 0.25 .. 0.75 the opacity 0 .. 1 (RW 0x50E244); 1 + the packed 8 bit colour
 // (W3D_Pack_House_Color, exact in a float) the diffuse (RW 0x50E413), the same negated the emissive (RW 0x50E040). The effect saturates each value.
 // Retail sets the floats; the 8 bit steps of the colour are the port's, as fine as the display's

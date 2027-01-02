@@ -77,8 +77,10 @@ func save_fixture(path: String, version := "v0.4.12-nightly.20261022", commit :=
 	file.store_buffer("OBFMESAV".to_ascii_buffer())
 	file.store_32(container)
 	var tags := ["HEAD", "LOG ", "SNAP"]
-	if container == 2:
+	if container >= 2:
 		tags.append("LWLD")
+	if container >= 3:
+		tags.append("CLNT")
 	for tag in tags:
 		var bytes := head.data_array if tag == "HEAD" else PackedByteArray()
 		var hash := HashingContext.new()
@@ -190,18 +192,21 @@ func _run() -> void:
 	save_fixture(save_path, "v0.4.13", SHA, 4, "2026-10-22", 2)
 	var current := Replay.read_header(save_path)
 	check(current.ok and current.date == "2026-10-22" and current.commit == SHA, "container 2 with campaign carryover")
-	# Only container 2 permits the fourth part. The launcher reads just HEAD.
-	var world_save := FileAccess.open(save_path, FileAccess.READ_WRITE)
-	world_save.seek(Replay.MAX_WORLD_SAVE_BYTES - 1)
-	world_save.store_8(0)
-	world_save.close()
-	check(FileAccess.get_size(save_path) == Replay.MAX_WORLD_SAVE_BYTES and Replay.read_header(save_path).ok, "world save at the four-part limit")
-	world_save = FileAccess.open(save_path, FileAccess.READ_WRITE)
-	world_save.seek_end()
-	world_save.store_8(0)
-	world_save.close()
-	check(Replay.read_header(save_path).error.contains(str(Replay.MAX_WORLD_SAVE_BYTES)), "world save over the four-part limit")
-	save_fixture(save_path, "v0.4.13", SHA, 4, "2026-10-22", 3)
+	# Only container 2 permits the fourth part and container 3 the fifth. The launcher reads just HEAD.
+	for limited in [[2, Replay.MAX_WORLD_SAVE_BYTES], [3, Replay.MAX_CLIENT_SAVE_BYTES]]:
+		save_fixture(save_path, "v0.4.13", SHA, 4, "2026-10-22", limited[0])
+		check(Replay.read_header(save_path).ok, "container %d" % limited[0])
+		var large_save := FileAccess.open(save_path, FileAccess.READ_WRITE)
+		large_save.seek(limited[1] - 1)
+		large_save.store_8(0)
+		large_save.close()
+		check(FileAccess.get_size(save_path) == limited[1] and Replay.read_header(save_path).ok, "container %d at its limit" % limited[0])
+		large_save = FileAccess.open(save_path, FileAccess.READ_WRITE)
+		large_save.seek_end()
+		large_save.store_8(0)
+		large_save.close()
+		check(Replay.read_header(save_path).error.contains(str(limited[1])), "container %d over its limit" % limited[0])
+	save_fixture(save_path, "v0.4.13", SHA, 4, "2026-10-22", 4)
 	check(not Replay.read_header(save_path).ok, "future save container refused")
 	save_fixture(save_path, "v0.4.13", SHA, 3, "2026-99-01")
 	check(not Replay.read_header(save_path).ok, "invalid save build date refused")

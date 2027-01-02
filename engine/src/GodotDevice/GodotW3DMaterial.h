@@ -145,6 +145,8 @@ public:
 	void Set_Vegetation(bool on) { Vegetation = on; }
 	// The surfaces this factory builds lie under the local player's shroud (W3DShaderKey::ObjectShroud: the map's client-only layer); off by default
 	void Set_Object_Shroud(bool on) { ObjectShroud = on; }
+	// W3DBuffBuffer: the surfaces this factory builds belong to a buff's glow model (W3D_Apply_Buff_Pass; W3D_BUFF_PASS_*); 0 by default
+	void Set_Buff_Pass(int pass) { BuffPass = pass; }
 	// The surfaces this factory builds belong to DRAWABLE particles' render objects (W3DShaderKey::ParticleMaterial); off by default
 	void Set_Particle_Material(bool on) { ParticleMaterial = on; }
 	// W3DFloorDraw: the surfaces this factory builds belong to a floor model, drawn with the floor buffer's state (W3D_Apply_Floor_State); off by default
@@ -216,6 +218,7 @@ private:
 	bool SelectionDecals = false; // lane SELWALL-1
 	bool Vegetation = false;
 	bool ObjectShroud = false;
+	int BuffPass = 0;
 	bool ParticleMaterial = false;
 	bool Floor = false;
 	bool EnhancedPbr = false;

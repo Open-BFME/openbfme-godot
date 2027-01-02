@@ -220,8 +220,12 @@ TEST_CASE("save2 T5: a damaged, truncated or foreign file is refused with its na
 	SUBCASE("another container version")
 	{
 		std::vector<std::uint8_t> b = good;
-		b[8] = 3;
-		CHECK(parseError(b) == "save container version 3 (this build reads versions 1 and 2)");
+		b[8] = 4;
+		CHECK(parseError(b) == "save container version 4 (this build reads versions 1 to 3)");
+		b[8] = 0;
+		CHECK(parseError(b) == "save container version 0 (this build reads versions 1 to 3)");
+		b[8] = 3; // the four parts of a version 2 container: the client's part is missing
+		CHECK(parseError(b) == "the save is truncated (the client part is missing)");
 	}
 	SUBCASE("a part out of order, bytes after the end")
 	{

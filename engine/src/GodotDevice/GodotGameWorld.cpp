@@ -3173,12 +3173,25 @@ Dictionary GameWorld::get_buff_state() const
 	return r;
 }
 
+int64_t GameWorld::buffModel(W3DInstancer &dyn, const std::string &model, bool preDraw)
+{
+	const int pass = preDraw ? W3D_BUFF_PASS_PREDRAW : W3D_BUFF_PASS_OVER;
+	const std::string key = model + "#buff" + std::to_string(pass); // an object with the same model keeps its own materials
+	const auto it = m_dynamicModels.find(key);
+	if (it != m_dynamicModels.end())
+	{
+		return it->second;
+	}
+	dyn.Set_Build_Buff_Pass(pass);
+	return m_dynamicModels[key] = dyn.add_model(toGodot(model)); // a model that does not build is in the instancer's report
+}
+
 void GameWorld::syncBuffs(double dt)
 {
 	// lane SPELL-4 (GameClient/BuffDraw.h): TBuff::UpdateFade once per mesh of the model in a drawn frame (RotWK draws at 30 a second, S-456), the expiry on the logic frame; each
 	// buff is its W3DBuffDraw model at the drawable's position (RW 0x676711) and instance scale (+ 0x200), not turned (W3DBuffBufferFill: the vertices are
-	// scaled and offset only), faded through the instance opacity (S-4642). This half reads the live logic, so it runs only while the logic is held; where
-	// the models stand and whether they show is placeBuffs, in every drawn frame
+	// scaled and offset only), drawn as W3DBuffBuffer (W3D_Apply_Buff_Pass), faded through the instance opacity. This half reads the live logic, so it
+	// runs only while the logic is held; where the models stand and whether they show is placeBuffs, in every drawn frame
 	W3DInstancer *dyn = instancerOf(m_dynamicId);
 	ClientBuffs &buffs = m_liveFX->buffs();
 	m_liveFX->updateBuffOwners(); // an object that died fades its buffs out (RW 0x68D950)
@@ -3203,13 +3216,7 @@ void GameWorld::syncBuffs(double dt)
 		auto inst = m_buffInstances.find(b.serial);
 		if (inst == m_buffInstances.end())
 		{
-			auto it = m_dynamicModels.find(b.model);
-			int64_t mid = it == m_dynamicModels.end() ? -1 : it->second;
-			if (it == m_dynamicModels.end())
-			{
-				mid = dyn->add_model(toGodot(b.model)); // a model that does not build is in the instancer's report
-				m_dynamicModels[b.model] = mid;
-			}
+			const int64_t mid = buffModel(*dyn, b.model, b.preDraw);
 			const int64_t id = mid >= 0 ? dyn->add_instance(mid, toTransform(kIdentity, *d->getPosition(), d->getInstanceScale()), String(), 0.0, 1.0) : -1;
 			inst = m_buffInstances.emplace(b.serial, id).first;
 		}

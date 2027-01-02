@@ -31,12 +31,15 @@
 // - Object + 0x458 bit 0 going up (RW 0x68D950: effectively dead) turns types 1 .. 8 off, not immediate (RW 0x68DA09 .. 0x68DA16);
 // - the draw (RW 0x4D20C6) fills once per mesh of the buff model (RW 0x4D2F10, the loop closes at 0x4D2F9B), and each fill ends with the TBuff's
 //   UpdateFade (RW 0x4D2088): a model of three meshes (EXCripple, EXDominate) fades three steps a drawn frame.
-// Stop S-4642: the model is drawn through the live object instancer (its own materials, the opacity as the instance fade) instead of the W3DBuffBuffer's
-//   additive pass; all meshes of a model show the opacity of the drawn frame's last step; a paused game keeps the glow (RW 0x4D20F6 draws none).
+// - the look of a buff (RW 0x4D20C6 / 0x4D1ACD) is W3D_Apply_Buff_Pass (w3dshadergen.h): additive, unlit, unfogged, over everything without PreDraw.
+// Stop S-4642: the model is drawn through the live object instancer, so its place among the blended surfaces is Godot's (retail: after the static sort
+//   lists, before the translucent objects and the particles) and a mesh's offset is scaled with the drawable (retail scales the vertices only); a mesh with
+//   an FX shader material keeps that material's look (no buff model of the games has one); all meshes of a model show the opacity of the drawn frame's last step; a paused game keeps the glow (RW 0x4D20F6 draws none).
 
 #pragma once
 
 #include "Common/INIDataTypes.h"
+#include "GameClient/ClientSaveState.h"
 #include "GameLogic/ObjectTypes.h"
 
 #include <cstdint>
@@ -71,13 +74,15 @@ public:
 		float opacity = 0.0f;      ///< TBuff + 0x0C
 		bool suppressed = false;   ///< TBuff + 0x45: hidden by a buff of another type
 		unsigned meshCount = 1;    ///< the model's meshes: UpdateFade steps a drawn frame
+		bool preDraw = false;      ///< its W3DBuffDraw PreDraw: drawn first, with the depth test; else over everything (RW 0x4D20C6)
 		std::uint64_t serial = 0;  ///< a new TBuff gets a new serial (the device's instance follows it)
 		float shownOpacity() const { return suppressed ? 0.0f : opacity; }
 	};
 
 	// Drawable::TurnOnBuff / MakeNormalBuff. False when nothing was made (type outside 1 .. 8, no template / model, the model's 1000 TBuffs)
-	// `meshCount`: the meshes of the model
-	bool turnOn(ObjectID object, int type, const std::string &thing, const std::string &model, unsigned lifeFrames, unsigned logicFrame, unsigned meshCount = 1);
+	// `meshCount`: the meshes of the model; `preDraw`: its W3DBuffDraw PreDraw
+	bool turnOn(ObjectID object, int type, const std::string &thing, const std::string &model, unsigned lifeFrames, unsigned logicFrame, unsigned meshCount = 1,
+		bool preDraw = false);
 	// BuffManager::TurnOffBuff
 	void turnOff(ObjectID object, int type, bool immediate);
 	// the object is gone: its buffs go at once (its drawable and BuffManager are deleted)
@@ -89,6 +94,12 @@ public:
 	void update(unsigned logicFrame);
 	// `seconds` of render time: update() once per 1/30 s (RotWK draws at 30 frames a second, S-456), at most 8 at once (a stall is not caught up)
 	void advance(double seconds, unsigned logicFrame);
+	// what a save keeps of a buff, and a loaded save's buff (BuffInstance::xfer RW 0x76455D, TBuff::xfer RW 0x4D18E9) as it was, a fade where it was; false past the model's 1000 TBuffs or for a
+	// type turned on already. After the last one restoredAll: the suppression, which is not saved, and a refresh at the next update
+	static ClientSaveState::Buff saved(const Buff &buff);
+	bool restore(const ClientSaveState::Buff &saved, const std::string &model, unsigned meshCount, bool preDraw);
+	void restoredAll();
+	void clear(); ///< every buff goes at once
 	const std::map<std::pair<ObjectID, int>, Buff> &buffs() const { return m_buffs; }
 	size_t count() const { return m_buffs.size(); }
 
@@ -104,5 +115,6 @@ private:
 	unsigned m_refreshFrame = 0; ///< the logic frame of the last refresh
 	void refresh(unsigned logicFrame);
 	void refreshSuppression(ObjectID object);
+	void refreshAllSuppression();
 	void release(std::map<std::pair<ObjectID, int>, Buff>::iterator it);
 };

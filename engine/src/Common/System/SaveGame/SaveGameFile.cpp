@@ -22,9 +22,10 @@
 namespace
 {
 const char kMagic[8] = { 'O', 'B', 'F', 'M', 'E', 'S', 'A', 'V' };
-// container version 2 (lane WOTR2 milestone 3) adds the fourth part, the War of the Ring strategic game
-const char *const kPartTags[4] = { "HEAD", "LOG ", "SNAP", "LWLD" };
-const char *const kPartNames[4] = { "header", "command log", "snapshot", "War of the Ring" };
+// container version 2 (lane WOTR2 milestone 3) adds the fourth part, the War of the Ring strategic game, version 3 the fifth, the client's state
+constexpr int kParts = 5;
+const char *const kPartTags[kParts] = { "HEAD", "LOG ", "SNAP", "LWLD", "CLNT" };
+const char *const kPartNames[kParts] = { "header", "command log", "snapshot", "War of the Ring", "client" };
 
 bool failWith(std::string *error, const std::string &why)
 {
@@ -122,7 +123,7 @@ std::vector<std::uint8_t> SaveGameFile::encode() const
 	h.str(header.campaignCarryover); // header version 4 (lane BFME2CAMP1)
 	std::vector<std::uint8_t> out(kMagic, kMagic + sizeof(kMagic));
 	NetByteWriter v;
-	v.u32(kContainerVersion);
+	v.u32(client.empty() ? kContainerVersionWithoutClient : kContainerVersion); // a save with no client state is written as before: older builds list it
 	out.insert(out.end(), v.data().begin(), v.data().end());
 	putPart(out, 0, h.data());
 	putPart(out, 1, log);
@@ -134,6 +135,10 @@ std::vector<std::uint8_t> SaveGameFile::encode() const
 		lw.bytes(livingWorldSession);
 	}
 	putPart(out, 3, lw.data());
+	if (!client.empty())
+	{
+		putPart(out, 4, client);
+	}
 	return out;
 }
 
@@ -223,13 +228,13 @@ bool SaveGameFile::parseFrom(Source &src, SaveGameFile &out, std::string *error,
 		return failWith(error, "the save is truncated (no container version)");
 	}
 	const std::uint32_t version = NetByteReader(lead + 8, 4).u32();
-	if (version != kContainerVersion && version != 1)
+	if (version < 1 || version > kContainerVersion)
 	{
-		return failWith(error, "save container version " + std::to_string(version) + " (this build reads versions 1 and " + std::to_string(kContainerVersion) + ")");
+		return failWith(error, "save container version " + std::to_string(version) + " (this build reads versions 1 to " + std::to_string(kContainerVersion) + ")");
 	}
-	const int partCount = version == 1 ? 3 : 4; // version 1 has no War of the Ring part
-	const std::uint64_t limits[4] = { kMaxHeaderBytes, kMaxLogBytes, kMaxSnapshotBytes, kMaxLivingWorldBytes };
-	std::vector<std::uint8_t> parts[4];
+	const int partCount = (int)version + 2; // version 1 has no War of the Ring part, version 2 no client part
+	const std::uint64_t limits[kParts] = { kMaxHeaderBytes, kMaxLogBytes, kMaxSnapshotBytes, kMaxLivingWorldBytes, kMaxClientBytes };
+	std::vector<std::uint8_t> parts[kParts];
 	std::uint64_t pos = 12;
 	for (int i = 0; i < partCount; ++i)
 	{
@@ -440,8 +445,13 @@ bool SaveGameFile::parseFrom(Source &src, SaveGameFile &out, std::string *error,
 			return failWith(error, "the save's " + why);
 		}
 	}
+	if (!parts[4].empty() && parts[2].empty())
+	{
+		return failWith(error, "the save carries the client's state of a game without its snapshot"); // the menu save points and a log-only save have none
+	}
 	out.log = std::move(parts[1]);
 	out.snapshot = std::move(parts[2]); // lane SAVE-4a
+	out.client = std::move(parts[4]);
 	return true;
 }
 
@@ -475,6 +485,11 @@ bool SaveGameFile::load(const std::string &path, SaveGameFile &out, std::string 
 
 bool SaveGameFile::write(const std::string &path, std::string *error) const
 {
+	if (client.size() > kMaxClientBytes) // parse refuses it: never replace a good save with it
+	{
+		return failWith(error, "cannot write the save " + path + ": its client part has " + std::to_string(client.size()) + " bytes (at most "
+			+ std::to_string(kMaxClientBytes) + ")");
+	}
 	const std::vector<std::uint8_t> bytes = encode();
 	const std::filesystem::path target = PathIO::native(path);
 	const std::filesystem::path temp = PathIO::native(path + ".tmp");
