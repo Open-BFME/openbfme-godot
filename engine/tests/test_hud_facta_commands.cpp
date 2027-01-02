@@ -1458,6 +1458,17 @@ std::vector<Landed> taken(FactRig &r, Object &unit)
 	return out;
 }
 
+// the names of the attribute modifier lists on the object and its members
+std::set<std::string> modifierLists(Object &o)
+{
+	std::set<std::string> out;
+	for (const std::string &m : modifiers(o))
+	{
+		out.insert(m.substr(m.find(':') + 1));
+	}
+	return out;
+}
+
 // the module classes of the object and its members whose TriggeredBy holds the upgrade
 std::set<std::string> respondingModules(Object &o, const UpgradeTemplate &u)
 {
@@ -1599,13 +1610,17 @@ TEST_CASE("FACT-A unit upgrades: every upgrade on a battalion's or unit's bar bo
 				// the hits before the purchase are a twin's (the same template, fresh): the unit that buys fights once. Ordered onto a second victim right
 				// after a fight, GondorKnightHorde and DwarvenGuardianHorde stay in AI_ATTACK_OBJECT and land nothing (the next order after that works)
 				Landed dealsBefore;
+				std::set<std::string> twinModifiers;
 				if (weaponUp)
 				{
-					Object *twin = r.make(name, r.spot(o->getPosition()->x, o->getPosition()->y + 400.0f, 150.0f));
+					// away from the buildings at y 2100: 400 towards them the Elves' twin stood in the ElvenStatue's aura (ElvenStatueLeadership, half as much
+					// damage again), which the unit that buys is outside of
+					Object *twin = r.make(name, r.spot(o->getPosition()->x, o->getPosition()->y - 400.0f, 150.0f));
 					r.frames(20);
 					toughen(*twin);
 					holdFire(*twin);
 					dealsBefore = dealt(r, *twin);
+					twinModifiers = modifierLists(*twin);
 					if (Object *x = r.logic().findObjectByID(twin->getID()))
 					{
 						r.logic().destroyObject(x);
@@ -1672,6 +1687,10 @@ TEST_CASE("FACT-A unit upgrades: every upgrade on a battalion's or unit's bar bo
 					// a WeaponSetUpgrade: the unit's hits on the same enemy battalion are bigger (a weapon that changes its name and not its hit fails)
 					++weapons;
 					const Landed after = dealt(r, *o);
+					if (modifierLists(*o) != twinModifiers)
+					{
+						p.add(tag + ": the two measures are not of the weapon alone: another attribute modifier is on the twin or on the unit");
+					}
 					measured += " deals " + dealsBefore.str() + " -> " + after.str() + ";";
 					if (dealsBefore.hits.size() < 5 || after.hits.size() < 5 || !(after.perHit() > dealsBefore.perHit() * 1.03f))
 					{
