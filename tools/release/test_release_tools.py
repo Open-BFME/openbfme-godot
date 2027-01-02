@@ -1111,6 +1111,13 @@ def test_the_game_has_room_for_its_instance_uniform_slots():
     assert re.findall(r"^limits/global_shader_variables/buffer_size=(\d+)$", settings, re.M) == ["262144"]
 
 
+def test_linux_sound_has_a_buffer_longer_than_one_pipewire_block():
+    # Godot's default of 15 ms is shorter than PipeWire's 1024 samples at 48 kHz (21 ms): the sound cut out ten times a second
+    settings = (REPO / "godot" / "project.godot").read_text(encoding="utf-8")
+    values = re.findall(r"^driver/output_latency\.linux=(\d+)$", settings, re.M)
+    assert len(values) == 1 and int(values[0]) >= 2 * 1024 * 1000 / 48000
+
+
 def synthetic_export_project(tmp_path: Path, name: str, files: dict[str, str]) -> Path:
     project = tmp_path / name
     configs = ["export_presets.cfg", "project.godot"]
