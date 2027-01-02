@@ -477,7 +477,13 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 		case ClientEvent::DESELECT_LOCAL: // lane POSTERNPLOT-1 (RW 0x85834C)
 			if (m_deselectLocalHandler)
 			{
-				m_deselectLocalHandler(ev.object, ev.ownerIndex);
+				m_deselectLocalHandler(ev.object, ev.ownerIndex, ev.frame);
+			}
+			break;
+		case ClientEvent::DESELECT: // RW 0x6257D3
+			if (m_deselectHandler)
+			{
+				m_deselectHandler(ev.object, ev.frame);
 			}
 			break;
 		case ClientEvent::HERO_NOTICE: // RW 0x6A03A9

@@ -1353,6 +1353,7 @@ void GameLogic::deselectObject(Object &obj, std::uint32_t playerMask, bool affec
 		return; // RW 0x625768
 	}
 	const ObjectID id = obj.getID();
+	bool visited = false;
 	for (int i = 0; i < m_players.getPlayerCount() && i < 32; ++i)
 	{
 		Player *p = m_players.getNthPlayer(i);
@@ -1362,12 +1363,14 @@ void GameLogic::deselectObject(Object &obj, std::uint32_t playerMask, bool affec
 		}
 		std::vector<ObjectID> &sel = p->selection();
 		sel.erase(std::remove(sel.begin(), sel.end(), id), sel.end());
-		if (affectClient)
+		visited = true;
+	}
+	// RW 0x6257CB .. 0x6257E8: retail deselects the drawable once for every player of the mask; the second time does nothing, so the client is told once
+	if (visited && affectClient)
+	{
+		if (ObjectClientHooks *c = obj.clientHooks())
 		{
-			if (ObjectClientHooks *c = obj.clientHooks())
-			{
-				c->deselectDrawable(obj);
-			}
+			c->deselectDrawable(obj);
 		}
 	}
 }

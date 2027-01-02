@@ -374,7 +374,7 @@ void StructureCollapseUpdate::onDie(const DieModuleInterface::Event &event)
 	{
 		ai->onDie(); // RW 0x66264E markAsDead
 	}
-	// RW 0x625759: the object is deselected for every player (the selection is InGameUI's, which forgets a destroyed object)
+	obj->logic().deselectObject(*obj, 0xFFFFFu, true); // RW 0x8A7D08
 	begin();
 }
 
