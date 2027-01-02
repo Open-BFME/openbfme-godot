@@ -411,6 +411,12 @@ std::vector<GameRecord> load(const std::string &text, std::vector<std::string> *
 	return out;
 }
 
+std::vector<GameRecord> ofGame(std::vector<GameRecord> records, bool bfme1)
+{
+	records.erase(std::remove_if(records.begin(), records.end(), [&](const GameRecord &r) { return r.bfme1 != bfme1; }), records.end());
+	return records;
+}
+
 PlayerStats summarise(const std::vector<GameRecord> &records, const std::string &kind)
 {
 	PlayerStats s;
@@ -452,6 +458,7 @@ PlayerStats summarise(const std::vector<GameRecord> &records, const std::string 
 			streak = streak < 0 ? streak - 1 : -1;
 		}
 		s.longestWinStreak = std::max(s.longestWinStreak, streak);
+		s.longestLossStreak = std::max(s.longestLossStreak, -streak);
 	}
 	s.currentStreak = streak;
 	for (const auto &kv : factions)

@@ -274,9 +274,9 @@ std::unique_ptr<LANAPI> localLan(const std::u16string &name)
 // this player's lobby screen, and another player's LAN on the same machine
 struct LanFx : Bfme1Shell
 {
-	std::unique_ptr<LANAPI> own = localLan(u"Elrond"), other = localLan(u"Gimli");
+	std::unique_ptr<LANAPI> own = localLan(u"Elrond"), other;
 	AptLanLobby *screen = nullptr;
-	LanFx()
+	LanFx(const std::u16string &otherName = u"Gimli") : other(localLan(otherName))
 	{
 		TestMovie lobby = lanLobbyMovie(*this);
 		source.add("LanLobby", lobby);
@@ -429,6 +429,14 @@ TEST_CASE("bfme1 multiplayer: a LAN host who presses Play Game hears which playe
 	f.press("AptLanLobby::StartGame");
 	CHECK(f.until([&] { return f.screen->state() == 6; }));
 	CHECK(f.noted("lan-start-refused", "Gimli does not have the map"));
+}
+
+TEST_CASE("bfme1 multiplayer: the line about the missing map takes a player's name as it is")
+{
+	LanFx f(u"%ls");
+	f.hostWithTheOther();
+	f.press("AptLanLobby::StartGame");
+	CHECK(f.until([&] { return f.heard("%ls does not have the map Known Valley."); }));
 }
 
 TEST_CASE("bfme1 multiplayer: a LAN countdown goes on over an accept that comes again, and stops when it stays away")

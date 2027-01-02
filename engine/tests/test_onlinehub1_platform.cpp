@@ -1540,6 +1540,7 @@ TEST_CASE("onlinehub1: game records: the file's bad lines and duplicates are nam
 	CHECK(s.favouriteMapGames == 3);
 	// by end: g1 W, g2 W, g3 L, g4 W, g5 -, g6 W, g7 L
 	CHECK(s.longestWinStreak == 2);
+	CHECK(s.longestLossStreak == 1);
 	CHECK(s.currentStreak == -1);
 	REQUIRE(s.last.size() == 7);
 	CHECK(s.last[0].id == "g7");
@@ -1547,6 +1548,17 @@ TEST_CASE("onlinehub1: game records: the file's bad lines and duplicates are nam
 	CHECK(s.last[1].id == "g6");
 	CHECK(s.last[2].result == -1);
 	CHECK(s.last[6].id == "g1");
+
+	// one file for all editions: BFME1's games, and who won them with an army whose name RotWK has too, are not the others'
+	std::vector<GameRecord> mixed = records;
+	mixed.push_back(sampleRecord("first", "online", "FactionRohan", 0, 8000, "maps/a"));
+	mixed.back().bfme1 = true;
+	REQUIRE(GameRecords::ofGame(mixed, true).size() == 1);
+	CHECK(GameRecords::ofGame(mixed, true)[0].id == "first");
+	const PlayerStats others = GameRecords::summarise(GameRecords::ofGame(mixed, false));
+	CHECK(others.games == 7);
+	CHECK(others.faction("FactionRohan") == nullptr);
+	CHECK(others.currentStreak == -1);
 
 	const PlayerStats online = GameRecords::summarise(records, "online");
 	CHECK(online.games == 5);

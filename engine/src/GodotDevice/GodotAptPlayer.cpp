@@ -10355,7 +10355,8 @@ Dictionary AptMenuPlayer::set_game_records(const String &text)
 	ShellMode &sm = *m->shell;
 	const CharString utf8 = text.utf8();
 	std::vector<std::string> rejected;
-	sm.records = GameRecords::load(std::string(utf8.get_data(), (std::size_t)utf8.length()), &rejected);
+	sm.records = GameRecords::ofGame(GameRecords::load(std::string(utf8.get_data(), (std::size_t)utf8.length()), &rejected),
+		sm.environment.fileSystem && isBfme1Data(*sm.environment.fileSystem));
 	sm.hubCtx.records = &sm.records;
 	sm.hubCtx.recordsProblem = rejected.empty() ? std::string() : std::to_string(rejected.size()) + " line(s) refused, the first: " + rejected.front();
 	sm.environment.onlineHub = &sm.hubCtx;

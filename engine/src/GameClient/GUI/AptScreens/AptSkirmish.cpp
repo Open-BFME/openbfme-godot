@@ -1489,12 +1489,14 @@ std::u16string AptSkirmish::playerNoMapLine(const std::u16string &player, const 
 {
 	const MapCacheEntry *map = m_setup ? m_setup->findMap(mapName) : nullptr;
 	std::u16string line = fetchOrMissing(m_env.gameText, "GUI:PlayerNoMap"); // "%ls does not have the map %ls."
+	std::size_t from = 0; // behind what was put in: a player may be called "%ls"
 	for (const std::u16string &value : { player, map ? m_setup->mapBaseDisplayName(*map) : std::u16string(mapName.begin(), mapName.end()) })
 	{
-		const std::size_t at = line.find(u"%ls");
+		const std::size_t at = line.find(u"%ls", from);
 		if (at != std::u16string::npos)
 		{
 			line.replace(at, 3, value);
+			from = at + value.size();
 		}
 	}
 	return line;

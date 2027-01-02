@@ -18,6 +18,7 @@
 #include "GameNetwork/Transport.h"
 
 #include <algorithm>
+#include <ctime>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -956,7 +957,7 @@ TEST_CASE("bfme1 multiplayer: an online host removes a player by giving the slot
 
 namespace
 {
-// an online game of two: the local player's army, and whether the local player won it
+// an online game of two: the local player's army, and whether the local player won it; `start` in thousands of seconds
 GameRecord playedOnline(const std::string &faction, bool won, std::int64_t start, bool bfme1 = true)
 {
 	GameRecord r;
@@ -964,8 +965,8 @@ GameRecord playedOnline(const std::string &faction, bool won, std::int64_t start
 	r.kind = "online";
 	r.mode = "faithful";
 	r.map = "maps/known/known.map";
-	r.start = start;
-	r.end = start + 600;
+	r.start = start * 1000;
+	r.end = r.start + 600;
 	r.players = { { 0, "Guest", faction, 0, true }, { 1, "Gimli", "FactionMordor", 1, true } };
 	r.winnerTeam = won ? 0 : 1;
 	r.bfme1 = bfme1;
@@ -1030,6 +1031,10 @@ TEST_CASE("bfme1 multiplayer: the home and profile pages show the level, streaks
 			playedOnline("FactionGondor", true, 4000), playedOnline("FactionGondor", false, 5000), playedOnline("FactionRohan", true, 6000),
 			playedOnline("FactionRohan", true, 7000), playedOnline("FactionMordor", true, 8000, false), playedOnline("FactionMordor", true, 9000) };
 		records.back().kind = "skirmish";
+		records.push_back(playedOnline("FactionIsengard", true, 10000));
+		records.back().cheatMode = true;
+		std::reverse(records.begin(), records.begin() + 7); // what counts is when a game was played, not where it stands in the file
+		records = GameRecords::ofGame(records, true);
 		f.signIn();
 		f.page("OnlineHome");
 		CHECK(shown("SideType") == "APT:RohanCaps"); // the last one played
@@ -1045,6 +1050,10 @@ TEST_CASE("bfme1 multiplayer: the home and profile pages show the level, streaks
 		CHECK(shown("WorstLossStreakNum") == "2");
 		CHECK(shown("HighestRankANum") == "57%");
 		CHECK(shown("CareerLadderGames1vs1Num") == "7");
+		const std::time_t first = 1000 * 1000;
+		char date[32] = "";
+		REQUIRE(std::strftime(date, sizeof(date), "%Y-%m-%d", std::localtime(&first)) == 10);
+		CHECK(shown("ProfileCreatedNum") == date);
 		CHECK(shown("CurrentLevelA") == "Rang 1"); // Gondor: 4 points
 		CHECK(shown("NextLevelA") == "noch einer: 1");
 		CHECK(shown("CurrentStreakA") == "APT:CurrentLossStreakColon");

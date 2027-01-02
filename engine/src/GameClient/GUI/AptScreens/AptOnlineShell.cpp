@@ -1292,12 +1292,12 @@ void AptOnlineShell::registerBfme1CustomMatch(const std::string &page)
 	pageScreenRef(page, "AptOnlineCustomMatch:InitGadgets", [this](const std::string &name, GameWindow *w) { initChatGadget(name, w); });
 }
 
-// A player's level with an army, and the other figures BFME1's pages show of it: GameSpy kept them; here they are the online games of BFME1 this
-// installation played (GameClient/GameRecords.h)
+// A player's level with an army, and the other figures BFME1's pages show of it: GameSpy kept them; here they are the online games this installation
+// played (GameClient/GameRecords.h)
 struct AptOnlineShell::Bfme1Standing
 {
 	PlayerStats stats;
-	int losing = 0, worstLosing = 0;     // games lost in a row: now, at most
+	int losing = 0;                       // games lost in a row now
 	int level = 1, toNext = 0, bar = 100; // 1 .. 10, the points to the next level (0: none is left), the share of the way there in percent
 };
 
@@ -1308,7 +1308,7 @@ AptOnlineShell::Bfme1Standing AptOnlineShell::bfme1Standing(const std::string &s
 	{
 		for (const GameRecord &g : *hub->records)
 		{
-			if (g.bfme1 && g.kind == "online" && !g.cheatMode && g.me() && (side.empty() || g.me()->faction == "Faction" + side))
+			if (g.kind == "online" && g.me() && (side.empty() || g.me()->faction == "Faction" + side))
 			{
 				played.push_back(g);
 			}
@@ -1316,11 +1316,7 @@ AptOnlineShell::Bfme1Standing AptOnlineShell::bfme1Standing(const std::string &s
 	}
 	Bfme1Standing out;
 	out.stats = GameRecords::summarise(played);
-	for (const GameRecord &g : played)
-	{
-		out.losing = g.winnerTeam >= 0 && !g.won() ? out.losing + 1 : 0;
-		out.worstLosing = std::max(out.worstLosing, out.losing);
-	}
+	out.losing = std::max(0, -out.stats.currentStreak);
 	// BFME1 1.03: three points for a game won and one for a game lost (0x004DAFA0, 0x004DA980), and the thresholds RotWK kept (0x00628C8F)
 	const int points = 3 * out.stats.wins + out.stats.losses;
 	const int *thresholds = rankPointThresholds(RankPointTable::OnlineRealTime);
@@ -1345,14 +1341,12 @@ void AptOnlineShell::registerBfme1Home()
 	WindowManager &w = windows();
 	static const char *const sides[4] = { "Rohan", "Gondor", "Mordor", "Isengard" }; // the order of the page's films
 	int current = 1; // BFME1 1.03 0x005478EF: a player without games
-	if (const OnlineHubContext *hub = environment().onlineHub; hub && hub->records)
+	const std::vector<PlayerStats::Recent> played = bfme1Standing("").stats.last; // the newest first
+	for (auto g = played.rbegin(); g != played.rend(); ++g)
 	{
-		for (const GameRecord &g : *hub->records)
+		for (int i = 0; i < 4; ++i)
 		{
-			for (int i = 0; i < 4 && g.bfme1 && g.kind == "online" && g.me(); ++i)
-			{
-				current = g.me()->faction == std::string("Faction") + sides[i] ? i : current;
-			}
+			current = g->faction == std::string("Faction") + sides[i] ? i : current;
 		}
 	}
 	const std::string side = sides[current];
@@ -1392,25 +1386,25 @@ void AptOnlineShell::registerBfme1Profile()
 	WindowManager &w = windows();
 	auto put = [&](const std::string &name, const std::string &value) { w.setAptText("APT:" + name, value); };
 	int duels = 0, pairs = 0;
-	std::string since = "-";
+	std::int64_t first = -1;
 	if (const OnlineHubContext *hub = environment().onlineHub; hub && hub->records)
 	{
 		for (const GameRecord &g : *hub->records)
 		{
-			if (!g.bfme1 || g.kind != "online" || g.cheatMode)
+			if (g.kind != "online" || g.cheatMode)
 			{
 				continue;
 			}
 			duels += g.players.size() == 2 ? 1 : 0;
 			pairs += g.players.size() == 4 ? 1 : 0;
-			const std::time_t at = (std::time_t)g.start;
-			char date[32] = "";
-			if (const std::tm *t = since == "-" ? std::localtime(&at) : nullptr) // the UI thread's only use
-			{
-				std::strftime(date, sizeof(date), "%Y-%m-%d", t);
-				since = date;
-			}
+			first = first < 0 ? g.start : std::min(first, g.start);
 		}
+	}
+	char since[32] = "-";
+	const std::time_t at = (std::time_t)first;
+	if (const std::tm *t = first >= 0 ? std::localtime(&at) : nullptr) // the UI thread's only use
+	{
+		std::strftime(since, sizeof(since), "%Y-%m-%d", t);
 	}
 	const auto sideName = [&](const std::string &templateName) {
 		for (const SkirmishFaction &f : environment().skirmish ? environment().skirmish->factions() : std::vector<SkirmishFaction>())
@@ -1432,7 +1426,7 @@ void AptOnlineShell::registerBfme1Profile()
 	put("CurrentWinStreakProfileNum", std::to_string(std::max(0, all.stats.currentStreak)));
 	put("BestWinStreakProfileNum", std::to_string(all.stats.longestWinStreak));
 	put("CurrentLossStreakProfileNum", std::to_string(all.losing));
-	put("WorstLossStreakNum", std::to_string(all.worstLosing));
+	put("WorstLossStreakNum", std::to_string(all.stats.longestLossStreak));
 	put("ProfileCreatedColon", "First Game:");
 	put("CareerLadderGames1vs1Colon", "Games With 2 Players:");
 	put("CareerLadderGames1vs1Num", std::to_string(duels));
