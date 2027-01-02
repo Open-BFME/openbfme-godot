@@ -114,6 +114,22 @@ public:
 	RetailObjectWorld *object_world() const { return m_world.get(); }
 	const GameLogicSettings &logic_settings() const { return *m_settings; }
 
+	// Presentation-only Enhanced Graphics read-only observers (never wait on logic thread or mutate simulation state).
+	struct EnhancedTrailActor
+	{
+		std::uint32_t id = 0;
+		float sageX = 0.0f;
+		float sageY = 0.0f;
+		float sageZ = 0.0f;
+		float angle = 0.0f;
+		float radius = 6.0f;
+		bool heavy = false;
+	};
+	void collect_enhanced_trail_actors(std::vector<EnhancedTrailActor> &out) const;
+	W3DInstancer *dynamic_instancer() const;
+	W3DInstancer *static_instancer() const;
+	FXPlayer *fx_player_ptr() const { return m_fxPlayer; }
+
 	// Loads `map_name` ("map mp fall back 4p") as live objects and builds the scene under this node. options (all optional):
 	//   slots: Array of { player: "Player_1", faction: "FactionMen", human: bool, team: int, color: 0xRRGGBB, start_index: int }  lobby slots taking over
 	//          the map's players of those names
@@ -868,7 +884,7 @@ private:
 	Array m_commandErrors;
 	void clear_scene(const Callable &restartFrame = Callable());
 	using LoadWork = std::function<void(size_t, size_t)>;
-	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work);
+	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work, bool enhancedPbr = false);
 	// Lane PERF-4 (owner report 2026-11-10): every player's units / buildings, their player-coloured variants and the map's neutral
 	// objects, plus GameData's move hint, are built during the load, so the first one of each does not pay the W3D / texture /
 	// material cost in the middle of a game. The models stay in `m_dynamicModels` with no instance (nothing is drawn). The placement

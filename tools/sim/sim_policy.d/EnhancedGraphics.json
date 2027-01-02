@@ -1,0 +1,10 @@
+[
+ {
+  "glob": "src/GodotDevice/GodotEnhancedCompositor.cpp",
+  "reason": "Enhanced-mode Vulkan compute post-pass (GTAO, screen-space contact shadows, SSIL color bounce); strictly presentation-only on GPU render buffers, never reads or mutates simulation state or simulation RNG"
+ },
+ {
+  "glob": "src/GodotDevice/GodotEnhancedGraphics.cpp",
+  "reason": "Enhanced-mode presentation controller (Forward+ clustered OmniLight3D pool, GPU footprint/track/crater clipmap, instanced trample-reactive 3D grass/reeds/snow tufts); strictly presentation-only, read-only observer of presented drawables and FX, never mutates simulation state or simulation RNG"
+ }
+]
