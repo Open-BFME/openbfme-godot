@@ -3,6 +3,7 @@
 
 #include "GodotDevice/GodotPackedTexture.h"
 
+#include "Common/BfmeGame.h"
 #include "Libraries/Source/Apt/AptLoad.h"
 
 #include <godot_cpp/variant/color.hpp>
@@ -43,6 +44,29 @@ bool mergePackedRgba8(const Ref<Image> &image, const Ref<Image> &mask)
 	return true;
 }
 } // namespace
+
+// RotWK / BFME2: a .dds is a DDS, anything else a TGA. BFME1 mounted only (docs/BFME1.md): the bytes' signature decides, as in BFME1's own loader
+// (Open-BFME-1 Rva0090C2F0InnerLoad.cpp, 0x0090CD00: D3DXGetImageInfoFromFileInMemory and D3DXCreateTextureFromFileInMemoryEx get the file's bytes, not
+// its name). Its installs carry PNG / JPEG files, some under .dds names (community PR #36), and its Textures.big 15 TGAs under .dds names: the Palantir's
+// globe (PalantirA), two blob shadows (ShadowI, ShadowSpider2), EXCracks, the AptComponents sheets and Barad-dur's light maps (S3_*). A TGA has no
+// signature at its start, so it is what is left; Godot's reader refuses bytes that are none.
+Error decodeRetailTexture(const Ref<Image> &image, const PackedByteArray &buffer, bool dds)
+{
+	if (bfme1Mounted())
+	{
+		static const unsigned char png[] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+		if (buffer.size() >= 8 && std::memcmp(buffer.ptr(), png, sizeof(png)) == 0)
+		{
+			return image->load_png_from_buffer(buffer);
+		}
+		if (buffer.size() >= 3 && buffer[0] == 0xff && buffer[1] == 0xd8 && buffer[2] == 0xff)
+		{
+			return image->load_jpg_from_buffer(buffer);
+		}
+		dds = buffer.size() >= 4 && std::memcmp(buffer.ptr(), "DDS ", 4) == 0;
+	}
+	return dds ? image->load_dds_from_buffer(buffer) : image->load_tga_from_buffer(buffer);
+}
 
 // lane UI-2: a texture the install packs under another extension, in RotWK's order (RW 0x530D29: the requested name's stem with .dds, else .tga,
 // else .jpg, and with a .jpg also <stem>.png as a second stream). The .tga is the caller's (AptTextureStore). INFERENCE [S-1482]: the .png is the

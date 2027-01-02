@@ -44,25 +44,6 @@ namespace godot
 namespace
 {
 
-// RotWK / BFME2: a .dds is a DDS, anything else a TGA. community PR #36, BFME1 mounted only (docs/BFME1.md): BFME1 installs carry PNG / JPEG files,
-// some under .dds names, so the bytes' signature decides
-Error decodeTexture(const Ref<Image> &image, const PackedByteArray &buffer, bool dds)
-{
-	if (bfme1Mounted())
-	{
-		static const unsigned char png[] = { 137, 80, 78, 71, 13, 10, 26, 10 };
-		if (buffer.size() >= 8 && std::memcmp(buffer.ptr(), png, sizeof(png)) == 0)
-		{
-			return image->load_png_from_buffer(buffer);
-		}
-		if (buffer.size() >= 3 && buffer[0] == 0xff && buffer[1] == 0xd8 && buffer[2] == 0xff)
-		{
-			return image->load_jpg_from_buffer(buffer);
-		}
-	}
-	return dds ? image->load_dds_from_buffer(buffer) : image->load_tga_from_buffer(buffer);
-}
-
 // lane SDK-0: an asset pack's texture is decoded by its bytes (a modder may save a PNG for a retail .tga name)
 Error decodePackTexture(const Ref<Image> &image, const PackedByteArray &buffer)
 {
@@ -611,7 +592,7 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 		}
 	}
 	else
-		err = decodeTexture(image, buffer, res.IsDDS);
+		err = decodeRetailTexture(image, buffer, res.IsDDS);
 	if (err != OK || image.is_null() || image->is_empty())
 	{
 		errors.push_back("could not decode texture " + res.Path);
@@ -754,7 +735,7 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 		  notes.push_back(note);
 		  PackedHouseTextureNotes[cacheKey] = note;
 		 }
-		} else err = decodeTexture(image, buffer, res.IsDDS);
+		} else err = decodeRetailTexture(image, buffer, res.IsDDS);
 		if (err != OK || image.is_null() || image->is_empty())
 		{
 			errors.push_back("could not decode texture " + res.Path);
