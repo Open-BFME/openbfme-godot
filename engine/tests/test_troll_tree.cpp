@@ -62,6 +62,17 @@ size_t removals(const TerrainTrees &trees, std::uint32_t clientId)
 	}
 	return n;
 }
+
+// every tree taken off the map, whichever it is
+size_t removals(const TerrainTrees &trees)
+{
+	size_t n = 0;
+	for (const TerrainTrees::Event &e : trees.events())
+	{
+		n += e.kind == TerrainTrees::Event::REMOVE_NOW ? 1 : 0;
+	}
+	return n;
+}
 } // namespace
 
 TEST_CASE("troll tree retail: the Mountain and the Cave Troll's tree button: the troll pulls the closest tree out, holds it and hits with it")
@@ -119,12 +130,12 @@ TEST_CASE("troll tree retail: the Mountain and the Cave Troll's tree button: the
 	REQUIRE(weapons);
 	REQUIRE(weapons->currentWeapon());
 	CHECK(weapons->currentWeapon()->getTemplate()->getName() == "MordorCaveTrollClubSwing");
-	// a second press while it holds one does nothing
-	const size_t events = rig.logic().trees().events().size();
+	// a second press while it holds one pulls out no other tree. Only removals count: the map's creeps wander, and a fire drake of a far lair topples trees meanwhile
+	const size_t removed = removals(rig.logic().trees());
 	troll->doCommandButton(&b, CMD_FROM_PLAYER, false);
 	rig.frame(60);
 	CHECK(contain->getContainCount() == 1);
-	CHECK(rig.logic().trees().events().size() == events);
+	CHECK(removals(rig.logic().trees()) == removed);
 }
 
 TEST_CASE("troll tree retail: a tree becomes the neutral player's object at its place, once; with no tree there nothing is made")
