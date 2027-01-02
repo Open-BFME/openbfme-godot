@@ -1028,6 +1028,22 @@ the snapshot on in the game: `GameWorld.save_game` writes it, `CommandLogLoad` (
 log's game, loads the snapshot at F and checks the hash there; no log frame runs on this path. T1 in a fresh process
 and T3 (Linux and Windows bytes equal) cover it.
 
+### The client's part of a save
+
+- **The file:** container version 3 adds a fifth part, `CLNT`, after `LWLD`: what the client shows and the logic does not know
+  (`GameClient/ClientSaveState.h`): the buffs of the BuffNugget (leadership and spell glows) and, from the part's version 2 on, the particle systems the
+  effects made. A save without any is written as version 2, byte for byte as before; versions 1 and 2 still load, without them.
+  The part needs a snapshot; a damaged one refuses the save before the running game is left (`CommandLogLoad::prepare`).
+- **Saving:** the effects of the frames just run are played first, so a repair among them ends its fire and does not leave it in the save for good. A value
+  the reader refuses (a mod's wind with 0 / 0) keeps the particle systems out of the save, named in the log, never a save that does not load.
+- **Why not a snapshot block:** retail keeps the buffs in its drawables (Drawable::xfer RW 0x67A544). The fade follows the drawn frames, and
+  the snapshot must equal the one its log replays to, byte for byte (the verify mode), so client state stays out of it and out of the hash.
+- **Particle systems:** as in retail (FXParticleSystemManager::xfer RW 0x5F88C6) the systems are kept, their particles are not: a fire or a cloud starts
+  empty and fills again. Kept are the systems FXLists and TransitionDamageFX made; the ones of the model states (ParticleSysBone) are made again by the
+  loaded drawables (retail marks them not saveable, RW 0x4C6B35), and one that belongs to a single particle goes with it.
+- **Loading:** `GameWorld.save_load_step` gives the buffs and systems back once the snapshot is loaded, before the first frame. One whose object or template is
+  not there is left out and named (`client_left_out`).
+
 ### SAVE-4e: the snapshot turned on: saves load instantly (lane SAVE-4e)
 
 - **Merged:** SAVE-4a (b40daf2e), 4b (6a97a143), 4c (15b58db5) and 4d (d1ed16d9). **The refusal list is empty:** every block of the registry has
@@ -1041,7 +1057,8 @@ and T3 (Linux and Windows bytes equal) cover it.
   at once: no frame of the log runs. **Transactional:** the started game's own snapshot is kept first; a refused block, frame or hash puts it back
   (checked by its state hash) and the load fails named ("the save's snapshot is refused: ..."); a game that cannot be put back is closed (no frame
   runs any more) and the host discards it, never a half-loaded game. The client is told every object's model
-  conditions and the lasting parts requests of its drawable (`GameLogic/Object/DrawableParts.h`, `Object::xfer` version 6; S-5011).
+  conditions and the lasting parts requests of its drawable (`GameLogic/Object/DrawableParts.h`, `Object::xfer` version 6), and
+  the buffs and particle systems come back from the save's client part (S-5011).
 - **Verify mode** (`CommandLogLoad::setVerifyLog`, `openbfme_peer --verify-log`; off by default): the save is caught up from its log as an old save
   is, and at F the caught-up game's snapshot must equal the save's byte for byte (T2 across the two load paths).
 - **Log-only saves** catch up as before (case 2), provided the engine compatibility id and data/rules identity still match. A snapshot does not

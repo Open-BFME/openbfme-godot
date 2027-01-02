@@ -30,6 +30,7 @@
 #include "Common/Recorder.h"
 #include "Common/SimulationProfile.h"
 #include "Common/System/SaveGame/SaveGameFile.h"
+#include "GameClient/ClientSaveState.h"
 
 #include <cstdint>
 #include <memory>
@@ -73,6 +74,9 @@ public:
 	SimulationProfile startProfile() const { return m_log.header.game.game.simulationProfile; }
 	SimulationProfile targetProfile() const { return m_targetProfile; }
 	const ReplayFile &log() const { return m_log; }
+	// the save's client state (its CLNT part, checked by prepare), for the host's effect player once the state is Ready; empty without one and in the
+	// CatchUp mode, whose client is not the saved one's
+	const ClientSaveState &clientState() const { return m_clientState; }
 	// lane UBER-2C: whether a recording holds frame f's state hash (an Uber frame only on the kUberRecordedHashEvery cadence; ReplaySeek asks it too)
 	static bool hashRecordedFor(const ReplayFile &log, UnsignedInt f);
 	// installs the playback driver on the started game (its frame must be the log's first frame or earlier than F); lane SAVE-4e: in the Snapshot mode
@@ -117,5 +121,6 @@ private:
 	bool m_verifyLog = false;
 	Mode m_mode = Mode::CatchUp;
 	std::vector<std::uint8_t> m_snapshot;
+	ClientSaveState m_clientState;
 	double m_snapshotMs = 0.0;
 };

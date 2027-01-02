@@ -107,12 +107,13 @@ public:
 	bool turnOffBuff(const FXObject &obj, int type) override;
 	bool tintDrawable(const FXObject &obj, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency,
 		float amplitude) override; ///< lane TINT-1
+	// every model the FXLists' BuffNuggets can show with its W3DBuffDraw PreDraw, once each, for the load; a template without a usable
+	// W3DBuffDraw is left out (turnOnBuff reports it at its use). Whether the model loads is not looked at here: the instancer reports that
+	std::vector<std::pair<std::string, bool>> buffModels();
 	// a Laser nugget's laser (RW 0x5DFC2E / 0x5DFD29): a drawable of the template with no object, run by its LaserUpdate once per client frame until that ends it
 	bool laser(const std::string &laserTemplate, const FXObject *parent, const Coord3D *start, const Coord3D *end, const FXObject *secondary) override;
 	void clientStep() override;
 	const std::vector<DrawableID> &lasers() const { return m_lasers; }
-	// every model the FXLists' BuffNuggets can show, once each, for the load; a template turnOnBuff would refuse is left out (it reports it at its use)
-	std::vector<std::string> buffModelNames();
 	// lane FX-4: the ViewShake calls the effects made (W3DView::shake RW 0x486D86 with the client stream's angle), for the view: the HUD takes them before its
 	// camera's client frame (TacticalCamera::shake). Bounded: without a view taking them, the oldest are dropped
 	struct ViewShake
@@ -132,11 +133,18 @@ public:
 	}
 	ClientBuffs &buffs() { return m_buffs; }
 	const ClientBuffs &buffs() const { return m_buffs; }
+	// what a save keeps of the client (ClientSaveState.h), of the objects that are there, once the queued effects are played (at an idle point); *notSaved: why
+	// the particle systems are not in it (a value no reader takes). And a loaded save's given back once its game stands: what the client showed before and the
+	// effects the loaded drawables queued go. Returns what was left out and why (an object or a template that is not there, a refused model), at most
+	// kMaxLeftOutLines lines and the number of the others
+	static constexpr size_t kMaxLeftOutLines = 20;
+	ClientSaveState saveClientState(std::string *notSaved = nullptr);
+	std::vector<std::string> loadClientState(const ClientSaveState &saved);
 	void updateBuffOwners(); ///< the buffs of dead objects fade out (RW 0x68D950): before each buff step, while the logic is held
 	// the buff templates refused (BuffLogic::addBuff RW 0x707FFF: "No draw module specified for Buff!", "Buff <name> requires a W3DBuffDrawModule.")
 	// and the ones whose model does not load or has no mesh (S-4642)
 	const std::set<std::string> &buffErrors() const { return m_buffErrors; }
-	static unsigned buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string *error); ///< the meshes of a buff's model; 0 with `error`
+	static unsigned buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string &error); ///< the meshes of a buff's model; 0 with `error`
 
 	struct Stats
 	{
@@ -226,8 +234,10 @@ private:
 	{
 		std::string name;       ///< W3DBuffDraw ModelName (empty: refused)
 		unsigned meshCount = 1; ///< its meshes
+		bool preDraw = false;   ///< W3DBuffDraw PreDraw
 	};
 	std::map<std::string, BuffModel> m_buffModels; // lane SPELL-4: template -> its model (looked up only)
+	const BuffModel *buffModelOf(const std::string &thingTemplate); // null: no such template; an empty name: refused (buffErrors)
 	Stats m_stats;
 	std::map<DrawableID, Attached> m_attached;
 	std::map<std::pair<ObjectID, std::uint32_t>, FXParticleSystem::ParticleSystemID> m_transitionSystems; // lane FX-4: (object, slot) -> system; looked up only

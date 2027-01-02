@@ -8,11 +8,11 @@
 #include "Common/Audio/AudioEventRTS.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
-#include "Common/Thing/RawModuleData.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/AnimatedParticleSysBoneClientUpdate.h"
 #include "GameClient/LiveGame.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DBuffDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDrawBones.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/Combat/CombatQueries.h"
@@ -227,76 +227,56 @@ std::vector<std::string> LiveFX::stops()
 				  "EvaEvent plays through TheEva (RW 0x5DD9EE, AudioApi::reportEva) and is noted only when no Eva is installed; W3DLightDraw is still not drawn (S-113)");
 	// lane SPELL-4
 	out.push_back("[S-4642] BuffNugget buffs (GameClient/BuffDraw.h): BuffManager / BuffInstance / TBuff are ported (RW 0x671E56, 0x764483, 0x7641A2, 0x707FFF, "
-				  "0x4D3376, 0x4D12FA, 0x4D1417, the refresh 0x7644EC, the suppression 0x7643F9, death 0x68D950); the glow model is drawn by the live object instancer "
-				  "with its own materials and the TBuff opacity as the instance fade, not by W3DBuffBuffer's additive pass (RW 0x4D20C6 / 0x4D1ACD: emissive * "
-				  "vertex colour * opacity); a paused game keeps the glow (RW 0x4D20F6 draws none); "
+				  "0x4D3376, 0x4D12FA, 0x4D1417, the refresh 0x7644EC, the suppression 0x7643F9, death 0x68D950), and the draw states and colour of "
+				  "W3DBuffBuffer (RW 0x4D20C6 / 0x4D1ACD: W3D_Apply_Buff_Pass); the glow model is drawn by the live object instancer, so its order among the "
+				  "blended surfaces is the renderer's and a mesh's offset is scaled with the drawable; an FX shader material keeps its own look; a paused game keeps the glow (RW 0x4D20F6 draws none); "
 				  "IsComplexBuff (the glow outline) is unsupported in retail too");
 	return out;
 }
 
-unsigned LiveFX::buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string *error)
+unsigned LiveFX::buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string &error)
 {
-	const RenderObjPrototype *proto = assets.Create_Render_Obj(model, error);
+	const RenderObjPrototype *proto = assets.Create_Render_Obj(model, &error);
 	if (!proto)
 	{
-		*error = "its model " + model + " does not load: " + *error;
+		error = "its model " + model + " does not load: " + error;
 		return 0;
 	}
 	// RW 0x4D2817: the draw's loop over the sub objects; one without a mesh is passed over (RW 0x4D2878)
 	const auto meshes = std::count_if(proto->SubObjects.begin(), proto->SubObjects.end(), [](const RenderSubObject &sub) { return sub.Mesh != nullptr; });
 	if (meshes == 0)
 	{
-		*error = "its model " + model + " has no mesh";
+		error = "its model " + model + " has no mesh";
 	}
 	return (unsigned)meshes;
 }
 
 namespace
 {
-// a buff template's W3DBuffDraw ModelName; empty with `error` set when BuffLogic::addBuff refuses the template
-std::string buffModelOf(const ThingTemplate &t, const std::string &thingTemplate, std::string &error)
+// a buff template's W3DBuffDraw; null with `error` set when BuffLogic::addBuff refuses the template
+const W3DBuffDrawModuleData *buffDrawOf(const ThingTemplate &t, const std::string &thingTemplate, std::string &error)
 {
 	const ThingTemplate::ModuleInfo &draws = t.drawModules();
 	const ThingTemplate::Nugget *first = draws.nuggets().empty() ? nullptr : &draws.nuggets().front();
-	const RawModuleData *raw = first ? dynamic_cast<const RawModuleData *>(first->data.get()) : nullptr;
+	const W3DBuffDrawModuleData *data = first ? dynamic_cast<const W3DBuffDrawModuleData *>(first->data.get()) : nullptr;
 	if (!first)
 	{
 		error = "No draw module specified for Buff! In Buff (" + thingTemplate + ")";
-		return std::string();
 	}
-	if (first->name != "W3DBuffDraw" || !raw)
+	else if (!data)
 	{
 		error = "Buff " + thingTemplate + " requires a W3DBuffDrawModule.";
-		return std::string();
 	}
-	std::string model;
-	for (const RawModuleData::Line &l : raw->lines())
-	{
-		std::string text = l.text.substr(0, l.text.find(';'));
-		const size_t eq = text.find('=');
-		if (eq == std::string::npos)
-		{
-			continue;
-		}
-		auto trim = [](std::string v) {
-			const size_t b = v.find_first_not_of(" \t\r");
-			const size_t e = v.find_last_not_of(" \t\r");
-			return b == std::string::npos ? std::string() : v.substr(b, e - b + 1);
-		};
-		if (AsciiStringUtil::compareNoCase(trim(text.substr(0, eq)), "ModelName") == 0)
-		{
-			model = trim(text.substr(eq + 1));
-		}
-	}
-	if (model.empty())
+	else if (data->m_modelName.empty())
 	{
 		error = "Buff " + thingTemplate + ": its W3DBuffDraw has no ModelName";
+		return nullptr;
 	}
-	return model;
+	return data;
 }
 } // namespace
 
-std::vector<std::string> LiveFX::buffModelNames()
+std::vector<std::pair<std::string, bool>> LiveFX::buffModels()
 {
 	std::set<std::string> templates;
 	const FXListStore &lists = m_playback.fxLists();
@@ -313,25 +293,23 @@ std::vector<std::string> LiveFX::buffModelNames()
 			}
 		}
 	}
-	std::set<std::string> models;
+	std::set<std::pair<std::string, bool>> models;
 	for (const std::string &name : templates)
 	{
 		const ThingTemplate *t = m_game.logic().things().findTemplate(name);
 		std::string error;
-		const std::string model = t ? buffModelOf(*t, name, error) : std::string();
-		if (!model.empty())
+		if (const W3DBuffDrawModuleData *data = t ? buffDrawOf(*t, name, error) : nullptr)
 		{
-			models.insert(model);
+			models.insert({ data->m_modelName, data->m_preDraw });
 		}
 	}
-	return std::vector<std::string>(models.begin(), models.end());
+	return { models.begin(), models.end() };
 }
 
-bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames)
+const LiveFX::BuffModel *LiveFX::buffModelOf(const std::string &thingTemplate)
 {
-	// BuffNugget (BFME2 decomp BuffNuggetFXNugget.cpp): TheThingFactory->findTemplate (none: no buff); Drawable::TurnOnBuff -> MakeNormalBuff ->
 	// BuffLogic::addBuff (RW 0x707FFF): the template's first draw module data must be a W3DBuffDraw's, its ModelName the model (W3DBuffDrawModuleData,
-	// fields RW 0xBCD2F4 twin: ModelName + 0x08, PreDraw + 0x0C)
+	// W3DBuffDraw.h)
 	auto cached = m_buffModels.find(thingTemplate);
 	if (cached == m_buffModels.end())
 	{
@@ -339,17 +317,19 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 		const ThingTemplate *t = m_game.logic().things().findTemplate(thingTemplate);
 		if (!t)
 		{
-			return true; // findTemplate answered null: retail makes no buff (nothing to note)
+			return nullptr;
 		}
 		std::string error;
-		model.name = buffModelOf(*t, thingTemplate, error);
-		if (!error.empty())
+		const W3DBuffDrawModuleData *data = buffDrawOf(*t, thingTemplate, error);
+		if (!data)
 		{
 			m_buffErrors.insert(error);
 		}
 		else
 		{
-			model.meshCount = buffMeshCount(m_game.assets(), model.name, &error);
+			model.name = data->m_modelName;
+			model.preDraw = data->m_preDraw;
+			model.meshCount = buffMeshCount(m_game.assets(), model.name, error);
 			if (model.meshCount == 0)
 			{
 				m_buffErrors.insert("Buff " + thingTemplate + ": " + error);
@@ -358,13 +338,136 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 		}
 		cached = m_buffModels.emplace(thingTemplate, model).first;
 	}
-	if (cached->second.name.empty())
+	return &cached->second;
+}
+
+bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames)
+{
+	// BuffNugget (BFME2 decomp BuffNuggetFXNugget.cpp): TheThingFactory->findTemplate (none: no buff, nothing to note); Drawable::TurnOnBuff -> MakeNormalBuff ->
+	// BuffLogic::addBuff; a model refused there is in buffErrors
+	const BuffModel *model = buffModelOf(thingTemplate);
+	if (model && !model->name.empty())
 	{
-		return true; // refused above (the error is in buffErrors)
+		m_buffs.turnOn(obj.objectId(), type, thingTemplate, model->name, lifeFrames < 0 ? 0u : (unsigned)lifeFrames, m_game.logic().getFrame(), model->meshCount,
+			model->preDraw);
 	}
-	m_buffs.turnOn(obj.objectId(), type, thingTemplate, cached->second.name, lifeFrames < 0 ? 0u : (unsigned)lifeFrames, m_game.logic().getFrame(),
-		cached->second.meshCount);
 	return true;
+}
+
+ClientSaveState LiveFX::saveClientState(std::string *notSaved)
+{
+	flushPending(); // the effects of the frames just run: a repair among them ends a fire the save would keep for good, its damage state being in the snapshot
+	ClientSaveState out;
+	for (const auto &kv : m_buffs.buffs())
+	{
+		if (object(kv.second.object)) // else gone in the frames just run: its drawable and BuffManager go with it at the next client frame
+		{
+			out.buffs.push_back(ClientBuffs::saved(kv.second));
+		}
+	}
+	std::map<FXParticleSystem::ParticleSystemID, std::uint32_t> slots; // system -> TransitionDamageFX's slot
+	for (const auto &kv : m_transitionSystems)
+	{
+		slots[kv.second] = kv.first.second;
+	}
+	for (auto &s : m_playback.particles().savedSystems([this](std::uint32_t id) { return object(id) != nullptr; }))
+	{
+		const auto slot = slots.find(s.first);
+		s.second.hasSlot = slot != slots.end() && s.second.object != INVALID_ID;
+		s.second.slot = s.second.hasSlot ? slot->second : 0;
+		out.systems.push_back(std::move(s.second));
+	}
+	// a value the reader refuses (a mod's wind whose start and end are the same angle: 0 / 0) would make a save nobody can load: it goes without the systems
+	ClientSaveState again;
+	std::string why;
+	if (!ClientSaveState::parse(out.encode(), again, &why))
+	{
+		out.systems.clear();
+		if (notSaved)
+		{
+			*notSaved = "the particle systems are not saved: " + why;
+		}
+	}
+	return out;
+}
+
+std::vector<std::string> LiveFX::loadClientState(const ClientSaveState &saved)
+{
+	std::vector<std::string> leftOut;
+	size_t more = 0;
+	const auto leaveOut = [&](const auto &b, const std::string &why, const char *what = "buff") {
+		if (leftOut.size() < kMaxLeftOutLines)
+		{
+			leftOut.push_back(std::string("the saved ") + what + " " + b.thing + " of object " + std::to_string((unsigned)b.object) + ": " + why);
+		}
+		else
+		{
+			++more;
+		}
+	};
+	// what the loaded game's drawables queued when they were made (EnteringStateFX) had played before the save: what is left of it is in the save. Not so for a
+	// state the last logic frame before the save set and no drawn frame had shown yet: its effect is lost (S-5011)
+	discardPending();
+	m_buffs.clear();
+	for (const ClientSaveState::Buff &b : saved.buffs)
+	{
+		const BuffModel *model = object(b.object) ? buffModelOf(b.thing) : nullptr;
+		if (!object(b.object))
+		{
+			leaveOut(b, "no such object");
+		}
+		else if (!model)
+		{
+			leaveOut(b, "no such template");
+		}
+		else if (model->name.empty())
+		{
+			leaveOut(b, "its template has no usable model");
+		}
+		else if (!m_buffs.restore(b, model->name, model->meshCount, model->preDraw))
+		{
+			leaveOut(b, "its model has 1000 buffs already");
+		}
+	}
+	m_buffs.restoredAll();
+	// which systems come back, before one is made: a slave emits with its master only, so it goes with one that is left out (masters are after their slaves)
+	std::vector<bool> there(saved.systems.size(), true);
+	for (size_t i = saved.systems.size(); i-- > 0;)
+	{
+		const ClientSaveState::System &s = saved.systems[i];
+		if (there[i])
+		{
+			const std::string why = s.object != INVALID_ID && !object(s.object) ? "no such object" : m_playback.particles().whyNotRestored(s);
+			if (!why.empty())
+			{
+				there[i] = false;
+				leaveOut(s, why, "particle system");
+			}
+		}
+		if (!there[i] && s.slave > 0 && s.slave <= i)
+		{
+			there[s.slave - 1] = false;
+		}
+	}
+	std::vector<FXParticleSystem::ParticleSystemID> ids(saved.systems.size(), FXParticleSystem::INVALID_PARTICLE_SYSTEM_ID);
+	for (size_t i = 0; i < saved.systems.size(); ++i)
+	{
+		const ClientSaveState::System &s = saved.systems[i];
+		if (!there[i])
+		{
+			continue;
+		}
+		ids[i] = m_playback.particles().restoreSystem(s, s.slave > 0 && s.slave <= i ? ids[s.slave - 1] : FXParticleSystem::INVALID_PARTICLE_SYSTEM_ID);
+		if (s.hasSlot)
+		{
+			m_transitionSystems[std::make_pair(s.object, s.slot)] = ids[i];
+		}
+	}
+	if (more > 0)
+	{
+		leftOut.push_back("and " + std::to_string(more) + " more");
+	}
+	return leftOut;
 }
 
 void LiveFX::updateBuffOwners()
@@ -1277,6 +1380,7 @@ void LiveFX::createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleB
 			sys->setPosition(pos);
 			sys->rotateLocalTransformZ(rotation);
 			sys->attachToDrawable(d.getID());
+			sys->setSaveable(false); // RW 0x4C6B35: a loaded drawable makes its own
 			++m_stats.attachedCreated;
 			// retail's tracker node (RW 0x4C6BAD .. 0x4C6C39: the record copy RW 0x4B6CDD {bone +0, boneIndex +4, followBone +0x10} and the system's
 			// id, pushed to the draw module's list at +0x64). The per-frame walk (ParticleBoneFollow::followFrame, RW 0x4B6D5F) reads it

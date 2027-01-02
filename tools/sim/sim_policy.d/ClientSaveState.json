@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/ClientSaveState.cpp",
+  "reason": "the client's part of a save (the BuffNugget buffs a drawable shows): written and read around the game, never read by the simulation, not in the snapshot or the state hash"
+ }
+]

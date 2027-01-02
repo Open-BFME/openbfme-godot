@@ -167,6 +167,9 @@ public:
 			Materials->Set_Object_Shroud(on);
 		}
 	}
+	// C++ only: the next add_model builds a buff's glow model with W3DBuffBuffer's draw states (W3D_Apply_Buff_Pass; W3D_BUFF_PASS_*), its meshes under
+	// their own names ("#buff1" / "#buff2"). The add clears it
+	void Set_Build_Buff_Pass(int pass) { PendingBuffPass = pass; }
 	// C++ only: every model of this instancer is a DRAWABLE particle's render object (W3DShaderKey::ParticleMaterial); after setup() and before the first
 	// add_model. set_instance_particle_material then replaces one material value of an instance (W3D_Pack_Particle_Material; 0: as authored)
 	void Set_Particle_Materials(bool on)
@@ -629,6 +632,7 @@ private:
 	std::vector<TextureSwap> PendingSwaps; // stop S-5015: Set_Build_Texture_Swaps, taken by the next add_model
 	bool PendingSelectionDecals = false; // lane SELWALL-1: Set_Build_Selection_Decals, taken by the next add_model
 	bool PendingVegetation = false; // Set_Build_Vegetation, taken by the next add_model
+	int PendingBuffPass = 0;        // Set_Build_Buff_Pass, taken by the next add_model
 	bool PendingFloor = false; // Set_Build_Floor, taken by the next add_model
 	std::vector<std::unique_ptr<Model>> Models;
 	std::vector<Instance> Instances;

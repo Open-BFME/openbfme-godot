@@ -149,7 +149,7 @@ float lodScale(const ParticleSettings &s) { return (s.particleScale + 1.0f) * 0.
 // ============================================================================================================================
 // ParticleSystem
 // ============================================================================================================================
-ParticleSystem::ParticleSystem(ParticleSystemManager &manager, const ParticleSystemTemplate *tmpl, ParticleSystemID id)
+ParticleSystem::ParticleSystem(ParticleSystemManager &manager, const ParticleSystemTemplate *tmpl, ParticleSystemID id, bool createSlaves)
     : m_manager(manager), m_template(tmpl), m_id(id), m_info(tmpl->info())
 {
 	// RW 0x5fbe28 constructor order (notes fx-system-runtime.md 2.2)
@@ -188,7 +188,7 @@ ParticleSystem::ParticleSystem(ParticleSystemManager &manager, const ParticleSys
 	m_wind = static_cast<const DefaultWindModuleData *>(tmpl->module(MODULE_CATEGORY_WIND));
 
 	// step 8: slave system (the recursion runs the slave's whole constructor first)
-	if (!m_info.m_slaveSystemName.empty())
+	if (createSlaves && !m_info.m_slaveSystemName.empty())
 	{
 		if (const ParticleSystemTemplate *slaveTemplate = manager.templates().findTemplate(m_info.m_slaveSystemName))
 		{
@@ -243,6 +243,16 @@ void ParticleSystem::destroy()
 	for (int guard = 0; s && guard < 64; ++guard)
 	{
 		s->m_isDestroyed = true;
+		s = s->m_slaveID != INVALID_PARTICLE_SYSTEM_ID ? m_manager.findParticleSystemByID(s->m_slaveID) : nullptr;
+	}
+}
+
+void ParticleSystem::setSaveable(bool saveable)
+{
+	ParticleSystem *s = this;
+	for (int guard = 0; s && guard < 64; ++guard)
+	{
+		s->m_isSaveable = saveable;
 		s = s->m_slaveID != INVALID_PARTICLE_SYSTEM_ID ? m_manager.findParticleSystemByID(s->m_slaveID) : nullptr;
 	}
 }
@@ -1033,6 +1043,7 @@ bool ParticleSystem::createParticle(const ParticleInfo &info, int priority, cons
 		if (ParticleSystem *c = mgr.findParticleSystemByID(child))
 		{
 			c->m_controlParticle = index;
+			c->setSaveable(false); // its particle is not saved (ClientSaveState.h)
 			if (index >= 0)
 			{
 				mgr.m_pool[(size_t)index].controlledSystem = child;
@@ -1726,8 +1737,7 @@ ParticleSystemID ParticleSystemManager::createParticleSystem(const ParticleSyste
 		return INVALID_PARTICLE_SYSTEM_ID;
 	}
 	const ParticleSystemID id = ++m_uniqueSystemID;
-	std::unique_ptr<ParticleSystem> sys(new ParticleSystem(*this, tmpl, id));
-	(void)createSlaves; // the slave chain is built by the constructor (the flag is always true for the callers ported so far)
+	std::unique_ptr<ParticleSystem> sys(new ParticleSystem(*this, tmpl, id, createSlaves)); // the slave chain is built by the constructor
 	ParticleSystem *raw = sys.get();
 	m_byID[id] = raw;
 	m_systems.push_back(std::move(sys)); // RW 0x5f806c: appended at the end of the constructor (slaves therefore precede masters)
@@ -1836,6 +1846,146 @@ void ParticleSystemManager::reset()
 	m_byID.clear();
 	m_particleCount = 0;
 	m_uniqueSystemID = 0;
+}
+
+namespace
+{
+std::array<float, 12> rows(const Matrix3D &m)
+{
+	std::array<float, 12> out{};
+	for (size_t i = 0; i < out.size(); ++i)
+	{
+		out[i] = m.Row[(int)(i / 4)][(int)(i % 4)];
+	}
+	return out;
+}
+
+Matrix3D fromRows(const std::array<float, 12> &values)
+{
+	Matrix3D m;
+	for (size_t i = 0; i < values.size(); ++i)
+	{
+		m.Row[(int)(i / 4)][(int)(i % 4)] = values[i];
+	}
+	return m;
+}
+
+std::array<float, 3> triple(const Coord3D &c) { return { c.x, c.y, c.z }; }
+Coord3D coord(const std::array<float, 3> &v) { return Coord3D{ v[0], v[1], v[2] }; }
+} // namespace
+
+std::vector<std::pair<ParticleSystemID, ClientSaveState::System>> ParticleSystemManager::savedSystems(const std::function<bool(std::uint32_t)> &objectThere) const
+{
+	std::vector<std::pair<ParticleSystemID, ClientSaveState::System>> out;
+	std::unordered_map<ParticleSystemID, std::uint32_t> numbers; // id -> its number plus 1 (looked up only)
+	for (const std::unique_ptr<ParticleSystem> &p : m_systems)
+	{
+		const ParticleSystem &s = *p;
+		const ParticleSystem *master = &s;
+		for (int guard = 0; master->m_masterID != INVALID_PARTICLE_SYSTEM_ID && guard < 64; ++guard)
+		{
+			const ParticleSystem *next = findParticleSystemByID(master->m_masterID);
+			if (!next)
+			{
+				break;
+			}
+			master = next;
+		}
+		if (s.m_isDestroyed || !s.m_isSaveable || (master->m_attachedObjectID != 0 && !objectThere(master->m_attachedObjectID)))
+		{
+			continue;
+		}
+		ClientSaveState::System o;
+		o.thing = s.m_template->getName();
+		const auto slave = numbers.find(s.m_slaveID); // made before its master
+		o.slave = slave != numbers.end() ? slave->second : 0;
+		o.object = s.m_attachedObjectID;
+		o.bone = s.m_attachedBone;
+		o.localIdentity = s.m_isLocalIdentity;
+		o.identity = s.m_isIdentity;
+		o.local = rows(s.m_localTransform);
+		o.transform = rows(s.m_transform);
+		o.age = m_env.clientFrame() - s.m_startFrame;
+		o.initialDelayLeft = s.m_initialDelayLeft;
+		o.burstDelayLeft = s.m_burstDelayLeft;
+		o.lifetimeLeft = s.m_systemLifetimeLeft;
+		o.forever = s.m_isForever;
+		o.stopped = s.m_isStopped;
+		o.nextParticle = s.m_nextParticleID;
+		o.firstPos = s.m_isFirstPos;
+		o.pos = triple(s.m_pos);
+		o.lastPos = triple(s.m_lastPos);
+		o.sizeBonus = s.m_accumulatedSizeBonus;
+		o.cylinderRadius = s.m_cylinderRadius;
+		o.hasTarget = s.m_hasTarget;
+		o.target = triple(s.m_target);
+		o.wind = { s.m_windState.angle, s.m_windState.rate, s.m_windState.lower, s.m_windState.upper };
+		o.windToEnd = s.m_windState.movingToEnd;
+		for (const ParticleSystem::EventSystemState &e : s.m_eventStates)
+		{
+			o.events.push_back({ e.eventTime, e.armed });
+		}
+		out.emplace_back(s.m_id, std::move(o));
+		numbers[s.m_id] = (std::uint32_t)out.size();
+	}
+	return out;
+}
+
+std::string ParticleSystemManager::whyNotRestored(const ClientSaveState::System &saved) const
+{
+	const ParticleSystemTemplate *t = m_templates.findTemplate(saved.thing);
+	if (!t)
+	{
+		return "no such template";
+	}
+	return t->events().size() == saved.events.size() ? std::string()
+		: "its template has " + std::to_string(t->events().size()) + " events, not " + std::to_string(saved.events.size());
+}
+
+ParticleSystemID ParticleSystemManager::restoreSystem(const ClientSaveState::System &saved, ParticleSystemID slave)
+{
+	if (!whyNotRestored(saved).empty())
+	{
+		return INVALID_PARTICLE_SYSTEM_ID;
+	}
+	const ParticleSystemID id = createParticleSystem(m_templates.findTemplate(saved.thing), false);
+	ParticleSystem &s = *findParticleSystemByID(id);
+	s.m_attachedObjectID = saved.object;
+	s.m_attachedBone = saved.bone;
+	s.m_isLocalIdentity = saved.localIdentity;
+	s.m_isIdentity = saved.identity;
+	s.m_localTransform = fromRows(saved.local);
+	s.m_transform = fromRows(saved.transform);
+	s.m_startFrame = m_env.clientFrame() - saved.age; // may be before frame 0: only the difference is read
+	s.m_initialDelayLeft = saved.initialDelayLeft;
+	s.m_burstDelayLeft = saved.burstDelayLeft;
+	s.m_systemLifetimeLeft = saved.lifetimeLeft;
+	s.m_isForever = saved.forever;
+	s.m_isStopped = saved.stopped;
+	s.m_nextParticleID = saved.nextParticle;
+	s.m_isFirstPos = saved.firstPos;
+	s.m_pos = coord(saved.pos);
+	s.m_lastPos = coord(saved.lastPos);
+	s.m_accumulatedSizeBonus = saved.sizeBonus;
+	s.m_cylinderRadius = saved.cylinderRadius;
+	s.m_hasTarget = saved.hasTarget;
+	s.m_target = coord(saved.target);
+	s.m_windState.angle = saved.wind[0];
+	s.m_windState.rate = saved.wind[1];
+	s.m_windState.lower = saved.wind[2];
+	s.m_windState.upper = saved.wind[3];
+	s.m_windState.movingToEnd = saved.windToEnd;
+	for (size_t i = 0; i < saved.events.size(); ++i)
+	{
+		s.m_eventStates[i].eventTime = saved.events[i].time;
+		s.m_eventStates[i].armed = saved.events[i].armed;
+	}
+	if (ParticleSystem *child = findParticleSystemByID(slave))
+	{
+		s.m_slaveID = slave;
+		child->m_masterID = id;
+	}
+	return id;
 }
 
 // RW 0x5f3f18, including its return-value quirk (n + 1 when all n were removed)

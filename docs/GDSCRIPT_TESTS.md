@@ -14,6 +14,7 @@ python -m pytest -q -rs tools/test_gdscript.py
 | Script | Scheduling | Coverage |
 |---|---|---|
 | `godot/tests/buff_glow_follow_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
+| `godot/tests/buff_save_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/mission_script_presentation_test.gd` | Manual: mounted retail data; rendered capture optional | Opening reveal reaches terrain shroud; additive marker lifecycle |
 | `godot/tests/tutorial_builders_test.gd` | Manual: mounted retail data | Both authored porters create and complete tower construction |
 
@@ -362,6 +363,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/lan_start_clock_test.gd` | Manual only with `--headless --fixed-fps 10` | Private retail assets and fixed deltas across the LAN load barrier. |
 
 | `godot/tests/harlindon_creep_combat_test.gd` | Manual only; no generic pytest runner | Private retail assets and a live skirmish. |
+| `godot/tests/particle_save_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 
 ## OAuth readiness regression
 

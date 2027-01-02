@@ -21,6 +21,7 @@
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
 
@@ -165,6 +166,15 @@ bool GameWorld::buildSave(const Dictionary &options, SaveGameFile &f, UnsignedIn
 	if (withSnapshot && !CommandLogLoad::takeSnapshot(*m_game, f.snapshot, &error))
 	{
 		return false;
+	}
+	if (withSnapshot && m_liveFX)
+	{
+		std::string notSaved;
+		f.client = m_liveFX->saveClientState(&notSaved).encode(); // the drawables' buffs: never in the snapshot, which is logic state only (ClientSaveState.h)
+		if (!notSaved.empty())
+		{
+			UtilityFunctions::printerr(g("SAVE: " + notSaved));
+		}
 	}
 	return true;
 }
@@ -954,6 +964,16 @@ Dictionary GameWorld::save_load_step(int64_t budget_ms)
 				m_recordPath = m_saveRecordPath;
 				m_localDriver = std::make_unique<LockstepDriver>(nullptr, m_localWriter.get());
 				RegisterLogicCRCHandler(m_game->dispatch());
+				if (m_liveFX && m_saveLoad->mode() == CommandLogLoad::Mode::Snapshot)
+				{
+					// the loaded game stands (its objects, their drawables, its frame) and has run no frame
+					Array leftOut;
+					for (const std::string &line : m_liveFX->loadClientState(m_saveLoad->clientState()))
+					{
+						leftOut.push_back(g(line));
+					}
+					r["client_left_out"] = leftOut;
+				}
 				m_game->setFrameDriver(m_localDriver.get());
 			}
 		}

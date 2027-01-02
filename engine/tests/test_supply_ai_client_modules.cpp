@@ -1324,6 +1324,7 @@ TEST_CASE("supply ai client: a laser between two points holds its particle syste
 	CHECK(same(*r.drawables[0]->getPosition(), Coord3D{ 50.0f, 20.0f, 40.0f }));
 	CHECK(same(r.born(laser.muzzleSystem()), start));
 	CHECK(same(r.born(laser.targetSystem()), end));
+	CHECK(r.sim.mgr->savedSystems([](std::uint32_t) { return true; }).empty()); // a load gives no laser back (S-5011): nothing would end them
 	CHECK(r.widths(laser, 31) == [] {
 		std::vector<float> w(30, 1.0f);
 		w.push_back(-1.0f); // the frame above the expiry frame

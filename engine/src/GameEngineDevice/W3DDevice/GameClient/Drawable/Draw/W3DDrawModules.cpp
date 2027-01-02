@@ -4,6 +4,7 @@
 
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawModules.h"
 
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DBuffDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDrawVariants.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DStreakDraw.h"
@@ -74,6 +75,7 @@ void W3DDrawModules::registerTypedDrawModuleData(ModuleFactory &modules)
 	modules.bindTypedData<W3DSupplyDrawModuleData>("W3DSupplyDraw", MODULETYPE_DRAW);
 	modules.bindTypedData<W3DStreakDrawModuleData>("W3DStreakDraw", MODULETYPE_DRAW); // RENDER-1: RW 0x46473E / 0xBE39F8
 	modules.bindTypedData<W3DLightDrawModuleData>("W3DLightDraw", MODULETYPE_DRAW); // LOCAL-28, both editions: RW 0x464626 / 0x00BDBB08, BFME2 0x464E2F / 0x00BCD918
+	modules.bindTypedData<W3DBuffDrawModuleData>("W3DBuffDraw", MODULETYPE_DRAW); // both editions: RW 0xBE318C, BFME2 0xBCD2F4
 	// BFME1 check across all five typed draw bindings:
 	// - W3DBoatWakeModelDraw: absent from BFME1 (Open-BFME-1 W3DModuleFactory has no boats/wakes; 0 rows in bfme1/ini_fields.txt).
 	// - W3DDebrisDraw: BFME1 (Open-BFME-1 W3DDebrisDrawModuleDataFactory.cpp) passes null FieldParse to initFromINI (same empty table).
@@ -101,7 +103,9 @@ std::vector<std::string> W3DDrawModules::notDrawnClasses()
 				continue;
 			}
 			const std::string name(c.name);
-			if (name == "W3DLaserDraw")
+			if (name == "W3DBuffDraw")
+				out.push_back(name + ": no draw module of its own, its model is drawn as a buff (GameClient/BuffDraw.h, S-4642)");
+			else if (name == "W3DLaserDraw")
 				out.push_back(name + ": client endpoint and width state is ported; beam mesh is not drawn (S-7800)");
 			else if (name == "W3DBoatWakeModelDraw" || name == "W3DDebrisDraw" || name == "W3DProjectileStreamDraw" || name == "W3DRopeDraw")
 				out.push_back(name + ": typed data and partial client helper state are not drawn (S-7860)");

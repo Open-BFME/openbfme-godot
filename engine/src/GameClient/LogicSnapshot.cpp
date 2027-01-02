@@ -52,7 +52,12 @@ CellShroudStatus ShroudView::statusAt(float x, float y) const
 	}
 	// ShroudManager::worldToCell: floor((p - lo) * inverse) (client values: the drawn shroud only)
 	const float inv = 1.0f / cellSize;
-	return cellStatus((int)std::floor((x - originX) * inv), (int)std::floor((y - originY) * inv));
+	const float cx = std::floor((x - originX) * inv), cy = std::floor((y - originY) * inv);
+	if (!(cx >= 0.0f && cy >= 0.0f && cx < (float)countX && cy < (float)countY))
+	{
+		return CELLSHROUD_SHROUDED; // out of the grid, as cellStatus; before the casts, since a far place (or a NaN) fits no int
+	}
+	return cellStatus((int)cx, (int)cy);
 }
 
 const ObjectSnapshot *LogicSnapshot::find(ObjectID id) const

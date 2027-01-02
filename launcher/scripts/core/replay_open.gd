@@ -6,6 +6,9 @@ const MAX_BYTES := 256 * 1024 * 1024
 # SaveGameFile adds the LWLD part in container 2. Each part has a 40-byte prefix.
 const MAX_SAVE_BYTES := 2 * MAX_BYTES + 1024 * 1024 + 12 + 3 * 40
 const MAX_WORLD_SAVE_BYTES := MAX_SAVE_BYTES + 64 * 1024 * 1024 + 40
+# and the CLNT part in container 3 (written only when there is client state to keep)
+const MAX_CLIENT_SAVE_BYTES := MAX_WORLD_SAVE_BYTES + 16 * 1024 * 1024 + 40
+const SAVE_BYTES := {1: MAX_SAVE_BYTES, 2: MAX_WORLD_SAVE_BYTES, 3: MAX_CLIENT_SAVE_BYTES}
 
 
 static func refused(reason: String) -> Dictionary:
@@ -62,9 +65,9 @@ static func read_header(path: String) -> Dictionary:
 	var limit := MAX_BYTES
 	if magic == "OBFMESAV":
 		var container := file.get_32()
-		if container not in [1, 2]:
+		if container not in SAVE_BYTES:
 			return refused(L10n.t("launcher.replay_open.save_container"))
-		limit = MAX_WORLD_SAVE_BYTES if container == 2 else MAX_SAVE_BYTES
+		limit = SAVE_BYTES[container]
 	if file.get_length() > limit:
 		return refused(L10n.t("launcher.replay_open.too_big", {"limit": limit}))
 	if magic == "OBFMESAV":

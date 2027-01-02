@@ -1584,6 +1584,24 @@ int64_t W3DInstancer::add_model(const String &model_name)
 		BuildSuffix = savedSuffix;
 		return id;
 	}
+	if (PendingBuffPass)
+	{
+		const int pass = PendingBuffPass;
+		PendingBuffPass = 0;
+		const std::string savedSuffix = BuildSuffix;
+		BuildSuffix += "#buff" + std::to_string(pass);
+		if (Materials)
+		{
+			Materials->Set_Buff_Pass(pass);
+		}
+		const int64_t id = add_model(model_name);
+		if (Materials)
+		{
+			Materials->Set_Buff_Pass(0);
+		}
+		BuildSuffix = savedSuffix;
+		return id;
+	}
 	if (PendingFloor)
 	{
 		// the floor's meshes under their own name (after a colour set's suffix, before the texture swaps'), their factory flag on
@@ -4830,8 +4848,9 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 				for (std::size_t i = 0; other && i < other->SubObjects.size(); ++i) parts.push_back(&other->SubObjects[i]);
 			}
 		}
-		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "") + (model.floor ? "f" : "");
+		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "") + (model.floor ? "f" : "") + (model.buffPass ? "b" + std::to_string(model.buffPass) : "");
 		Materials->Set_Texture_Swaps(model.swaps);
+		Materials->Set_Buff_Pass(model.buffPass);
 		Materials->Set_Floor(model.floor);
 		for (const RenderSubObject *part : parts)
 		{
@@ -4895,6 +4914,7 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 			}
 		}
 	}
+	Materials->Set_Buff_Pass(0);
 	Materials->Set_Texture_Swaps({});
 	Materials->Set_Floor(false);
 }
