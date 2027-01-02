@@ -93,8 +93,12 @@ public:
 	void planningMoveToPosition(const Coord3D &pos, bool attackMove, CommandSourceType source);
 	// the stop line S-1831 (raised by every planning move)
 	static const char *planningStopLine();
-	// ZH AIGroup::groupIdle
-	void groupIdle(CommandSourceType source);
+	// RW 0x771F49 / BFME2 0x76FC23 (decomp AIGroup.cpp, tier A): AIGroup::groupIdle
+	void groupIdle(CommandSourceType source) { idleObjects(m_logic, m_members, source); }
+	// the same over any member list: retail's groups also hold what RW 0x770917 / BFME2 0x76E5F1 (AIGroup::add) lets in without an AI, which m_members leaves out
+	static void idleObjects(GameLogic &logic, const std::vector<Object *> &members, CommandSourceType source);
+	// RW 0x770917 / BFME2 0x76E5F1 (AIGroup::add): an object with an AI, or a STRUCTURE, SPELL_BOOK or ALWAYS_SELECTABLE one
+	static bool canJoin(const Object &obj);
 	void groupScatter(CommandSourceType source);
 	// RW 0x7726F5 / BFME2 0x007703CF (RVA 0x003703CF, tier A): AIGroup::groupGuardPosition
 	void groupGuardPosition(const Coord3D &pos, int mode, CommandSourceType source);
@@ -147,7 +151,7 @@ private:
 	// port can make (see AIGroup.cpp); true otherwise, which includes the checks it cannot (formationStopLine)
 	bool groupGroundPathAccepts(const Coord3D &pos) const;
 	// RW 0x774C6D .. 0x774D04: the stealth delay of a player-source order (one logic random draw at AIGroup.cpp 0x874)
-	void delayMoodCheckForStealth(Object &obj, AIUpdateInterface &ai);
+	static void delayMoodCheckForStealth(GameLogic &logic, Object &obj, AIUpdateInterface &ai, int line);
 
 	// lane BACKLOG-8 r2 (AIGroupMarch.cpp)
 	bool getCenter(Coord3D &center) const;

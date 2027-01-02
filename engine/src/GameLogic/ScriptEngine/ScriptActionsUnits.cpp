@@ -87,6 +87,7 @@
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/AI/AICommandSink.h"
+#include "GameLogic/AI/AIGroup.h"
 #include "GameLogic/AI/AIGroupFormations.h"
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
@@ -1170,13 +1171,7 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 			{
 				return true;
 			}
-			for (Object *o : ScriptConditions::members(*t))
-			{
-				if (AIUpdateInterface *ai = o->getAIUpdateInterface())
-				{
-					ai->aiIdle(CMD_FROM_SCRIPT);
-				}
-			}
+			AIGroup::idleObjects(logic, aiGroupOf(*t), CMD_FROM_SCRIPT); // RW 0x7A3D3D, RW 0x771F49
 			r.team = t->getID();
 		}
 		r.side = script->sideName;
@@ -1552,13 +1547,7 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		{
 			return true;
 		}
-		for (Object *o : ScriptConditions::members(*t))
-		{
-			if (AIUpdateInterface *ai = o->getAIUpdateInterface())
-			{
-				ai->aiIdle(CMD_FROM_SCRIPT);
-			}
-		}
+		AIGroup::idleObjects(logic, aiGroupOf(*t), CMD_FROM_SCRIPT); // RW 0x7A3D3D, RW 0x771F49
 		if (name == "TEAM_STOP_AND_DISBAND")
 		{
 			Player *owner = t->getControllingPlayer();
