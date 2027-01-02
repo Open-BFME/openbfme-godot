@@ -16,6 +16,7 @@
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/EmotionModules.h"
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/AI/AIGroup.h"
 #include "GameLogic/AI/AIHunt.h"
 #include "GameLogic/AI/AIWaypointPath.h"
 #include "GameClient/MapChunks.h"
@@ -1323,18 +1324,6 @@ bool teamAllDead(const Team &t)
 	return true;
 }
 
-// RW 0x771F49 (an AI group of the team stops): every member's AI idles from the script
-void idleTeam(Team &t)
-{
-	for (Object *o = t.getFirstMember(); o; o = o->friend_teamNext())
-	{
-		if (AIUpdateInterface *ai = o->getAIUpdateInterface())
-		{
-			ai->aiIdle(CMD_FROM_SCRIPT);
-		}
-	}
-}
-
 } // namespace
 
 bool ScriptEngine::startSequentialScript(RScript &s)
@@ -1348,7 +1337,7 @@ bool ScriptEngine::startSequentialScript(RScript &s)
 		{
 			return false;
 		}
-		idleTeam(*t);
+		AIGroup::idleObjects(m_logic, ScriptActions::teamAIGroup(*t), CMD_FROM_SCRIPT); // RW 0x609CD3 (RW 0x7A3D3D), RW 0x609CDD (RW 0x771F49)
 		r.team = t->getID();
 	}
 	else
