@@ -1090,6 +1090,7 @@ Dictionary W3DInstancer::setup(const Ref<RetailFileSystem> &fs)
 		Materials.reset(new W3DMaterialFactory(*fs->archive_fs(), fs->w3dTextureCache()));
 		Materials->Set_Asset_Packs(fs->assetPacks().empty() ? nullptr : &fs->assetPacks());
 		Materials->Set_Alpha_Override(AlphaOverride); // lane BUILD-5 r3
+		Materials->Set_Enhanced_Pbr(EnhancedPbrEnabled);
 		// housecolor.ini: the table only names which textures have a house texture; applying it is stop S-022 (reported per surface).
 		// A missing or malformed file is an error, not an empty table.
 		std::vector<std::uint8_t> hcBytes;
@@ -4937,7 +4938,7 @@ void W3DInstancer::warm_built_shaders(ShaderWarmup &out)
 
 void W3DInstancer::set_enhanced_pbr(bool enabled)
 {
-	if (EnhancedPbrEnabled == enabled)
+	if (EnhancedPbrEnabled == enabled && (!Materials || Materials->Is_Enhanced_Pbr() == enabled))
 	{
 		return;
 	}

@@ -21,6 +21,7 @@
 #include <godot_cpp/variant/projection.hpp>
 #include <godot_cpp/variant/transform3d.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -430,8 +431,12 @@ std::string EnhancedPostEffect::problem() const
 void EnhancedPostEffect::fail(const char *why)
 {
 	std::lock_guard<std::mutex> lock(m_mutex);
-	m_failed.store(true, std::memory_order_relaxed);
+	const bool first = !m_failed.exchange(true, std::memory_order_relaxed);
 	m_problem = why;
+	if (first)
+	{
+		UtilityFunctions::push_error(String("EnhancedPostEffect: ") + String(why));
+	}
 }
 
 void EnhancedPostEffect::_render_callback(int32_t p_effect_callback_type, RenderData *p_render_data)
@@ -551,7 +556,8 @@ void EnhancedPostEffect::_render_callback(int32_t p_effect_callback_type, Render
 		Ref<RDTextureFormat> cfmt = rd->texture_get_format(colorImg);
 		if (cfmt.is_null() || cfmt->get_format() != RenderingDevice::DATA_FORMAT_R16G16B16A16_SFLOAT)
 		{
-			continue;
+			fail("the 3D colour buffer is not RGBA16F; Enhanced contact micro-shadows are not drawn");
+			return;
 		}
 
 		const Projection proj = sceneData->get_view_projection(view);

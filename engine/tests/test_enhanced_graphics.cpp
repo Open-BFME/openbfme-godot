@@ -242,6 +242,16 @@ TEST_CASE("enhanced graphics: EnhancedMaterialSynth synthesizes masonry height, 
 	const uint64_t tailEditHash = computeSourceBytesHash(largeTex.data(), largeTex.size(), 512u, 512u, 1u, 0u);
 	CHECK(tailEditHash != baseHash);
 	CHECK(tailEditHash != midEditHash);
+
+	// Tiny 1x1 and 4x4 swatch textures synthesize cleanly without silent skipping or NaN normals.
+	const uint8_t swatch1[4] = { 120u, 120u, 120u, 255u };
+	const SynthesizedPbrMaps tinyMaps = synthesizeMaterialMaps(swatch1, 1u, 1u, unitOpt);
+	REQUIRE(tinyMaps.width == 1u);
+	REQUIRE(tinyMaps.height == 1u);
+	CHECK(tinyMaps.nrmHeightAoRgba.size() == 4u);
+	CHECK(tinyMaps.nrmHeightAoRgba[0] == 128u); // flat normal.x == 0
+	CHECK(tinyMaps.nrmHeightAoRgba[1] == 128u); // flat normal.y == 0
+	CHECK(tinyMaps.ormClassRgba.size() == 4u);
 }
 
 TEST_CASE("enhanced graphics: all modified and new shaders fit Intel Arc DG2's 29-varying limit")

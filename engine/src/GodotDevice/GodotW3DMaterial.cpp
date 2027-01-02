@@ -1248,8 +1248,15 @@ void W3DMaterialFactory::Apply_Enhanced_Pbr_Maps(const Ref<ShaderMaterial> &mat,
 			mat->set_meta(origKey, baseTex);
 		}
 	}
+	auto reportSynthError = [&](const std::string &why) {
+		const std::string msg = "Enhanced PBR map synthesis: " + why + " (falling back to cotangent bump)";
+		TextureErrors.push_back(msg);
+		UtilityFunctions::push_error(String(msg.c_str()));
+	};
+
 	if (baseTex.is_null())
 	{
+		reportSynthError("stage 0 diffuse texture is null");
 		return;
 	}
 
@@ -1360,28 +1367,39 @@ void W3DMaterialFactory::Apply_Enhanced_Pbr_Maps(const Ref<ShaderMaterial> &mat,
 		}
 	}
 
-	// Level 3 (cold cache miss only): read back image, decompress once, synthesize, and save to v3 cache.
-	Ref<Image> img = baseTex->get_image();
-	if (img.is_null() || img->is_empty() || img->get_width() < 8 || img->get_height() < 8)
+	// Level 3 (cold cache miss only): read back image, duplicate before mutating format/compression so the
+	// shared ImageTexture's retained Image stays untouched for Original-mode users, synthesize, and save to v4 cache.
+	Ref<Image> rawImg = baseTex->get_image();
+	if (rawImg.is_null() || rawImg->is_empty() || rawImg->get_width() <= 0 || rawImg->get_height() <= 0)
 	{
+		reportSynthError("diffuse texture image is missing or empty");
 		return;
 	}
-	if (img->is_compressed())
+	Ref<Image> img = rawImg;
+	if (img->is_compressed() || img->get_format() != Image::FORMAT_RGBA8)
 	{
-		if (img->decompress() != OK)
+		img = rawImg->duplicate();
+		if (img.is_null())
 		{
+			reportSynthError("failed to duplicate diffuse image for PBR synthesis");
 			return;
 		}
-	}
-	if (img->get_format() != Image::FORMAT_RGBA8)
-	{
-		img->convert(Image::FORMAT_RGBA8);
+		if (img->is_compressed() && img->decompress() != OK)
+		{
+			reportSynthError("failed to decompress diffuse image for PBR synthesis");
+			return;
+		}
+		if (img->get_format() != Image::FORMAT_RGBA8)
+		{
+			img->convert(Image::FORMAT_RGBA8);
+		}
 	}
 	const PackedByteArray srcBytes = img->get_data();
 	const uint32_t w = (uint32_t)img->get_width();
 	const uint32_t h = (uint32_t)img->get_height();
 	if ((size_t)srcBytes.size() < (size_t)w * (size_t)h * 4u)
 	{
+		reportSynthError("diffuse RGBA8 buffer is shorter than width * height * 4");
 		return;
 	}
 
@@ -1401,6 +1419,7 @@ void W3DMaterialFactory::Apply_Enhanced_Pbr_Maps(const Ref<ShaderMaterial> &mat,
 		}
 		if (maps.width == 0 || maps.height == 0)
 		{
+			reportSynthError("synthesizeMaterialMaps returned empty output");
 			return;
 		}
 		EnhancedPbrTextures entry;

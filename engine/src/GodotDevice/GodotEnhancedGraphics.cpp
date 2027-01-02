@@ -2088,6 +2088,7 @@ Dictionary EnhancedGraphicsHost::get_stats() const
 	d["shader_swap_ms"] = m_shaderSwapMs;
 	d["foliage_build_ms"] = m_foliageBuildMs;
 	d["foliage_error"] = String(m_foliageError.c_str());
+	d["post_effect_error"] = m_postEffect.is_valid() ? String(m_postEffect->problem().c_str()) : String();
 	return d;
 }
 
