@@ -29,6 +29,8 @@ i7-14700K, Arc A770, Vulkan, no vsync, other programs running on the machine. "C
 - The opening set covers live objects, immediate build options, effects and the interface. Later variants enter a capped queue.
   A local load takes up to eight additional jobs and stops starting jobs after 200 ms. Single uploads can exceed that allowance.
   Remaining speculative builds only run during a settled local pause. An actual object can still request an uncached model during play.
+  In a local match the shaders (not the models) of the troops that the first buildings train are built with the opening set. They are searched last,
+  until 2.5 s, so they never take the opening's time.
   Shader discovery checks a 1.5 s budget between W3D models. Discovery can create shaders itself, so a draw deadline alone cannot bound this work.
 - Local warm-up targets 3 s including collection and always allows the first effects batch. Network games retain the 8 s warm-up deadline
   and the 12 s total load deadline for starting a batch. Individual driver calls can overrun these limits.

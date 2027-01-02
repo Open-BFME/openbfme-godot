@@ -265,7 +265,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			}
 		}
 	};
-	std::set<const ThingTemplate *> starting, firstBuild;
+	std::set<const ThingTemplate *> starting, firstBuild, firstTroops;
 	for (const ::Object *o = m_game->logic().getFirstObject(); o; o = o->getNextObject())
 	{
 		const ThingTemplate *tt = o->getTemplate();
@@ -274,9 +274,29 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			visitBuilds(tt, [&](const ThingTemplate *built) { firstBuild.insert(built); });
 		}
 	}
+	// What the first buildings train walks into the first battle: its shaders are built with the opening's, its models still wait.
+	// A horde's visible soldiers are its payload members.
+	// Not in a network game: the other players wait for this one's load.
+	const auto addTroop = [&](const ThingTemplate *troop) {
+		firstTroops.insert(troop);
+		for (const ThingTemplate::Nugget &n : troop->getFinalOverride()->behaviorModules().nuggets())
+		{
+			if (const HordeContainBehaviorData *behavior = dynamic_cast<const HordeContainBehaviorData *>(n.data.get()))
+			{
+				for (const InitialPayloadEntry &entry : behavior->horde.m_transport.m_initialPayload)
+				{
+					if (const ThingTemplate *member = m_world->things().findTemplate(entry.name)) firstTroops.insert(member);
+				}
+			}
+		}
+	};
+	if (!m_netStarted)
+	{
+		for (const ThingTemplate *building : firstBuild) visitBuilds(building, addTroop);
+	}
 	std::set<std::string> seenTemplates;
 	std::set<std::string> models; // lower-cased W3D names, the m_dynamicModels key
-	std::set<std::string> deferredDefaults;
+	std::set<std::string> deferredDefaults, troopModels;
 	std::set<std::string> remainingSeen; // the other model-condition states, for the time waves
 	std::vector<PrewarmJob> remaining;   // in encounter order (the local player's graph first)
 	std::vector<std::pair<const ThingTemplate *, bool>> pending; // template, essential (a live object's states load now)
@@ -366,6 +386,10 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		{
 			deferredDefaults.insert(AsciiStringUtil::lowered(defaultModel));
 			addRemaining(defaultModel, {});
+			if (firstTroops.count(tt) != 0)
+			{
+				troopModels.insert(AsciiStringUtil::lowered(defaultModel));
+			}
 		}
 		const auto addGhost = [&](const std::string &name) { // the looks a building has while it follows the cursor
 			if (opening && structure && !name.empty() && AsciiStringUtil::compareNoCase(name, "None") != 0)
@@ -564,6 +588,15 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	for (auto &w : warm)
 	{
 		m_warmModels.push_back(std::move(w.second));
+	}
+	for (const std::string &name : troopModels)
+	{
+		if (warm.count(name)) continue; // the opening shows it too
+		ShaderWarmupModel troop;
+		troop.name = name;
+		troop.colored = m_houseColors;
+		troop.troop = true;
+		m_warmModels.push_back(std::move(troop));
 	}
 	const size_t total = models.size() * (localColor.kind > 0 ? 2u : 1u);
 	size_t processed = 0;

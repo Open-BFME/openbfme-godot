@@ -30,6 +30,7 @@ struct ShaderWarmupModel // a model whose shaders the match can need (W3DInstanc
 	bool plain = false;     ///< never fades, is marked or coloured (a particle's render object)
 	bool selection = false; ///< a wall top or bridge: drawn with the selection decals (Set_Build_Selection_Decals)
 	bool floor = false;     ///< a W3DFloorDraw's ground plate (Set_Build_Floor)
+	bool troop = false;     ///< only the first buildings' troops need it: searched after the opening's models, in an allowance of its own
 };
 
 class Node3D;
