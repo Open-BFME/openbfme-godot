@@ -198,7 +198,9 @@ func _process(_delta: float) -> void:
 			"tab":
 				if int(e.value) >= 0 and int(e.value) < TABS.size():
 					_save_error = ""
-					_capturing_action = ""
+					if not _capturing_action.is_empty():
+						_capturing_action = ""
+						_hotkeys.clear()
 					_keys_error = ""
 					_show_tab(TABS[int(e.value)])
 			"list_activate":
