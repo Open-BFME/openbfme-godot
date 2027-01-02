@@ -502,6 +502,35 @@ bool AudioManager::setEventPosition(AudioHandle handle, const Coord3D &position)
 	return setLeafPosition(handle, position) || found;
 }
 
+bool AudioManager::setEventGain(AudioHandle handle, float gain)
+{
+	if (handle < AHSV_FirstHandle) return false;
+	const auto adjust = [&](AudioHandle leaf) {
+		bool found = false;
+		auto apply = [&](AudioEventRTS &event) {
+			if (event.getPlayingHandle() == leaf)
+			{
+				event.m_volumeMultiplier = clamp01(gain);
+				// A weather loop is timed by its moving front. Ambient wind
+				// would otherwise wait through the authored random gap.
+				if (event.getAudioEventInfo() && (event.getAudioEventInfo()->control & AC_LOOP))
+					event.setDelay(0.0f);
+				found = true;
+			}
+		};
+		for (auto *list : { &m_playing2D, &m_playing3D, &m_playingStreams })
+			for (auto &voice : *list) apply(*voice->event);
+		for (Request &r : m_requests)
+			if (!r.cancelled && r.type == RQ_Play && r.pending) apply(*r.pending);
+		return found;
+	};
+	bool found = adjust(handle);
+	const auto group = m_multisoundGroups.find(handle);
+	if (group != m_multisoundGroups.end())
+		for (AudioHandle member : group->second) found |= adjust(member);
+	return found;
+}
+
 bool AudioManager::setLeafPosition(AudioHandle handle, const Coord3D &position)
 {
 	bool found = false;
@@ -1480,7 +1509,9 @@ bool AudioManager::startVoice(PlayingAudio &p, const std::string &file, bool fir
 		{
 			start.startFraction = m_random.getValueReal(0.0f, 1.0f, "GameAudio.cpp", 1);
 		}
-		if (firstPortion && ((info.control & AC_FADE_ON_START) || ev.getShouldFade())) // lane SCRIPT-3: a script's fade-in (RW 0x6DA774) too
+		// A caller already ramping this individual voice from below full
+		// gain supplies its own fade. Stacking both makes rain arrive late.
+		if (firstPortion && ev.m_volumeMultiplier == 1.0f && ((info.control & AC_FADE_ON_START) || ev.getShouldFade())) // lane SCRIPT-3: a script's fade-in (RW 0x6DA774) too
 		{
 			start.fadeInMs = (float)m_ini.settings.timeToFadeAudio;
 		}

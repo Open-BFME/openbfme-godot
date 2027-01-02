@@ -448,7 +448,8 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_fx_report"), &GameWorld::get_fx_report);
 	ClassDB::bind_method(D_METHOD("get_weather_report"), &GameWorld::get_weather_report); // lane WEATHER-1
 	ClassDB::bind_method(D_METHOD("get_weather_fx_state"), &GameWorld::get_weather_fx_state); // lane WEATHERFX-1
-	ClassDB::bind_method(D_METHOD("set_storm_front", "axis", "clock", "shade"), &GameWorld::set_storm_front);
+	ClassDB::bind_method(D_METHOD("set_storm_front", "axis", "clock", "shade", "sound"), &GameWorld::set_storm_front, DEFVAL(-1.0));
+	ClassDB::bind_method(D_METHOD("set_weather_replacement", "owner", "system"), &GameWorld::set_weather_replacement);
 	ClassDB::bind_method(D_METHOD("set_weather_fx_cover", "amount"), &GameWorld::set_weather_fx_cover);
 	ClassDB::bind_method(D_METHOD("set_weather_fx_sway", "scale"), &GameWorld::set_weather_fx_sway);
 	ClassDB::bind_method(D_METHOD("get_weather_fx_ground", "x", "y"), &GameWorld::get_weather_fx_ground);
@@ -7685,14 +7686,24 @@ Dictionary GameWorld::get_weather_fx_state() const
 	return state;
 }
 
-void GameWorld::set_storm_front(Vector3 axis, Vector3 clock, double shade)
+void GameWorld::set_storm_front(Vector3 axis, Vector3 clock, double shade, double sound)
 {
 	if (m_weather)
 	{
 		m_weather->frontShade = static_cast<float>(shade);
+		if (sound >= 0 && current_profile() == SimulationProfile::Uber)
+			m_weather->mixSound(static_cast<float>(sound));
+		else
+			m_weather->clearSound();
 		m_weather->snowAxis = axis;
 		m_weather->snowClock = clock;
 	}
+}
+
+void GameWorld::set_weather_replacement(String owner, String system)
+{
+	if (m_liveFX && current_profile() == SimulationProfile::Uber)
+		m_liveFX->setWeatherReplacement(owner.utf8().get_data(), system.utf8().get_data());
 }
 
 void GameWorld::set_weather_fx_cover(double amount)

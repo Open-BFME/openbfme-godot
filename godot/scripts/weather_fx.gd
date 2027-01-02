@@ -86,6 +86,10 @@ var _low := 0.0        # the low ground of the view, for the mist
 var _low_t := 0.0
 var _rain_node: MultiMeshInstance3D
 var _snow_node: MultiMeshInstance3D
+var _shafts: MultiMeshInstance3D
+var _clearing_from := Vector3.ZERO
+var _sun_axis := Vector3.ZERO
+var _sun_clock := Vector3.ZERO
 var _mist_node: MeshInstance3D
 var _bolt: MeshInstance3D
 var _bolt_mat: StandardMaterial3D
@@ -95,7 +99,13 @@ var _last_state := {}
 var _noise_tex: ImageTexture
 var _snow_base: ImageTexture
 var _snow_normal: ImageTexture
+static var _noise_bound := RID()
 var _env: Environment # the game's environment (the snow grade); null: no grade
+var _rain_lut: GradientTexture1D
+var _lut_level := -1
+var _rain_grade := 0.0
+var _saved_adjustment := false
+var _saved_saturation := 1.0
 var _grade := 0.0     # 0 .. 1 the snow grade in effect
 const AGX_WHITE := 16.29   # Godot's AgX defaults, the Enhanced look's (game_options.gd apply_look sets no other)
 const AGX_CONTRAST := 1.25
@@ -130,6 +140,24 @@ func setup(world: Node3D, camera: Camera3D, audio: Node = null, only: PackedStri
 	_mist_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_mist_node.visible = false
 	add_child(_mist_node)
+	_shafts = MultiMeshInstance3D.new()
+	var screen := QuadMesh.new()
+	screen.size = Vector2(2, 2)
+	var shafts := MultiMesh.new()
+	shafts.transform_format = MultiMesh.TRANSFORM_3D
+	shafts.mesh = screen
+	shafts.instance_count = 225
+	for i in shafts.instance_count:
+		shafts.set_instance_transform(i, Transform3D.IDENTITY)
+	_shafts.multimesh = shafts
+	_shafts.extra_cull_margin = 6000.0
+	var rays := ShaderMaterial.new()
+	rays.shader = load("res://shaders/cloud_shafts.gdshader")
+	rays.render_priority = RENDER_PRIORITY
+	_shafts.material_override = rays
+	_shafts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shafts.visible = false
+	add_child(_shafts)
 	_bolt = MeshInstance3D.new()
 	_bolt_mat = StandardMaterial3D.new()
 	_bolt_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -154,6 +182,25 @@ func setup(world: Node3D, camera: Camera3D, audio: Node = null, only: PackedStri
 	img.generate_mipmaps()
 	_noise_tex = ImageTexture.create_from_image(img)
 	(_mist_node.material_override as ShaderMaterial).set_shader_parameter("noise_tex", _noise_tex)
+
+
+# Submit the actual weather draw paths in the existing covered frame.
+# A single transparent instance is enough to create each pipeline.
+func prepare_draw(enabled: bool) -> void:
+	if not look_enhanced or detail <= 0.0:
+		return
+	if enabled:
+		_set_global("wfx_noise_tex", _noise_tex)
+		_noise_bound = _noise_tex.get_rid()
+		var center := _camera.global_position - _camera.global_basis.z * 100.0
+		_mist_node.global_position = center
+		_shafts.global_position = center
+		_mist_node.material_override.set_shader_parameter("density", 0.0)
+		for drops in [_rain_node, _snow_node]:
+			drops.multimesh.visible_instance_count = 1
+			drops.material_override.set_shader_parameter("opacity", 0.0)
+	for item in [_rain_node, _snow_node, _mist_node, _shafts]:
+		item.visible = enabled
 
 
 func _particles(count: int, snow: bool) -> MultiMeshInstance3D:
@@ -224,29 +271,119 @@ func _set_building_cover(value: float) -> void:
 		_world.set_weather_fx_cover(value)
 
 
-## the shaders' noise texture, handed to the renderer only when it is another one. Setting a sampler global makes Godot build every material that reads it
-## again, and with them the draw records of every model and ground tile in the scene, also when the texture is the same: a quarter of the render thread's
-## time in Enhanced mode, whatever the weather. One memory for the whole game: the Christmas mod shares the global
-static var _noise_set := RID()
-static var noise_sets := 0 # how often the renderer got one (tests)
-static func share_noise(texture: Texture2D) -> void:
-	if texture.get_rid() == _noise_set:
-		return
-	_noise_set = texture.get_rid()
-	noise_sets += 1
-	RenderingServer.global_shader_parameter_set("wfx_noise_tex", texture)
+# One blend drives all exposure changes. x = fraction of Darkness,
+# y = cold storm grade, z = moving cloud shadows.
+const LIGHTING := [Vector3.ZERO, Vector3(0.5, 1.0, 0.45), Vector3(0.6, 1.0, 0.45), Vector3(1.0, 0.0, 0.50), Vector3.ZERO]
+const LIGHT_BLEND := 3.0
+var _lighting := Vector3.ZERO
+var _lighting_from := Vector3.ZERO
+var _lighting_kind := 0
+var _lighting_axis := Vector3.ZERO
+var _lighting_age := 0.0
+var _sound_age := 0.0
+var _sound_axis := Vector3.ZERO
+var _sound_progress := 0.0
+var _sound_kind := 0
 
+
+func _blend_sound(profile: int, axis: Vector3, delta: float) -> void:
+	# Rain and wind use distinct loops. Darkness and clear skies both
+	# release precipitation, including when the spell expires naturally.
+	var kind := profile if profile in [1, 2] else 0
+	if kind != _sound_kind:
+		_sound_kind = kind
+		_sound_age = 0.0
+		_sound_progress = 0.0
+		if axis != Vector3.ZERO:
+			_sound_axis = axis
+	else:
+		_sound_age += delta
+	var delay := clampf(_sound_axis.dot(Vector3(_look.x, -_look.z, 1.0)), 0.0, 12.0)
+	var progress := smoothstep(0.0, 5.0, _sound_age - delay)
+	# A camera jump should not produce a discontinuity in either channel.
+	_sound_progress = move_toward(_sound_progress, progress, minf(delta, 0.1) * 2.0)
+
+
+var _lighting_duration := LIGHT_BLEND
+var _clearing_gloom := 0.0
+
+
+func _blend_lighting(kind: int, axis: Vector3, delta: float) -> void:
+	if kind != _lighting_kind:
+		_lighting_from = _lighting
+		_lighting_duration = 6.0 if _lighting_kind == 0 and kind in [1, 2] and _lighting == Vector3.ZERO else LIGHT_BLEND
+		_lighting_kind = kind
+		_lighting_axis = axis
+		_lighting_age = 0.0
+		_clearing_gloom = _gloom if kind == 4 else 0.0
+	else:
+		_lighting_age += delta
+	var delay := clampf(_lighting_axis.dot(Vector3(_look.x, -_look.z, 1.0)), 0.0, 12.0)
+	var weight := smoothstep(0.0, _lighting_duration, _lighting_age - delay)
+	_lighting = _lighting_from.lerp(LIGHTING[kind], weight)
+
+
+# Keep the prior boundary while the incoming one crosses the map.
+# A second switch can arrive after 10s, before the 12s sweep finishes.
+var _previous := Vector4.ZERO
+var _older := Vector4.ZERO
 var _front_axis := Vector3.ZERO
 var _front_clock := Vector3.ZERO
+var _light_axis := Vector3.ZERO
+var _light_clock := Vector3.ZERO
+
+# Keep the retiring rain or snow front alive while the sky changes.
+func _advance_light(kind: float, axis: Vector3, delta: float) -> void:
+	if kind > 0.0 and (_light_clock.z != kind or _light_clock.y >= 0.0):
+		# SUNNY has no modifier owner. Follow the outgoing weather's path
+		# so clearing reaches each patch as the rain stops there.
+		if kind == 4.0 and _light_clock.z == 3.0:
+			axis = _light_axis
+		elif kind == 4.0 and _front_clock.z > 0.0 and _front_clock.y < 0.0:
+			axis = _front_axis
+		_light_axis = axis
+		_light_clock = Vector3(0.0, -1.0, kind)
+	elif _light_clock.z > 0.0:
+		_light_clock.x += delta
+		if kind == 0.0:
+			_light_clock.y = maxf(0.0, _light_clock.y) + delta
+			if _light_clock.y >= 15.0:
+				if _light_clock.z == 3.0:
+					_gloom = 0.0
+				_light_clock = Vector3.ZERO
+				_light_axis = Vector3.ZERO
+
 
 func _publish_front(shade := -1.0) -> void:
+	_set_global("sunbeam_origin_dark", _clearing_from)
+	_set_global("sunbeam_axis", _sun_axis)
+	_set_global("sunbeam_clock", _sun_clock)
+	_set_global("light_axis", _light_axis)
+	_set_global("light_clock", _light_clock)
+	_set_global("storm_previous", _previous)
+	_set_global("storm_older", _older)
 	_set_global("storm_axis", _front_axis)
 	_set_global("storm_clock", _front_clock)
 	if is_instance_valid(_world) and _world.has_method("set_storm_front"):
-		_world.set_storm_front(_front_axis, _front_clock if _front_clock.z == 2.0 else Vector3.ZERO, shade)
+		_world.set_storm_front(_front_axis, _front_clock if _front_clock.z == 2.0 else Vector3.ZERO, shade, _sound_progress if shade >= 0.0 else -1.0)
 
 func _set_globals_off() -> void:
 	_set_building_cover(0.0)
+	_lighting = Vector3.ZERO
+	_lighting_kind = 0
+	_sound_axis = Vector3.ZERO
+	_sound_kind = 0
+	_sound_progress = 0.0
+	_sound_age = 0.0
+	_lighting_from = Vector3.ZERO
+	_clearing_gloom = 0.0
+	_clearing_from = Vector3.ZERO
+	_sun_axis = Vector3.ZERO
+	_sun_clock = Vector3.ZERO
+	_light_clock = Vector3.ZERO
+	_light_axis = Vector3.ZERO
+	_previous = Vector4.ZERO
+	_older = Vector4.ZERO
 	_front_axis = Vector3.ZERO
 	_front_clock = Vector3.ZERO
 	_publish_front()
@@ -277,6 +414,7 @@ func _mask_native_rain(mask: bool) -> void:
 
 func _exit_tree() -> void:
 	_set_global("wfx_snow_material", 0.0)
+	_apply_rain_grade(0.0)
 	_mask_native_rain(false)
 	_set_globals_off()
 	_restore_sun()
@@ -337,11 +475,34 @@ static func _precipitation(amount: float, enabled: bool, age: float, seconds: fl
 	return minf(1.0, 0.01 + (age - 1.0) * 0.99 / 6.0)
 
 
-# Tree and ground snow build up independently and clear at the same rate.
+# Rain and blizzard build up independently and clear at the same rate.
 func _accumulate(current: float, active: bool, age: float, start: float, peak: float, delta: float) -> float:
 	if active:
 		return maxf(current, clampf(inverse_lerp(start, peak, age), 0.0, 1.0))
 	return move_toward(current, 0.0, delta / STORM_CLEAR_TIME)
+
+# Local test build: group render samples by camera motion.
+var _pan_last := 0
+var _pan_pose := Transform3D.IDENTITY
+var _pan_start := 0
+var _pan_stats := [Vector2.ZERO, Vector2.ZERO]
+
+func _measure_camera() -> void:
+	var now := Time.get_ticks_usec()
+	var pose := _camera.global_transform
+	if _pan_last == 0:
+		_pan_start = now
+		_pan_stats = [Vector2.ZERO, Vector2.ZERO]
+	else:
+		var moving := int(not pose.is_equal_approx(_pan_pose))
+		var wall := (now - _pan_last) * 0.001
+		_pan_stats[moving] += Vector2(1.0, wall)
+		if now - _pan_start >= 1000000:
+			print("PAN totals usec=", now, " height=", pose.origin.y - _ground, " storm=", _storm, " still=", _pan_stats[0], " moving=", _pan_stats[1])
+			_pan_stats = [Vector2.ZERO, Vector2.ZERO]
+			_pan_start = now
+	_pan_last = now
+	_pan_pose = pose
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(_world) or not is_instance_valid(_camera):
@@ -354,6 +515,11 @@ func _process(delta: float) -> void:
 		if _active:
 			_deactivate()
 		return
+	if _world.has_method("set_storm_front"):
+		_measure_camera()
+	if not _active and _world.has_method("set_weather_replacement") and _on("clouds"):
+		_world.set_weather_replacement(str(ProjectSettings.get_setting("openbfme/weather/sunbeam_owner", "")),
+			str(ProjectSettings.get_setting("openbfme/weather/sunbeam_attachment", "")))
 	_active = true
 	_last_state = st
 	_stats.frames += 1
@@ -363,7 +529,37 @@ func _process(delta: float) -> void:
 	var blizzard := bool(st.get("blizzard", false))
 	var raining := (weather == W_RAINY or weather == W_CLOUDYRAINY) and not blizzard
 	var axis: Vector3 = st.get("front", Vector3.ZERO)
+	var sunny := bool(st.get("cloud_break", false)) and _on("clouds")
+	_advance_light(4.0 if sunny else (3.0 if weather == 1 else 0.0), axis, delta)
+	if _light_clock.z == 4.0:
+		_sun_clock = Vector3(_light_clock.x, _light_clock.y, 1.0)
+		_sun_axis = _light_axis
+	elif _sun_clock.z > 0.0:
+		_sun_clock.x += delta
+		_sun_clock.z = move_toward(_sun_clock.z, 0.0, dt / 3.0)
 	var kind := 2.0 if blizzard else (1.0 if raining else 0.0)
+	_update_view()
+	var profile := 4 if sunny else (3 if weather == 1 else int(kind))
+	if sunny and _lighting_kind != 4:
+		var drawn: Color = st.darkening
+		_clearing_from = Vector3(drawn.r, drawn.g, drawn.b)
+	elif not sunny:
+		_clearing_from = Vector3.ZERO
+	_blend_lighting(profile, _light_axis if sunny else axis, delta)
+	_blend_sound(profile, _light_axis if sunny else axis, delta)
+	var switching := kind > 0.0 and _front_clock.z > 0.0 and kind != _front_clock.z and _front_clock.y < 0.0
+	if switching and axis != Vector3.ZERO:
+		_older = _previous
+		if _older != Vector4.ZERO:
+			_older.w += delta
+		_previous = Vector4(_front_axis.x, _front_axis.y, _front_axis.z, _front_clock.x + delta)
+	elif kind > 0.0 and (axis != _front_axis or _front_clock.y >= 0.0):
+		_previous = Vector4.ZERO
+		_older = Vector4.ZERO
+	elif _previous != Vector4.ZERO:
+		_previous.w += delta
+		if _older != Vector4.ZERO:
+			_older.w += delta
 	if kind > 0.0 and axis == Vector3.ZERO:
 		_front_clock = Vector3.ZERO
 		_front_axis = Vector3.ZERO
@@ -380,6 +576,18 @@ func _process(delta: float) -> void:
 			elif _front_clock.y > 102.0:
 				_front_axis = Vector3.ZERO
 				_front_clock = Vector3.ZERO
+	# 12 seconds of travel plus the five-second tail at the far edge.
+	if _front_clock.x >= 17.0 and _previous != Vector4.ZERO:
+		if _front_clock.z == 2.0:
+			_rain = 0.0
+			_rain_age = -1.0
+		else:
+			_blizzard = 0.0
+			_blizzard_age = -1.0
+			if not bool(st.map_snowing):
+				_snow = 0.0
+		_previous = Vector4.ZERO
+		_older = Vector4.ZERO
 	var snowing: bool = bool(st.map_snowing) and bool(st.snow_draw) and not raining
 	var dark: Color = st.darkening
 	var darkness := clampf((dark.r + dark.g + dark.b) / 3.0 / 0.35, 0.0, 1.0) if bool(st.cloud_active) and weather == 1 else 0.0
@@ -390,10 +598,13 @@ func _process(delta: float) -> void:
 	_map_flakes = snowing and is_instance_valid(_native)
 	_rain_age = (0.0 if _rain_age < 0.0 else _rain_age + delta) if raining or _rain > 0.0 else -1.0
 	_blizzard_age = (0.0 if _blizzard_age < 0.0 else _blizzard_age + delta) if blizzard or _blizzard > 0.0 else -1.0
-	_rain = _precipitation(_rain, raining, _rain_age, delta)
-	_blizzard = _precipitation(_blizzard, blizzard, _blizzard_age, delta)
+	# Both emitters stay supplied. The vertex shader thins the outgoing one
+	# using the particle's world position, independently of camera motion.
+	var crossing := _previous != Vector4.ZERO
+	_rain = _precipitation(_rain, raining or crossing, _rain_age, delta)
+	_blizzard = _precipitation(_blizzard, blizzard or crossing, _blizzard_age, delta)
 	_snow = move_toward(_snow, 1.0 if snowing or blizzard else 0.0, dt / 6.0)
-	_wet = move_toward(_wet, 1.0 if raining else 0.0, dt / (25.0 if raining else 90.0))
+	_wet = move_toward(_wet, 1.0 if raining else 0.0, delta / (25.0 if raining else 90.0))
 	_cover = move_toward(_cover, 1.0 if snowing else 0.0, dt / (120.0 if snowing else 150.0))
 	# Preserve map and seasonal snow independently of the temporary spell.
 	if bool(st.get("winter_terrain", false)) or bool(st.map_snowing):
@@ -404,19 +615,24 @@ func _process(delta: float) -> void:
 		_tree_cover = _accumulate(_tree_cover, blizzard, _blizzard_age, BLIZZARD_COVER_START, TREE_COVER_PEAK, delta)
 		_terrain_cover = _accumulate(_terrain_cover, blizzard, _blizzard_age, BLIZZARD_COVER_START, TERRAIN_COVER_PEAK, delta)
 		_building_cover = _accumulate(_building_cover, blizzard, _blizzard_age, BLIZZARD_COVER_START, BLIZZARD_COVER_PEAK, delta)
-	_gloom = move_toward(_gloom, darkness, dt / 2.0)
+	# The local mask releases each patch after the shadow passes.
+	if sunny:
+		var delay := _light_axis.dot(Vector3(_look.x, -_look.z, 1.0))
+		_gloom = _clearing_gloom * (1.0 - smoothstep(0.0, LIGHT_BLEND, _light_clock.x - delay))
+	elif _light_clock.z != 3.0 or _light_clock.y < 0.0:
+		_gloom = move_toward(_gloom, darkness, dt / 2.0)
 	_storm = maxf(_rain, _blizzard)
 	var wind2: Vector2 = st.wind
 	var wind := Vector2(wind2.x, -wind2.y) * 30.0 + Vector2(40.0, 25.0) * _storm # Godot x / z units per second
 	_cloud_offset = Vector2(fmod(_cloud_offset.x + dt * (14.0 + 30.0 * _storm), 100000.0), fmod(_cloud_offset.y + dt * (9.0 + 20.0 * _storm), 100000.0))
-	_update_view()
 	var local := 1.0
-	var shade := -1.0
 	if _front_clock.z > 0.0:
 		var delay := _front_axis.dot(Vector3(_look.x, -_look.z, 1.0))
-		shade = smoothstep(-1.0, 5.0, _front_clock.x - delay) * (1.0 - smoothstep(0.0, 7.0, _front_clock.y - delay))
 		local = smoothstep(-1.0, 2.0, _front_clock.x - delay) * (1.0 - smoothstep(0.0, 6.0, _front_clock.y - delay))
-	_publish_front(shade)
+	_publish_front(_lighting.x)
+	_shafts.visible = _sun_clock.z > 0.0 and _on("clouds")
+	if _shafts.visible:
+		_shafts.global_position = _look
 	# lightning: every retail lightning start (the cloud effect's LightningFX) strikes here too
 	var flashes := int(st.flashes)
 	if blizzard:
@@ -447,9 +663,23 @@ func _process(delta: float) -> void:
 		var offset := _snow_pan - _snow_center / _snow_scale
 		tree_gust = Vector4(offset.x, offset.y, 1.0 / _snow_scale, _blizzard)
 	_set_global("wfx_tree_gust", tree_gust)
-	_update_mist(dt, light)
-	_apply_grade(_snow * local if _on("snow") or _on("snowcover") else 0.0)
-	share_noise(_noise_tex)
+	var mist_weight := local
+	if _light_clock.z == 3.0 and _gloom > 0.01:
+		var arrival := _light_axis.dot(Vector3(_look.x, -_look.z, 1.0))
+		var elapsed := maxf(0.0, _light_clock.y - arrival)
+		mist_weight = clampf((_light_clock.x - arrival - elapsed) / 3.0, 0.0, 1.0)
+		mist_weight = maxf(0.0, mist_weight - elapsed / 3.0)
+	_update_mist(dt, light, mist_weight)
+	# Ease from the displayed grade even if a replacement front resets
+	# its local intensity to zero on the other side of the map.
+	# Rain and Blizzard share the same cool grade. Changing AgX white
+	# during a spell would brighten the view even as the sun darkens.
+	_apply_rain_grade(_lighting.y if _on("rain") or _on("snow") else 0.0)
+	_apply_grade(_snow if bool(st.map_snowing) and (_on("snow") or _on("snowcover")) else 0.0)
+	# Rebinding an unchanged sampler rebuilds material bindings across the map.
+	if _noise_bound != _noise_tex.get_rid():
+		_noise_bound = _noise_tex.get_rid()
+		_set_global("wfx_noise_tex", _noise_tex)
 	_set_global("wfx_enabled", 1.0)
 	_set_global("wfx_time", _time)
 	_set_global("wfx_wet", _wet if _on("wet") else 0.0)
@@ -458,13 +688,47 @@ func _process(delta: float) -> void:
 	_set_global("wfx_tree_snow", _tree_cover if _on("snowcover") else 0.0)
 	_set_building_cover(_building_cover if _on("snowcover") else 0.0)
 	_set_global("wfx_blizzard", _terrain_cover if _on("snowcover") else 0.0)
-	_set_global("wfx_clouds", clampf(_storm * 0.45 + _gloom * 0.35, 0.0, 1.0) if _on("clouds") else 0.0)
+	_set_global("wfx_clouds", _lighting.z if _on("clouds") else 0.0)
 	_set_global("wfx_cloud_offset", _cloud_offset)
 	_set_global("wfx_flash", _flash)
-	_set_global("wfx_gloom", _gloom * 0.5 if _on("mist") else 0.0)
+	_set_global("wfx_gloom", (_clearing_gloom if sunny else _gloom) * 0.5 if _on("mist") else 0.0)
 	if _world.has_method("set_weather_fx_sway"):
 		var gust := 0.5 + 0.5 * sin(_time * 0.6) * sin(_time * 0.23 + 1.0)
 		_world.set_weather_fx_sway(1.0 + (_rain * 1.2 + _storm * 0.8) * local * (0.6 + 0.8 * gust) if _on("wind") else 1.0)
+
+
+# Cool the 3D view during rain. Leave custom colour grading and UI alone.
+func _apply_rain_grade(amount: float) -> void:
+	if _env == null or amount == _rain_grade:
+		return
+	if amount <= 0.0:
+		if _env.adjustment_color_correction == _rain_lut:
+			_env.adjustment_color_correction = null
+			_env.adjustment_saturation = _saved_saturation
+			_env.adjustment_enabled = _saved_adjustment
+		_rain_grade = 0.0
+		return
+	if _rain_grade == 0.0:
+		if _env.adjustment_color_correction != null:
+			return
+		_saved_adjustment = _env.adjustment_enabled
+		_saved_saturation = _env.adjustment_saturation
+		if _rain_lut == null:
+			_rain_lut = GradientTexture1D.new()
+			_rain_lut.width = 256
+			_rain_lut.gradient = Gradient.new()
+			_rain_lut.gradient.add_point(0.5, Color(0.5, 0.5, 0.5))
+		_env.adjustment_color_correction = _rain_lut
+		_env.adjustment_enabled = true
+	_rain_grade = amount
+	_env.adjustment_saturation = _saved_saturation * lerpf(1.0, 0.76, amount)
+	# Keep the grading texture stable when the incoming change is smaller
+	# than a colour step. The saturation control still moves every frame.
+	if _lut_level == roundi(amount * 48.0):
+		return
+	_lut_level = roundi(amount * 48.0)
+	_rain_lut.gradient.set_color(1, Color(0.5, 0.5, 0.5).lerp(Color(0.435, 0.485, 0.545), amount))
+	_rain_lut.gradient.set_color(2, Color.WHITE.lerp(Color(0.92, 0.96, 1.0), amount))
 
 
 ## the snow grade (readability, the owner 2026-10-29: "the snow kinda washes out the gameplay"): AgX tone mapping compresses a bright snowy
@@ -479,9 +743,12 @@ func _apply_grade(amount: float) -> void:
 
 
 func _deactivate() -> void:
+	_pan_last = 0
+	_apply_rain_grade(0.0)
 	_mask_native_rain(false)
 	_map_flakes = false
 	_active = false
+	_shafts.visible = false
 	_apply_grade(0.0)
 	_rain_node.visible = false
 	_snow_node.visible = false
@@ -658,18 +925,19 @@ func _update_snow(dt: float, wind: Vector2, light: Vector3) -> void:
 	mat.set_shader_parameter("time", _time)
 
 
-func _update_mist(dt: float, light: Vector3) -> void:
+func _update_mist(dt: float, light: Vector3, weight: float) -> void:
 	var density := 0.0
 	var tint := Vector3(0.74, 0.77, 0.82)
 	var swirl := 0.0
 	if _gloom > 0.01:
-		density = 0.22 * _gloom
+		density = 0.22 * _gloom * weight
 		tint = Vector3(0.22, 0.16, 0.3)
 		swirl = 1.0
 	elif _rain > 0.01 or _snow > 0.01:
 		# thin and only low in the valleys (readability: never a grey veil over the playfield, the owner 2026-10-29)
 		density = 0.22 * maxf(_rain, _snow)
 		tint = Vector3(0.8, 0.83, 0.88) if _snow > _rain else Vector3(0.6, 0.64, 0.7)
+		density *= 1.0 if _map_flakes else weight
 	var show := _on("mist") and density > 0.01 and detail >= 0.75
 	_mist_node.visible = show
 	if not show:

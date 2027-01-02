@@ -38,11 +38,7 @@ vec2 wfx_hash2(vec2 p) {
 }
 
 // two octaves of the baked noise (the texture is itself a 4-octave fractal; procedural value noise cost ~0.3 ms per use on a Vega 7 iGPU)
-float wfx_fbm(vec2 p) {
-	float v = 0.7 * texture(wfx_noise_tex, p * (1.0 / 8.0)).r;
-	v += 0.3 * texture(wfx_noise_tex, p * (1.0 / 8.0) * 2.7 + vec2(0.37, 0.71)).r;
-	return v;
-}
+#include "res://shaders/weather_noise.gdshaderinc"
 
 // rings on the wet ground: one drop per cell of `cell` units and cycle, the ring's strength 0 .. 1
 float wfx_ripple(vec2 p, float cell, float t) {
@@ -63,16 +59,17 @@ float wfx_ripple(vec2 p, float cell, float t) {
 // `col` the retail terrain colour (gamma space), `p` the SAGE world point, `n` the SAGE vertex normal, `to_eye` the SAGE direction to the camera,
 // `sun` the SAGE direction toward the sun, `dark` the cloud effect's darkening of the moment (retail's, already in `col`)
 #include "res://shaders/storm_front.gdshaderinc"
+#include "res://shaders/darkness_front.gdshaderinc"
+#include "res://shaders/cloud_break.gdshaderinc"
 vec3 wfx_terrain(vec3 col, vec3 p, vec3 n, vec3 to_eye, vec3 sun, vec3 dark, vec3 ambient, vec3 direct, vec3 tangent_light) {
 	float local_wet = wfx_wet;
 	float local_ripples = wfx_ripples;
 	float local_clouds = wfx_clouds;
 	float local_blizzard = wfx_blizzard;
+	// Cloud weight already blends from the displayed light. Do not
+	// multiply by the incoming precipitation's empty initial mask.
 	if (storm_clock.z > 0.0) {
 		float delay = storm_delay(p.xy);
-		float shadow = smoothstep(-1.5, 1.5, storm_clock.x - delay) * (1.0 - smoothstep(0.0, 6.0, storm_clock.y - delay));
-		local_clouds *= shadow;
-		col *= 1.0 - 0.09 * local_clouds;
 		if (storm_clock.z == 1.0) {
 			local_wet = min(local_wet, storm_build(delay, 0.0, 25.0, 90.0));
 			local_ripples = min(local_ripples, storm_density(delay));
@@ -144,9 +141,20 @@ vec3 wfx_terrain(vec3 col, vec3 p, vec3 n, vec3 to_eye, vec3 sun, vec3 dark, vec
 		col *= 1.0 - 0.32 * local_clouds * shade;
 	}
 	if (wfx_gloom > 0.001) {
-		float g = wfx_fbm((p.xy + vec2(wfx_cloud_offset.y, -wfx_cloud_offset.x) * 1.6) * 0.0022 + wfx_time * 0.02);
-		vec3 tint = mix(vec3(0.92, 0.88, 0.98), vec3(0.74, 0.66, 0.84), smoothstep(0.35, 0.75, g));
-		col *= mix(vec3(1.0), tint, wfx_gloom);
+		float gloom = wfx_gloom;
+		if (light_clock.z == 4.0) {
+			gloom *= 1.0 - smoothstep(0.0, 3.0, sunbeam_clock.x - sunbeam_delay(p.xy));
+		}
+		col = wfx_darkness(col, p, gloom, wfx_time);
+	}
+	if (sunbeam_clock.z > 0.0) {
+		// The main lights follow the camera focus. Restore each patch's
+		// own position in the clearing, including beyond the camera focus.
+		if (any(greaterThan(sunbeam_origin_dark, vec3(0.0)))) {
+			float revealed = smoothstep(0.0, 3.0, sunbeam_clock.x - sunbeam_delay(p.xy));
+			col *= (vec3(1.0) - sunbeam_origin_dark * (1.0 - revealed)) / max(vec3(0.01), vec3(1.0) - dark);
+		}
+		col = wfx_cloud_break(col, p, sunbeam_clock.x);
 	}
 	if (wfx_flash > 0.001) {
 		col += (col * 1.6 + vec3(0.16, 0.18, 0.24)) * wfx_flash * (0.5 + 0.5 * up);

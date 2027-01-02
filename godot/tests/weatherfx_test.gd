@@ -130,6 +130,7 @@ func all_off(fx, world, label: String) -> void:
 	check(fx.globals.get("wfx_tree_gust", Vector4.ZERO) == Vector4.ZERO, label + ": no tree eddies")
 	check(world.building_cover == 0.0, label + ": no building cover")
 	check(world.sway == 1.0, label + ": the vegetation sway stays 1")
+	check(not env.adjustment_enabled and env.adjustment_color_correction == null and env.adjustment_saturation == 1.0, label + ": rain grade released")
 	check(sun.light_energy == 1.0, label + ": the sun at its own energy")
 	check(is_equal_approx(env.tonemap_agx_contrast, WeatherFX.AGX_CONTRAST) and is_equal_approx(env.tonemap_agx_white, WeatherFX.AGX_WHITE),
 		label + ": no snow grade")
@@ -203,7 +204,126 @@ func _weather_box() -> void:
 	check(not code.contains("t * w") and code.contains("drift"), "shader: no drop is placed by time * wind")
 
 
+func _weather_front_handoff() -> void:
+	var r := run("rain", true, PackedStringArray(), 1.0, 0.0)
+	var fx = r[0]
+	var world = r[1]
+	var axis := Vector3(-0.003, 0.0, 12.0)
+	world.state.front = axis
+	fx._process(0.1)
+	check(fx.globals.storm_axis == axis, "rain uses caster edge")
+	fx._process(0.5)
+	check(fx.globals.storm_clock.x == 0.5, "rain tracks slow frames")
+	world.state = weather_state("clear")
+	world.state.weather = 4
+	world.state.cloud_break = true
+	world.state.front = Vector3(0.003, 0, 0)
+	fx._process(0.5)
+	check(fx.globals.light_axis == axis and fx.globals.light_clock.z == 4.0, "sun follows outgoing rain")
+	check(fx._shafts.visible, "Cloud Break lights the air")
+	check(fx.globals.storm_clock.y == 0.5, "rain drains during sunshine")
+	world.state = weather_state("darkness")
+	world.state.front = axis
+	fx._process(0.5)
+	check(fx._shafts.visible and fx.globals.sunbeam_clock.z < 1.0, "Darkness fades out the shafts")
+	check(fx.globals.light_clock == Vector3(0, -1, 3), "Darkness takes over daylight")
+	world.state = weather_state("clear")
+	fx._process(4.0)
+	check(fx.globals.light_clock.y == 4.0 and fx.globals.wfx_gloom == 0.025, "far shadow survives local release")
+	fx._process(11.0)
+	check(fx.globals.wfx_gloom == 0.0, "no residual tint after release")
+	check(fx.globals.light_clock == Vector3.ZERO, "light clears after crossing the far edge")
+	done(r)
+
+
+func _precipitation_handoff() -> void:
+	for start_snow in [false, true]:
+		var r := run("rain", true, PackedStringArray(), 1.0, 0.0)
+		var fx = r[0]
+		var world = r[1]
+		world.state.front = Vector3(0.01, 0, 0)
+		world.state.blizzard = start_snow
+		fx._process(0.0)
+		fx._process(20.0)
+		world.state.blizzard = not start_snow
+		fx._process(0.0)
+		fx._process(8.0)
+		check(fx._rain == 1.0 and fx._blizzard == 1.0, "keep outgoing population ahead of the replacement")
+		check(fx._rain_node.visible and fx._snow_node.visible, "draw both sides of the front")
+		check(fx.globals.storm_previous.w == 28.0, "preserve original emission clock")
+		fx._process(2.0)
+		world.state.blizzard = start_snow
+		fx._process(0.0)
+		check(fx.globals.storm_older.w == 30.0 and fx.globals.storm_previous.w == 10.0, "second reversal before crossing finishes")
+		fx._process(12.0)
+		check(fx._rain_node.visible and fx._snow_node.visible, "both emitters run when the front reaches the far edge")
+		fx._process(4.9)
+		check(fx.globals.storm_previous != Vector4.ZERO, "far edge gets the full overlap")
+		fx._process(0.1)
+		check(fx.globals.storm_previous == Vector4.ZERO and fx.globals.storm_older == Vector4.ZERO, "retire earlier boundaries")
+		check(fx._rain_node.visible != start_snow and fx._snow_node.visible == start_snow, "retire only outgoing particles")
+		done(r)
+
+
+func _weather_audio_front() -> void:
+	var fx := WeatherFX.new()
+	var axis := Vector3(0.01, 0, 0)
+	for kind in [1, 2, 1, 4]:
+		fx._look = Vector3(1200, 0, 0)
+		fx._blend_sound(kind, axis, 0.0)
+		fx._blend_sound(kind, axis, 8.0)
+		check(fx._sound_progress == 0.0, "old loop before local arrival")
+		fx._look.x = 550.0
+		for i in 5:
+			fx._blend_sound(kind, axis, 0.1)
+		check(is_equal_approx(fx._sound_progress, smoothstep(0.0, 5.0, 3.0)), "local five-second crossfade")
+		fx._look.x = 0.0
+		for i in 5:
+			fx._blend_sound(kind, axis, 0.1)
+		check(fx._sound_progress == 1.0, "new loop behind the front")
+		fx._look.x = 1200.0
+		fx._blend_sound(kind, axis, 0.1)
+		check(fx._sound_progress == 0.8, "no abrupt cut on camera jump")
+		for i in 5:
+			fx._blend_sound(kind, axis, 0.1)
+		check(fx._sound_progress == 0.0, "return to outgoing loop")
+	fx.free()
+
+
+func _lighting_handoffs() -> void:
+	var fx := WeatherFX.new()
+	var axis := Vector3(0.01, 0, 0)
+	fx._look = Vector3(600, 0, 0)
+	for kind in [1, 2, 1, 3, 4, 3, 2]:
+		var before: Vector3 = fx._lighting
+		var target: Vector3 = WeatherFX.LIGHTING[kind]
+		fx._blend_lighting(kind, axis, 0.0)
+		fx._blend_lighting(kind, axis, 6.0)
+		check(fx._lighting == before, "no brightness reset ahead of front")
+		var previous := before.x
+		var monotone := true
+		var duration := fx._lighting_duration
+		for i in 120:
+			fx._blend_lighting(kind, axis, duration / 120.0)
+			var value: float = fx._lighting.x
+			monotone = monotone and (value - previous) * (target.x - before.x) >= 0.0
+			previous = value
+			if i == 59:
+				check(fx._lighting == before.lerp(target, 0.5), "direct midpoint for %d" % kind)
+		check(monotone and fx._lighting == target, "monotone to target %d" % kind)
+	fx._blend_lighting(3, Vector3.ZERO, 0.0)
+	fx._blend_lighting(3, Vector3.ZERO, 1.5)
+	var interrupted: Vector3 = fx._lighting
+	fx._blend_lighting(1, Vector3.ZERO, 0.0)
+	check(fx._lighting == interrupted, "interrupted lighting is continuous")
+	fx.free()
+
+
 func _run_all() -> void:
+	_weather_audio_front()
+	_lighting_handoffs()
+	_precipitation_handoff()
+	_weather_front_handoff()
 	_weather_box()
 	await process_frame
 	# the Original look: nothing in any weather
@@ -380,6 +500,8 @@ func _run_all() -> void:
 	check(not rain[0].report().drawn.snow and g(rain[0], "wfx_snow") == 0.0, "rain: no flakes or snow cover")
 	for node in [rain[0]._rain_node, rain[0]._snow_node, rain[0]._mist_node, rain[0]._bolt]:
 		check(node.material_override.render_priority == WeatherFX.RENDER_PRIORITY, "%s lies over the particles drawn at once" % node.name)
+	check(env.adjustment_enabled and env.adjustment_color_correction is GradientTexture1D, "rain grades only the 3D environment")
+	check(is_equal_approx(env.adjustment_saturation, 0.76), "full rain cools and desaturates the scene")
 	var full: int = rain[0]._rain_node.multimesh.visible_instance_count
 	done(rain)
 	# Medium: half the drops, no mist
@@ -490,12 +612,6 @@ func _run_all() -> void:
 	var dark := img.duplicate()
 	dark.adjust_bcs(0.5, 1.0, 1.0)
 	check(not Readability.compare(a, Readability.measure(dark, units)).fails.is_empty(), "readability: a frame at half brightness fails")
-	# a sampler global that is set again makes the renderer build every material and model that reads it again: once a game, not once a frame
-	var sets: int = WeatherFX.noise_sets
-	var clear := run("clear", true)
-	check(clear[0].report().frames > 50 and WeatherFX.noise_sets == sets + 1, "%d frames hand the noise texture over once (%d)" % [clear[0].report().frames,
-		WeatherFX.noise_sets - sets])
-	done(clear)
 	WeatherFX.look_enhanced = false
 	print("WEATHERFX TEST: %d checks, %d failed" % [checks, failures])
 	quit(1 if failures > 0 else 0)

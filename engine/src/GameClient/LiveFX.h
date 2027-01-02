@@ -88,6 +88,11 @@ public:
 	// once per client frame, after the drawables' poses were synced: the ParticleSysBone systems follow every model draw's current states; the systems of
 	// drawables that are gone are destroyed
 	void updateAttachedSystems();
+	void setWeatherReplacement(const std::string &owner, const std::string &system)
+	{
+		m_weatherOwner = owner;
+		m_weatherSystem = system;
+	}
 
 	// FXPlaybackWorld
 	std::uint32_t logicFrame() const override;
@@ -166,6 +171,7 @@ public:
 	static std::vector<std::string> stops();
 
 private:
+	std::string m_weatherOwner, m_weatherSystem;
 	struct Attached
 	{
 		std::vector<const void *> states;                     ///< per draw entry: model state, animation state (compared, never ordered)

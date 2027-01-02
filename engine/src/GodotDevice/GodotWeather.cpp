@@ -5,6 +5,8 @@
 #include "GodotDevice/GodotShaderBudget.h"
 
 #include "Common/Audio/AudioEntryPoints.h"
+#include "Common/Audio/GameAudio.h"
+#include <cmath>
 #include "Common/AsciiString.h"
 #include "Common/Audio/WeatherAudio.h"
 #include <godot_cpp/classes/project_settings.hpp>
@@ -217,7 +219,9 @@ bool GodotWeather::load(Node3D *parent, ArchiveFileSystem &fs, const std::string
 	const String thunder = settings->get_setting_with_override("openbfme/weather/blizzard_replaced_sound");
 	WeatherAudio::bind(this, m_blizzardSide, thunder.utf8().get_data());
 	WeatherClient::Audio audio;
-	audio.start = [](const std::string &n) { return (std::uint32_t)AudioApi::playUiSound(n); };
+	// A live Enhanced front owns its loops. Original and viewers retain
+	// the native stop/start callbacks.
+	audio.start = [this](const std::string &n) { return frontShade < 0 ? (std::uint32_t)AudioApi::playUiSound(n) : 1u; };
 	audio.stop = [](std::uint32_t h) { AudioApi::stopSound((AudioHandle)h); };
 	m_client.setAudio(audio);
 	m_client.setFXExists([this](const std::string &n) { return m_fx && m_fx->playback() && m_fx->playback()->fxLists().findFXList(n) != nullptr; });
@@ -450,6 +454,7 @@ void GodotWeather::advance(double seconds, int globalWeather, const std::string 
 			findTerrain(m_node->get_tree()->get_root());
 		}
 	}
+	m_soundAge += seconds;
 	m_blizzard = casterSide && !casterSide->empty() && globalWeather == WEATHER_TYPE_RAINY &&
 		AsciiStringUtil::compareNoCase(*casterSide, m_blizzardSide) == 0;
 	auto f = m_client.advance(seconds, globalWeather, *m_random, m_blizzard ? &m_blizzardSound : nullptr);
@@ -459,24 +464,21 @@ void GodotWeather::advance(double seconds, int globalWeather, const std::string 
 		for (float &channel : f.cloud.lightColor) channel = 0.0f;
 		f.fx.clear();
 	}
-	// Enhanced-only: apply half of this map's Darkness to both light paths.
-	// A previous Darkness can still be lifting. Never add the two amounts.
-	const bool storm = casterSide && !casterSide->empty() && globalWeather == WEATHER_TYPE_RAINY;
-	const float step = static_cast<float>(std::clamp(seconds, 0.0, 0.1) / 7.0);
-	m_front = std::clamp(m_front + (storm ? step : -step), 0.0f, 1.0f);
-	if (m_front > 0.0f || frontShade > 0.0f)
+	// Enhanced presentation. The client mixes the outgoing and incoming
+	// profiles together. Apply that single weight to both lighting paths,
+	// independent of the native cloud's fade back to daylight.
+	if (casterSide && frontShade >= 0.0f)
 	{
 		const auto &color = m_client.cloud().settings().darkening;
 		const float channels[] = { color.red, color.green, color.blue };
-		const float amount = 0.5f * (frontShade >= 0 ? frontShade : m_front * m_front * (3.0f - 2.0f * m_front));
+		const float amount = std::clamp(frontShade, 0.0f, 1.0f);
 		for (int i = 0; i < 3; ++i)
 		{
-			const float floor = channels[i] * amount;
-			f.cloud.darkening[i] = std::max(f.cloud.active ? f.cloud.darkening[i] : 0.0f, floor);
-			f.terrainDarkening[i] = std::max(f.terrainDarkened ? f.terrainDarkening[i] : 0.0f, floor);
+			f.cloud.darkening[i] = channels[i] * amount;
+			f.terrainDarkening[i] = channels[i] * amount;
 		}
-		f.cloud.active = true;
-		f.terrainDarkened = true;
+		f.cloud.active = amount > 0.0f || f.cloud.lightningIntensity > 0.0f;
+		f.terrainDarkened = amount > 0.0f;
 	}
 	applySnow(f.snow);
 	applyLight(f);
@@ -494,8 +496,59 @@ void GodotWeather::advance(double seconds, int globalWeather, const std::string 
 	}
 }
 
+void GodotWeather::clearSound()
+{
+	if (m_audioOwner && m_audioOwner == AudioApi::current())
+		for (const auto &loop : m_loops) m_audioOwner->killAudioEventImmediately(loop.handle);
+	m_loops.clear();
+	m_targetSound.clear();
+	m_audioOwner = nullptr;
+}
+
+void GodotWeather::mixSound(float progress)
+{
+	if (!m_client.loaded()) return;
+	progress = std::clamp(progress, 0.0f, 1.0f);
+	if (m_loops.empty() && m_lastWeather == WEATHER_TYPE_NONE && m_targetSound.empty()) return;
+	auto *audio = AudioApi::current();
+	if (audio != m_audioOwner) clearSound();
+	if (!audio) return;
+	m_audioOwner = audio;
+	const auto &target = m_blizzard ? m_blizzardSound : m_client.store().weatherData(m_lastWeather).weatherSound;
+	if (target != m_targetSound)
+	{
+		// A second cast may reverse an unfinished fade. Keep both playheads.
+		for (auto &loop : m_loops) loop.from = loop.gain;
+		m_soundAge = 0;
+		m_targetSound = target;
+		if (!target.empty() && std::none_of(m_loops.begin(), m_loops.end(), [&](const Loop &l) { return l.name == target; }))
+			m_loops.push_back({target});
+	}
+	for (auto it = m_loops.begin(); it != m_loops.end();)
+	{
+		const bool incoming = it->name == target;
+		// Blend power for unrelated loops. A silent voice stays available
+		// during travel so panning back does not restart the recording.
+		const float gain = std::sqrt(it->from * it->from * (1.0f - progress) + (incoming ? progress : 0.0f));
+		if (!incoming && gain <= 0.0f && (it->from == 0.0f || m_soundAge >= 17.0))
+		{
+			if (it->handle) audio->killAudioEventImmediately(it->handle);
+			it = m_loops.erase(it);
+			continue;
+		}
+		if (gain != it->gain || (it->handle && it->name == m_blizzardSound))
+		{
+			if (!it->handle && gain > 0.0f) it->handle = audio->playUiSound(it->name);
+			if (it->handle) audio->setEventGain(it->handle, gain);
+			it->gain = gain;
+		}
+		++it;
+	}
+}
+
 void GodotWeather::shutdown()
 {
+	clearSound();
 	m_blizzardCover = 0.0f;
 	WeatherAudio::release(this);
 	if (m_client.loaded())
@@ -605,6 +658,9 @@ Dictionary GodotWeather::fxState() const
 		return d;
 	}
 	d["blizzard"] = m_blizzard;
+	// Cloud Break sets SUNNY but clears the weather modifier (ReEnableAntiCategory).
+	// The Enhanced renderer follows the weather itself, independent of the caster mask.
+	d["cloud_break"] = m_lastWeather == WEATHER_TYPE_SUNNY;
 	d["blizzard_textures"] = m_blizzardCover > 0.0f;
 	d["weather"] = m_lastWeather;
 	const bool haveSetting = m_client.store().hasWeatherSetting();

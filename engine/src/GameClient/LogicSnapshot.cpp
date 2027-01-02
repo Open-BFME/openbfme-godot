@@ -15,6 +15,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/GlobalWeatherSystem.h"
+#include "GameClient/WeatherSetting.h"
 #include "GameClient/HudObjects.h"
 #include "GameClient/Radar.h"
 #include "GameClient/RTS3DSceneOcclusion.h"
@@ -159,6 +160,14 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 					snap->weatherDelayBase = p.y <= height / 2 ? 0.f : 12.f;
 				}
 			}
+		}
+		// Enhanced presentation: SUNNY clears the modifier owner. Give a
+		// standalone clearing a map-relative sweep even without a caster.
+		if (logic.weather().weather() == WEATHER_TYPE_SUNNY && logic.terrain())
+		{
+			float width, height;
+			if (logic.terrain()->getExtent(0, width, height) && width > 0)
+				snap->weatherDelayX = 12.f / width;
 		}
 	}
 	snap->globalWeather = logic.weather().weather(); // lane WEATHER-1: TheGlobalWeatherSystem + 0x10, what the client weather reads (WeatherClient)

@@ -64,6 +64,7 @@ void vertex() {
 		vec2 carried = drift;
 		vec3 p;
 		float flutter = 1.0;
+		bool rain_visible = true;
 		if (snow) {
 			// gusts: a slow wave over space and time pushes the flakes along the wind, plus each flake's own flutter. These are the
 			// places those speeds lead to (their integrals), never a changing speed times the running time: that grows without end.
@@ -107,6 +108,19 @@ void vertex() {
 				p.x = wrap_axis(origin.x + travel.x, box_min.x, box_size.x);
 				p.z = wrap_axis(origin.y + travel.y, box_min.z, box_size.z);
 				p.y = ceiling - mod(ceiling - INSTANCE_CUSTOM.y + age * speed, max(1.0, ceiling - box_min.y));
+				if (storm_clock.z == 1.0) {
+					// Admit a whole streak when its fall begins. Testing a random
+					// fraction of already falling drops reveals them in mid-air as
+					// the front advances. The first fall starts at the viewport
+					// edge, subsequent ones at the ceiling of the wrapping box.
+					float flight = min(age, (ceiling - p.y) / speed);
+					vec2 launch = p.xz - w * flight;
+					float delay = storm_delay(vec2(launch.x, -launch.y));
+					rain_visible = (delay <= 0.0 || storm_clock.x - flight >= delay + birth);
+					if (storm_clock.y > delay) {
+						rain_visible = rain_visible && rank <= storm_density(delay);
+					}
+				}
 			}
 		} else {
 			p.y = wrap_axis(r.y * 4096.0 - t * speed, box_min.y, box_size.y);
@@ -150,14 +164,27 @@ void vertex() {
 			v_alpha = opacity * (drop_width / width) * smoothstep(40.0, 160.0, dist) * under;
 			VERTEX = p + side * (UV.x - 0.5) * width - axis * UV.y * len;
 		}
-		if (storm_age >= 0.0 && storm_clock.z == (snow ? 2.0 : 1.0)) {
+		if (storm_age >= 0.0 && storm_previous.w > 0.0) {
+			vec2 xy = vec2(p.x, -p.z);
+			float delay = storm_delay(xy);
+			float prior = previous_age(storm_previous, xy);
+			float rank = snow ? drop_hash(id + 824.5).y * storm_ramp(storm_age) : (id + 0.5) / max(population, 1.0);
+			float cutoff = drop_hash(id + 317.2).x;
+			if (storm_clock.z != (snow ? 2.0 : 1.0)) {
+				rain_visible = rank < storm_ramp(prior) && cutoff < storm_remaining(storm_clock.x - delay);
+			} else {
+				// A quick reversal can revive this emitter before its old tail ends.
+				bool tail = storm_older.w > 0.0 && rank < storm_ramp(previous_age(storm_older, xy)) && cutoff < storm_remaining(prior);
+				rain_visible = tail || (rain_visible && rank < storm_density(delay));
+			}
+		} else if (snow && storm_age >= 0.0 && storm_clock.z == 2.0) {
 			float delay = storm_delay(vec2(p.x, -p.z));
 			float submitted = storm_density(clamp(storm_clock.y, 0.0, 12.0));
 			if (drop_hash(id + 824.5).y * max(submitted, 0.0001) >= storm_density(delay)) {
 				v_alpha = 0.0;
 			}
 		}
-		if (v_alpha <= 0.0) {
+		if (!rain_visible || v_alpha <= 0.0) {
 			VERTEX = vec3(0.0); // nothing to see: no fill cost either
 		}
 	}

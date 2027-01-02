@@ -2629,9 +2629,11 @@ func _enter_game(rep: Dictionary, opening_view := false) -> void:
 		_world.show()
 		# Render with the gameplay sun, effects, terrain and view instead of a
 		# dummy viewport. Never swap a partially initialised frame to the screen.
+		_weather_fx.prepare_draw(true)
 		var draw_start := Time.get_ticks_usec()
 		RenderingServer.force_draw(false, 0.0)
 		RenderingServer.force_sync()
+		_weather_fx.prepare_draw(false)
 		# Includes rendering and synchronization. This is not isolated GPU compile time.
 		var covered_draw_ms := (Time.get_ticks_usec() - draw_start) / 1000.0
 		rep.shader_warmup["covered_draw_ms"] = covered_draw_ms

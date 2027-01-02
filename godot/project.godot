@@ -49,6 +49,8 @@ theme/default_font_generate_mipmaps=true
 
 rendering/soft_particles=true
 weather/blizzard_terrain="art/terrain/tsnow_car15"
+weather/sunbeam_owner="CloudBreakSunbeam"
+weather/sunbeam_attachment="CloudBreakRays"
 weather/blizzard_side="Angmar"
 weather/blizzard_sound="Amb_WindCold1"
 weather/blizzard_replaced_sound="ThunderStrikesStereo"
@@ -72,11 +74,39 @@ wfx_ripples={
 "type": "float",
 "value": 0.0
 }
+storm_previous={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+storm_older={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 storm_axis={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
 storm_clock={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+light_axis={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+light_clock={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+sunbeam_origin_dark={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+sunbeam_axis={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+sunbeam_clock={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
