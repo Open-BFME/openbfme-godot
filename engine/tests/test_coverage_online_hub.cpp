@@ -887,3 +887,27 @@ TEST_CASE("coverage1: Stats page lifecycle and game-record refresh remain synthe
 	CHECK(f.hub().stats() == nullptr);
 	f.hub().recordsChanged();
 }
+
+TEST_CASE("online: a matched room the host started before this player's own choices arrived is no failure: the START follows")
+{
+	HubFx f;
+	openRoom(f, false);
+	const auto slot = f.lobbyRequest("POST", "/v1/games/0000000000000001/slot");
+	REQUIRE(slot.id);
+	f.client.deliver(slot.id, 409, R"({"v":1,"error":"started","message":"the game has started"})", "");
+	bool refused = false;
+	for (const auto &e : f.client.takeEvents())
+	{
+		if (e.kind == OnlineLobbyClient::Event::Refused)
+		{
+			refused = f.hub().lobbyEvent(e);
+		}
+	}
+	CHECK(refused);
+	CHECK(f.hub().roomPhase() == "in_room");
+	CHECK(f.hub().lobbyEvent(lobbyEvent(OnlineLobbyClient::Event::Refused, "ready", "started")));
+	CHECK(f.hub().roomPhase() == "in_room");
+	// another refusal ends the room as before
+	CHECK(f.hub().lobbyEvent(lobbyEvent(OnlineLobbyClient::Event::Refused, "ready", "denied", u"no")));
+	CHECK(f.hub().roomPhase() == "failed");
+}
