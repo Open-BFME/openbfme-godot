@@ -77,6 +77,8 @@ func _run() -> void:
 
 	ObjectShadows.configure(sun, lighting, 4)
 	_check(sun.shadow_enabled, "LOD 4 enables directional shadows")
+	_check(sun.directional_shadow_max_distance == 1750.0, "LOD 4 pins directional_shadow_max_distance below retail farPlane (1800) to prevent cascade wobble")
+	_check(sun.directional_shadow_fade_start == 0.875, "LOD 4 sets directional_shadow_fade_start to 0.875")
 	_check(float(ClassDB.class_call_static("W3DInstancer", "get_shadow_pose_margin")) == 800.0, "LOD 4 sets shadow_pose_margin to 800.0")
 
 	ObjectShadows.configure(sun, {"shadow_color": 0x405060, "direction": Vector3.ZERO}, 3)

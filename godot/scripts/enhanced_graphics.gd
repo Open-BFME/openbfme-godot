@@ -51,6 +51,8 @@ var _saved_sun_blur := 1.0
 var _saved_split1 := 0.1
 var _saved_split2 := 0.2
 var _saved_split3 := 0.5
+var _saved_max_dist := 1750.0
+var _saved_fade_start := 0.875
 var _sky_res: Sky
 var _sky_mat: ProceduralSkyMaterial
 
@@ -88,7 +90,7 @@ static func apply_environment(env: Environment, enhanced: bool, quality: float =
 		env.ssao_enabled = med
 		if env.ssao_enabled:
 			RenderingServer.environment_set_ssao_quality(
-				RenderingServer.ENV_SSAO_QUALITY_LOW, true, 0.5, 1, 50.0, 200.0
+				RenderingServer.ENV_SSAO_QUALITY_LOW, true, 0.5, 1, 550.0, 1100.0
 			)
 			env.ssao_radius = 16.0
 			env.ssao_intensity = 2.0
@@ -210,6 +212,8 @@ func _capture_original_sun() -> void:
 		_saved_split1 = _sun.directional_shadow_split_1
 		_saved_split2 = _sun.directional_shadow_split_2
 		_saved_split3 = _sun.directional_shadow_split_3
+		_saved_max_dist = _sun.directional_shadow_max_distance
+		_saved_fade_start = _sun.directional_shadow_fade_start
 
 
 func _extract_sun(lighting: Dictionary) -> void:
@@ -330,14 +334,17 @@ func _apply_sky_and_sun(night: float) -> void:
 				RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
 				RenderingServer.positional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 			_sun.directional_shadow_blend_splits = true
-			# Tightened shadow cascade splits around the RTS tactical camera deliver 4096-class sharpness at 2048 cost!
-			_sun.directional_shadow_split_1 = 0.065
-			_sun.directional_shadow_split_2 = 0.18
-			_sun.directional_shadow_split_3 = 0.44
+			# Keep shadow span strictly below retail camera.far (1800) so zoom/hill far-plane shifts never
+			# resize cascades or break texel snapping, and place the 4 splits across actual RTS ground depths.
+			_sun.directional_shadow_max_distance = 1750.0
+			_sun.directional_shadow_fade_start = 0.875
+			_sun.directional_shadow_split_1 = 0.16
+			_sun.directional_shadow_split_2 = 0.34
+			_sun.directional_shadow_split_3 = 0.62
 			_sun.shadow_bias = 0.025
 			_sun.shadow_normal_bias = 0.42
-			_sun.shadow_blur = 1.20
-			_sun.light_angular_distance = 0.20
+			_sun.shadow_blur = 1.15
+			_sun.light_angular_distance = 0.0
 
 
 func _restore_sun() -> void:
@@ -352,6 +359,8 @@ func _restore_sun() -> void:
 	_sun.directional_shadow_split_1 = _saved_split1
 	_sun.directional_shadow_split_2 = _saved_split2
 	_sun.directional_shadow_split_3 = _saved_split3
+	_sun.directional_shadow_max_distance = _saved_max_dist
+	_sun.directional_shadow_fade_start = _saved_fade_start
 
 
 func _live() -> bool:

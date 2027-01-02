@@ -75,5 +75,27 @@ func _run() -> void:
 			push_error("water normal mode %d: %s expected %s" % [mode, actual, expected[mode]])
 			quit(1)
 			return
-	print("PASS: BumpSpecular, PCA and PCA_U fixed-input GPU normals")
+	# Exact wrap-boundary check: count=30 at scaled=30.0 and 60.0 must wrap to frame 0, never out-of-bounds
+	# frame 30 (float mod(30.0, 30.0) can evaluate to 30.0 on GPUs via reciprocal rounding, flipping the normal).
+	var coeff30 := Image.create(30, 10, false, Image.FORMAT_RGBAF)
+	for f in 30:
+		for row in rows.size():
+			coeff30.set_pixel(f, row, rows[row])
+	var coeff30_tex := ImageTexture.create_from_image(coeff30)
+	for scaled_val in [30.0, 60.0, 90.0]:
+		var wrap_shader := Shader.new()
+		wrap_shader.code = shader.code.replace("TIME * pca_frame_rate", "%.1f" % scaled_val)
+		material.shader = wrap_shader
+		material.set_shader_parameter("pca_coefficients", coeff30_tex)
+		material.set_shader_parameter("pca_mode", 2)
+		for frame in 3:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		var wp := viewport.get_texture().get_image().get_pixel(32, 32)
+		var wa := Vector3(wp.r, wp.g, wp.b) * 2.0 - Vector3.ONE
+		if wa.distance_to(expected[2]) >= 0.025: # tolerance: 8-bit render-target quantization matching the loop above
+			push_error("water PCA wrap at scaled=%.1f: %s expected %s" % [scaled_val, wa, expected[2]])
+			quit(1)
+			return
+	print("PASS: BumpSpecular, PCA and PCA_U fixed-input GPU normals (including count=30 wrap)")
 	quit(0)
