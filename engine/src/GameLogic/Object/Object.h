@@ -298,7 +298,12 @@ public:
 		{
 			onConstructionStatusChanged();
 		}
+		if (!was && set && bit == OBJECT_STATUS_REPULSOR)
+		{
+			onRepulsorStatusSet();
+		}
 	}
+	void onRepulsorStatusSet(); ///< RW 0x68D48A .. 0x68D4AD: the RepulsorHelper, when the object has one, ends the status 2 seconds later
 	// lane DECOMP-1: RW 0x694569 (BFME2 decomp ObjectConditionAndPassengerWeaponSet.cpp Object::rva00293D3B, tier B same-shape; RW 0x748650 wraps it for one
 	// bit): the object's horde (RW 0x693A1A(0)) changes the bit on every member of its horde interface's list (RW 0x68C866 slot 0x108, list order), then on
 	// itself; a horde without that interface changes nothing; an object outside a horde changes its own. Object + 0x475 (set by the destructor, RW 0x69A7B6)

@@ -16,8 +16,8 @@
 // (the tag strings are at RW 0xC12340, 0xC12324, 0xC12308, 0xC122EC, 0xC122D0, 0xC122B0, 0xC12290; the ZH helpers StatusDamage, Subdual
 // and TempWeaponBonus do not exist in RotWK).
 //
-// Stop S-141: what each helper DOES (the special model condition timer, health recovery, repulsion, defection, guarding, weapon status
-// and firing tracker logic) is not ported. A helper here is an ObjectHelperShell: constructed in the retail order and filed in the
+// Stop S-141: SMCHelper.h, RepulsorHelper.h, WeaponStatusHelper.h and FiringTrackerHelper.h act; what the others DO (health recovery, defection and
+// guarding) is not ported. Such a helper is an ObjectHelperShell: constructed in the retail order and filed in the
 // scheduler's sleeping vector exactly like the retail helper, it does nothing when run (it is never woken: nothing here wakes it),
 // and it is counted by name in GameLogic::report() so no object silently lacks one.
 

@@ -896,6 +896,12 @@ void ActiveBody::attemptDamage(DamageInfo &info)
 	}
 	// (19) doDamageFX (RW 0x8C2F02, lane FX-2)
 	doDamageFX(info);
+	// RW 0x8C4747 .. 0x8C4767: a hurt civilian frightens the others (GameLogic/AI/AIRepulsors.h)
+	static const int kCanBeRepulsed = ObjectTemplateInfoBuilder::kindOfIndex("CAN_BE_REPULSED");
+	if (logic.settings().enableRepulsors && kCanBeRepulsed >= 0 && obj.isKindOf((unsigned)kCanBeRepulsed))
+	{
+		obj.setStatus(OBJECT_STATUS_REPULSOR, true);
+	}
 	if (clipped)
 	{
 		startBurningDeath(hordeHelper);

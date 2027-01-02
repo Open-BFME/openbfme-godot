@@ -82,6 +82,7 @@ class AIPanicState : public AIState
 {
 public:
 	AIPanicState(AIStateMachine &m, bool cower);
+	AIPanicState(AIStateMachine &m, const char *name) : AIState(m, name), m_cower(false) {}
 	StateReturnType onEnter() override;
 	StateReturnType update() override;
 	void onExit(StateExitType status) override;
@@ -90,6 +91,9 @@ public:
 	void xfer(class Xfer &x) override; // lane SAVE-4c (AIEmotionStates.cpp)
 	bool hasPersistentCrc() const override { return true; } // lane UBER-2C
 	void onTemporaryStateEnded() override; // RW 0x740C97 (vtables 0xC28BE0 / 0xC28C28 slot 0x1C)
+
+protected:
+	virtual Object *panicSource(); ///< whom to run from: the machine's goal object (RW 0x8DBACE)
 
 private:
 	bool m_cower;

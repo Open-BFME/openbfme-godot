@@ -3,6 +3,7 @@
 // See GameLogic/AI/AIWaypointPath.h.
 
 #include "GameLogic/AI/AIWaypointPath.h"
+#include "GameLogic/AI/AIRepulsors.h"
 
 #include "Common/StateHash.h"
 #include "Common/Team.h"
@@ -26,16 +27,6 @@
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include <cmath>
-
-namespace
-{
-// S-7581: noted when AIWanderState reaches the repulsor scan it does not port (RW 0x74BBCA .. 0x74BC06)
-const char *const kStopWanderRepulsor = "[S-7581] AIWanderState: the repulsor scan (AI::findClosestRepulsor RW 0x6FF3A2) and the flee to AIRunAwayPanicState (state 0x28) are not ported; a CAN_BE_REPULSED wanderer keeps wandering";
-// S-7581: noted when AIWanderState fails (no or an absent waypoint, a goal it cannot move to) and the machine takes the registered
-// substitution: retail's failure state 0x28 (AIRunAwayPanicState, RW 0x753E1F) is not ported, the port goes to AI_PANIC 0x14 (AIUpdate.cpp)
-const char *const kStopWanderFailure = "[S-7581] AIWanderState: a failed wander goes to AI_PANIC (0x14) instead of AIRunAwayPanicState (state 0x28, RW 0x753E1F), which is not ported";
-const char *const kStopWanderInPlaceRepulsor = "[S-7581] AIWanderInPlaceState: the repulsor scan (AI::findClosestRepulsor RW 0x6FF3A2) and the flee to state 0x28 are not ported; a CAN_BE_REPULSED unit keeps wandering in place";
-} // namespace
 
 const char *waypointPathStopLine()
 {
@@ -375,7 +366,6 @@ StateReturnType AIWanderState::onEnter()
 	m_current = m_goalWaypoint;
 	if (m_current < 0)
 	{
-		owner().logic().noteStop(kStopWanderFailure);
 		return STATE_FAILURE;
 	}
 	applyWanderOffset(0x2954, 0x2955);
@@ -383,10 +373,6 @@ StateReturnType AIWanderState::onEnter()
 	m_waitFrames = (int)((std::uint32_t)owner().getID() & 7u) + 10; // RW 0x750C49 .. 0x750C5C
 	const StateReturnType ret = startMove();
 	ai().setPathExtraDistance(calcExtraPathDistance()); // RW 0x750C6F -> 0x6631AE
-	if (ret == STATE_FAILURE)
-	{
-		owner().logic().noteStop(kStopWanderFailure);
-	}
 	return ret;
 }
 
@@ -400,7 +386,6 @@ StateReturnType AIWanderState::update()
 	}
 	if (!m_move)
 	{
-		owner().logic().noteStop(kStopWanderFailure);
 		return STATE_FAILURE;
 	}
 	const StateReturnType moved = m_move->update(); // RW 0x74BBC3
@@ -410,9 +395,10 @@ StateReturnType AIWanderState::update()
 		if (--m_timer < 0)
 		{
 			m_timer = m_waitFrames;
-			// RW 0x74BBCA .. 0x74BC06: AI::findClosestRepulsor (RW 0x6FF3A2) and the flee to AIRunAwayPanicState (state 0x28) are not ported:
-			// the scan is skipped and reported when it is reached (S-7581)
-			owner().logic().noteStop(kStopWanderRepulsor);
+			if (seesRepulsor(ai())) // RW 0x74BBE2 .. 0x74BC06
+			{
+				return STATE_FAILURE; // state 0x28
+			}
 		}
 	}
 	if (moved != STATE_CONTINUE)
@@ -431,7 +417,6 @@ StateReturnType AIWanderState::update()
 		const StateReturnType r = startMove();
 		if (r == STATE_FAILURE)
 		{
-			owner().logic().noteStop(kStopWanderFailure);
 			return STATE_FAILURE;
 		}
 		return STATE_CONTINUE;
@@ -563,9 +548,10 @@ StateReturnType AIWanderInPlaceState::update()
 		if (--m_timer < 0)
 		{
 			m_timer = m_waitFrames;
-			// RW 0x750DC1 .. 0x750DDB: AI::findClosestRepulsor (RW 0x6FF3A2) within the vision range, failure (-> state 0x28) when it finds one. Not
-			// ported: the scan is skipped and reported (S-7581)
-			owner().logic().noteStop(kStopWanderInPlaceRepulsor);
+			if (seesRepulsor(ai())) // RW 0x750DC1 .. 0x750DDB
+			{
+				return STATE_FAILURE; // state 0x28
+			}
 		}
 	}
 	if (moved != STATE_CONTINUE)
