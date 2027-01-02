@@ -12,7 +12,6 @@
 #include "GameLogic/AI/AICommands.h"
 #include "GameLogic/Construction.h"
 #include "GameLogic/GameLogic.h"
-#include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/ConstructionModules.h"
 #include "GameLogic/Module/DozerAIUpdate.h"
 #include "GameLogic/Module/HordeWorkerAIUpdate.h"
@@ -236,18 +235,8 @@ bool BuildCommands::dozerCancel(GameLogic &logic, const GameMessage &m)
 	{
 		issuer->depositMoney((std::uint32_t)refund, true);
 	}
-	// the plot that held it is free again
-	if (Object *plot = logic.findObjectByID(obj->getProducerID()))
-	{
-		if (CastleMemberBehavior *member = dynamic_cast<CastleMemberBehavior *>(plot->findModule("CastleMemberBehavior")))
-		{
-			if (member->occupantId() == obj->getID())
-			{
-				member->setOccupantId(INVALID_ID);
-				Construction::setModelConditions(*plot, { "CONSTRUCTION_COMPLETE" }, {});
-			}
-		}
-	}
+	// the case does not touch the plot that held it (RW 0x77B1A0 .. 0x77B2C0): the plot's update frees it, shown and selectable again, once its occupant is gone
+	// (FoundationAIUpdate::update, RW 0x8585EC .. 0x85860C)
 	obj->removeFromPlayerCommandPoints();
 	logic.destroyObject(obj);
 	// a dozer working on it stops (lane BUILD-3: after the destruction, so a dozer whose structure was not placed yet does not refund it a second time)
