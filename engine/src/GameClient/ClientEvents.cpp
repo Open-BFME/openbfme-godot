@@ -6,6 +6,7 @@
 #include "GameClient/ClientEvents.h"
 #include "GameClient/InGameHeroSelect.h"
 #include "GameClient/LogicSnapshot.h"
+#include "GameLogic/AI/AIHunt.h"
 #include "GameLogic/Module/AIUpdate.h"
 
 #include "Common/Player.h"
@@ -533,6 +534,12 @@ void ClientEventRecorder::resolveMemberWalks(const LogicSnapshot &snapshot)
 	static const int hordeBit = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
 	// Capture flags have gameplay callbacks on flush. Never add a flush for one.
 	static const int captureBit = ObjectTemplateInfoBuilder::kindOfIndex("CAPTUREFLAG");
+	// an attack order is being carried out. AIUpdateInterface::isAttacking is the simulation's question (RW 0x662B3C), which a guard answers with yes
+	const auto attacking = [](const AIUpdateInterface &ai) {
+		const unsigned id = ai.currentStateId();
+		return id == (unsigned)AI_ATTACK_OBJECT || id == (unsigned)AI_FORCE_ATTACK_OBJECT || id == (unsigned)AI_ATTACK_POSITION || id == (unsigned)AI_ATTACK_SQUAD ||
+			(id == (unsigned)AI_FOLLOW_PATH_AS_TEAM_ATTACK && ai.isStateActive());
+	};
 	const auto waiting = [&](const Object &member) {
 		const ObjectSnapshot *s = snapshot.find(member.getID());
 		const Object *horde = member.getContainedBy();
@@ -541,13 +548,13 @@ void ClientEventRecorder::resolveMemberWalks(const LogicSnapshot &snapshot)
 			(captureBit >= 0 && member.isKindOf((unsigned)captureBit))) return false;
 		const auto *ai = member.getAIUpdateInterface();
 		const auto *owner = horde->getAIUpdateInterface();
-		if (!ai || !owner || ai->isAttacking() || ai->attackMoveActive() || ai->mover().path()) return false;
+		if (!ai || !owner || attacking(*ai) || ai->attackMoveActive() || ai->mover().path()) return false;
 		// An assault can reissue an explicit melee position every tick.
 		// Keep idle explicit poses and turn-in-place animations intact.
 		const bool unchanged = s->lastMovedFrame != snapshot.frame;
-		if (ai->mover().goalType() == AIGOAL_EXPLICIT) return unchanged && owner->isAttacking();
+		if (ai->mover().goalType() == AIGOAL_EXPLICIT) return unchanged && attacking(*owner);
 		if (ai->mover().goalType() != AIGOAL_EXPLICIT_WITH_PATH || owner->attackMoveActive()) return false;
-		if (owner->isAttacking()) return unchanged && !ai->isMoving();
+		if (attacking(*owner)) return unchanged && !ai->isMoving();
 		// isMoving can reflect a goal and lastMovedFrame also counts
 		// turns. For a formation slot, only a step across the ground
 		// warrants playing the walk cycle.
@@ -616,6 +623,12 @@ std::vector<ClientEvent> ClientEventRecorder::take(bool endOfFrame)
 	}
 	std::vector<ClientEvent> out;
 	out.swap(m_events);
+	if (m_logic.uber())
+	{
+		// lane UBER-MT (Enhanced only: memory, not state): the next batch is about as long; a big battle's tens of thousands of events moved a dozen times
+		// while their vector grew
+		m_events.reserve(std::min(out.size() + out.size() / 8, kReservedEvents));
+	}
 	return out;
 }
 

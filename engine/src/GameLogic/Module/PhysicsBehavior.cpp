@@ -686,7 +686,7 @@ void PhysicsBehavior::crc(StateHasher &h) const
 
 
 // RW 0x4B3D8D Object::relativeAngle2D (x87 under PC24 for the offset and its length, SSE for the unit offset and the dot product, MSVCR71 acos (RW 0x42F4F0,
-// stop S-167: SimMath::acosDet stands in), the sign of the cross product)
+// SimMath::acosDet), the sign of the cross product)
 float ObjectKnockback::relativeAngle2D(const Object &obj, const Coord3D &point)
 {
 	const Coord3D &p = *obj.getPosition();

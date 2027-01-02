@@ -22,6 +22,16 @@ using namespace pathtest;
 
 namespace
 {
+class AiMoveTestObject : public TestObject
+{
+public:
+	bool getAILocomotorInfo(PathfindLocomotorInfo &out) const override
+	{
+		out.validSurfaces = LOCOMOTORSURFACE_GROUND;
+		return true;
+	}
+};
+
 struct LocoFixture
 {
 	initest::Fixture fx;
@@ -102,7 +112,7 @@ struct Sim;
 struct Unit : AIMoveHost
 {
 	Sim *sim;
-	TestObject obj;
+	AiMoveTestObject obj;
 	LocoHostMock lh;
 	// lane BUMP-1: every model condition change the mover asks for (declared before `ai`: the mover's destructor still asks)
 	std::vector<std::pair<std::string, bool>> conditions;
@@ -1151,6 +1161,11 @@ TEST_CASE("backlog5: the start's movement check has the mode flags 0 (RW 0x6FD8D
 		const Coord3D from = a.obj.pos, goal{ 605.0f, 405.0f, 0.0f };
 		bool partial = false;
 		std::unique_ptr<Path> p(sim.pf->findPathWithoutCorridor(&a.obj, groundLoco(), &from, &goal, &partial));
+		if (enemyOnStart)
+		{
+			CHECK(p == nullptr); // RW 0x6EF3C3 rejects the occupied closest cell after the flags-0 start check
+			continue;
+		}
 		REQUIRE(p != nullptr);
 		CHECK(partial);
 		CHECK(p->nodeCount() == 1);
@@ -1199,33 +1214,31 @@ bool hasLine(const std::vector<std::string> &lines, const char *exact)
 }
 } // namespace
 
-TEST_CASE("backlog5: S-163 remains reported while retail exit-production consumes its straight-path flag")
+TEST_CASE("pathfind: a large-rectangle search offsets its goal by the stored heading (RW 0x6FD1FE)")
 {
-	// S-163: a LARGE_RECTANGLE_PATHFIND unit's search raises the line and does not offset its goal (the path ends in the goal's cell)
+	// With no goal slot yet, the angle is zero; the search aims 20 units west, behind the goal along angle + pi.
 	{
 		Sim sim(40, 20);
 		sim.build();
 		Unit &u = sim.add(2, 55.0f, 105.0f);
 		u.obj.kinds.insert(PK_LARGE_RECTANGLE_PATHFIND);
+		sim.mw->processQueues(); // RW 0x6F2364 sets the logical extent before path searches
 		const Coord3D from = u.obj.pos, goal{ 305.0f, 105.0f, 0.0f };
 		std::unique_ptr<Path> p(sim.pf->findPathWithoutCorridor(&u.obj, groundLoco(), &from, &goal, nullptr));
 		REQUIRE(p != nullptr);
-		CHECK(p->getLastNode()->getPosition()->x == 305.0f);
+		CHECK(p->getLastNode()->getPosition()->x == 285.0f);
 		CHECK(p->getLastNode()->getPosition()->y == 105.0f);
-		CHECK(hasLine(sim.pf->stops(),
-			"S-163 the LARGE_RECTANGLE_PATHFIND goal offset of internalFindPath (RW 0x6FD1FE .. 0x6FD29D: 20 behind the goal along the goal slot's angle + pi, the goal itself as "
-			"the fallback, RW 0x6FD2CD / 0x6FD3F8) is read but not applied: it was ported and a horde ordered north while facing east ended 20 west of its goal, because the goal slot's "
-			"angle is renewed only by the group move (test_move_horde: the final position and the 90 degree reform; test_camp1_missions moved too); the next step is S-166's: port the "
-			"binary-backed callers of the angle update RW 0x68B3CF, not a refresh on every direct order"));
+		for (const std::string &line : sim.pf->stops())
+		{
+			CHECK(line.find("LARGE_RECTANGLE_PATHFIND goal offset") == std::string::npos);
+		}
 		Sim ordinary(40, 20);
 		ordinary.build();
 		Unit &o = ordinary.add(2, 55.0f, 105.0f);
+		ordinary.mw->processQueues();
 		std::unique_ptr<Path> q(ordinary.pf->findPathWithoutCorridor(&o.obj, groundLoco(), &from, &goal, nullptr));
 		REQUIRE(q != nullptr);
-		for (const std::string &line : ordinary.pf->stops())
-		{
-			CHECK(line.find("goal offset of internalFindPath") == std::string::npos); // an ordinary unit raises nothing
-		}
+		CHECK(q->getLastNode()->getPosition()->x == 305.0f);
 	}
 	// RW 0x666036: state 7 takes one unconditional quick path, then ordinary searches.
 	for (int state : { 1, 7 })
@@ -1238,6 +1251,7 @@ TEST_CASE("backlog5: S-163 remains reported while retail exit-production consume
 		}
 		sim.build();
 		Unit &a = sim.add(2, 205.0f, 105.0f);
+		sim.mw->processQueues();
 		a.stateIdValue = state;
 		a.obj.throughUnits = true;
 		REQUIRE(a.ai->computePath(Coord3D{ 405.0f, 105.0f, 0.0f }));
@@ -1261,6 +1275,7 @@ TEST_CASE("backlog5: S-163 remains reported while retail exit-production consume
 		Unit &horde = sim.add(3, 105.0f, 255.0f);
 		horde.obj.kinds.insert(PK_HORDE);
 		Unit &a = sim.add(2, 205.0f, 105.0f);
+		sim.mw->processQueues();
 		a.container = horde.ai.get();
 		a.stateIdValue = 7;
 		a.obj.throughUnits = true;
@@ -1284,6 +1299,7 @@ TEST_CASE("backlog5: S-163 remains reported while retail exit-production consume
 		Sim sim(60, 40);
 		sim.build();
 		Unit &a = sim.add(2, 55.0f, 135.0f);
+		sim.mw->processQueues();
 		std::unique_ptr<Path> original(detourPath());
 		std::unique_ptr<Path> patch(sim.pf->patchPath(&a.obj, groundLoco(), original.get(), true));
 		REQUIRE(patch != nullptr);

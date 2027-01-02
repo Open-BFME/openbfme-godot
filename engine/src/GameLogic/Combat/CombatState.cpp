@@ -82,6 +82,11 @@ BezierProjectileBehavior *flyingBezier(Object &o)
 
 void CombatState::noteFlyingProjectile(std::uint32_t objectId)
 {
+	if (!m_logic.uber())
+	{
+		m_flyingValid = false; // the collision manager meets it; the list is made from the objects when the game changes to the Uber profile
+		return;
+	}
 	const std::vector<std::uint32_t>::iterator it = std::lower_bound(m_flying.begin(), m_flying.end(), objectId);
 	if (it == m_flying.end() || *it != objectId)
 	{
@@ -94,7 +99,7 @@ void CombatState::noteFlyingProjectile(std::uint32_t objectId)
 // both ways (RW 0xB6D060). A BezierProjectileBehavior's collide interface (RW vtable 0xC585C8, slot 0 RW 0x85E52B) asks canCollideWith (RW 0x85EF6A) and hands an
 // accepted contact to handleCollision (RW 0x85FDB7; BFME2 decomp BezierProjectileBehavior.cpp rva0045B4C0 / rva0045BF06 / rva0045CD6E).
 // INFERENCE (stop S-780): the pairs of a flying projectile are the objects ThePartitionManager returns within its bounding sphere (distance type 3) whose shapes
-// overlap (RW 0xAD2CE0, NotifyCrushModules::geometriesOverlap), met in id order; retail's broad phase and its contact table order were not ported. Lane SIEGE-1 read
+// overlap (RW 0xAD2CE0, NotifyCrushModules::geometriesOverlap), met in id order (Enhanced mode only; Original mode: CollisionManager.h). Lane SIEGE-1 read
 // the contact test (vslot 0x20 = RW 0x68C7B2): it runs from the pair's lower ObjectID's side with each object's own GeometryInfo (see the test below). Only the
 // projectile's side of a contact is dispatched here: a flying unit (a thrown or leaping infantry template) already meets the AI units through
 // AIWorld's pass, and the other object's collide modules are not called for a projectile (a ported module reacting to one: none that changes a 2.01 fight is known).
@@ -267,7 +272,7 @@ std::vector<std::string> CombatState::stops()
 {
 	return {
 		"[S-320] weapon sets: the object's weapon set is the best WeaponSet block for its WeaponSet conditions (RW 0x73D89F) with a Weapon per slot (WEAPON-1 timing code); "
-		"GameData's global WeaponBonus set, the drawable's barrel count (1 barrel), the garrison range scale, the box-to-box distance of RW 0x68F430 (a box counts as its bounding circle), the "
+		"GameData's global WeaponBonus set, the drawable's barrel count (1 barrel), the garrison range scale, the "
 		"target pitch test (the WeaponStatusHelper and the FiringTrackerHelper are ported, lanes PROJ-2 / FIRINGTRACKER-1) are not available; a weapon that needs them answers as "
 		"if they were neutral",
 		"[S-321] delivery: DamageNugget is delivered (radius damage scans the object list in list order, RW's partition order is implementation defined; its area shape is the partition's own distance type, RW 0x90DF35 .. 0x90DF77 = table 0xDBDAF8: CylinderAOE the 2D bounding circle, else the 3D bounding sphere, or the geometry overlap from radius 10); a weapon with a ProjectileNugget launches a projectile "
@@ -277,19 +282,18 @@ std::vector<std::string> CombatState::stops()
 		"StructureBody (an extra EMPTY table 0xC84858), InactiveBody, RespawnBody, DelayedDeathBody and SymbioticStructuresBody run since COMBAT-2 (S-340, S-343)",
 		"[S-323] kill credit: Object::scoreTheKill (RW 0x6955BC) skips a victim with KindOf IGNORED_IN_GUI (0x695661), requires an enemy of another owner (0x6956E8..0x6956F7) and then pays the bounty through Economy::awardBounty (call 0x695743 -> 0x6AC06F); the victim's playable-side test (0x69574F) comes after the bounty in RW and only gates skill points, so it is not applied to the bounty; the score keeper, the skill points, the experience tracker, the academy statistics and the EVA of a lost unit are other lanes'",
 		"[S-324] death: SlowDeathBehavior is RotWK's (lane COMBAT-4): the roulette RW 0x861712 (GameLogicRandomValue(0, total - 1) at line 0x32F, the overkill probability RW 0x860608), beginSlowDeath RW 0x860E93 (DeathFlags' statuses and model conditions with DYING, the sink / destruction / midpoint draws at lines 0x1A5 / 0x1A6 / 0x1AB, DoNotRandomizeMidpoint, DecayBeginTime, the FadeDelay frame, FlingForce: the body thrown by RW 0x860664, EXPLODED_FLAILING, its timers held while it flies) and the update RW 0x860B39 (EXPLODED_BOUNCING on landing, the HIT_GROUND phase, SINKING, DISABLED_HELD, z - SinkRate and 5.7 more above the terrain, MIDPOINT, FINAL and the destruction, DECAY); the phase OCL runs (lane SPELL-2: RW 0x860A46, S-530); the Weapon phase effect fires the temporary weapon (lane DECOMP-1, RW 0x860A8C); NOT ported: the drawable's fade and shadow (client), the LOD death scale (1.0 at every 2.01 GameLOD level) and its rescale, the HULK quick death (needs the script hulk lifetime override, never set), a slaved update's notice on a fling; DestroyDie and KeepObjectDie act; FXListDie, CreateObjectDie and every other die module have no runtime",
-		"[S-325] attack machine: AIAttackState and its sub machine (Pursue 0x64, Approach 0x65, Aim 0x66, Fire 0x67, WaitUntilFinishedFiring 0x68) are the B1 ids and transitions (RW's own ids were not read); "
-		"the transition conditions (weapon range test, victim death) are inference; no turrets, a stealthed and undetected victim ends the attack state (lane STEALTH-1, inference of the RW sub-state), no garrison fire points, no combo locomotors, no attack position / area / squad, no retaliation"
-		"; lane SPELL-3 (review r3): the Aim and Fire states of an attack on an object carry RotWK's cannotPossiblyAttackObject (RW 0x741798, the B1 condition lists): an owner Object::isAbleToAttack refuses (NO_ATTACK, the condition 0x81, UNDER_CONSTRUCTION, SOLD) leaves the machine with failure, an ordered attack included; its getAbleToAttackSpecificObject half (RW 0x68D6A6 with the AI's last command source) and the B1 conditions to Pursue are not ported, and the horde and melee machines have no conditions",
+		"[S-325] attack machine: the sub machines of AIAttackState (RW 0x7486FD / 0x7452CE, AI/AIAttackApproach.h), their conditions and the ability to attack (RW 0x68D6A6 / 0x6C9147 / 0x6C8652, "
+		"Combat/AttackAbility.cpp) are RotWK's and BFME2 1.06's; not ported: the firing member a contested building picks (contain slot 0xDC), the BRIDGE two-point distance (RW 0x67D7EC), the attack offset of AI vslot 0x200, "
+		"the AI byte + 0x3CC, command 0x39 (state 0x2E), and the conditions of the horde and melee machines",
 		"[S-326] acquisition (lane TARGET-1): RotWK's mood scan getNextMoodTarget (RW 0x66844A) with its cadence (AI + 0x21C, the one-off random offset AI + 0x3BC, "
 		"resetNextMoodCheckTime RW 0x662DD9 on idle entry) and the target search AI::findClosestEnemy (RW 0x7006D7: the partition filters, the AttackPriority table "
 		"score with the combat chain, pathability, the horde adjustment RW 0x68D30E, the line of sight filter RW 0x6616AC: lane LOS-1) run for the idle, attack-move, guard, "
 		"hunt, turret and giant bird scans; not ported: the friendly-fire crowd query (distance type 4, S-1020), the player's stop flag AI + 0x3CC "
-		"and its retaliation branch, the firing tracker's take-once target (Object + 0x248 + 0x38), the contained structure's apparent player, the attack-moving "
-		"skirmish AI filter (state 0x21, S-328), the script attack priority actions and the team prototype's priority override (S-1180); the melee re-acquire (state 0xE5) still uses the port's TargetFinder",
+		"and its retaliation branch, the contained structure's apparent player, the script attack priority actions and the team prototype's priority override (S-1180); the melee re-acquire (state 0xE5) still uses the port's TargetFinder",
 		"[S-327] horde combat: the horde object runs the melee approach and wait states (B1 ids 0xC8..0xCC) and its members attack through their own attack machine; HordeMeleeAmoeba's cell search is "
 		"approximated by every member attacking the nearest enemy member in reach or walking toward it; the readiness rule, RanksToReleaseWhenAttacking, back-up and the banner carrier are not ported (the crush is lane HORDE-2's: S-580, S-583); the melee wait state's gates are RotWK's "
 		"(lane FLEECHASE-1: a fleeing or stealthed victim fails, the 40 / 60 siege tower reach, setMeleeTargetID at onEnter / onExit, RW 0x74697A / 0x74ACAD / 0x746C2A)",
-		"[S-328] attack commands: MSG_DO_ATTACK_OBJECT, MSG_DO_FORCE_ATTACK_OBJECT and MSG_DO_ATTACKMOVETO (as attack-move: the group attacks what it meets, then continues) reach the group of the "
+		"[S-328] attack commands: MSG_DO_ATTACK_OBJECT, MSG_DO_FORCE_ATTACK_OBJECT and MSG_DO_ATTACKMOVETO (the attack-move state 0x21, AI/AIAttackMove.h, without the AI's crate pickup: S-1189) reach the group of the "
 		"selection; attack ground, guard, hunt and the weapon fire commands are not executed",
 	};
 }

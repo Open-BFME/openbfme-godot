@@ -32,6 +32,8 @@
 #include <utility>
 #include <vector>
 
+class Radar;
+
 // SMOOTH-1 (S-810): the manager lives on the render side. It no longer implements ObjectClientHooks: the simulation's calls are recorded as ordered
 // ClientEvents (GameClient/ClientEvents.h) and applied here in sequence, exactly once (applyEvents); the poses come from a completed frame's snapshot
 // (syncTransforms). It never touches an Object.
@@ -61,8 +63,9 @@ public:
 	void dropWaitingTints() { m_waitingTints.clear(); } ///< a loaded snapshot: the ids name other objects
 	void flashDrawable(ObjectID object, int count, std::uint32_t color); ///< lane TINT-1: Drawable::setFlash on the object's drawable (none: nothing, RW 0x7BC035)
 	// RW 0x71D18F: the ControlBar's DRAWABLE_ONLY marker has no simulation object (and is not saved).
-	// Client modules require logic-owner resolution; this entry point reports them as unsupported instead of dropping them.
-	Drawable *createClientDrawable(const ThingTemplate &tt);
+	// Client modules require resolution; without the factory this entry point reports them as unsupported instead of dropping them. With it (the logic held:
+	// ModuleFactory::findClientModule) the drawable has them, and its maker gives them their client updates.
+	Drawable *createClientDrawable(const ThingTemplate &tt, const ModuleFactory *modules = nullptr);
 	void destroyClientDrawable(DrawableID id);
 	size_t dependencyUpdates() const { return m_dependencyUpdates; } ///< lane COMBAT-4 (RW 0x4BF2D8)
 	size_t liveCount() const { return m_live; }
@@ -84,9 +87,6 @@ public:
 	void setParallelSync(bool on) { m_parallelSync = on; }
 	// below this many slots the parallel part runs as one chunk on the calling thread (default 512; the determinism test sets 0 to cut 64-slot chunks)
 	void setParallelSyncMinimum(size_t slots) { m_parallelSyncMinimum = slots; }
-	// lane PERF-3: fetches the blocks of the drawable `ahead` slots after `i` that a per-drawable loop reads (Common/Prefetch.h), in three steps: the object
-	// at i + 12, its entry array and client modules at i + 8, the draw modules at i + 4 (each step reads only what the previous one fetched)
-	void prefetchAhead(size_t i) const;
 
 	struct Event
 	{
@@ -103,6 +103,9 @@ public:
 	// hides counts as hidden only while that shroud is displayed (ShroudView::displayed)
 	void updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
 		const std::function<void(const std::string &, const Coord3D *)> &reportEva = {});
+
+	// the RadarMarkerClientUpdate modules' client update (RW 0x8CE116 / BFME2 0x8C9CF7) on the HUD's radar
+	void updateRadarMarkers(Radar &radar);
 
 	struct Report
 	{
@@ -155,7 +158,15 @@ private:
 	bool m_parallelSync = true;
 	size_t m_parallelSyncMinimum = 512;
 	std::vector<Drawable::SyncPrep> m_syncScratch; ///< lane PERF-3: syncTransforms' per-slot results of the parallel part (kept: no allocation per frame)
-	std::vector<std::uint8_t> m_advancedScratch;   ///< lane PERF-HD: per slot, its animations advanced on the job pool (advance)
+	std::vector<std::uint8_t> m_advancedScratch;   ///< lane PERF-HD: per slot, what the job pool did not finish of advance (AdvanceWork)
+	/// Per slot, what is left for the ordered part of syncTransforms. Most drawables only tell their footstep module that they moved: it is found on the
+	/// job pool, so the ordered part need not go through the drawable for it
+	struct OrderedSync
+	{
+		AnimationSoundClientBehavior *listener = nullptr;
+		bool full = false; ///< more than that: the drawable's own steps
+	};
+	std::vector<OrderedSync> m_orderedScratch;
 	std::vector<std::uint8_t> m_containedScratch;  ///< lane PERF-HD: per slot, its record has a container (found on the job pool before the dependency flags)
 	AnimationSoundModuleManager m_animationSounds; ///< lane AUDIO-4 (before the drawables: their modules leave its lists when they go)
 	ModelConditionAudioLoops m_audioLoops;         ///< before the drawables, as m_animationSounds
@@ -180,6 +191,7 @@ private:
 	bool m_swayStepped = false;              ///< whether m_swayClientFrame is set
 	unsigned m_swayClientFrame = 0;          ///< the client frame of the last sway step (one step per client frame)
 	std::vector<DrawableID> m_pendingEvaAnnounces; ///< Wave 2 (#642): drawables with pending EvaAnnounceClientCreate modules
+	std::vector<DrawableID> m_radarMarkerDrawables; ///< drawables with a RadarMarkerClientUpdate
 	bool m_evaNotResumed = false; ///< a loaded save made such a drawable: S-7780 is to be noted
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)
 	void stepTints(); ///< lane TINT-1: one client frame of every tinted drawable (TintEnvelope.cpp)

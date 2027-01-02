@@ -107,12 +107,10 @@ On Windows and Linux, whichever one you start keeps OpenBFME up to date
 You don't need to download anything: it updates itself and the game.
 The Mac package has the separate update requirements below.
 
-Releases have plain numbers: Alpha 0.4.5, then 0.4.6 and so on; the middle
-number goes up (0.5.0) when a big new feature lands. The launcher has two
-channels: **Stable** (the tested releases, shown as Alpha 0.4.5) and
-**Nightly** (a build of everything merged, published twice a day; it
-may break). Nightly also gets every stable release, and you can switch in
-Settings.
+During alpha (`0.x`), everyone uses the unified **Nightly** channel by default
+(a build of everything merged, published twice a day, which also includes
+numbered milestone releases). Older numbered releases (such as Alpha 0.4.12)
+live on **Stable**, and you can switch channels in Settings at any time.
 
 The menu on the left has **Play** (the installed version, whether it is up to
 date, your games and What's New from the version's release notes), **News**
@@ -809,7 +807,6 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   bar runs out (S-4811).
 
 **In-game interface**
-- Radar: the Ring and beacon markers are missing (S-2451).
 - Hero bar: a Create-a-Hero hero shows its class's icon, not its own picture
   (S-2521).
 - Help boxes and tool tips: a hero's help does not count battles fought, the

@@ -188,6 +188,27 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96, plus bannerCheck combine
 // RW 0x870204 -> 0x876481 and takeOn rank-on-join RW 0x872D50): moves battle3000_40 from frame 16 (first kills); 1, 4 and 16 logic threads still match bit-for-bit.
 // Re-measured on main 6bdf7bac + the change with OPENBFME_UBER1_REGEN=1.
+// pin: accuracy/simmath-terrain-geometry: three changes each move the vector from frame 0: the ground height and normal in the original's order and precision
+// (RW 0x46A575 / BFME2 0x46AD6A), the CRT's arc cosine (MSVCR71 0x7C34394E) and the closest-enemy search to the target's 2D bounding circle (type 1 of RW
+// 0xDBDAF8 / BFME2 0xDD7EC0, pushed at RW 0x700A9B / BFME2 0x6FF43F). With the branch's rules switched back the old vector holds; the 24-bit length, the
+// standing water and GeometryIsSmall alone keep it. Re-measured on main 51f7c283c + the change with OPENBFME_UBER1_REGEN=1.
+// pin: PATHFIND-RECT-SEARCH-UNITS (Original + Enhanced, on main 4f046256e): shared retail pathfind rect/search/units/rebuild updates (PathfindRect scan conversion
+// RW 0x6ECC06, checkDestination locomotor movement check RW 0x6F17BA, Path::computePointAhead RW 0x765945 / 0x7660FF, fast inverse sqrt rebuild RW 0x441C56) move
+// battle3000_40 from frame 0; all logic thread counts (1, 4, 16, 4) still match bit-for-bit. Re-measured on main 4f046256e + the change with OPENBFME_UBER1_REGEN=1.
+// pin: lane UBER-MT (docs/UBER.md): moves the vector from frame 0, twice over. The state hash takes the pathfinder, the module lists and the partition in runs
+// of their own (another hash of the same state), and the battle plays differently (with the old hash the vector moves from frame 0 too): the frame's path
+// requests are served in batches that share the frame's cell budgets, and the scans and searches prepared before a module list's pass are of the start of that
+// pass. 1, 4 and 16 logic threads still match bit-for-bit, and no Faithful pin moves. Re-measured on main c118a8217 + the change with OPENBFME_UBER1_REGEN=1
+// (one Linux machine).
+// pin: accuracy/construction-dozer-action (Original + Enhanced): four changes move the vector from frame 0: the plots', castles' and BuildingBehavior's updates are in the
+// scheduler's hashed lists from their creation (RW 0x85826C, 0x8592BE / BFME2 0x8551B3, 0x856217; with the plots' first-update flag), the eight castles make their parts
+// with the plots' own function (RW 0x858701 / BFME2 0x85569D: the parts' producer, upgrades and workers, and the draws of the push out that finds the new citadel), a part
+// turned by exactly -pi is turned by pi (RW 0x644FD0 / BFME2 0x638954), and a lair's troll or drake leaves through the middle of its exit's cell (RW 0x8A4156 / BFME2
+// 0x8A0A8A). With the four switched back the old vector holds; 1, 4 and 16 logic threads still match bit-for-bit. Re-measured on main 3f294b73e + the change with
+// OPENBFME_UBER1_REGEN=1.
+// pin: accuracy/attack-approach-move-ability (Original + Enhanced share the unit AI): the AI machines' four draws as they are made (RW 0x753755, RW 0x7489B6 / BFME2 0x751C48,
+// 0x746FD0) and the new hashed fields of the attack states move battle3000_40 from frame 0; 1, 4 and 16 logic threads still match bit-for-bit. Re-measured on merged main ef065815f
+// with OPENBFME_UBER1_REGEN=1.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

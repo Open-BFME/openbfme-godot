@@ -42,7 +42,7 @@
 //     0x93, 0x97 yes; 0x39, 0x44, 0x45, 0x90 the target is not AIRBORNE_TARGET (Object + 0x94 bit 6); 0x82 an ENEMY, or an ALLY / NEUTRAL that
 //     is DEPLOYED_MINE (template + 0x11D bit 4); 0x27 / 0x28 the grab test (RW 0x82DB6A .. 0x82DC80, lane MODCOMPAT-MOD1: see grabObjectTest; its
 //     fake tree branch RW 0x82DB01 is S-7140); 0x1D the capture test RW 0x82D0A1, 0x33 RW 0x82D780 with a mobile target that has an AI, 0x8A a
-//     STRUCTURE's RW 0x82D7F2 (canRepairObject): not ported (S-7140, answer no, counted per type); any other type no.
+//     STRUCTURE's canRepairObject (RW 0x82D7F2, below); any other type no.
 // Each of the object form's type tests this file does not port answers no, counted and reported as stop S-7140 (stopLines()). TheTerrainLogic vslot 0x54 is the third bit plane
 // of the map (WorldHeightMap + 0x74, PathfindTerrain::thirdPlane).
 
@@ -79,8 +79,9 @@ bool canDoSpecialPower(Object &obj, const SpecialPowerTemplate *power);
 bool canDoSpecialPowerAtObject(Object &obj, Object *target, CommandSourceType source, const SpecialPowerTemplate *power, unsigned options,
                                bool checkSourceRequirements, bool *unported = nullptr, bool displayRead = false);
 
-// PR 284: RW 0x82CEFB getEnterMessage(target, selection) (BFME2 decomp ActionManager::getEnterMessage 0x0041C5F6, same shape): the kind of enter a
-// selection makes into `target`, the hint message types RotWK's unit voice switches on (RW 0x8DF50D). `selection`: the selected objects in selection order
+// PR 284: RW 0x82CEFB getEnterMessage(target, selection) (BFME2 0x81C5F6, tier B same-shape): the kind of enter a selection makes into `target`, the hint
+// message values the unit voice picker switches on (RW 0x8DEDBB, BFME2 0x8DAAFD). AudioEditionRules selects the edition's exact return values.
+// `selection`: the selected objects in selection order
 // (RW walks the drawable list; null entries are not passed).
 //   * no selection, or a target without a contain module (Object + 0x258): ENTER;
 //   * the contain holds something (vslot 0x114(0) > 0) and the first selected object's controlling player is not the target's (RW 0x68B678): CONTEST when
@@ -95,6 +96,11 @@ enum EnterMessage
 	ENTER_MESSAGE_DELIVER_RING = 0xCC
 };
 EnterMessage getEnterMessage(const Object &target, const std::vector<const Object *> &selection);
+
+// RW 0x82D7F2 / BFME2 1.06 0x81CE99: a DOZER (a worker horde is one too) can repair this structure: an ally's finished, damaged STRUCTURE that has a worker to
+// repair it, seen by the dozer's player, with no other healer at work. A structure at full health is not repaired (a new castle's worker has nothing to do and is
+// dismissed, RW 0x8572F7)
+bool canRepairObject(const Object *dozer, const Object *target, CommandSourceType source);
 
 // tests: the final test of RW 0x82E913 for a power type (0 no, 1 shroud CLEAR, 2 yes, 3 not SHROUDED, 4 the cliff grid 0x48 .. 0x4A, 5 the range 0x92, 6 the
 // tree 0x27, 7 the plane grid 0x59 / 0x68, 8 the army test 0x63, 9 Rebuild 0x57) and whether RW 0x82D6B1 accepts a targetless type
@@ -117,4 +123,6 @@ std::vector<std::string> stopLines();
 // lane COMBINE-1: RW 0x82C254 canCombine(a, b, source) (GameLogic/AI/AICombineState.cpp): the source is not read; a and b given, their hordes (RW 0x693A1A(0))
 // differ; with a horde for a only, a's horde contain answers HordeContain::canCombineWith (slot 0x70, RW 0x871D41) for b, else b's horde contain for a
 bool canCombine(Object *a, Object *b, CommandSourceType source);
+// RW 0x0082C798 / BFME2 0x0081BE93 (BFME2 RVA 0x0041BE93): instruction-for-instruction identical in both editions.
+bool canGetHealedAt(const Object *obj, const Object *healDest, CommandSourceType source);
 } // namespace ActionManager

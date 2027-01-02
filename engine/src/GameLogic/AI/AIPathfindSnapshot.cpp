@@ -199,6 +199,7 @@ std::uint32_t Pathfinder::configHash() const
 
 void Pathfinder::xfer(Xfer &x)
 {
+	++m_structVersion; // lane UBER-MT: a load replaces everything a search worker copied
 	// the costs former searches left in the cell records that stay (leftoverCosts below): collected first, the version says whether there are any
 	std::vector<LeftoverCost> leftovers;
 	if (!x.isLoading())

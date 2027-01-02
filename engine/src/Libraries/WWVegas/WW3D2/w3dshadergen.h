@@ -101,6 +101,9 @@ struct W3DShaderKey
 	// A DRAWABLE particle's render object (RenderObjectDraw, RW 0x964C00; GameClient/ParticleRenderObject.h): the instance replaces one value of every
 	// VertexMaterial, carried in INSTANCE_CUSTOM.z (W3D_Pack_Particle_Material). Classic surfaces only
 	bool ParticleMaterial = false;
+	// Enhanced-only presentation mode: native Godot 4.7 Forward+ PBR spatial shader with Sky IBL, SSAO, SSIL, SSR,
+	// VolumetricFog, DirectionalLight3D PCSS shadows, and clustered OmniLight3D lighting. Always false in Original mode.
+	bool EnhancedPbr = false;
 
 	std::string Id() const;
 };

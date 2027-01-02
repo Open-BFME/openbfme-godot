@@ -18,6 +18,7 @@
 #include "GameLogic/LivingWorld/LivingWorldLogic.h"
 
 #include "GameLogic/LivingWorld/LivingWorldAI.h"
+#include "GameLogic/LivingWorld/LivingWorldEditionRules.h"
 
 #include "Common/GameState.h"
 #include "Common/Snapshot.h"
@@ -170,12 +171,28 @@ constexpr size_t kEventMin = 4 * 2 + 1;
 
 void LivingWorldLogic::xfer(Xfer &x)
 {
-	XferVersion v{ 5, 7 }; // 2 (WOTR2 milestone 4): building ids, the entry keys and homes, the retreat list; 3: the command point counters;
+	XferVersion v{ 5, 8 }; // 2 (WOTR2 milestone 4): building ids, the entry keys and homes, the retreat list; 3: the command point counters;
 	                       // 4 (milestone 5): the entries' upgrade sets, ranks and marks, the armories' counts; 5 (milestone 7): the players' sciences
 	                       // and upgrades (LivingWorldPlayer + 0x1F8 / + 0x204); 6 (milestone 8 step 4): the network clock L + 0x100 / + 0x104 (a LAN
 	                       // war's save, retail's mode 6). A version-5 save loads as before: the clock keeps the values a fresh logic has (0, 0);
-	                       // 7 (Sol wotr2m8s4 follow-up 1): the save request's serial (a version-6 save loads with serial 0 and no pending request)
+	                       // 7 (Sol wotr2m8s4 follow-up 1): the save request's serial (a version-6 save loads with serial 0 and no pending request);
+	                       // 8: the edition (an older save is a war under RotWK's rules, the only ones then) and the entries' disband mark (+ 0xC4)
 	x.xferVersion(v);
+	{
+		std::int32_t edition = (std::int32_t)(x.isLoading() ? GameEdition::RotWK201 : m_edition);
+		if (v.current >= 8)
+		{
+			x.xferInt(&edition);
+		}
+		if (x.isLoading())
+		{
+			if (edition != (std::int32_t)GameEdition::RotWK201 && edition != (std::int32_t)GameEdition::BFME2_106)
+			{
+				throw XferException("the game edition " + std::to_string(edition) + " is unknown");
+			}
+			setEdition((GameEdition)edition);
+		}
+	}
 
 	std::string campaign = m_campaign ? m_campaign->name : std::string();
 	x.xferAsciiString(&campaign);
@@ -363,6 +380,10 @@ void LivingWorldLogic::xfer(Xfer &x)
 			}
 			xferIntField(x, &m.rank);
 			xferIntField(x, &m.upgradeBuilding);
+			if (v.current >= 8)
+			{
+				x.xferBool(&m.disbanding);
+			}
 		}
 	}
 
@@ -511,6 +532,10 @@ bool LivingWorldLogic::loadState(const GameSetup &data, const std::vector<std::u
 	if (!m_started)
 	{
 		return bad("it holds no started game");
+	}
+	if (m_edition != data.edition)
+	{
+		return bad(std::string("it is a ") + gameEditionTitle(m_edition) + " war, this game runs " + gameEditionTitle(data.edition));
 	}
 	const int players = (int)m_players.size();
 	const int regions = (int)m_regionCampaign->regions.size();
@@ -667,7 +692,8 @@ bool LivingWorldLogic::loadState(const GameSetup &data, const std::vector<std::u
 		for (const ArmyMember &m : a.members)
 		{
 			if (m.quantity < 0 || !finite(m.experience) || m.key <= 0 || m.key >= a.nextKey || m.homeArmy < 0 || m.rank < 0 || m.upgradeBuilding < 0 ||
-				m.upgradeBuilding >= m_nextBuildingId || !std::is_sorted(m.upgrades.begin(), m.upgrades.end()))
+				m.upgradeBuilding >= m_nextBuildingId || !std::is_sorted(m.upgrades.begin(), m.upgrades.end()) ||
+				(m.disbanding && (!EditionRules::disbandWaitsForTurnEnd(m_edition) || m_phase != PHASE_ORDERS)))
 			{
 				return bad("army " + std::to_string(a.id) + "'s member '" + m.thingTemplate + "'");
 			}

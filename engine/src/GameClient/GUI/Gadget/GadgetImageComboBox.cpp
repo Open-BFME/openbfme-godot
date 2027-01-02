@@ -338,7 +338,11 @@ GameWindow *GadgetImageComboBoxGetListBox(GameWindow *box)
 
 bool GadgetImageComboBoxIsOpen(GameWindow *box)
 {
-	if (!BitTest(box->winGetStyle(), GWS_USER_WINDOW))
+	// the style alone does not tell: the map preview is a user window too, and its user data is the map
+	using System = WindowMsgHandledType (*)(GameWindow *, std::uint32_t, WindowMsgData, WindowMsgData);
+	const GameWinSystemFunc system = box->winGetSystemFunc();
+	const System *function = system.target<System>();
+	if (!function || *function != GadgetImageComboBoxSystem)
 	{
 		return false;
 	}

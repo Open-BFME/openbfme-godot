@@ -5,9 +5,11 @@
 
 #include <algorithm>
 
+#include "Common/JobSystem.h"
 #include "Common/Player.h"
 #include "Common/SpecialPower.h"
 #include "Common/StateHash.h"
+#include "Common/TeamThreats.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "Common/Xfer.h"
 #include "GameLogic/GameLogic.h"
@@ -18,6 +20,7 @@
 #include "GameLogic/SimMath.h"
 #include "GameLogic/SnapshotXfer.h"
 
+#include <functional>
 #include <stdexcept>
 
 const std::string &Team::getName() const
@@ -280,7 +283,52 @@ float teamThreatTarget(Team &team, GameLogic &logic, Coord3D &outPos, ObjectID &
 	}
 	return total;
 }
+
+thread_local const TeamThreats *t_threats = nullptr;
 } // namespace
+
+TeamThreat TeamThreat::of(Team &team, GameLogic &logic)
+{
+	TeamThreat t;
+	t.total = teamThreatTarget(team, logic, t.position, t.target, t.openHordes);
+	return t;
+}
+
+TeamThreats::TeamThreats(GameLogic &logic, const std::vector<Team *> &teams)
+	: m_outer(t_threats)
+{
+	for (Team *t : teams)
+	{
+		if (t->getFirstMember())
+		{
+			m_threats.emplace_back(t, TeamThreat());
+		}
+	}
+	JobSystem::logic().parallelFor(m_threats.size(), 1, [this, &logic](size_t, size_t begin, size_t end) {
+		for (size_t i = begin; i < end; ++i)
+		{
+			m_threats[i].second = TeamThreat::of(*const_cast<Team *>(m_threats[i].first), logic);
+		}
+	});
+	std::sort(m_threats.begin(), m_threats.end(), [](const auto &a, const auto &b) { return std::less<const Team *>()(a.first, b.first); }); // for find alone
+	t_threats = this;
+}
+
+TeamThreats::~TeamThreats()
+{
+	t_threats = m_outer;
+}
+
+const TeamThreat *TeamThreats::find(const Team &team)
+{
+	if (!t_threats)
+	{
+		return nullptr;
+	}
+	const auto &all = t_threats->m_threats;
+	const auto it = std::lower_bound(all.begin(), all.end(), &team, [](const auto &a, const Team *t) { return std::less<const Team *>()(a.first, t); });
+	return it != all.end() && it->first == &team ? &it->second : nullptr;
+}
 
 // RW 0x7A1C5E: the list node at `index` goes (the registry is not touched)
 void Team::eraseOrder(std::size_t index)
@@ -308,10 +356,12 @@ void Team::expireOrders(std::uint32_t frame)
 // 300.0, RW 0x7A14EE; or same type and target id, RW 0x7A159B) is not added again.
 void Team::updateThreatOrder(GameLogic &logic)
 {
-	Coord3D position{};
-	ObjectID target = INVALID_ID;
-	int count = 0;
-	const float value = teamThreatTarget(*this, logic, position, target, count);
+	const TeamThreat *prepared = TeamThreats::find(*this); // lane UBER-MT: made before the pass in an Enhanced game
+	const TeamThreat threat = prepared ? *prepared : TeamThreat::of(*this, logic);
+	const Coord3D position = threat.position;
+	const ObjectID target = threat.target;
+	const int count = threat.openHordes;
+	const float value = threat.total;
 	Order order; // RW 0x7A0060: + 4 type 0, + 8 0xFF, + 0xA 0x2004, the rest 0
 	order.flags = 0xFF;
 	if (!(value >= -2500.0f)) // RW 0x7A5A16's ja: -2500 > value, i.e. a deficit above 2500

@@ -18,6 +18,17 @@
 
 namespace
 {
+class AiTestObject : public pathtest::TestObject
+{
+public:
+	std::uint32_t surfaces = LOCOMOTORSURFACE_GROUND;
+	bool getAILocomotorInfo(PathfindLocomotorInfo &out) const override
+	{
+		out.validSurfaces = surfaces;
+		return true;
+	}
+};
+
 struct Stopped
 {
 	int places = 0;      ///< the different points the units stopped at
@@ -85,8 +96,8 @@ TEST_CASE("enhanced own destination: eight barges sent to one point stop beside 
 {
 	const Stopped original = send(SimulationProfile::Faithful);
 	CHECK(original.idle);
-	CHECK(original.places == 3);
-	CHECK(original.sharedCells == 316);
+	CHECK(original.places == 5); // Original's ported closest-cell occupancy test sends more barges to distinct cells
+	CHECK(original.sharedCells == 310);
 	const Stopped enhanced = send(SimulationProfile::Uber);
 	CHECK(enhanced.idle);
 	CHECK(enhanced.places == 8);
@@ -108,7 +119,7 @@ TEST_CASE("enhanced own destination: a point the terrain refuses keeps retail's 
 	Pathfinder pf(pathtest::testConfig(), &world);
 	pf.newMap(terrain);
 	pf.setUberLimits(true);
-	pathtest::TestObject unit;
+	AiTestObject unit;
 	unit.id = 3;
 	unit.pos = Coord3D{ 55.0f, 55.0f, 0.0f };
 	unit.mobile = true;
@@ -120,7 +131,7 @@ TEST_CASE("enhanced own destination: a point the terrain refuses keeps retail's 
 	CHECK(dest.x == 505.0f);
 
 	// another unit's goal as large as the search: a 26 x 26 cell unit at (155, 155)
-	pathtest::TestObject wide;
+	AiTestObject wide;
 	wide.id = 4;
 	wide.pos = Coord3D{ 155.0f, 155.0f, 0.0f };
 	wide.mobile = true;
@@ -161,16 +172,17 @@ TEST_CASE("enhanced own destination: a point the unit cannot stand on or reach k
 	Pathfinder pf(pathtest::testConfig(), &world);
 	pf.newMap(terrain);
 	pf.setUberLimits(true);
-	pathtest::TestObject unit;
+	AiTestObject unit;
 	unit.id = 3;
 	unit.mobile = true;
 	unit.geometry.type = PATHFIND_GEOMETRY_SPHERE;
 	unit.geometry.majorRadius = 5.0f;
 	world.objects[3] = &unit;
-	pathtest::TestObject ship;
+	AiTestObject ship;
 	ship.id = 4;
 	ship.pos = Coord3D{ 155.0f, 105.0f, 0.0f };
 	ship.mobile = true;
+	ship.surfaces = LOCOMOTORSURFACE_WATER | LOCOMOTORSURFACE_DEEP_WATER;
 	ship.kinds = { PK_LARGE_RECTANGLE_PATHFIND };
 	ship.geometry.type = PATHFIND_GEOMETRY_BOX;
 	ship.geometry.majorRadius = 30.0f;
@@ -187,7 +199,7 @@ TEST_CASE("enhanced own destination: a point the unit cannot stand on or reach k
 	Coord3D sea{ 195.0f, 105.0f, 0.0f };
 	CHECK_FALSE(pf.adjustDestinationForOrder(unit, pathtest::groundLoco(), &sea));
 	CHECK(sea.x == 195.0f);
-	pathtest::TestObject wide; // it holds the middle of the plateau, 26 x 26 cells; the rest is free
+	AiTestObject wide; // it holds the middle of the plateau, 26 x 26 cells; the rest is free
 	wide.id = 5;
 	wide.pos = Coord3D{ 705.0f, 505.0f, 0.0f };
 	wide.mobile = true;
@@ -216,7 +228,7 @@ TEST_CASE("enhanced own destination: the cell a large unit stands on is tested a
 	Pathfinder pf(pathtest::testConfig(), &world);
 	pf.newMap(terrain);
 	pf.setUberLimits(true);
-	pathtest::TestObject ship; // 20 x 4 cells, along x
+	AiTestObject ship; // 20 x 4 cells, along x
 	ship.id = shipId;
 	ship.pos = Coord3D{ 505.0f, 505.0f, 0.0f };
 	ship.mobile = true;
@@ -226,7 +238,7 @@ TEST_CASE("enhanced own destination: the cell a large unit stands on is tested a
 	ship.geometry.minorRadius = 20.0f;
 	world.objects[shipId] = &ship;
 	pf.updatePos(ship);
-	pathtest::TestObject other; // its place lies under the bow, clear of the ship once that has turned along y
+	AiTestObject other; // its place lies under the bow, clear of the ship once that has turned along y
 	other.id = 5;
 	other.pos = Coord3D{ 565.0f, 505.0f, 0.0f };
 	other.mobile = true;

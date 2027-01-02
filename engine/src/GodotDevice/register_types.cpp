@@ -12,6 +12,8 @@
 #include "GodotDevice/GodotMapObjectBuilder.h"
 #include "GodotDevice/GodotMapTerrain.h"
 #include "GodotDevice/GodotPathfindView.h"
+#include "GodotDevice/GodotEnhancedCompositor.h"
+#include "GodotDevice/GodotEnhancedGraphics.h"
 #include "GodotDevice/GodotGlowEffect.h"
 #include "GodotDevice/GodotPostEffects.h"
 #include "GodotDevice/GodotRelease.h"
@@ -56,6 +58,8 @@ static void initialize_openbfme(ModuleInitializationLevel p_level)
 	GDREGISTER_CLASS(MapPostEffectsHost);
 	GDREGISTER_CLASS(GlowPostEffect); // GLOW-1 (S-5231)
 	GDREGISTER_CLASS(GlowPostEffectHost);
+	GDREGISTER_CLASS(EnhancedPostEffect);
+	GDREGISTER_CLASS(EnhancedGraphicsHost);
 	GDREGISTER_CLASS(ReleaseInfo); // RELEASE-1
 	GDREGISTER_CLASS(SessionLogger);
 	GDREGISTER_CLASS(InstallSetup);

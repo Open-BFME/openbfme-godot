@@ -234,14 +234,14 @@ TEST_CASE("idlemotion1 retail: the run-down orders a member whose attack has no 
 	// a lancer attacks one orc; its attack's own machine is then cleared (no current state): RW 0x740ECD answers "not active" (RW 0x742DD0: the machine's
 	// current state, none: idle), while the state is still AI_ATTACK_OBJECT
 	Object *m = membersOf(lancers).back();
-	Object *orc = membersOf(orcs).front();
+	Object *orc = membersOf(orcs).back(); // not the one an order on the battalion picks
 	AIUpdateInterface *ai = m->getAIUpdateInterface();
 	REQUIRE(ai->aiAttackObject(orc, CMD_FROM_AI));
 	AIAttackState *attack = dynamic_cast<AIAttackState *>(ai->stateMachineOrNull()->currentState());
 	REQUIRE(attack != nullptr);
 	REQUIRE(attack->attackMachine() != nullptr);
 	attack->attackMachine()->clear();
-	CHECK(ai->isAttacking());
+	CHECK(ai->currentStateId() == (unsigned)AI_ATTACK_OBJECT);
 	CHECK_FALSE(ai->isStateActive());
 	REQUIRE(ai->stateMachineOrNull()->goalObjectID() == orc->getID());
 	// the horde's AI update (updates[0], phases 3 / 4, before its members') runs the run-down: the member is ordered onto the run-down's target, the orc horde. The
@@ -252,7 +252,8 @@ TEST_CASE("idlemotion1 retail: the run-down orders a member whose attack has no 
 	}
 	MESSAGE("after phase 4: state " << ai->currentStateId() << ", goal #" << ai->stateMachineOrNull()->goalObjectID() << " (orc #" << orc->getID() << ", orc horde #"
 									 << orcs->getID() << ")");
-	// an attack ordered on a horde fights its nearest member (AIUpdateCombat.cpp): the goal is now an orc of the horde other than the one it attacked, which lives
+	// an attack ordered on a horde goes to one of its members (RW 0x668167, AIUpdateCombat.cpp): the goal is now an orc of the horde other than the one it attacked,
+	// which lives
 	const Object *goal = a.logic.findObjectByID(ai->stateMachineOrNull()->goalObjectID());
 	CHECK(ai->currentStateId() == (unsigned)AI_ATTACK_OBJECT);
 	REQUIRE(goal != nullptr);

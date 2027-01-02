@@ -83,7 +83,7 @@ void PathNode::append(PathNode *newNode)
 
 const Coord3D *PathNode::computeDirectionVector()
 {
-	static Coord3D dir;
+	static thread_local Coord3D dir; // lane UBER-MT: a search may run on the job pool
 	if (m_next == nullptr)
 	{
 		if (m_prev == nullptr)
@@ -261,7 +261,7 @@ void Path::optimize(Pathfinder &pathfinder, const PathfindObject *obj, unsigned 
 							ok = true;
 						}
 					}
-					if (!ok && pathfinder.isLinePassable(obj, acceptableSurfaces, prevLayer, anchor->m_pos, cand->m_pos, blocked, false))
+					if (!ok && pathfinder.isLinePassableForOptimize(obj, acceptableSurfaces, prevLayer, anchor->m_pos, cand->m_pos, blocked))
 					{
 						ok = true;
 					}
@@ -351,7 +351,7 @@ void Path::optimize(Pathfinder &pathfinder, const PathfindObject *obj, unsigned 
 			else
 			{
 				ok = aligned(cand, anchor, step);
-				if (!ok && pathfinder.isLinePassable(obj, acceptableSurfaces, L, anchor->m_pos, cand->m_pos, blocked, false))
+				if (!ok && pathfinder.isLinePassableForOptimize(obj, acceptableSurfaces, L, anchor->m_pos, cand->m_pos, blocked))
 				{
 					ok = true;
 				}
@@ -444,11 +444,7 @@ LocomotorPathPoint Path::computePointAhead(float distance)
 	while (cur->m_nextOpti)
 	{
 		PathNode *nx = cur->m_nextOpti;
-		float seg = length2D(SimMath::subf32(nx->m_pos.x, cur->m_pos.x), SimMath::subf32(nx->m_pos.y, cur->m_pos.y));
-		if (seg < 0.01f)
-		{
-			seg = 0.01f; // RW 0x765819: PathNode::getNextOptimized reports max(length, 0.01)
-		}
+		float seg = length2D(SimMath::subf32(nx->m_pos.x, cur->m_pos.x), SimMath::subf32(nx->m_pos.y, cur->m_pos.y)); // RW 0x765945 (no lower bound)
 		float sf = 1.0f;
 		// lane WALL-2, RW 0x765FBC .. 0x766082: the next node's waypoint (TheTerrainLogic vslot 0x8C): type 1 never stops inside the segment (its length becomes
 		// rem / (1 - t) - 0.1); type 3 (Climb) slows the walk by seg / (|dz| + 1), at most 1, times 0.85 below 0.5
@@ -480,7 +476,7 @@ LocomotorPathPoint Path::computePointAhead(float distance)
 		}
 		if (SimMath::mulf32((SimMath::subf32(1.0f, t)), seg) >= SimMath::mulf32(sf, rem))
 		{
-			const float f = SimMath::addf32(t, SimMath::divf32(SimMath::mulf32(sf, rem), seg));
+			const float f = SimMath::addf32(SimMath::mulf32(SimMath::divf32(sf, seg), rem), t); // RW 0x7660FF: the quotient first
 			Coord3D pos;
 			pos.x = SimMath::addf32(cur->m_pos.x, SimMath::mulf32((SimMath::subf32(nx->m_pos.x, cur->m_pos.x)), f));
 			pos.y = SimMath::addf32(cur->m_pos.y, SimMath::mulf32((SimMath::subf32(nx->m_pos.y, cur->m_pos.y)), f));
@@ -768,13 +764,14 @@ int Path::nextPortalID() const
 	return n ? n->m_waypointID : PathNode::NO_WAYPOINT;
 }
 
-void Path::advancePastPortal(int portal)
+bool Path::advancePastPortal(int portal)
 {
 	// BFME2 WB 0xf1d2b0 Path::AdvancePastPortal (the asserts !m_pathHead, !m_curNode, portal != INVALID_WAYPOINT_ID return early)
 	if (!m_path || !m_closest || portal == PathNode::NO_WAYPOINT)
 	{
-		return;
+		return false;
 	}
+	bool passed = false;
 	while (m_closest && m_closest->m_waypointID != portal)
 	{
 		m_closest = m_closest->m_nextOpti;
@@ -782,13 +779,15 @@ void Path::advancePastPortal(int portal)
 	while (m_closest && m_closest->m_waypointID != PathNode::NO_WAYPOINT &&
 		(m_closest->m_nextOpti == nullptr || m_closest->m_nextOpti->m_waypointID != PathNode::NO_WAYPOINT))
 	{
-		m_closest = m_closest->m_nextOpti; // (WB FUN_00f26240 on the passed node: a debug draw, no state)
+		passed = true; // (WB FUN_00f26240 on the passed node; the BFME2 decomp: its id joins the caller's list)
+		m_closest = m_closest->m_nextOpti;
 	}
 	if (!m_closest)
 	{
 		m_closest = m_pathTail;
 	}
 	m_t = 0.0f;
+	return passed;
 }
 
 bool Path::hasWaypointNodes() const

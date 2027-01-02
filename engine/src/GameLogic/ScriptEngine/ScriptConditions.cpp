@@ -21,6 +21,7 @@
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "GameLogic/ScriptEngine/ScriptEngineEditionRules.h"
 #include "GameLogic/ScriptEngine/ScriptTemplates.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AIThreatFinder.h"
@@ -161,7 +162,9 @@ enum ConditionType
 	IS_GAME_MODE_ACTIVE = 201,
 	HAS_FINISHED_AUDIO = 50,
 	PLAYER_TRIGGERED_SPECIAL_POWER = 61,              // lane BACKLOG4
+	PLAYER_COMPLETED_SPECIAL_POWER = 62,
 	PLAYER_TRIGGERED_SPECIAL_POWER_FROM_NAMED = 64,   // lane BACKLOG4
+	PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED = 65,
 	CAN_BUILD_AT_BASE = 127,
 	NAMED_BASE_UNPACKABLE_FOR_PLAYER = 121,           // lane CASTLE-UNPACK
 	PLAYER_HAS_N_OR_FEWER_BASES = 131,                // lane CASTLE-UNPACK
@@ -1252,7 +1255,7 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 	case UNIT_HAS_OBJECT_STATUS: // RW 0x7E66C6: the status index (the parser's, RW 0x7B66F5)
 	{
 		const Object *o = engine.getUnitNamed(param(c, 0).stringValue);
-		const int bit = param(c, 1).intValue;
+		const int bit = ScriptEngineEditionRules::objectStatus(logic.edition(), param(c, 1).intValue);
 		return o && bit >= 0 && bit < 128 && o->testStatus((unsigned)bit);
 	}
 	case TEAM_ALL_HAS_OBJECT_STATUS:   // RW 0x7E7D07(team, status, all = 1)
@@ -1264,7 +1267,7 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			return false;
 		}
 		const bool all = c.resolved == TEAM_ALL_HAS_OBJECT_STATUS;
-		const int bit = param(c, 1).intValue;
+		const int bit = ScriptEngineEditionRules::objectStatus(logic.edition(), param(c, 1).intValue);
 		for (const Object *o : members(*tm))
 		{
 			const bool has = bit >= 0 && bit < 128 && o->testStatus((unsigned)bit);
@@ -1597,6 +1600,8 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		//     fstp [ebp-8], PC24).
 		// Then (sum op value) by the op of parameter 1 (RW 0x7E7F1E: comiss / ucomiss, 0 <, 1 <=, 2 ==, 3 >=, 4 >, 5 !=, anything else false), + 0x48 =
 		// + 0x1A25C and + 0x44 = 1 / -1 by the answer (RW 0x7E7F4B .. 0x7E7FAB)
+		// BFME2 0x7E719C is the same but for the value it adds: the template's ThreatLevel (ScriptEngineEditionRules.h)
+		const bool templateLevel = ScriptEngineEditionRules::threatSumUsesTemplateLevel(logic.edition());
 		ScriptEngine::ConditionCache &cache = engine.conditionCache(c);
 		float sum = 0.0f;
 		const UnsignedInt frame = logic.getFrame();
@@ -1649,7 +1654,8 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 				{
 					return;
 				}
-				sum = SimMath::fstpDword(SimMath::pc24AddW(AIThreatFinder::threatValueWide(o), (double)sum));
+				sum = templateLevel ? SimMath::sseAdd(sum, AIThreatFinder::templateThreatLevel(o)) // BFME2 0x7E72FC .. 0x7E7310
+									: SimMath::fstpDword(SimMath::pc24AddW(AIThreatFinder::threatValueWide(o), (double)sum));
 			});
 		}
 		const bool answer = compareReal(param(c, 1).intValue, sum, param(c, 2).realValue);
@@ -1774,7 +1780,7 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		// mask (RW 0x75968D; 0: false) and its first player (RW 0x6A85B6; none: false); the unit's controlling player (RW 0x68B678) must be that player.
 		// Its CastleBehavior (RW 0x68BDA5 with RW 0x797AC1's key) answers true when canUnpack(true) (RW 0x7983E3), isPlayerAllowedToPackOrUnpack(player)
 		// (RW 0x79A472) and canAffordUnpack(player) (RW 0x79969F) all hold. Else the unit's command set (RW 0x69156B -> TheControlBar RW 0x71EFA2; none:
-		// false), its 33 slots (RW 0x80C837, bound 0x21 at RW 0x7E5248): a CASTLE_UNPACK_EXPLICIT_OBJECT (50) button with a template (RW 0x75D1DC) answers
+		// false), its 33 slots (RW 0x80C837, bound 0x21 at RW 0x7E5248; BFME2 32): a CASTLE_UNPACK_EXPLICIT_OBJECT (50) button with a template (RW 0x75D1DC) answers
 		// true when the castle exists and canUnpack(true), allowed and canAffordUnpackOf(player, template) (RW 0x797B6D) hold; else false (RW 0x7E524D)
 		Object *unit = engine.getUnitNamed(param(c, 0).stringValue);
 		if (!unit)
@@ -1797,7 +1803,7 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		{
 			return false;
 		}
-		for (int i = 0; i < CommandSet::MAX_BUTTONS; ++i)
+		for (int i = 0; i < ScriptEngineEditionRules::commandSetSlots(logic.edition()); ++i)
 		{
 			const CommandButton *b = set->getCommandButton(i);
 			if (!b || b->m_command != GUI_COMMAND_CASTLE_UNPACK_EXPLICIT_OBJECT)
@@ -2462,6 +2468,30 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		return false;
 	}
+	case PLAYER_COMPLETED_SPECIAL_POWER:
+	case PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED:
+	{
+		// RW 0x007E4EF4 -> RW 0x00758D83 (list +0x1A408, written by RW 0x007599EA);
+		// BFME2 0x007E4317 -> BFME2 0x0075727C: identical evaluation in both editions.
+		ObjectID source = INVALID_ID;
+		if (c.resolved == PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED)
+		{
+			const Object *unit = engine.getUnitNamed(param(c, 2).stringValue);
+			if (!unit)
+			{
+				return false;
+			}
+			source = unit->getID();
+		}
+		for (Player *p : players(engine, param(c, 0).stringValue))
+		{
+			if (engine.isSpecialPowerCompleted(p->getPlayerIndex(), param(c, 1).stringValue, true, source))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 	case CAN_BUILD_OBJECTTYPE_AT_BASE:
 	{
 		// lane MODCOMPAT-AI: RW 0x7EB7CD case 0xA9 -> RW 0x7E5BF4(player, unit, object type): the template by name (RW 0x6D1305; none: false), the unit
@@ -2558,7 +2588,7 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		// ScriptConditions::evaluateIsNumOfUnitsBelongingToPlayerNearEvaEventLastPlayedLocationComparisonInt).
 		// Resolves the Eva event name in TheEva (RW 0xDE3670 -> RW 0x5DDEA2; unknown: count 0), asks Eva::lastPlayedPosition (RW 0x5DCDBB;
 		// never played: count 0), builds the player mask (RW 0x75968D; 0: count 0), and counts objects within param(1).realValue of that
-		// position (FROM_BOUNDINGSPHERE_2D, RW 0xA39340) passing PartitionFilterIsKindOfUnit (vtable RW 0xC4BE68, allow RW 0x6619D5 -> isKindOfUnit)
+		// position (FROM_CENTER_3D, RW 0xA39340) passing PartitionFilterIsKindOfUnit (vtable RW 0xC4BE68, allow RW 0x6619D5 -> isKindOfUnit)
 		// and PartitionFilterPlayerAffiliation (vtable RW 0xC36030, allow RW 0x6610B0: controlling
 		// player in mask); compares the count with param(4).intValue by param(3).intValue.
 		int count = 0;
@@ -2577,7 +2607,7 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 					const Player *owner = o.getControllingPlayer();
 					return owner && (mask & (1u << owner->getPlayerIndex())) != 0;
 				});
-				count = (int)logic.partition().iterateObjectsInRange(pos, param(c, 1).realValue, FROM_BOUNDINGSPHERE_2D, { &filter }, ITER_FASTEST).size();
+				count = (int)logic.partition().iterateObjectsInRange(pos, param(c, 1).realValue, FROM_CENTER_3D, { &filter }, ITER_FASTEST).size();
 			}
 		}
 		return compare(param(c, 3).intValue, count, param(c, 4).intValue);

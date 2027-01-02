@@ -920,6 +920,17 @@ int runPeer(const std::string &args)
 	return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
 #endif
 }
+
+int runBfme2Peer(const std::string &args)
+{
+	const std::string cmd = std::string("\"") + OPENBFME_PEER_EXE + "\" --edition=bfme2 --bfme2 \"" + std::getenv("BFME2_INSTALL") + "\" " + args;
+#ifdef _WIN32
+	return std::system(("\"" + cmd + "\"").c_str());
+#else
+	const int rc = std::system(cmd.c_str());
+	return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
+#endif
+}
 #endif
 } // namespace
 
@@ -1751,14 +1762,14 @@ TEST_CASE("save2 retail T1 (SAVES.md) a script waiting on a timer caught up from
 TEST_CASE("save2 retail T1 (BFME2CAMP1) a campaign mission with its carry-over: GOOD_CAMPAIGN's Rivendell saved at frame F, checked in a fresh process "
 		  "from its snapshot and caught up from its log: the peer restores the header's carry-over, every later hash equal")
 {
-	OPENBFME_REQUIRE_START(s);
+	OPENBFME_REQUIRE_BFME2_START(s);
 #ifndef OPENBFME_PEER_EXE
 	MESSAGE("SKIP save2 retail T1 (a carry-over mission, fresh process): the openbfme_peer executable is not built");
 #else
 	std::string error;
 	const std::string profilePath = "save2_t1c_profile.txt", fullPath = "save2_t1c_full.replay", savePath = "save2_t1c.obfmesave",
 					  reportPath = "save2_t1c.report";
-	REQUIRE(runPeer("--profile-text " + profilePath) == 0);
+	REQUIRE(runBfme2Peer("--profile-text " + profilePath) == 0);
 	const ProfileIdentity profile = ProfileIdentity::fromText(readText(profilePath));
 	std::remove(profilePath.c_str());
 	std::string map, campaignName, carryText;
@@ -1841,7 +1852,7 @@ TEST_CASE("save2 retail T1 (BFME2CAMP1) a campaign mission with its carry-over: 
 	std::snprintf(want, sizeof(want), "0x%08X recorded 0x%08X", finalHash, finalHash);
 	for (bool snapshot : { true, false })
 	{
-		const int rc = runPeer("--load-save \"" + savePath + "\" --replay \"" + fullPath + "\" --report \"" + reportPath + "\"" + (snapshot ? "" : " --verify-log"));
+		const int rc = runBfme2Peer("--load-save \"" + savePath + "\" --replay \"" + fullPath + "\" --report \"" + reportPath + "\"" + (snapshot ? "" : " --verify-log"));
 		const std::string report = readText(reportPath);
 		MESSAGE("fresh process report (" << (snapshot ? "from the snapshot" : "caught up from the log: the carry-over start") << "):\n" << report);
 		CHECK(rc == 0);

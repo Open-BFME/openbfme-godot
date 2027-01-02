@@ -1928,6 +1928,7 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(now)), " (", toGodot(sm->options.get(now)), ")");
 	}
 	sm->environment.options = &sm->options;
+	sm->environment.availableLinearCampaigns = world->object_world()->linearCampaigns().availableNames(); // EDITION-1: value snapshot; survives RetailObjectWorld::reloadState()
 	// lane CAMPSAVE-1: GlobalData::applyOptionPreferences (RW 0x641DED -> RW 0x6E5E16): TheGlobalData + 0xAF5 = Options.ini's BCU compared with "true" by
 	// _strcmpi (a missing key: false)
 	sm->environment.bonusCampaignUnlocked = sm->options.has("BCU") && AsciiStringUtil::compareNoCase(sm->options.get("BCU"), "true") == 0;
@@ -3573,6 +3574,7 @@ Dictionary AptMenuPlayer::lobby_state()
 		d["team"] = (int64_t)s.teamNumber;
 		d["start"] = (int64_t)s.startPos;
 		d["handicap"] = (int64_t)s.handicap; // lane OWNERFIX-2
+		d["preorder"] = s.isPreorder;
 		d["name"] = s.isOccupied() ? toGodot(u16ToUtf8(s.name)) : String();
 		slots.push_back(d);
 	}
@@ -3844,6 +3846,17 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 			if (!screen->strategicMode() || !screen->pickStartRegion(slot, (int)(int64_t)sd["start_region"]))
 			{
 				errors.push_back(toGodot("slot " + std::to_string(slot) + ": the start region " + std::to_string((int)(int64_t)sd["start_region"]) + " cannot be picked"));
+			}
+		}
+		if (sd.has("preorder"))
+		{
+			if (sd["preorder"].get_type() != Variant::BOOL)
+			{
+				errors.push_back(toGodot("slot " + std::to_string(slot) + ": preorder must be a bool"));
+			}
+			else if (!screen->setSlotPreorder(slot, (bool)sd["preorder"]))
+			{
+				errors.push_back(toGodot("slot " + std::to_string(slot) + ": preorder could not be set"));
 			}
 		}
 		if (sd.has("hero"))

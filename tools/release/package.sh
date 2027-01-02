@@ -52,6 +52,7 @@ VERSION_OVERRIDE=""
 GODOT_BIN="${GODOT:-godot}"
 ALLOW_DIRTY=0
 VERIFY_DIR=""
+REBUILT_DIR=""
 SELF_VERIFY=1
 TARGET_REPO="Open-BFME/openbfme-godot"
 RELEASE_KEY="$REPO/launcher/release_key.pub"
@@ -69,6 +70,7 @@ while [ $# -gt 0 ]; do
     --godot) GODOT_BIN=$2; shift 2 ;;
     --allow-dirty) ALLOW_DIRTY=1; shift ;;
     --verify) VERIFY_DIR=$2; shift 2 ;;
+    --rebuilt) REBUILT_DIR=$2; shift 2 ;;   # the self-verification below only: the rebuild it already made
     --no-self-verify) SELF_VERIFY=0; shift ;;
     --repo) TARGET_REPO=$2; shift 2 ;;
     --release-key) RELEASE_KEY=$2; shift 2 ;;
@@ -82,6 +84,7 @@ while [ $# -gt 0 ]; do
 done
 
 fail() { echo "PACKAGE FAIL: $*" >&2; exit 1; }
+. "$REPO/tools/release/background_jobs.sh"
 # lane SIGNKMS-1: the keys the launcher and the game trust. Sets TRUST_KEY (--release-key's key, the legacy single key), TRUST_KEYS (the
 # list, comma-separated, TRUST_KEY first) and KEYS_PUBLIC (the file seal_package.py check reads: the list file, or --release-key's for a
 # one-key list). The list's format is tools/release/release_keys.py's.
@@ -160,18 +163,24 @@ if [ -n "$VERIFY_DIR" ]; then
   elif [ $legacy = 0 ] && [[ ",$plats," != *",macos,"* ]]; then lopts+=(--no-legacy-launchers); fi
   plats=${plats#,}
   base=$(dirname "$VERIFY_DIR")
-  rebuilt=$(mktemp -d "$base/.verify.XXXXXX")
-  trap 'rm -rf "$rebuilt"' EXIT
-  verify_args=("$0" --out "$rebuilt" --platforms "$plats")
-  case "$plats" in *windows*) [ -n "$WINDLL" ] || fail "--windows-dll is needed to rebuild the Windows package"; verify_args+=(--windows-dll "$WINDLL") ;; esac
-  verify_args+=("${lopts[@]}")
-  [ -n "$VERSION_OVERRIDE" ] && verify_args+=(--version "$VERSION_OVERRIDE")
-  [ -n "$MAC_TEMPLATES" ] && verify_args+=(--templates "$MAC_TEMPLATES")
-  verify_args+=(--godot "$GODOT_BIN" --no-self-verify)
-  [ "$ALLOW_DIRTY" = 1 ] && verify_args+=(--allow-dirty)
-  "${verify_args[@]}" >"$rebuilt.log" 2>&1 \
-    || { tail -20 "$rebuilt.log"; rm -f "$rebuilt.log"; fail "the rebuild failed"; }
-  rm -f "$rebuilt.log"
+  if [ -n "$REBUILT_DIR" ]; then
+    # the self-verification: the same run rebuilt the packages in this other folder while it made them
+    rebuilt=$(cd "$REBUILT_DIR" && pwd)
+    [ ! "$rebuilt" -ef "$VERIFY_DIR" ] || fail "--rebuilt names the folder that is verified"
+  else
+    rebuilt=$(mktemp -d "$base/.verify.XXXXXX")
+    trap 'rm -rf "$rebuilt"' EXIT
+    verify_args=("$0" --out "$rebuilt" --platforms "$plats")
+    case "$plats" in *windows*) [ -n "$WINDLL" ] || fail "--windows-dll is needed to rebuild the Windows package"; verify_args+=(--windows-dll "$WINDLL") ;; esac
+    verify_args+=("${lopts[@]}")
+    [ -n "$VERSION_OVERRIDE" ] && verify_args+=(--version "$VERSION_OVERRIDE")
+    [ -n "$MAC_TEMPLATES" ] && verify_args+=(--templates "$MAC_TEMPLATES")
+    verify_args+=(--godot "$GODOT_BIN" --no-self-verify)
+    [ "$ALLOW_DIRTY" = 1 ] && verify_args+=(--allow-dirty)
+    "${verify_args[@]}" >"$rebuilt.log" 2>&1 \
+      || { tail -20 "$rebuilt.log"; rm -f "$rebuilt.log"; fail "the rebuild failed"; }
+    rm -f "$rebuilt.log"
+  fi
   # lane ONEZIP-1 r2: a sealed package (seal_package.py added its signed payload inventory after this check ran once) is compared without
   # the two sealing files, and its seal is checked under the release key the launcher is built with
   cmpdir=$(mktemp -d "$base/.verify-cmp.XXXXXX")
@@ -253,7 +262,30 @@ OUT=$(cd "$OUT" && pwd)
 # a clean output folder: its archives and its one checksum file are exactly this run's (package.sh --verify compares the whole folder)
 [ -z "$(ls -A "$OUT" | grep -v '^\.work\.')" ] || fail "the output folder $OUT is not empty (packages are written into a clean folder)"
 WORK=$(mktemp -d "$OUT/.work.XXXXXX")
-trap '[ "${KEEP_WORK:-0}" = 1 ] || rm -rf "$WORK"' EXIT
+REBUILD=""
+trap 'stop_jobs; [ -z "$REBUILD" ] || rm -rf "$REBUILD" "$REBUILD.log"; [ "${KEEP_WORK:-0}" = 1 ] || rm -rf "$WORK"' EXIT
+if [ "$SELF_VERIFY" = 1 ]; then
+  # a package is only good if this commit rebuilds it byte for byte (docs/RELEASE.md, "Threat model"). The rebuild is a full run of its own
+  # in a clean folder beside this one, at the same time as this one: neither reads anything the other writes. Compared at the end
+  REBUILD=$(mktemp -d "$(dirname "$OUT")/.verify.XXXXXX")
+  self_args=(--godot "$GODOT_BIN")
+  [ -z "$WINDLL" ] || self_args+=(--windows-dll "$WINDLL")
+  if [ $LAUNCHER = 1 ]; then self_args+=(--repo "$TARGET_REPO" --release-key "$RELEASE_KEY" ${KEYS_OPT[@]+"${KEYS_OPT[@]}"}); fi
+  [ "$ALLOW_DIRTY" = 0 ] || self_args+=(--allow-dirty)
+  [ -z "$VERSION_OVERRIDE" ] || self_args+=(--version "$VERSION_OVERRIDE")
+  [ -z "$MAC_TEMPLATES" ] || self_args+=(--templates "$MAC_TEMPLATES")
+  rebuild_args=("${self_args[@]}" --out "$REBUILD" --platforms "$PLATFORMS" --no-self-verify)
+  [ $LAUNCHER = 1 ] || rebuild_args+=(--no-launcher)
+  [ $LEGACY = 1 ] || rebuild_args+=(--no-legacy-launchers)
+  KEEP_WORK=0 start_job "$REBUILD.log" "$0" "${rebuild_args[@]}"
+  REBUILD_JOB=$JOB
+fi
+# Godot with its own settings and cache folders (build_windows.sh does the same): nothing of the user's editor reaches a package, and the
+# Godot processes of one run do not share them. The export templates stay where the user installed them
+run_godot() {
+  mkdir -p "$WORK/xdg/config" "$WORK/xdg/cache"
+  XDG_CONFIG_HOME="$WORK/xdg/config" XDG_CACHE_HOME="$WORK/xdg/cache" "$GODOT_BIN" "$@"
+}
 STAGE="$WORK/stage"
 mkdir -p "$STAGE" "$WORK/src"
 if [ "$PLATFORMS" = macos ]; then
@@ -349,38 +381,49 @@ if [[ ",$PLATFORMS," == *",macos,"* ]]; then
   sed -i.bak -e '/^macos\.debug\.arm64 = /d' -e '/^macos\.release\.arm64 = /d' "$STAGE/godot/openbfme.gdextension" && rm -f "$STAGE/godot/openbfme.gdextension.bak"
   ! grep -q '^macos\..*arm64' "$STAGE/godot/openbfme.gdextension" || fail "the staged manifest still names the arm64 library"
 fi
-python3 "$REPO/tools/release/audit_package.py" "$STAGE" || fail "the staged project failed the audit"
-
-# the first import of a fresh project may abort (known Godot quirk with the extension); the second must succeed
-"$GODOT_BIN" --headless --path "$STAGE/godot" --import >"$WORK/import1.log" 2>&1 || true
-"$GODOT_BIN" --headless --path "$STAGE/godot" --import >"$WORK/import2.log" 2>&1 || { tail -20 "$WORK/import2.log"; fail "godot --import"; }
-
 LAUNCHER_OUT="$OUT"
 if [ $LAUNCHER = 1 ]; then
-  # the launcher of every platform, from the same commit (tools/release/build_launcher.sh: git archive HEAD launcher, audited). Built
-  # first: its executable goes into the game's package (lane ONEZIP-1). Without the legacy launcher archives it is built in the work
-  # folder and only the combined packages are written.
+  # the launcher of every platform, from the same commit (tools/release/build_launcher.sh: git archive HEAD launcher, audited), while the
+  # game is imported and exported (another project, nothing shared). Finished first: its executable goes into the game's package (lane
+  # ONEZIP-1). Without the legacy launcher archives it is built in the work folder and only the combined packages are written.
   if [ "$PLATFORMS" = macos ] || [ $LEGACY = 0 ]; then
     LAUNCHER_OUT="$WORK/launcher"
     mkdir -p "$LAUNCHER_OUT"
   fi
-  bl_out=$("$REPO/tools/release/build_launcher.sh" --out "$LAUNCHER_OUT" --version "$VERSION" --commit "$HEAD" --repo "$TARGET_REPO" \
-    --key-file "$RELEASE_KEY" ${KEYS_OPT[@]+"${KEYS_OPT[@]}"} --mtime "$SOURCE_DATE_EPOCH" --platforms "$PLATFORMS" --godot "$GODOT_BIN" 2>&1) || { echo "$bl_out" | tail -30; fail "the launcher packages"; }
+  start_job "$WORK/launcher.log" "$REPO/tools/release/build_launcher.sh" --out "$LAUNCHER_OUT" --version "$VERSION" --commit "$HEAD" --repo "$TARGET_REPO" \
+    --key-file "$RELEASE_KEY" ${KEYS_OPT[@]+"${KEYS_OPT[@]}"} --mtime "$SOURCE_DATE_EPOCH" --platforms "$PLATFORMS" --godot "$GODOT_BIN"
+  LAUNCHER_JOB=$JOB
 fi
 
-ARCHIVES=()
-for p in ${PLATFORMS//,/ }; do
+python3 "$REPO/tools/release/audit_package.py" "$STAGE" || fail "the staged project failed the audit"
+# the first import of a fresh project may abort (known Godot quirk with the extension); the second must succeed
+run_godot --headless --path "$STAGE/godot" --import >"$WORK/import1.log" 2>&1 || true
+run_godot --headless --path "$STAGE/godot" --import >"$WORK/import2.log" 2>&1 || { tail -20 "$WORK/import2.log"; fail "godot --import"; }
+
+platform_names() { # <platform>: sets the names of its package
+  p=$1
   if [ "$p" = linux ]; then preset="Linux x64"; exe="OpenBFME.x86_64"; suffix="linux-x64"; ext="tar.gz"; lexe="OpenBFMELauncher.x86_64"
   elif [ "$p" = windows ]; then preset="Windows x64"; exe="OpenBFME.exe"; suffix="windows-x64"; ext="zip"; lexe="OpenBFMELauncher.exe"
   else preset="macOS Universal"; exe="OpenBFME.app"; suffix="macos-universal"; ext="zip"; lexe="OpenBFMELauncher.app"; fi
   name="openbfme-$VERSION-$suffix"
   dir="$WORK/$name"
+}
+# one export after the other: they share the project's import cache
+for p in ${PLATFORMS//,/ }; do
+  platform_names "$p"
   mkdir -p "$dir"
   # Godot's DEBUG export template (review r1): the release template's crash handler writes no native backtrace on SIGSEGV, the debug one does
   # (into the session log, scrubbed, and the filtered console). A closed test wants every crash reported; a performance build can use
   # --export-release once crashes are captured otherwise.
-  "$GODOT_BIN" --headless --path "$STAGE/godot" --export-debug "$preset" "$dir/$exe" >"$WORK/export-$p.log" 2>&1 \
+  run_godot --headless --path "$STAGE/godot" --export-debug "$preset" "$dir/$exe" >"$WORK/export-$p.log" 2>&1 \
     || { tail -30 "$WORK/export-$p.log"; fail "export $preset"; }
+done
+if [ $LAUNCHER = 1 ]; then
+  wait_job "$LAUNCHER_JOB" || { tail -30 "$WORK/launcher.log"; fail "the launcher packages"; }
+fi
+
+finish_package() { # <platform>: checks its export, adds the package's other files, audits and archives it (each platform in its own folder)
+  platform_names "$1"
   if [ "$p" = macos ]; then
     [ -f "$dir/$exe/Contents/MacOS/OpenBFME" ] || { tail -30 "$WORK/export-$p.log"; fail "export $preset produced no $exe"; }
     chmod 0755 "$dir" "$dir/$exe" "$dir/$exe/Contents/MacOS/OpenBFME"
@@ -434,8 +477,19 @@ for p in ${PLATFORMS//,/ }; do
     codesign --verify --deep --strict "$unpack/OpenBFME.app" || fail "the unpacked game app signature is invalid"
     codesign --verify --deep --strict "$unpack/OpenBFMELauncher.app" || fail "the unpacked launcher app signature is invalid"
   fi
-  ARCHIVES+=("$name.$ext")
   echo "PACKAGE $OUT/$name.$ext ($(du -h "$OUT/$name.$ext" | cut -f1))"
+}
+ARCHIVES=()
+jobs=()
+for p in ${PLATFORMS//,/ }; do
+  platform_names "$p"
+  ARCHIVES+=("$name.$ext")
+  start_job "$WORK/finish-$p.log" finish_package "$p"
+  jobs+=("$JOB $WORK/finish-$p.log")
+done
+for j in "${jobs[@]}"; do
+  wait_job "${j%% *}" || { cat "${j#* }"; fail "a package failed (above)"; }
+  cat "${j#* }"
 done
 
 if [ $LAUNCHER = 1 ] && [ $LEGACY = 1 ]; then
@@ -448,6 +502,8 @@ if [ $LAUNCHER = 1 ] && [ $LEGACY = 1 ]; then
   done
 fi
 
+audit_archive() { (cd "$OUT" && python3 "$REPO/tools/release/audit_package.py" --release "$1" "$2") || fail "$2 failed the release allowlist"; }
+jobs=()
 for a in "${ARCHIVES[@]}"; do
   case "$a" in
     openbfme-launcher-*-linux-x64.tar.gz) ap=launcher-linux ;;
@@ -458,7 +514,12 @@ for a in "${ARCHIVES[@]}"; do
     *) ap=windows ;;
   esac
   case "$ap" in linux|windows) [ $LAUNCHER = 1 ] || ap="game-$ap" ;; esac
-  (cd "$OUT" && python3 "$REPO/tools/release/audit_package.py" --release "$ap" "$a") || fail "$a failed the release allowlist"
+  start_job "$WORK/audit-$a.log" audit_archive "$ap" "$a"
+  jobs+=("$JOB $WORK/audit-$a.log")
+done
+for j in "${jobs[@]}"; do
+  wait_job "${j%% *}" || { cat "${j#* }"; fail "an archive failed the release allowlist (above)"; }
+  cat "${j#* }"
 done
 (cd "$OUT" && sha256_sum "${ARCHIVES[@]}" > "SHA256SUMS-$VERSION.txt")
 # the checksum file names every archive of the run, whatever its platform ($ap only selects the allowlist mode)
@@ -468,13 +529,7 @@ cat "$OUT/SHA256SUMS-$VERSION.txt"
 python3 -c 'import sys, zlib; print("python", sys.version.split()[0], "zlib", zlib.ZLIB_RUNTIME_VERSION)' > "$OUT/BUILDINFO-$VERSION.txt"
 "$GODOT_BIN" --version >> "$OUT/BUILDINFO-$VERSION.txt"
 if [ "$SELF_VERIFY" = 1 ]; then
-  # a package is only good if this commit rebuilds it byte for byte (docs/RELEASE.md, "Threat model")
-  verify_args=("$0" --verify "$OUT" --godot "$GODOT_BIN")
-  [ -n "$WINDLL" ] && verify_args+=(--windows-dll "$WINDLL")
-  if [ $LAUNCHER = 1 ]; then verify_args+=(--repo "$TARGET_REPO" --release-key "$RELEASE_KEY" ${KEYS_OPT[@]+"${KEYS_OPT[@]}"}); fi
-  [ "$ALLOW_DIRTY" = 1 ] && verify_args+=(--allow-dirty)
-  [ -n "$VERSION_OVERRIDE" ] && verify_args+=(--version "$VERSION_OVERRIDE")
-  [ -n "$MAC_TEMPLATES" ] && verify_args+=(--templates "$MAC_TEMPLATES")
-  KEEP_WORK=0 "${verify_args[@]}" || fail "the package is not reproducible"
+  wait_job "$REBUILD_JOB" || { tail -20 "$REBUILD.log"; fail "the rebuild of the self-verification failed"; }
+  "$0" --verify "$OUT" --rebuilt "$REBUILD" "${self_args[@]}" || fail "the package is not reproducible"
 fi
 echo "PACKAGE OK $VERSION"

@@ -58,10 +58,22 @@ float realOf(const ThingTemplate &tt, const std::vector<std::string> &tokens, co
 	return v;
 }
 
+// INI::scanBool (RW 0x42CE52, called by INI::parseBool RW 0x42E558): "yes" or "no" without regard to case, anything else is an error
+bool boolOf(const ThingTemplate &tt, const std::vector<std::string> &tokens, const char *row)
+{
+	if (tokens.empty())
+	{
+		throw std::logic_error(tt.getName() + ": " + row + " has no value");
+	}
+	if (sameNoCase(tokens[0], "Yes")) return true;
+	if (sameNoCase(tokens[0], "No")) return false;
+	throw std::logic_error(tt.getName() + ": " + row + " '" + tokens[0] + "' is not Yes or No");
+}
+
 // GeometryOffset (RW 0xAD1770): a Coord3D "X:<x> Y:<y> Z:<z>". DONOR ZH INI::parseCoord3D: getNextSubToken("X") / ("Y") / ("Z") read the tokens with the
 // colon separators (getSepsColon: whitespace, '=' and ':'), so a label and its value may be one token ("Y:98") or two ("Y: 98", retail gondorbuildings.ini
 // GondorCastleElevator); the label must match (case-insensitive) or the row fails (lane PATH-2 fix: the first port wanted "<axis>:<value>" as one token).
-void coordOf(const ThingTemplate &tt, const std::vector<std::string> &tokens, float out[3])
+void coordOf(const ThingTemplate &tt, const std::vector<std::string> &tokens, const char *row, float out[3])
 {
 	std::vector<std::string> sub;
 	for (const std::string &t : tokens)
@@ -85,13 +97,13 @@ void coordOf(const ThingTemplate &tt, const std::vector<std::string> &tokens, fl
 		const size_t at = (size_t)k * 2;
 		if (sub.size() < at + 2 || sub[at].size() != 1 || std::toupper((unsigned char)sub[at][0]) != labels[k])
 		{
-			throw std::logic_error(tt.getName() + ": GeometryOffset has no " + std::string(1, labels[k]) + ": component");
+			throw std::logic_error(tt.getName() + ": " + row + " has no " + std::string(1, labels[k]) + ": component");
 		}
 		char *end = nullptr;
 		out[k] = strtofPortable(sub[at + 1].c_str(), &end);
 		if (end == sub[at + 1].c_str())
 		{
-			throw std::logic_error(tt.getName() + ": GeometryOffset " + std::string(1, labels[k]) + " '" + sub[at + 1] + "' is not a number");
+			throw std::logic_error(tt.getName() + ": " + row + " " + std::string(1, labels[k]) + " '" + sub[at + 1] + "' is not a number");
 		}
 	}
 }
@@ -131,21 +143,62 @@ std::string asciiStringOf(const std::vector<std::string> &tokens)
 	}
 	return buff;
 }
-} // namespace
 
-const std::vector<ObjectGeometry::Shape> &ObjectGeometry::cachedShapesOf(const ThingTemplate &tt)
+// RW 0xAD3D30: getNextSubToken("X") / ("Y") / ("Z") with the colon separators, then getNextTokenOrNull for the label
+ObjectGeometry::ContactPoint contactPointOf(const ThingTemplate &tt, const std::vector<std::string> &tokens)
 {
-	std::shared_ptr<const void> &cache = tt.friend_geometryCache();
-	if (!cache)
+	float c[3];
+	coordOf(tt, tokens, "GeometryContactPoint", c);
+	ObjectGeometry::ContactPoint p;
+	p.x = c[0];
+	p.y = c[1];
+	p.z = c[2];
+	std::vector<std::string> sub;
+	for (const std::string &t : tokens)
 	{
-		cache = std::make_shared<const std::vector<Shape>>(shapesOf(tt));
+		size_t start = 0;
+		for (size_t i = 0; i <= t.size(); ++i)
+		{
+			if (i == t.size() || t[i] == ':')
+			{
+				if (i > start)
+				{
+					sub.push_back(t.substr(start, i - start));
+				}
+				start = i + 1;
+			}
+		}
 	}
-	return *static_cast<const std::vector<Shape> *>(cache.get());
+	if (sub.size() > 6)
+	{
+		p.label = sub[6];
+	}
+	return p;
 }
 
-std::vector<ObjectGeometry::Shape> ObjectGeometry::shapesOf(const ThingTemplate &tt)
+// what the geometry rows of a template say
+struct TemplateGeometry
 {
-	std::vector<Shape> shapes;
+	std::vector<ObjectGeometry::Shape> shapes;
+	ObjectGeometry::Contacts contacts;
+};
+
+// RW 0xAD25B0: the aim place is 0.67 (RW 0xBDD984) of the height so far; the highest point is at least there
+void placeAim(ObjectGeometry::Contacts &contacts, const std::vector<ObjectGeometry::Shape> &shapes)
+{
+	static const std::vector<ObjectGeometry::Shape> kStart(1); // RW 0x73FC72: the shape a template starts with
+	contacts.aim = Coord3D{ 0.0f, 0.0f, SimMath::pc24Mul(ObjectGeometry::maxHeightAbovePosition(shapes.empty() ? kStart : shapes), 0.67f) };
+	if (contacts.highest.z < contacts.aim.z)
+	{
+		contacts.highest = contacts.aim;
+	}
+}
+
+TemplateGeometry parseGeometry(const ThingTemplate &tt)
+{
+	using namespace ObjectGeometry;
+	TemplateGeometry g;
+	std::vector<Shape> &shapes = g.shapes;
 	for (const ThingTemplate::GeometryEvent &e : tt.geometryEvents())
 	{
 		if (e.row == "Geometry")
@@ -164,6 +217,16 @@ std::vector<ObjectGeometry::Shape> ObjectGeometry::shapesOf(const ThingTemplate 
 			s.type = typeOf(tt, e.tokens, "AdditionalGeometry");
 			shapes.push_back(s);
 		}
+		else if (e.row == "GeometryContactPoint")
+		{
+			g.contacts.points.push_back(contactPointOf(tt, e.tokens));
+			const ContactPoint &p = g.contacts.points.back();
+			if (g.contacts.highest.z < p.z) // RW 0xAD3DC9 .. 0xAD3DEB
+			{
+				g.contacts.highest = Coord3D{ p.x, p.y, p.z };
+			}
+			placeAim(g.contacts, shapes);
+		}
 		else if (shapes.empty())
 		{
 			continue; // retail's rows do nothing without a shape (the list is empty)
@@ -171,6 +234,7 @@ std::vector<ObjectGeometry::Shape> ObjectGeometry::shapesOf(const ThingTemplate 
 		else if (e.row == "GeometryHeight")
 		{
 			shapes.back().height = realOf(tt, e.tokens, "GeometryHeight");
+			placeAim(g.contacts, shapes); // RW 0xAD2BA7
 		}
 		else if (e.row == "GeometryMajorRadius")
 		{
@@ -183,7 +247,7 @@ std::vector<ObjectGeometry::Shape> ObjectGeometry::shapesOf(const ThingTemplate 
 		else if (e.row == "GeometryOffset")
 		{
 			float c[3];
-			coordOf(tt, e.tokens, c);
+			coordOf(tt, e.tokens, "GeometryOffset", c);
 			shapes.back().offsetX = c[0];
 			shapes.back().offsetY = c[1];
 			shapes.back().offsetZ = c[2];
@@ -205,7 +269,33 @@ std::vector<ObjectGeometry::Shape> ObjectGeometry::shapesOf(const ThingTemplate 
 			shapes.back().active = sameNoCase(e.tokens[0], "Yes") || sameNoCase(e.tokens[0], "True") || sameNoCase(e.tokens[0], "1");
 		}
 	}
-	return shapes;
+	return g;
+}
+
+const TemplateGeometry &geometryOf(const ThingTemplate &tt)
+{
+	std::shared_ptr<const void> &cache = tt.friend_geometryCache();
+	if (!cache)
+	{
+		cache = std::make_shared<const TemplateGeometry>(parseGeometry(tt));
+	}
+	return *static_cast<const TemplateGeometry *>(cache.get());
+}
+} // namespace
+
+const std::vector<ObjectGeometry::Shape> &ObjectGeometry::cachedShapesOf(const ThingTemplate &tt)
+{
+	return geometryOf(tt).shapes;
+}
+
+const ObjectGeometry::Contacts &ObjectGeometry::contactsOf(const ThingTemplate &tt)
+{
+	return geometryOf(tt).contacts;
+}
+
+std::vector<ObjectGeometry::Shape> ObjectGeometry::shapesOf(const ThingTemplate &tt)
+{
+	return parseGeometry(tt).shapes;
 }
 
 float ObjectGeometry::maxHeightAbovePosition(const std::vector<Shape> &shapes)
@@ -225,6 +315,28 @@ float ObjectGeometry::maxHeightAbovePosition(const std::vector<Shape> &shapes)
 		}
 	}
 	return best;
+}
+
+float ObjectGeometry::maxHeightBelowPosition(const std::vector<Shape> &shapes)
+{
+	float best = 0.0f;
+	for (const Shape &s : shapes)
+	{
+		if (s.active && s.type == SHAPE_SPHERE && s.majorRadius > best)
+		{
+			best = s.majorRadius;
+		}
+	}
+	return best;
+}
+
+void ObjectGeometry::halfExtents(const std::vector<Shape> &shapes, float &major, float &minor)
+{
+	float lo[3], hi[3];
+	localBox(shapes, lo, hi);
+	const float nx = -lo[0], ny = -lo[1];
+	major = hi[0] <= nx ? nx : hi[0];
+	minor = ny < hi[1] ? hi[1] : ny;
 }
 
 void ObjectGeometry::localBox(const std::vector<Shape> &shapes, float lo[3], float hi[3])
@@ -268,50 +380,43 @@ Coord3D ObjectGeometry::boxCentre(const std::vector<Shape> &shapes)
 		SimMath::pc24Mul(SimMath::pc24Add(lo[2], hi[2]), 0.5f) };
 }
 
-std::vector<ObjectGeometry::ContactPoint> ObjectGeometry::contactPointsOf(const ThingTemplate &tt)
+bool ObjectGeometry::isSmall(const ThingTemplate &tt)
 {
-	std::vector<ContactPoint> points;
+	// the rows, not the cache: ShroudManager::prepareRecord asks on the logic job pool, and the cache is filled without a lock
+	bool small = false;
 	for (const ThingTemplate::GeometryEvent &e : tt.geometryEvents())
 	{
-		if (e.row != "GeometryContactPoint")
+		if (e.row == "GeometryIsSmall")
 		{
-			continue;
+			small = boolOf(tt, e.tokens, "GeometryIsSmall");
 		}
-		// RW 0xAD3D30: getNextSubToken("X") / ("Y") / ("Z") with the colon separators, then getNextTokenOrNull for the label
-		float c[3];
-		coordOf(tt, e.tokens, c);
-		ContactPoint p;
-		p.x = c[0];
-		p.y = c[1];
-		p.z = c[2];
-		std::vector<std::string> sub;
-		for (const std::string &t : e.tokens)
-		{
-			size_t start = 0;
-			for (size_t i = 0; i <= t.size(); ++i)
-			{
-				if (i == t.size() || t[i] == ':')
-				{
-					if (i > start)
-					{
-						sub.push_back(t.substr(start, i - start));
-					}
-					start = i + 1;
-				}
-			}
-		}
-		if (sub.size() > 6)
-		{
-			p.label = sub[6];
-		}
-		points.push_back(p);
 	}
-	return points;
+	return small;
 }
 
-bool ObjectGeometry::getBestContactPoint(const std::vector<Shape> &shapes, const std::vector<ContactPoint> &points, const Coord3D &callerPos, const std::string &label,
-                                         int preference, bool preferred, Coord3D &out)
+Coord3D ObjectGeometry::worldspaceCentre(const Object &obj)
 {
+	using SimMath::addf32;
+	using SimMath::mulf32;
+	const ThingTemplate *tt = static_cast<const ThingTemplate *>(obj.getTemplate())->getFinalOverride();
+	const Coord3D &t = *obj.getPosition();
+	if (isSmall(*tt)) // GeometryInfo + 4
+	{
+		return t;
+	}
+	const Coord3D p = boxCentre(obj.geometryShapes());
+	const float *m = obj.getBasis(); // row major: m[r * 3 + c]
+	Coord3D out;
+	out.x = addf32(addf32(addf32(mulf32(m[1], p.y), mulf32(m[2], p.z)), mulf32(m[0], p.x)), t.x);
+	out.y = addf32(addf32(addf32(mulf32(m[3], p.x), mulf32(m[4], p.y)), mulf32(m[5], p.z)), t.y);
+	out.z = addf32(addf32(addf32(mulf32(m[6], p.x), mulf32(m[7], p.y)), mulf32(m[8], p.z)), t.z);
+	return out;
+}
+
+bool ObjectGeometry::getBestContactPoint(const std::vector<Shape> &shapes, const Contacts &contacts, const Coord3D &callerPos, const std::string &label, int mode,
+                                         bool preferred, Coord3D &out, int seed)
+{
+	const std::vector<ContactPoint> &points = contacts.points;
 	// lane AIMAIM-1: without `preferred` a point counts only when the geometry, at the origin unturned (the zeroed static RW 0xDF1E98), overlaps the static
 	// sphere RW 0xDF1EA8 (built at RW 0xBCBED0: GeometryInfo(SPHERE, small, height / major / minor 2.0), RW 0x450429) at the point, unturned: RW 0xAD3415 ..
 	// 0xAD3431 -> RW 0xAD2CE0
@@ -323,31 +428,67 @@ bool ObjectGeometry::getBestContactPoint(const std::vector<Shape> &shapes, const
 		probe.minorRadius = 2.0f;
 		return std::vector<Shape>{ probe };
 	}();
+	const auto touches = [&](float x, float y, float z) {
+		return NotifyCrushModules::geometriesOverlap(shapes, Coord3D{ 0.0f, 0.0f, 0.0f }, 0.0f, kProbe, Coord3D{ x, y, z }, 0.0f);
+	};
+	out = contacts.aim; // RW 0xAD316E .. 0xAD3184: every mode starts from it, also one that answers false
 	const float height = maxHeightAbovePosition(shapes);
+	const float floorZ = SimMath::pc24Mul(height, 0.1f); // RW 0xAD34DD, 0xAD3313: fmul RW 0xBD83D4
 
-	if (preference == 1) // RW 0xAD3340 (the mode switch RW 0xAD3187 jumps here for mode 1)
+	if (mode == CONTACT_HIGHEST) // RW 0xAD3340
 	{
-		// the GeometryInfo member at +0x44: the highest GeometryContactPoint row in the object's own space, kept by the row parser (RW 0xAD3DD5 .. 0xAD3DEB copies
-		// any point whose z is above +0x4C, the stored highest), in row order so the first row wins a tie. A template without rows keeps the constructor's value,
-		// which was not isolated in the reading (0 is the expected initial value; INFERENCE). The port's only input to +0x44 is the row list.
-		out.x = 0.0f;
-		out.y = 0.0f;
-		out.z = 0.0f;
-		for (const ContactPoint &p : points)
-		{
-			if (out.z < p.z) // RW 0xAD3DC9 / 0xAD3DCC: fcomp, only a strictly higher z replaces the stored point
-			{
-				out.x = p.x;
-				out.y = p.y;
-				out.z = p.z;
-			}
-		}
-		// RW 0xAD3357 .. 0xAD336D: getMaxHeightAbovePosition (RW 0xAD1920) and, when the height is below z, z = the height (fcomp / test ah, 5 / fstp dword)
+		out = contacts.highest;
 		if (height < out.z)
 		{
 			out.z = height;
 		}
-		return true; // RW 0xAD3373 `mov al, 1`
+		return true;
+	}
+	if (mode == CONTACT_SEEDED) // RW 0xAD31A4
+	{
+		if (points.size() >= 2)
+		{
+			if (seed < 0) // RW 0xAD31BE: idiv, a negative remainder would read before the points; every caller draws the seed from 0 up
+			{
+				throw std::logic_error("getBestContactPoint: negative seed " + std::to_string(seed));
+			}
+			const size_t at = (size_t)seed % (points.size() - 1);
+			const float share = SimMath::pc24Mul((float)((seed >> 8) & 0xFF), 0.003921568859368563f); // RW 0xBD1920
+			const float rest = SimMath::pc24Sub(1.0f, share);
+			const ContactPoint &a = points[at], &b = points[at + 1];
+			out.x = SimMath::pc24Add(SimMath::pc24Mul(b.x, rest), SimMath::pc24Mul(a.x, share));
+			out.y = SimMath::pc24Add(SimMath::pc24Mul(b.y, rest), SimMath::pc24Mul(a.y, share));
+			out.z = SimMath::pc24Add(SimMath::pc24Mul(b.z, rest), SimMath::pc24Mul(a.z, share));
+		}
+		if (out.z > height)
+		{
+			out.z = height;
+		}
+		if (!preferred && !touches(out.x, out.y, out.z)) // RW 0xAD32A0: the middle of the first active shape instead
+		{
+			for (const Shape &s : shapes)
+			{
+				if (s.active)
+				{
+					out = Coord3D{ s.offsetX, s.offsetY, SimMath::pc24Add(SimMath::pc24Mul(s.height, 0.5f), s.offsetZ) };
+					break;
+				}
+			}
+		}
+		if (out.z > height)
+		{
+			out.z = height;
+		}
+		else if (floorZ > out.z)
+		{
+			out.z = floorZ;
+		}
+		return true;
+	}
+
+	if (mode != CONTACT_NEAREST) // RW 0xAD350E
+	{
+		return false;
 	}
 
 	float best = 3.4028235e38f; // RW 0x7F7FFFFF
@@ -364,7 +505,7 @@ bool ObjectGeometry::getBestContactPoint(const std::vector<Shape> &shapes, const
 		{
 			z = height;
 		}
-		if (!preferred && !NotifyCrushModules::geometriesOverlap(shapes, Coord3D{ 0.0f, 0.0f, 0.0f }, 0.0f, kProbe, Coord3D{ p.x, p.y, z }, 0.0f))
+		if (!preferred && !touches(p.x, p.y, z))
 		{
 			continue;
 		}
@@ -391,7 +532,6 @@ bool ObjectGeometry::getBestContactPoint(const std::vector<Shape> &shapes, const
 		out.z = height;
 		return true;
 	}
-	const float floorZ = SimMath::pc24Mul(height, 0.1f); // RW 0xAD34DD: fmul RW 0xBD83D4
 	if (floorZ > out.z)
 	{
 		out.z = floorZ;
@@ -399,7 +539,7 @@ bool ObjectGeometry::getBestContactPoint(const std::vector<Shape> &shapes, const
 	return true;
 }
 
-bool ObjectGeometry::worldspaceBestContactPoint(const Object &obj, const Coord3D &callerPos, const std::string &label, int preference, bool preferred, Coord3D &out)
+bool ObjectGeometry::worldspaceBestContactPoint(const Object &obj, const Coord3D &callerPos, const std::string &label, int mode, bool preferred, Coord3D &out, int seed)
 {
 	using SimMath::addf32;
 	using SimMath::mulf32;
@@ -418,7 +558,7 @@ bool ObjectGeometry::worldspaceBestContactPoint(const Object &obj, const Coord3D
 	local.z = addf32(addf32(addf32(mulf32(m[8], callerPos.z), mulf32(m[5], callerPos.y)), mulf32(m[2], callerPos.x)), itz);
 	const std::vector<Shape> &shapes = obj.geometryShapes(); // the object's own GeometryInfo (lane MODCOMPAT-MOD1; the points are the template's)
 	Coord3D p;
-	if (!getBestContactPoint(shapes, contactPointsOf(*tt), local, label, preference, preferred, p))
+	if (!getBestContactPoint(shapes, contactsOf(*tt), local, label, mode, preferred, p, seed))
 	{
 		return false;
 	}

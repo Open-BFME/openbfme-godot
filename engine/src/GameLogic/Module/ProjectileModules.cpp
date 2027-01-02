@@ -461,6 +461,7 @@ void BezierProjectileBehavior::projectileFireAtObjectOrPosition(const Object *vi
 	m_currentFlightPathStep = 0;
 	m_fireFrame = obj->logic().getFrame();
 	// lane FLANK-1: an object without KindOf NO_COLLIDE is in RotWK's collision manager (RW 0x68E31F): its contacts reach the collide interface while it flies
+	// (CombatState keeps the list for the Uber profile's own pass)
 	static const unsigned kNoCollide = (unsigned)CombatNames::kindOf("NO_COLLIDE");
 	if (!obj->isKindOf(kNoCollide))
 	{
@@ -579,13 +580,13 @@ UpdateSleepTime BezierProjectileBehavior::update()
 		if (d->m_preLandingEmotion != -1)
 		{
 			// RW 0x85F31A .. 0x85F3F0 (lane FLANK-1; BFME2 decomp BezierProjectileBehavior.cpp (update) has a relationship byte at + 0xB4 that RotWK does not read: RotWK
-			// passes the constant 7): ThePartitionManager within PreLandingEmotionRadius (+ 0xB0) of the path's end (+ 0x5C), distance type 1 (FROM_CENTER_3D), sorted near to far,
+			// passes the constant 7): ThePartitionManager within PreLandingEmotionRadius (+ 0xB0) of the path's end (+ 0x5C), distance type 1 (FROM_BOUNDINGSPHERE_2D), sorted near to far,
 			// through the filters RW 0xC11DC0 (the projectile's relationship to the object in mask 7 = allies, enemies, neutral: every object), RW 0xC10E20 (alive) and
 			// RW 0xC0F374 (the projectile's off-map flag, Object + 0x458 bit 3: never set in the port, S-920); every hit but the projectile asks its emotion tracker for
 			// PreLandingEmotion (+ 0xAC) with the projectile as the source and delay 1 (RW 0x68F383)
 			PartitionFilterFn alive([](Object &o) { return !o.isEffectivelyDead(); });
 			const PartitionHits hits =
-				logic.partition().iterateObjectsInRange(m_flightPathEnd, d->m_preLandingEmotionRadius, FROM_CENTER_3D, { &alive }, ITER_SORTED_NEAR_TO_FAR);
+				logic.partition().iterateObjectsInRange(m_flightPathEnd, d->m_preLandingEmotionRadius, FROM_BOUNDINGSPHERE_2D, { &alive }, ITER_SORTED_NEAR_TO_FAR);
 			const int relationships = d->preLandingRelationshipMask(logic.edition()); // lane BFME2MODE-0: 7 in RotWK (every object)
 			for (const PartitionHit &hit : hits)
 			{
@@ -831,6 +832,22 @@ bool BezierProjectileBehavior::projectileCanCollideWith(const Object *other) con
 	GameLogic &logic = obj->logic();
 	const Object *launcher = m_launcherID != INVALID_ID ? logic.findObjectByID(m_launcherID) : nullptr;
 	return ProjectileModules::shouldProjectileCollideWith(logic, *m_warhead, launcher, obj, other, m_victimID);
+}
+
+// RW 0x85E52B: canCollideWith, then handleCollision
+void BezierProjectileBehavior::onCollide(Object *other, const Coord3D *, const Coord3D *)
+{
+	if (m_flightPath.empty() || m_hasDetonated)
+	{
+		return; // not in flight: RW 0x85EF6A refuses the first; a detonated one has no second impact
+	}
+	CombatState::Counters &counters = getObject()->logic().combat().counters();
+	++counters.projectileContacts;
+	if (projectileCanCollideWith(other))
+	{
+		++counters.projectileContactHits;
+		projectileHandleCollision(other);
+	}
 }
 
 // RW 0x85EA5F (lane FLANK-1; BFME2 decomp BezierProjectileBehavior.cpp rva0045B9FB): k = min(path size - 1, the step) (an unsigned compare), the step toward
@@ -1153,11 +1170,10 @@ std::vector<std::string> ProjectileModules::stops()
 		"with ProjectileFilterInContainer, WeaponLaunchBoneSlotOverride beyond the slot and ProjectileStreamName (RW 0x74094C / 0x7408A8) are not ported",
 		"[S-361] flight path numerics: BezierSegment, BezFwdIterator and the length approximation follow RW 0x960E8D .. 0x9612A3 / 0x9D6A35 operation by operation; D3DXVec4Transform is an import of the D3DX DLL "
 		"(not in game.dat), evaluated left to right as float32 products and sums",
-		"[S-362] aim and terrain: the aim point of a victim is its geometry centre (RW 0x6CB85A -> 0x690BD2 -> 0xAD30E0 picks aim points of the victim's geometry by a seed; the weapon's aim bone is a "
-		"drawable query) and the seed is drawn from the logic random (Weapon.cpp:1749) like retail; the highest terrain along the line is sampled over partition cells of 40 on a 3x3 lattice (ZH "
+		"[S-362] aim and terrain: the fire FX block's aim point is the victim geometry's contact point for the seed of Weapon.cpp:1749 (RW 0x6CB85A -> 0x690BD2 -> 0xAD30E0); the highest terrain along the line is sampled over partition cells of 40 on a 3x3 lattice (ZH "
 		"estimateTerrainExtremesAlongLine; RW's own routine, slot 0x40 of the terrain object RW 0xDE4690, was not read); only the ground layer exists (no bridges)",
 		"[S-363] projectile behaviour: the victim proximity test of RW 0x85F737 is ported as the binary has it (the length of the victim's WORLD position against radius + speed: it only fires near the map "
-		"origin); lane FLANK-1: a flying projectile without KindOf NO_COLLIDE meets the objects its shapes overlap (CombatState::processProjectileContacts, the collision manager row; INFERENCE S-780: "
+		"origin); lane FLANK-1: a flying projectile without KindOf NO_COLLIDE meets the objects its shapes overlap (the collision manager; Enhanced mode: CombatState::processProjectileContacts, INFERENCE S-780: "
 		"the candidates are ThePartitionManager's within its bounding sphere, tested with RW 0xAD2CE0 from the pair's lower ObjectID's side with each object's own shapes (lane SIEGE-1: RW 0xB6D730 / 0xB6D060), in id order, the projectile's collide interface only) through canCollideWith RW 0x85EF6A with the warhead's "
 		"ProjectileCollidesWith RW 0x6CC79C (no sneaky targeting offset, the ground layer only, a BURNED object's nugget walk of RW 0x6CB6EA not ported), the back-off RW 0x85EA5F and the CrushStyle hit "
 		"RW 0x85F85B with the projectile as the source; PreLandingEmotion runs (RW 0x85F31A -> RW 0x68F383); GarrisonHitKill (no 2.01 data), the PostLanding emotion (no 2.01 data) and TumbleRandomly "

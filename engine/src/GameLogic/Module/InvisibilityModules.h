@@ -236,6 +236,8 @@ public:
 	bool allowedToStealth() const;
 	bool upgradesAllowStealth() const; // RW 0x7761ED, the selection gate in Object::getStealthUpdate (RW 0x68FBD3)
 	unsigned forbiddenConditions() const; ///< RW 0x77606E
+	void setStealthLevelOverride(unsigned conditions) { m_forbiddenOverride = static_cast<int>(conditions); }
+	void clearStealthLevelOverride() { m_forbiddenOverride = -1; }
 	bool isEnabled() const { return m_enabled; }
 	// lane STEALTH-2. RW 0x776B50: the One Ring put on (STEALTHED after OneRingDelayOn, PUTTING_ON_RING for RingAnimTimeOn, ONE_RING, held until then, the
 	// weapon set flag ONE_RING_MODE) or taken off (TAKING_OFF_RING for RingAnimTimeOff, off after OneRingDelayOff); nothing unless RingAnimTimeOn or

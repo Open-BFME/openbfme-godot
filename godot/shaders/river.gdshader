@@ -17,6 +17,8 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
 
+#include "res://shaders/enhanced_pbr.gdshaderinc"
+
 uniform sampler2D river_tex : filter_linear_mipmap, repeat_enable, hint_default_white;
 uniform sampler2D sparkle_tex : filter_linear_mipmap, repeat_enable, hint_default_black;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable, hint_default_white;
@@ -66,6 +68,11 @@ void fragment() {
 	vec3 noise = texture(noise_tex, v_noise_uv).rgb;
 	vec4 edge = texture(edge_tex, v_edge_uv);
 	vec3 rgb = COLOR.rgb * river.rgb + edge.rgb + sparkle * noise;
+	if (gfx_enhanced > 0.5) {
+		// Enhanced-only: crisp sun sparkle & subtle Fresnel sky sheen along flowing rivers.
+		float shimmer = pow(clamp(gfx_luma(sparkle * noise), 0.0, 1.0), 1.6);
+		rgb += (sparkle * noise * 0.65 + gfx_sun_color * (shimmer * 0.55)) * gfx_enhanced_detail;
+	}
 	rgb *= shroud;
 	if (shroud_enabled) {
 		rgb = rgb * shroud_color * texture(shroud_tex, v_shroud_uv).r; // lane ZOOM-1

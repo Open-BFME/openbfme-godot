@@ -8,6 +8,7 @@
 #include "Common/StateHash.h"
 #include "GameLogic/LivingWorld/LivingWorldAI.h"
 #include "GameLogic/LivingWorld/LivingWorldAutoResolveBattle.h"
+#include "GameLogic/LivingWorld/LivingWorldEditionRules.h"
 #include "GameLogic/SimMath.h"
 
 #include <algorithm>
@@ -55,7 +56,7 @@ const std::vector<std::string> &stopLines()
 {
 	static const std::vector<std::string> lines = {
 		"[S-1320] the presentation blocks LivingWorldObject, LivingWorldSound and LivingWorldAnimObject are consumed by recording stubs, not parsed; StrategicHUD is parsed (its StatsDisplay, DynamicAutoResolveDialog and TypeImages rows follow the retail data)",
-		"[S-1321] unported Living World rows (RegionBonus, MapMatchPlayerWorldToMap, DelayCarryoverSpawningOf, the OnEnter / OnVictory upgrades, the Act scripting rows, Tutorial, AddPlayer, EyeTower) stop the parse",
+		"[S-1321] unported Living World rows (RegionBonus, MapMatchPlayerWorldToMap, DelayCarryoverSpawningOf, the OnEnter / OnVictory upgrades, the Act scripting rows, EyeTower) stop the parse",
 		"[S-1322] presentation fields are kept unvalidated (audio and Eva event names, icon Shadow / AnimMode) and the region effect curves are consumed",
 		"[S-1323] AutoResolve data: the Leadership Affects parser is inferred; the object AutoResolve rows are read from the raw template rows (S-071)",
 		"[S-1324] moves cost retail's path (1 friendly step, 2 other; garrison 1, hero army 2) and crossing hostile armies are repelled; a human's retreat order in phase 4 (WOTR2 milestone 6; a heroless army goes to the first friendly region: inferred); phase 3 and allied award disputes are not ported",
@@ -70,23 +71,50 @@ const std::vector<std::string> &stopLines()
 		"[S-1333] the strategic setup: the map preview is drawn by the device (presentation), its picking, scenario and territory texts are retail's; the rule rows are not ported",
 		"[S-1334] strategic HUD: StrategicHUD.apt is the only interface (WOTR2 milestone 4 retires the provisional panel): stats, checklist, END PHASE, new turn, the battle prompt, the details tray's region, army and build queue panels, the radial menus, the palantir's command buttons and the help box; armies picked on the map, member moves; WOTR2 milestone 5: the unit swapper, the map rollover help, the palantir's region stats tray, the strategic notices (each client queues its local player's), the battle statistics after an autoresolve and the score screen (TimeLine type 6); not ported: the real-time battles' score statistics, the profile's strategic statistics, the unified-region notice (its dispatcher is not found), the defeated local player's camera flight",
 		"[S-1335] the strategic map's look is presentation: the region effects at their final intensity with the effect colour as the material's emissive (inference), lit by LivingWorldMapInfo's lights with an inferred Dir convention, the text layer at opacity 0.2; livingworld.txt's camera, sounds, the eye tower, army lines and banner house colours are not retail's; WaterShader.FX is its diffuse colour; IMPASSABLE overlays are hidden",
-		"[S-1336] the strategic orders are MSG_LW_* messages through LivingWorldLogic::dispatch (RW 0x6BE6A6) with the owner and phase checks kept (stricter than retail); PLAYER_SURRENDERED removes the player and its team; the session, exit-vote and battle-barrier messages, DISBAND_ARMY and the battle-line / award-dispute / auto-resolve pacing messages are not ported",
+		"[S-1336] the strategic orders are MSG_LW_* messages through LivingWorldLogic::dispatch (RW 0x6BE6A6) with the owner and phase checks kept (stricter than retail); PLAYER_SURRENDERED removes the player and its team; the session, exit-vote and battle-barrier messages, RotWK's DISBAND_ARMY and the battle-line / award-dispute / auto-resolve pacing messages are not ported",
 		"[S-1337] a network War of the Ring's strategic map runs in the lockstep without an empty GameLogic under it (retail ticks one): the strategic state is the whole frame CRC; the clock and phase start are saved with the strategic block (v6)",
 		"[S-1338] the war start (CreatePlayers RW 0x932EB8): a random faction or colour and an observer slot are not resolved (refused by name); the handicap is passed as retail's -(slot + 0x20)",
 		"[S-1339] a LAN War of the Ring (the LanStrategic page, the war START, the phase timer, the wait message, the battle vote and real-time battles over the LAN: fought only when every live human of the war is in the battle, RW 0x6B5E3E vs the 0x6A7 tally); online War of the Ring is not available yet",
 		"[S-1340] a LAN War of the Ring is saved from its map (every peer writes its copy, GameState mode 6) and resumed from the LAN lobby's Load Game; a joiner without the copy, a copy that differs or a saved human's open seat refuses the start by name (stricter than retail); Load is disabled in network games as in retail (RW 0x921F83)",
 		"[S-1341] closed: a hung LAN peer that resumes after the others dropped it learns it was dropped (MPDROP-3: the DISCONNECTPLAYER is resent until acknowledged) and runs no further frame (MPDROP-2: LockstepDriver::acquire hands out none once Network::quitRequested(); the strategic session the same)",
 		"[S-1342] a War of the Ring battle with more sides than its map's start positions is refused by the battle start (retail's third-side placement RW 0x62D7EA is not read); a LAN war's vote auto-resolves it instead",
+		"[S-7880] BFME2's scripted War of the Ring tutorial campaign (AddPlayer, Tutorial) is read and kept but cannot be played: no setup screen offers it, as in retail, and its start is refused",
 	};
 	return lines;
 }
 
+std::vector<std::string> stopLines(GameEdition edition)
+{
+	std::vector<std::string> lines = stopLines();
+	if (EditionRules::bfme2(edition))
+	{
+		lines.push_back("[S-7890] BFME2's War of the Ring runs under the strategic HUD's RotWK rows: the treasury, its income and the costs read 0, and a member marked to disband "
+						"has no overlay; the button takes the mark back");
+	}
+	return lines;
+}
+
 LivingWorldLogic::LivingWorldLogic(const LivingWorldStores &stores, UnitInfoSource units)
-	: m_stores(stores), m_units(std::move(units))
+	: m_stores(stores), m_unitSource(std::move(units)), m_units(m_unitSource)
 {
 }
 
 LivingWorldLogic::~LivingWorldLogic() = default;
+
+void LivingWorldLogic::setEdition(GameEdition e)
+{
+	m_edition = e;
+	m_units = m_unitSource;
+	if (EditionRules::bfme2(e) && m_unitSource)
+	{
+		// the unit facts of the edition: BFME2 has no SIEGE and no SUPPORT autoresolve type (EditionRules::autoResolveUnitType)
+		m_units = [e, source = m_unitSource](const std::string &name) {
+			UnitInfo u = source(name);
+			u.autoResolveUnitType = EditionRules::autoResolveUnitType(e, u.autoResolveUnitType);
+			return u;
+		};
+	}
+}
 
 UnitInfo LivingWorldLogic::unitInfo(const std::string &thingTemplate) const
 {
@@ -125,10 +153,16 @@ bool LivingWorldLogic::start(const GameSetup &setup, std::string *error)
 		setError(error, "the campaign was already started");
 		return false;
 	}
+	setEdition(setup.edition);
 	m_campaign = m_stores.findCampaign(setup.campaign);
 	if (!m_campaign || !m_campaign->scenario)
 	{
 		setError(error, "no LivingWorldCampaign with a Scenario named '" + setup.campaign + "'");
+		return false;
+	}
+	if (!m_campaign->isSelectable()) // RW 0x7B9551: no setup screen offers it
+	{
+		setError(error, "[S-7880] the scripted campaign '" + setup.campaign + "' (its AddPlayer players and its tutorial) is read but not playable");
 		return false;
 	}
 	const Scenario &sc = *m_campaign->scenario;
@@ -167,7 +201,7 @@ bool LivingWorldLogic::start(const GameSetup &setup, std::string *error)
 			setError(error, "slot " + std::to_string(i) + ": no LivingWorldPlayerTemplate plays the faction '" + s.faction + "'");
 			return false;
 		}
-		if (contains(sc.disabledFactions, s.faction))
+		if (EditionRules::scenarioRestrictions(m_edition) && contains(sc.disabledFactions, s.faction))
 		{
 			setError(error, "slot " + std::to_string(i) + ": the scenario disables the faction '" + s.faction + "'");
 			return false;
@@ -182,7 +216,7 @@ bool LivingWorldLogic::start(const GameSetup &setup, std::string *error)
 		p.color = s.color;
 		p.handicap = s.handicap;
 		std::string start = s.startRegion;
-		if (sc.historicalScenario)
+		if (EditionRules::scenarioRestrictions(m_edition) && sc.historicalScenario)
 		{
 			// a historical scenario fixes each faction's start region and team (the data's comment; StartingRestriction)
 			bool found = false;
@@ -545,11 +579,19 @@ void LivingWorldLogic::addRevivalUnit(int player, const ArmyMember &member, floa
 
 int LivingWorldLogic::treasury(int player) const
 {
+	if (!EditionRules::strategicTreasury(m_edition))
+	{
+		return 0;
+	}
 	return playerTemplate(player).scenarioStartResources + m_players[(size_t)player].treasuryAccum;
 }
 
 void LivingWorldLogic::addTreasure(int player, int amount)
 {
+	if (!EditionRules::strategicTreasury(m_edition))
+	{
+		return; // BFME2: no payment, refund or income
+	}
 	// RW 0x6E1A40: start + accumulated never exceeds the template's ScenarioMaxResources
 	const PlayerTemplate &t = playerTemplate(player);
 	PlayerState &p = m_players[(size_t)player];
@@ -566,6 +608,10 @@ void LivingWorldLogic::addTreasure(int player, int amount)
 
 bool LivingWorldLogic::spend(int player, int amount)
 {
+	if (!EditionRules::strategicTreasury(m_edition))
+	{
+		return true;
+	}
 	if (treasury(player) < amount)
 	{
 		return false;
@@ -578,6 +624,10 @@ int LivingWorldLogic::incomePerTurn(int player) const
 {
 	// RW LivingWorldPlayer::GetPerTurnIncome (WorldBuilder 0xDED480): over the player's regions, the region's FertileTerritoryBonus (+0xA8) plus every
 	// completed building's IncreaseTreasury amounts (0x104DD60 -> 0x10EA1A0)
+	if (!EditionRules::strategicTreasury(m_edition))
+	{
+		return 0;
+	}
 	int income = 0;
 	for (size_t r = 0; r < m_regions.size(); ++r)
 	{
@@ -611,6 +661,11 @@ int LivingWorldLogic::commandPointLimit(int player) const
 	const PlayerTemplate &t = playerTemplate(player);
 	const int cp = t.startingWorldCP + m_players[(size_t)player].worldCPFromBuildings + playerBonuses(player).army;
 	return cp < t.maxWorldCP ? cp : t.maxWorldCP;
+}
+
+int LivingWorldLogic::maxWorldCommandPoints(int player) const
+{
+	return playerTemplate(player).maxWorldCP;
 }
 
 int LivingWorldLogic::armyCommandPoints(const Army &army) const
@@ -756,7 +811,7 @@ int LivingWorldLogic::recruitCost(int player, const PlayerArmy &army) const
 // the cost rule of RW 0x80F018 for one unit (WOTR2 milestone 7: ConsumeGarrisonUnitsFromRTS charges an entry with it)
 int LivingWorldLogic::unitCost(int player, const std::string &thingTemplate) const
 {
-	if (!m_units)
+	if (!m_units || !EditionRules::strategicTreasury(m_edition))
 	{
 		return 0;
 	}
@@ -818,6 +873,10 @@ int LivingWorldLogic::membersCommandPoints(const Army &army) const
 
 int LivingWorldLogic::buildingCost(int player, const BuildingTemplate &b) const
 {
+	if (!EditionRules::strategicTreasury(m_edition))
+	{
+		return 0;
+	}
 	// RW 0x6E0B4A: StrategicResourceCost (+0x2C) less the player's BuildingDiscount (+0x2B8), at least 0
 	const int cost = b.strategicResourceCost - playerBonuses(player).buildingDiscount;
 	return cost < 0 ? 0 : cost;
@@ -1025,7 +1084,8 @@ bool LivingWorldLogic::checkMove(int player, int armyId, int region, std::string
 		return true; // RW 0x6B5847: an order to the army's own region cancels its move
 	}
 	// RW 0x60F00C (ValidateArmyRegionEntry) and its allowance RW 0x6B57B0: a garrison (no hero) may spend 1, a hero army 2; a garrison, and any army in
-	// phase 4 (the retreat), only enters a region of its owner or an ally (an unowned region is no ally)
+	// phase 4 (the retreat), only enters a region of its owner or an ally (an unowned region is no ally). BFME2 (0x60EC99, 0x6B27B5): the same tests, but
+	// every army moves one region (EditionRules::moveAllowance)
 	const Region &from = m_regionCampaign->regions[(size_t)a->region];
 	const Region &to = m_regionCampaign->regions[(size_t)region];
 	const int owner = m_regions[(size_t)region].owner;
@@ -1036,7 +1096,7 @@ bool LivingWorldLogic::checkMove(int player, int armyId, int region, std::string
 		return false;
 	}
 	const int cost = moveCost(player, a->region, region);
-	const int allowance = a->garrison ? 1 : 2;
+	const int allowance = EditionRules::moveAllowance(m_edition, a->garrison);
 	if (cost < 0 || cost > allowance)
 	{
 		setError(error, from.name + " -> " + to.name + ": the move costs " + std::to_string(cost) + ", the army may spend " + std::to_string(allowance));
@@ -1065,11 +1125,7 @@ int LivingWorldLogic::moveCost(int player, int from, int to) const
 	};
 	auto stepCost = [&](int a, int b) {
 		const int oa = m_regions[(size_t)a].owner, ob = m_regions[(size_t)b].owner;
-		if (oa == ob || (oa >= 0 && ob >= 0 && !hostile(oa, ob)))
-		{
-			return 1;
-		}
-		return 2;
+		return EditionRules::moveStepCost(m_edition, oa == ob || (oa >= 0 && ob >= 0 && !hostile(oa, ob)));
 	};
 	for (;;)
 	{
@@ -1135,13 +1191,19 @@ int LivingWorldLogic::maxCommandPoints(const Army &army) const
 	return (o >= 0 && o != army.owner && !hostile(o, army.owner)) ? r.allyCPLimit : r.cpLimit;
 }
 
+bool LivingWorldLogic::withinMemberReach(const Army &from, int region) const
+{
+	const int cost = moveCost(from.owner, from.region, region);
+	return cost >= 0 && cost <= EditionRules::moveAllowance(m_edition, from.heroTemplate.empty());
+}
+
 bool LivingWorldLogic::canMoveArmyMember(int armyId, int memberKey, int targetArmyId) const
 {
 	// CanMoveArmyMember RW 0x6B9B65 -> RW 0x6B8C07: the entry (ArmySummary::GetEntry RW 0x80F63B); the gate RW 0x6B3631 (same owner, another army, phase
 	// 0; the scripted campaign's check does not apply to the War of the Ring); RW 0x6B77AC: not the army's leader (the entry's thing is the army's
 	// hero name + 0x18); the path test from the entry's army, or from its home army when it was lent (+ 0xC8; none when it goes home): the cost
 	// (RW 0x6B3603: ValidateArmyRegionEntry between the two armies' regions) within RW 0x6B57B0's allowance, a garrison 0..1, a hero army 0..2
-	// (BFME2: 0..1 for both); the room: the target's command points plus the entry's within its maximum (RW 0x71AD29)
+	// (BFME2 0x6B6B5B: 0..1 for both); the room: the target's command points plus the entry's within its maximum (RW 0x71AD29)
 	const Army *a = findArmy(armyId);
 	const Army *t = findArmy(targetArmyId);
 	if (!a || !t || a == t || a->owner != t->owner || m_phase != PHASE_ORDERS)
@@ -1160,10 +1222,7 @@ bool LivingWorldLogic::canMoveArmyMember(int armyId, int memberKey, int targetAr
 	{
 		return false;
 	}
-	auto within = [&](const Army &from) {
-		const int c = moveCost(from.owner, from.region, t->region);
-		return c >= 0 && c < (from.heroTemplate.empty() ? 2 : 3);
-	};
+	auto within = [&](const Army &from) { return withinMemberReach(from, t->region); };
 	if (e->homeArmy == 0)
 	{
 		if (!within(*a))
@@ -1244,10 +1303,7 @@ bool LivingWorldLogic::canSwapArmyMembers(int a, const std::vector<int> &keysA, 
 			{
 				return false;
 			}
-			auto within = [&](const Army &src) {
-				const int c = moveCost(src.owner, src.region, to.region);
-				return c >= 0 && c < (src.heroTemplate.empty() ? 2 : 3);
-			};
+			auto within = [&](const Army &src) { return withinMemberReach(src, to.region); };
 			if (e->homeArmy == 0 ? !within(from) : (e->homeArmy != to.id && (!findArmy(e->homeArmy) || !within(*findArmy(e->homeArmy)))))
 			{
 				return false;
@@ -1457,8 +1513,9 @@ bool LivingWorldLogic::orderBuild(int player, int region, const std::string &bui
 
 // LivingWorldBuildingNuggetSpawnArmy::canQueueUnit (WorldBuilder 0x1334DE0 / RW 0x8FF50E), in its order: the queue is shorter than QueueSize, the army is
 // one of the building's ArmyToSpawn entries, the army and its first entry's unit exist, a hero: the player's buildable-hero list holds the ArmyToSpawn and no queue of
-// the player holds it (RW 0x6E2625 / 0x6E24C0), the army's cost for the player (RW 0x80F018) is at most the treasury. Retail checks no
-// command points here (only the region's CPLimit when the army spawns). The message's validation (RW 0x6B374F) needs a finished building with a
+// the player holds it (RW 0x6E2625 / 0x6E24C0), the army's cost for the player (RW 0x80F018) is at most the treasury. RotWK checks no
+// command points here (only the region's CPLimit when the army spawns); BFME2 0x8FA83E checks no cost but the world command points, the queued ones
+// included (EditionRules::queueNeedsWorldCommandPoints). The message's validation (RW 0x6B374F) needs a finished building with a
 // SpawnArmy nugget. API guards of this port (retail's handler checks neither: its UI sends the order only then): the orders phase and the player's
 // own region. INFERENCE (S-1326): a CREATE_A_HERO army is refused (canBuildUnit WB 0xD98FE0 hides it without a Create-a-Hero profile, which the
 // strategic game here has none of)
@@ -1505,6 +1562,11 @@ bool LivingWorldLogic::canRecruit(int player, int region, int buildingSlot, int 
 	if (!pa || pa->entries.empty() || !m_units || !m_units(pa->entries.front().thingTemplate).known)
 	{
 		setError(error, "the army '" + spawn.playerArmy + "' or its first unit is unknown");
+		return false;
+	}
+	if (EditionRules::queueNeedsWorldCommandPoints(m_edition) && commandPointsUsed(player) + recruitCommandPoints(*pa) > commandPointLimit(player))
+	{
+		setError(error, "the army does not fit the player's command points");
 		return false;
 	}
 	const UnitInfo first = m_units(pa->entries.front().thingTemplate);
@@ -1682,6 +1744,10 @@ bool LivingWorldLogic::canDisbandArmyMember(int armyId, int memberKey) const
 	{
 		if (m.key == memberKey)
 		{
+			if (EditionRules::disbandWaitsForTurnEnd(m_edition) && (m.disbanding || !m_units || !m_units(m.thingTemplate).known))
+			{
+				return false; // BFME2 0x6B3E7E: one marked already, or a unit that does not exist
+			}
 			return !(m_units && m_units(m.thingTemplate).hero); // CanDisbandEntry RW 0x6B4876: not KindOf HERO (the thing must exist)
 		}
 	}
@@ -1704,6 +1770,13 @@ bool LivingWorldLogic::disbandArmyMember(int player, int armyId, int memberKey, 
 			continue;
 		}
 		auto it = std::find_if(a.members.begin(), a.members.end(), [&](const ArmyMember &m) { return m.key == memberKey; });
+		if (EditionRules::disbandWaitsForTurnEnd(m_edition))
+		{
+			this->log(m_players[(size_t)player].name + " marks " + it->thingTemplate + " of army " + std::to_string(armyId) + " to disband");
+			it->disbanding = true; // BFME2 0x6B3F3B
+			cancelUpgrade(*it);
+			return true;
+		}
 		// RemoveDisbandedEntries RW 0x8108DC: once per entry, the entry's cost now for its owner (RW 0x80F018 on the entry's own thing, the rule
 		// recruitCost applies to an army's first entry)
 		PlayerArmy one;
@@ -1716,6 +1789,65 @@ bool LivingWorldLogic::disbandArmyMember(int player, int armyId, int memberKey, 
 		return true;
 	}
 	return false;
+}
+
+bool LivingWorldLogic::disbandArmy(int player, int armyId, std::string *error)
+{
+	const Army *a = findArmy(armyId);
+	if (!EditionRules::disbandWaitsForTurnEnd(m_edition) || !a || a->owner != player || m_phase != PHASE_ORDERS)
+	{
+		setError(error, "that army cannot be disbanded");
+		return false;
+	}
+	std::vector<int> keys; // BFME2 0x6B3EFA: every entry CanDisband allows; the heroes stay, and so does the army
+	for (const ArmyMember &m : a->members)
+	{
+		if (canDisbandArmyMember(armyId, m.key))
+		{
+			keys.push_back(m.key);
+		}
+	}
+	for (int key : keys)
+	{
+		disbandArmyMember(player, armyId, key, nullptr);
+	}
+	return true;
+}
+
+bool LivingWorldLogic::cancelDisbandArmyMember(int player, int armyId, int memberKey, std::string *error)
+{
+	for (Army &a : m_armies)
+	{
+		if (a.id != armyId || a.owner != player || m_phase != PHASE_ORDERS || !EditionRules::disbandWaitsForTurnEnd(m_edition))
+		{
+			continue;
+		}
+		for (ArmyMember &m : a.members)
+		{
+			if (m.key == memberKey)
+			{
+				m.disbanding = false; // BFME2 0x6BE284, marked or not
+				return true;
+			}
+		}
+	}
+	setError(error, "no such member's disbanding to cancel");
+	return false;
+}
+
+void LivingWorldLogic::removeDisbandedMembers()
+{
+	for (Army &a : m_armies)
+	{
+		for (const ArmyMember &m : a.members)
+		{
+			if (m.disbanding)
+			{
+				this->log(m_players[(size_t)a.owner].name + " disbands " + m.thingTemplate + " of army " + std::to_string(a.id));
+			}
+		}
+		a.members.erase(std::remove_if(a.members.begin(), a.members.end(), [](const ArmyMember &m) { return m.disbanding; }), a.members.end());
+	}
 }
 
 bool LivingWorldLogic::endTurn(int player, std::string *error)
@@ -1857,6 +1989,10 @@ void LivingWorldLogic::enterPhase(int previous)
 {
 	if (previous == PHASE_ORDERS)
 	{
+		if (EditionRules::disbandWaitsForTurnEnd(m_edition))
+		{
+			removeDisbandedMembers(); // the army's listener BFME2 0x7191E2: the marked entries first, then the upgrades
+		}
 		endOfOrdersUpgrades(); // the turn-phase listeners (0, 1) before the movement: RW 0x71AB1D / RW 0x8E4ACD
 	}
 	else if (previous == PHASE_MOVEMENT)
@@ -1984,7 +2120,8 @@ void LivingWorldLogic::prepareRetreats()
 	// PrepareRetreats RW 0x6BABA8 (phase-enter 4; WorldBuilder 0xDA0780), the list from its last army to its first: back to the region it came from
 	// when that region's owner is its owner or an ally (RW 0x6E1940); else the connections of its region (in order, a region listed twice counts
 	// twice) whose owner is: one -> there; none -> the army is destroyed (RW 0x6B9679, "LW:HeroKilledTitle" for a hero army); several -> it stays in
-	// the list (the AI's ProcessRetreats, a human's order in phase 4). No draw.
+	// the list (the AI's ProcessRetreats, a human's order in phase 4). No draw. BFME2 0x6B9FDB never destroys it (EditionRules::cutOffArmyRetreatsHome):
+	// home when that is friendly land, else the nearest friendly region; with neither it leaves the list and stays where it lost
 	auto friendly = [&](int owner, int r) {
 		const int o = m_regions[(size_t)r].owner;
 		return o >= 0 && (o == owner || !hostile(o, owner));
@@ -2025,6 +2162,24 @@ void LivingWorldLogic::prepareRetreats()
 			moveArmyToRegion(*a, last);
 			m_retreatList.erase(m_retreatList.begin() + (std::ptrdiff_t)k);
 		}
+		else if (count == 0 && EditionRules::cutOffArmyRetreatsHome(m_edition))
+		{
+			const int capital = m_players[(size_t)a->owner].capital;
+			const bool home = capital >= 0 && friendly(a->owner, capital);
+			const int target = home ? capital : nearestFriendlyRegion(a->owner, a->region);
+			if (target >= 0)
+			{
+				moveArmyToRegion(*a, target);
+				StrategicNotice n; // BFME2 0x6BA1F1: every such army of the local player, hero or not
+				n.kind = StrategicNotice::HERO_CUT_OFF;
+				n.player = a->owner;
+				n.hero = a->heroTemplate;
+				n.region = target;
+				n.home = home;
+				m_notices.push_back(n);
+			}
+			m_retreatList.erase(m_retreatList.begin() + (std::ptrdiff_t)k);
+		}
 		else if (count == 0)
 		{
 			const int id = a->id;
@@ -2038,6 +2193,35 @@ void LivingWorldLogic::prepareRetreats()
 			removeArmy(id);
 		}
 	}
+}
+
+int LivingWorldLogic::nearestFriendlyRegion(int player, int from) const
+{
+	// the search BFME2 0x7EFB2E with the goal BFME2 0xC370C4: every step costs 1.0 and the estimate is 0.0, and an equal cost goes behind (BFME2
+	// 0x7EF80F), so this is a breadth-first walk in connection order; the region it starts in is asked too. Ownership closes no region (the force flag),
+	// DisableRegions does. INFERENCE: retail lets the search enter a disabled region that was the target of the path search before it (its goal node is
+	// left from that call); that accident is not modelled
+	std::vector<char> seen(m_regions.size(), 0);
+	std::vector<int> open{ from };
+	seen[(size_t)from] = 1;
+	for (size_t i = 0; i < open.size(); ++i)
+	{
+		const int owner = m_regions[(size_t)open[i]].owner;
+		if (owner >= 0 && !hostile(owner, player))
+		{
+			return open[i];
+		}
+		for (const RegionConnection &c : m_regionCampaign->regions[(size_t)open[i]].connections)
+		{
+			const int r = m_regionCampaign->regionIndex(c.region);
+			if (r >= 0 && m_regions[(size_t)r].enabled && !seen[(size_t)r])
+			{
+				seen[(size_t)r] = 1;
+				open.push_back(r);
+			}
+		}
+	}
+	return -1;
 }
 
 void LivingWorldLogic::moveArmyToRegion(Army &army, int region)
@@ -2350,7 +2534,7 @@ LivingWorldLogic::PlayerBonuses LivingWorldLogic::playerBonuses(int player) cons
 		b.attack += rg.attackBonus;
 		b.defense += rg.defenseBonus;
 		b.experience += rg.experienceBonus;
-		b.fertile += rg.fertileTerritoryBonus;
+		b.fertile += EditionRules::rotwkRegionBonuses(m_edition) ? rg.fertileTerritoryBonus : 0;
 	}
 	for (const ConcurrentRegionBonus &c : m_regionCampaign->concurrentRegionBonuses)
 	{
@@ -2374,6 +2558,10 @@ LivingWorldLogic::PlayerBonuses LivingWorldLogic::playerBonuses(int player) cons
 		b.attack += c.attackBonus;
 		b.defense += c.defenseBonus;
 		b.experience += c.experienceBonus;
+		if (!EditionRules::rotwkRegionBonuses(m_edition))
+		{
+			continue;
+		}
 		b.extraStartResources += c.extraStartResourcesBonus;
 		b.buildingDiscount += c.buildingDiscountBonus;
 		b.freeInnUnits += c.freeInnUnitsBonus;
@@ -3155,7 +3343,10 @@ bool LivingWorldLogic::chooseRts(int battleIndex, BattleSetup *setup, std::strin
 							else
 							{
 								as.spawnPoints.push_back(from == b.region ? defender : walkOn);
-								as.spawnPoints.push_back(friendOwner ? defender : walkOn); // RotWK's second try
+								if (EditionRules::reinforcementSecondTry(m_edition))
+								{
+									as.spawnPoints.push_back(friendOwner ? defender : walkOn); // RotWK's second try
+								}
 							}
 							as.spawnPoints.push_back({ "Player_2_Start", "Player_2_Start_Rally" }); // StartPos(1)
 						}
@@ -3476,7 +3667,8 @@ bool LivingWorldLogic::applyBattleResult(int battleIndex, const BattleResult &re
 //   (b) the garrison's remaining entries sorted by (int)(experience difference), then command points (RW 0x6B4074, ascending): each hero army takes from
 //       the back while its points are under its limit, an entry that fits and is not a hero (template + 0x113 bit 4), each charged its cost (RotWK);
 //   (c) RotWK: per garrison of the player in the battle, its pre-battle entries take back the remaining entries of the same name; every other remaining
-//       entry stays in the garrison, charged its cost (the units built in the battle are bought) [BFME2 dropped them instead].
+//       entry stays in the garrison, charged its cost (the units built in the battle are bought). BFME2: each pre-battle entry keeps one of them, the
+//       others are dropped (EditionRules::garrisonKeepsNewUnits), and nothing is charged anywhere.
 // [S-1329 inference: std::sort is not stable in retail; ties keep the garrison's order here (stable), so every platform agrees]
 void LivingWorldLogic::consumeGarrisonUnits(int garrisonId, const Battle &b, const std::map<int, std::vector<ArmyMember>> &preBattle, const std::vector<int> &undeployed)
 {
@@ -3631,15 +3823,37 @@ void LivingWorldLogic::consumeGarrisonUnits(int garrisonId, const Battle &b, con
 		}
 		for (const ArmyMember &e : pre->second)
 		{
-			for (auto it = order.begin(); it != order.end(); ++it)
-			{
-				const ArmyMember *m = byKey(*it);
-				if (m && m->thingTemplate == e.thingTemplate)
+			auto keep = [&](const std::function<bool(const ArmyMember &)> &fits) {
+				for (auto it = order.begin(); it != order.end(); ++it)
 				{
-					order.erase(it);
-					break;
+					const ArmyMember *m = byKey(*it);
+					if (m && fits(*m))
+					{
+						order.erase(it);
+						return true;
+					}
 				}
+				return false;
+			};
+			if (keep([&](const ArmyMember &m) { return m.thingTemplate == e.thingTemplate; }) || EditionRules::garrisonKeepsNewUnits(m_edition))
+			{
+				continue;
 			}
+			const int cp = cpOf(e);
+			const int kind = info(e.thingTemplate).autoResolveUnitType;
+			if (kind != AR_HERO && keep([&](const ArmyMember &m) { return info(m.thingTemplate).autoResolveUnitType == kind && cpOf(m) <= cp; }))
+			{
+				continue;
+			}
+			keep([&](const ArmyMember &m) { return info(m.thingTemplate).autoResolveUnitType != AR_HERO && cpOf(m) <= cp; });
+		}
+		if (!EditionRules::garrisonKeepsNewUnits(m_edition))
+		{
+			g->members.erase(std::remove_if(g->members.begin(), g->members.end(),
+						 [&](const ArmyMember &m) { return std::find(order.begin(), order.end(), m.key) != order.end(); }),
+				g->members.end()); // BFME2 0x6BC1A3
+			order.clear();
+			continue;
 		}
 		for (int key : order)
 		{
@@ -3710,8 +3924,14 @@ void LivingWorldLogic::endOfTurn()
 		RegionState &rs = m_regions[(size_t)r];
 		if (rs.owner >= 0 && !m_players[(size_t)rs.owner].defeated)
 		{
-			addTreasure(rs.owner, m_regionCampaign->regions[(size_t)r].fertileTerritoryBonus);
-			income[(size_t)rs.owner] += m_regionCampaign->regions[(size_t)r].fertileTerritoryBonus;
+			auto earn = [&](int amount) {
+				if (EditionRules::strategicTreasury(m_edition))
+				{
+					addTreasure(rs.owner, amount);
+					income[(size_t)rs.owner] += amount;
+				}
+			};
+			earn(m_regionCampaign->regions[(size_t)r].fertileTerritoryBonus);
 			std::vector<Building *> plots;
 			for (Building &b : rs.buildings)
 			{
@@ -3731,8 +3951,7 @@ void LivingWorldLogic::endOfTurn()
 				{
 					if (nug.kind == BuildingNugget::INCREASE_TREASURY)
 					{
-						addTreasure(rs.owner, nug.treasureAmount);
-						income[(size_t)rs.owner] += nug.treasureAmount;
+						earn(nug.treasureAmount);
 					}
 					else if (nug.kind == BuildingNugget::SPAWN_ARMY)
 					{
@@ -3765,7 +3984,8 @@ void LivingWorldLogic::endOfTurn()
 // list leaves the queue (turns restart). Its turns + 1; below the army's BuildTime nothing more; else it spawns when the region's command points allow it
 // (LivingWorldRegion::CanSpawnUnitWithinCPLimit WB 0x104BC40 / RW 0x7F13AC: the owner's first army without a hero standing in the region, its command
 // points (GetArmyCommandPointSize) plus the army's, at most the region's CPLimit), and then leaves the queue (its queued command points with it,
-// OnUnitDequeued RW 0x6E1986) and the turns restart; when they do not allow it the head waits and its turns go on counting (no money is lost)
+// OnUnitDequeued RW 0x6E1986) and the turns restart; when they do not allow it the head waits and its turns go on counting (no money is lost). BFME2
+// 0x8FAA81 asks the owner's world command points first, in the same way (EditionRules::productionNeedsWorldCommandPoints)
 void LivingWorldLogic::runProduction(int region, Building &building, const BuildingNugget &nug)
 {
 	RegionState &rs = m_regions[(size_t)region];
@@ -3789,6 +4009,10 @@ void LivingWorldLogic::runProduction(int region, Building &building, const Build
 	}
 	const PlayerArmy *pa = m_stores.findPlayerArmy(spawn.playerArmy);
 	const int armyCp = pa ? recruitCommandPoints(*pa) : 0;
+	if (EditionRules::productionNeedsWorldCommandPoints(m_edition) && armiesCommandPoints(rs.owner) + armyCp > commandPointLimit(rs.owner))
+	{
+		return;
+	}
 	int standing = 0;
 	for (const Army &a : m_armies)
 	{
@@ -3852,7 +4076,7 @@ const std::vector<Condition> &LivingWorldLogic::victoryConditions(int kind) cons
 	// 0x1357530: the index when it is in range, else the first); otherwise the scenario's own conditions
 	const Scenario &sc = *m_campaign->scenario;
 	const std::vector<VictoryType> &types = m_campaign->victoryTypes;
-	if (sc.useMpRulesVictoryCondition && !types.empty())
+	if (EditionRules::campaignVictoryTypes(m_edition) && sc.useMpRulesVictoryCondition && !types.empty())
 	{
 		const VictoryType &vt = m_victoryType >= 0 && m_victoryType < (int)types.size() ? types[(size_t)m_victoryType] : types[0];
 		return kind == 0 ? vt.playerDefeat : kind == 1 ? vt.teamDefeat : vt.teamVictory;
@@ -4320,6 +4544,10 @@ void LivingWorldLogic::checkVictory()
 void LivingWorldLogic::hashInto(StateHasher &h) const
 {
 	h.addU32(0x4C574C47u); // "LWLG"
+	if (EditionRules::bfme2(m_edition))
+	{
+		h.addU32(0x42324C57u); // "B2LW": a BFME2 war; a RotWK war's hash is what it was before the editions split
+	}
 	h.addI32(m_turn);
 	h.addI32(m_phase);
 	h.addI32(m_nextArmyId);
@@ -4500,6 +4728,10 @@ void LivingWorldLogic::hashInto(StateHasher &h) const
 			}
 			h.addI32(m.rank);
 			h.addI32(m.upgradeBuilding);
+			if (EditionRules::bfme2(m_edition))
+			{
+				h.addBool(m.disbanding);
+			}
 		}
 	}
 	h.addU32((std::uint32_t)m_battles.size());

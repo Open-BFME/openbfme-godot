@@ -147,7 +147,13 @@ public:
 	void createRayEffect(const Coord3D &a, const Coord3D &, const std::string &t) override { note("rayEffect", t, &a); }
 	void cursorParticles(const std::string &name, unsigned, const GameClientRandomVariable &, const GameClientRandomVariable &, const GameClientRandomVariable &,
 		const GameClientRandomVariable &) override { note("cursorParticles", name, nullptr); }
-	void laser(const std::string &name, const Coord3D *a, const Coord3D *, bool, const FXObject *, const FXObject *) override { note("laser", name, a); }
+	void laser(const std::string &name, const FXObject *parent, const Coord3D *start, const Coord3D *end, const FXObject *secondary) override
+	{
+		if (!m_owner.m_world || !m_owner.m_world->laser(name, parent, start, end, secondary))
+		{
+			note("laser", name, start);
+		}
+	}
 	// lane WEATHER-1: the live world's map weather; the flat test world of FX-1 is NORMAL
 	int weather() const override { return m_owner.m_world ? m_owner.m_world->mapWeather() : 0; }
 
@@ -324,6 +330,10 @@ bool FXPlayback::playFXList(const std::string &name, const Coord3D &pos, bool as
 void FXPlayback::step()
 {
 	++m_frame;
+	if (m_world)
+	{
+		m_world->clientStep();
+	}
 	// lane FEAT-BLDFX-1: the dynamic lights' On_Frame_Update (DONOR BFME2 0x6DE3D) and the expired decals (DONOR BFME2 0x10C785's release loop)
 	m_lightPulses.step();
 	m_decals.erase(std::remove_if(m_decals.begin(), m_decals.end(), [this](const DecalFx &d) { return d.expired(m_frame); }), m_decals.end());

@@ -72,6 +72,10 @@ Ref<Image> imageForRenderThread(const Ref<Image> &image)
 // An opaque copy at this fade or above stays in the solid batch, with its shadow. Some clips hold a visible pivot at 1 - 2^-23 (MUHaradim_IDLC's arrow):
 // decoding noise, not a fade.
 constexpr float kSolidFade = 0.999f;
+// The instances of one job of a per-instance pass.
+constexpr size_t kInstanceGrain = 256;
+// How far beyond the exact test a caster is posed already (SAGE units), so that a camera that moves between the update and the draw finds it posed.
+constexpr float kShadowPoseSlack = 100.0f;
 
 // lane PERF-HD: every MultiMesh's custom AABB, a box beyond any map. Without one Godot recomputes the AABB over every instance at each set_buffer,
 // and an animated model's buffers are rewritten every frame; one MultiMesh holds a model's instances across the whole battlefield, so its own
@@ -621,9 +625,13 @@ void W3DInstancer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("add_instance", "model", "transform", "clip", "start_time", "speed"), &W3DInstancer::add_instance, DEFVAL(String()), DEFVAL(0.0), DEFVAL(1.0));
 	ClassDB::bind_method(D_METHOD("set_instance_cast_shadow", "instance", "enabled"), &W3DInstancer::set_instance_cast_shadow);
 	ClassDB::bind_method(D_METHOD("set_shadow_receiving", "enabled"), &W3DInstancer::set_shadow_receiving);
+	ClassDB::bind_method(D_METHOD("set_enhanced_pbr", "enabled"), &W3DInstancer::set_enhanced_pbr);
+	ClassDB::bind_method(D_METHOD("get_enhanced_pbr"), &W3DInstancer::get_enhanced_pbr);
 	ClassDB::bind_method(D_METHOD("set_object_shroud_texels", "texels", "rect"), &W3DInstancer::set_object_shroud_texels);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_maps_enabled", "enabled"), &W3DInstancer::set_shadow_maps_enabled);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_pose_margin", "margin"), &W3DInstancer::set_shadow_pose_margin);
+	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_light_direction", "direction"), &W3DInstancer::set_shadow_light_direction);
+	ClassDB::bind_method(D_METHOD("set_lowest_shadow_receiver", "height"), &W3DInstancer::set_lowest_shadow_receiver);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("get_shadow_pose_margin"), &W3DInstancer::get_shadow_pose_margin);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_retail_shadow_mapping", "enabled"), &W3DInstancer::set_retail_shadow_mapping); // lane MAPCAST-1
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("get_retail_shadow_mapping"), &W3DInstancer::get_retail_shadow_mapping);
@@ -860,13 +868,17 @@ void W3DInstancer::ensure_occlusion_passes(MeshGpu &gpu, bool mark, bool color)
 
 bool W3DInstancer::instance_outside(int64_t instance, const std::vector<Plane> &frustum)
 {
+	return instance_outside(instance, frustum, is_inside_tree() ? get_global_transform() : get_transform());
+}
+
+bool W3DInstancer::instance_outside(int64_t instance, const std::vector<Plane> &frustum, const Transform3D &nodeXf) const
+{
 	if (frustum.empty() || instance < 0 || instance >= (int64_t)Instances.size() || Instances[(size_t)instance].Removed) return false;
 	const Instance &inst = Instances[(size_t)instance];
-	const Transform3D nodeXf = is_inside_tree() ? get_global_transform() : get_transform();
 	const Vector3 centre = nodeXf.xform(inst.Xf.origin);
 	const Vector3 sc = inst.Xf.basis.get_scale_abs();
 	const Vector3 ns = nodeXf.basis.get_scale_abs();
-	const real_t r = cull_radius(*Models[(size_t)inst.Model]) * std::max(sc.x, std::max(sc.y, sc.z)) * std::max(ns.x, std::max(ns.y, ns.z));
+	const real_t r = Models[(size_t)inst.Model]->CullRadius * std::max(sc.x, std::max(sc.y, sc.z)) * std::max(ns.x, std::max(ns.y, ns.z));
 	for (const Plane &pl : frustum)
 	{
 		if (pl.distance_to(centre) > r) return true;
@@ -1078,6 +1090,7 @@ Dictionary W3DInstancer::setup(const Ref<RetailFileSystem> &fs)
 		Materials.reset(new W3DMaterialFactory(*fs->archive_fs(), fs->w3dTextureCache()));
 		Materials->Set_Asset_Packs(fs->assetPacks().empty() ? nullptr : &fs->assetPacks());
 		Materials->Set_Alpha_Override(AlphaOverride); // lane BUILD-5 r3
+		Materials->Set_Enhanced_Pbr(EnhancedPbrEnabled);
 		// housecolor.ini: the table only names which textures have a house texture; applying it is stop S-022 (reported per surface).
 		// A missing or malformed file is an error, not an empty table.
 		std::vector<std::uint8_t> hcBytes;
@@ -1291,6 +1304,153 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 	}
 	// vertices are in bone space for rigid meshes and skins: the pose decides where they land, so no useful bounds here
 	gpu->Mesh->set_custom_aabb(AABB(Vector3(-400, -400, -400), Vector3(800, 800, 800)));
+
+	// Enhanced-mode data-driven emissive light hint extraction (runs once per unique mesh; zero hardcoded names).
+	// Locates glowing additive/emissive surfaces and saturated ice-blue / warm-fire / emerald-rune texel clusters
+	// directly in model space so Forward+ clustered OmniLight3D pools light up fortresses, braziers, spires & runes.
+	{
+		struct Accum
+		{
+			Vector3 posSum;
+			Vector3 colSum;
+			int count = 0;
+			Vector3 minP = Vector3(1e9f, 1e9f, 1e9f);
+			Vector3 maxP = Vector3(-1e9f, -1e9f, -1e9f);
+			void add(const Vector3 &p, float r, float g, float b)
+			{
+				posSum += p;
+				colSum += Vector3(r, g, b);
+				minP = minP.min(p);
+				maxP = maxP.max(p);
+				++count;
+			}
+		};
+		Accum iceAcc, fireAcc, runeAcc, addAcc;
+		const size_t nSurf = std::min(d.Surfaces.size(), gpu->Materials.size());
+		for (size_t si = 0; si < nSurf; ++si)
+		{
+			const MeshDrawSurface &surf = d.Surfaces[si];
+			const W3DShaderKey &sk = gpu->Keys[si];
+			if (sk.Vegetation || sk.OcclusionPass || surf.Indices.empty())
+			{
+				continue;
+			}
+			const bool isAdd = (sk.Blend == W3D_GODOT_BLEND_ADD || sk.Blend == W3D_GODOT_BLEND_ADD_ALPHA || sk.Blend == W3D_GODOT_BLEND_APPROX_ADD);
+			Ref<Image> texImg;
+			if (sk.Tex[0] && gpu->Materials[si].is_valid())
+			{
+				Variant tv = gpu->Materials[si]->get_shader_parameter("w3d_tex0");
+				Ref<Texture2D> tex = tv;
+				if (tex.is_valid())
+				{
+					texImg = tex->get_image();
+					if (texImg.is_valid() && !texImg->is_empty() && texImg->get_width() <= 1024 && texImg->get_height() <= 1024)
+					{
+						if (texImg->is_compressed())
+						{
+							texImg = texImg->duplicate();
+							if (texImg->decompress() != OK)
+							{
+								texImg.unref();
+							}
+						}
+					}
+					else
+					{
+						texImg.unref();
+					}
+				}
+			}
+			const int uvStream = surf.StageUVStream[0];
+			const bool hasUV = uvStream >= 0 && (size_t)uvStream < d.PassUV.size() && !d.PassUV[(size_t)uvStream].UV.empty() && texImg.is_valid();
+			const int tw = hasUV ? texImg->get_width() : 0;
+			const int th = hasUV ? texImg->get_height() : 0;
+			const size_t step = std::max<size_t>(1, surf.Indices.size() / 384);
+			for (size_t k = 0; k < surf.Indices.size(); k += step)
+			{
+				const std::uint32_t vi = surf.Indices[k];
+				if ((size_t)vi * 3 + 2 >= d.Position.size())
+				{
+					continue;
+				}
+				const Vector3 gp(d.Position[(size_t)vi * 3], d.Position[(size_t)vi * 3 + 2], -d.Position[(size_t)vi * 3 + 1]);
+				float r = 1.0f, g = 1.0f, b = 1.0f;
+				if (hasUV && (size_t)vi * 2 + 1 < d.PassUV[(size_t)uvStream].UV.size())
+				{
+					const float u = d.PassUV[(size_t)uvStream].UV[(size_t)vi * 2];
+					const float v = d.PassUV[(size_t)uvStream].UV[(size_t)vi * 2 + 1];
+					const float fu = u - std::floor(u);
+					const float fv = v - std::floor(v);
+					const int px = std::clamp((int)(fu * (float)tw), 0, tw - 1);
+					const int py = std::clamp((int)(fv * (float)th), 0, th - 1);
+					const Color c = texImg->get_pixel(px, py);
+					r = c.r;
+					g = c.g;
+					b = c.b;
+				}
+				const float cmax = std::max(r, std::max(g, b));
+				const float cmin = std::min(r, std::min(g, b));
+				const float sat = cmax > 0.01f ? (cmax - cmin) / cmax : 0.0f;
+				const Variant emVar = gpu->Materials[si].is_valid() ? gpu->Materials[si]->get_shader_parameter("w3d_emissive") : Variant();
+				const Vector3 emVec = emVar.get_type() == Variant::VECTOR3 ? (Vector3)emVar : Vector3();
+				const float emPeak = std::max(emVec.x, std::max(emVec.y, emVec.z));
+				if ((isAdd && cmax > 0.30f) || emPeak > 0.30f)
+				{
+					addAcc.add(gp, isAdd ? r : std::max(r * emVec.x, emVec.x), isAdd ? g : std::max(g * emVec.y, emVec.y), isAdd ? b : std::max(b * emVec.z, emVec.z));
+				}
+				else if (!d.Skin && hasUV && sat > 0.22f)
+				{
+					// Rigid structures/props only (never skinned units/horses): detect truly saturated glowing ice
+					// crystals/walls, molten forge doorways/windows, and neon magic runes (never white snow trim!).
+					if (b > 0.56f && (b - r) > 0.18f && g > 0.42f)
+					{
+						iceAcc.add(gp, r, g, b);
+					}
+					else if (sat > 0.36f && r > 0.72f && (r - b) > 0.44f && g > 0.26f && g < r * 0.92f && b < 0.32f)
+					{
+						fireAcc.add(gp, r, g, b);
+					}
+					else if (sat > 0.30f && g > 0.54f && (g - std::max(r, b)) > 0.20f)
+					{
+						runeAcc.add(gp, r, g, b);
+					}
+				}
+			}
+		}
+		auto emitHint = [&](const Accum &acc, int minSamples, float baseRadius, float baseEnergy, bool flicker, const Color &tintBias) {
+			if (acc.count < minSamples)
+			{
+				return;
+			}
+			MeshGpu::EmissiveLightHint h;
+			h.localPos = acc.posSum / (float)acc.count;
+			if (h.localPos.y < 16.0f)
+			{
+				h.localPos.y += 12.0f;
+			}
+			const float span = (acc.maxP - acc.minP).length();
+			Vector3 avg = acc.colSum / (float)acc.count;
+			const float peak = std::max(avg.x, std::max(avg.y, avg.z));
+			if (peak > 0.01f)
+			{
+				avg /= peak;
+			}
+			h.color = Color(
+				std::clamp(avg.x * 0.65f + tintBias.r * 0.35f, 0.0f, 1.0f),
+				std::clamp(avg.y * 0.65f + tintBias.g * 0.35f, 0.0f, 1.0f),
+				std::clamp(avg.z * 0.65f + tintBias.b * 0.35f, 0.0f, 1.0f),
+				1.0f);
+			h.radius = std::clamp(baseRadius + span * 0.78f, 65.0f, 240.0f);
+			h.energy = baseEnergy * std::clamp(0.80f + span * 0.008f, 0.85f, 1.95f);
+			h.flicker = flicker;
+			gpu->EmissiveHints.push_back(h);
+		};
+		emitHint(addAcc, 2, 130.0f, 2.9f, true, Color(1.0f, 0.85f, 0.65f));
+		emitHint(iceAcc, 2, 165.0f, 3.4f, false, Color(0.20f, 0.70f, 1.0f));
+		emitHint(fireAcc, 2, 135.0f, 2.8f, true, Color(1.0f, 0.52f, 0.14f));
+		emitHint(runeAcc, 2, 115.0f, 2.4f, true, Color(0.22f, 1.0f, 0.38f));
+	}
+
 	MeshCache[key] = gpu;
 	for (const Ref<ShaderMaterial> &m : gpu->Materials)
 	{
@@ -1301,6 +1461,7 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 			m->set_shader_parameter("w3d_shroud_rect", ObjectShroudRect);
 		}
 	}
+	gpu->MapperBegin = Mappers.size();
 	for (const W3DMapperBinding &b : gpu->Mappers) Mappers.push_back(b);
 	LayoutDirty = true;
 	return gpu;
@@ -1831,18 +1992,9 @@ W3DInstancer::LevelBatch &W3DInstancer::level_batch(DrawItem &d, int level)
 	{
 		batch.MM->set_instance_count(d.Allocated);
 		batch.Buffer.resize((int64_t)d.Allocated * 16);
+		d.DrawnSolid[level] = -1;
 	}
 	return batch;
-}
-
-int W3DInstancer::drawn_solid(const DrawItem &d) const
-{
-	int count = d.MM->get_visible_instance_count();
-	for (const LevelBatch &lighter : d.Lighter)
-	{
-		count += lighter.Node ? lighter.MM->get_visible_instance_count() : 0;
-	}
-	return count;
 }
 
 W3DInstancer::LevelCamera W3DInstancer::level_camera() const
@@ -1923,6 +2075,8 @@ int64_t W3DInstancer::add_instance(int64_t model, const Transform3D &transform, 
 	const int id = (int)Instances.size() - 1;
 	Models[(size_t)model]->InstanceIds.push_back(id);
 	Models[(size_t)model]->BuffersDirty = true;
+	cull_radius(*Models[(size_t)model]); // known from here on: the view tests run on several threads
+	LiveDirty = true;
 	if ((int)Models[(size_t)model]->InstanceIds.size() > (Models[(size_t)model]->Draws.empty() ? 0 : Models[(size_t)model]->Draws.front().Allocated))
 	{
 		LayoutDirty = true;
@@ -1971,6 +2125,9 @@ bool W3DInstancer::remove_instance(int64_t instance)
 			m.InstanceIds.erase(it);
 		}
 		m.BuffersDirty = true;
+		LiveDirty = true;
+		inst.Inexact = false;
+		note_inexact(inst);
 		if (inst.PaletteSize > 0)
 		{
 			(inst.PaletteAnimated ? PaletteAnimFree : PaletteFree)[inst.PaletteSize].push_back(inst.PaletteOffset);
@@ -1985,8 +2142,8 @@ bool W3DInstancer::remove_instance(int64_t instance)
 		inst.LastGpuAnim1 = nullptr;
 		inst.LastGpuVisClip0 = nullptr;
 		inst.LastGpuVisClip1 = nullptr;
-		inst.Pose = HTreePose();
-		decltype(inst.DrawPoseState)().swap(inst.DrawPoseState);
+		// its last draw, and that of an instance sharing its pose, may still be packed again for a camera that moves before the next update
+		RetiredIds.push_back((int)instance);
 	}
 	note_pose_dirty();
 	return true;
@@ -2008,11 +2165,13 @@ bool W3DInstancer::pose_request_is_local(int64_t instance, const std::string &cl
 		return true; // set_instance_pose_keyed returns at once
 	}
 	const Instance &inst = Instances[(size_t)instance];
-	// set_instance_pose_keyed's resolve: a key or name the memo answers is local; anything else reaches the model's clip cache (shared)
-	auto memo = [&](int k, const std::string &clip, const void *key) {
-		return clip.empty() || (inst.MemoAnim[k] && ((key != nullptr && key == inst.MemoKey[k]) || clip == inst.MemoClip[k]));
+	// set_instance_pose_keyed's resolve: a key or name the memo answers is local, and so is a clip the model has resolved before (its cache is only read
+	// then); a new one is added to that cache
+	const Model &m = *Models[(size_t)inst.Model];
+	auto known = [&](int k, const std::string &clip, const void *key) {
+		return clip.empty() || (inst.MemoAnim[k] && ((key != nullptr && key == inst.MemoKey[k]) || clip == inst.MemoClip[k])) || m.Clips.count(clip) != 0;
 	};
-	if (!memo(0, clip0, key0) || !memo(1, clip1, key1))
+	if (!known(0, clip0, key0) || !known(1, clip1, key1))
 	{
 		return false;
 	}
@@ -2719,6 +2878,7 @@ void W3DInstancer::rebuild_layout()
 				const int capacity = std::max(n, std::max(4, (d.Allocated * 3) / 2));
 				d.MM->set_instance_count(capacity);
 				d.Buffer.resize((int64_t)capacity * 16);
+				d.DrawnSolid[0] = -1;
 				d.Allocated = capacity;
 				mp->BuffersDirty = true;
 			}
@@ -2728,9 +2888,19 @@ void W3DInstancer::rebuild_layout()
 	note_pose_dirty();
 }
 
+void W3DInstancer::note_inexact(Instance &inst) const
+{
+	if (inst.Inexact != inst.InexactCounted)
+	{
+		inst.InexactCounted = inst.Inexact;
+		InexactPoseInstances.fetch_add(inst.Inexact ? 1 : -1, std::memory_order_relaxed);
+	}
+}
+
 void W3DInstancer::evaluate_pose(Instance &inst) const
 {
 	evaluate_animation_pose(inst);
+	note_inexact(inst);
 	if (!inst.BoneSpins.empty())
 	{
 		const HTreeClass &tree = *Models[(size_t)inst.Model]->Proto->Tree;
@@ -2784,13 +2954,23 @@ void W3DInstancer::evaluate_animation_pose(Instance &inst) const
 	inst.Inexact = !inst.Pose.ExactOperationOrder;
 }
 
-bool W3DInstancer::try_prepare_gpu_pose(Instance &inst, const Model &m, W3DGpuPoseJob &outJob)
+bool W3DInstancer::try_prepare_gpu_pose(Instance &inst, const Model &m, W3DGpuPoseJob &outJob, bool *unbaked)
 {
 	if (!inst.Anim || !inst.BoneSpins.empty() || inst.PaletteSize <= 0 || !m.Proto || !m.Proto->Tree)
 	{
 		return false;
 	}
 	const HTreeClass &tree = *m.Proto->Tree;
+	if (unbaked)
+	{
+		*unbaked = !GpuBank.findHierarchy(tree) || !GpuBank.findClip(tree, *inst.Anim) ||
+			(inst.Explicit && inst.Anim1 != nullptr && !GpuBank.findClip(tree, *inst.Anim1));
+		if (*unbaked)
+		{
+			return false;
+		}
+	}
+	// without `unbaked` missing entries are baked here; with it every entry is known to be there and these only look them up
 	const W3DGpuHierarchyEntry &hier = GpuBank.ensureHierarchy(tree);
 	if (!hier.eligible)
 	{
@@ -2870,6 +3050,7 @@ bool W3DInstancer::try_prepare_gpu_pose(Instance &inst, const Model &m, W3DGpuPo
 		inst.LastGpuVisPct = blendPct;
 	}
 	inst.Inexact = c1 != nullptr || c0.inexactSingle;
+	note_inexact(inst);
 	inst.GpuPosed = true;
 	inst.CpuPoseValid = false;
 	inst.HasLastGpuJob = true;
@@ -3083,24 +3264,13 @@ void W3DInstancer::write_buffers()
 	LastNodeXf = nodeXf;
 	HaveLastCamera = haveCamera;
 
-	int sortedItems = 0, visible = 0, writes = 0;
+	int sortedItems = 0, writes = 0;
 	bool missedCamera = false;
 	bool sortRewritten = false;
-	// lane GPUPERF-2: the instances in view of the cameras of this moment (the draws written below leave the others out; cull_draws redoes it at
-	// frame_pre_draw with the cameras the frame is drawn with)
-	if (DrawCulling)
-	{
-		std::vector<Plane> planes;
-		Transform3D cullXf;
-		if (cull_frustum(planes, cullXf))
-		{
-			compute_in_view(planes, cullXf);
-		}
-		else
-		{
-			InViewValid = false;
-		}
-	}
+	// lane GPUPERF-2: update_now has marked the instances in view of the cameras of this moment (the draws written below leave the others out; cull_draws
+	// redoes it at frame_pre_draw with the cameras the frame is drawn with)
+	Packs.clear();
+	Packer.Clear();
 	for (std::unique_ptr<Model> &mp : Models)
 	{
 		Model &m = *mp;
@@ -3127,21 +3297,30 @@ void W3DInstancer::write_buffers()
 			}
 		}
 		bool wrote = false;
+		bool offsetsNoted = false;
 		m.SortedItems = 0;
 		for (DrawItem &d : m.Draws)
 		{
 			if (!m.BuffersDirty && !d.PoseDirty && !(d.Mesh->HasSorted && cameraMoved))
 			{
 				m.SortedItems += d.HasBatch ? 1 : 0;
-				visible += (int)d.Packed.size(); // lane GPUPERF-2: the drawn set may be smaller than Order (empty when every member is off screen)
 				continue;
 			}
 			wrote = true;
 			// consumeQueries skips HasSorted draws, so include it here when a bone-queried pose is consumed by a sorted rewrite
-			const bool updateShadow = m.BuffersDirty || d.PoseDirty || (d.Mesh->HasSorted && consumeQueries) || (d.ShadowMM.is_valid() && !d.ShadowBoxValid);
+			// With a shadow light the batch follows the camera: a sorted draw's new order would hide a changed set from cull_draws, so it is packed too
+			const bool updateShadow = m.BuffersDirty || d.PoseDirty || (d.Mesh->HasSorted && consumeQueries) || (d.ShadowMM.is_valid() && !d.ShadowBoxValid) ||
+				d.ShadowCulled || (DrawCulling && InViewValid && CullLight.Valid);
 			d.PoseDirty = false;
+			sortRewritten = sortRewritten || d.HasBatch; // a batch that existed and is now gone changes the S-029 count too (review r1)
+			d.HasBatch = false;
+			if (!d.Mesh->HasSorted)
+			{
+				add_pack(m, d, true, !offsetsNoted, updateShadow); // its Order is written with its buffers
+				offsetsNoted = true;
+				continue;
+			}
 			const int bone = d.Sub->BoneIndex;
-			const size_t drawIndex = (size_t)(&d - m.Draws.data());
 			std::vector<int> &ids = d.Order;
 			ids.clear();
 			for (int id : m.InstanceIds)
@@ -3150,20 +3329,12 @@ void W3DInstancer::write_buffers()
 				if (inst.Removed) continue;
 				const HTreePose &pose = pose_source(inst).Pose; // lane PERF-HD: a shared member is drawn with its group's pose
 				inst.DrawnOffset = pose_source(inst).PaletteOffset;
-				// Cache every consumed pose before membership filters, including queried culled/hidden/zero-fade instances.
-				if (!d.Mesh->HasSorted)
-				{
-					inst.DrawPoseState[drawIndex] = std::make_pair(pose.IsVisible[(size_t)bone], pose.PivotFade[(size_t)bone]);
-				}
 				if (!inst.HiddenSubs.empty() && inst.HiddenSubs[(size_t)d.SubIndex]) continue;
 				if (!pose.IsVisible[(size_t)bone]) continue;
 				if (pose.PivotFade[(size_t)bone] * inst.Opacity <= 0.0f) continue;
 				ids.push_back(id);
 			}
-			// a batch that existed and is now gone (its last sorted instance removed or hidden) changes the S-029 count too (review r1)
-			sortRewritten = sortRewritten || d.HasBatch;
-			d.HasBatch = false;
-			if (d.Mesh->HasSorted && !ids.empty())
+			if (!ids.empty())
 			{
 				if (haveCamera)
 				{
@@ -3211,8 +3382,7 @@ void W3DInstancer::write_buffers()
 					missedCamera = true;
 				}
 			}
-			pack_draw(m, d, updateShadow); // lane GPUPERF-2: the buffer, the MultiMeshes' boxes and the shadow batch
-			visible += (int)d.Packed.size();
+			add_pack(m, d, false, false, updateShadow);
 		}
 		if (wrote) ++writes;
 		if (consumeQueries)
@@ -3224,14 +3394,18 @@ void W3DInstancer::write_buffers()
 		m.BuffersDirty = false;
 		sortedItems += m.SortedItems;
 	}
-	if (DrawCulling)
+	classify_packs(); // reads the poses and notes what was consumed of them
+	write_packs();    // lane GPUPERF-2: the buffers, the MultiMeshes' boxes and the shadow batches
+	int visible = 0, culled = 0;
+	for (const std::unique_ptr<Model> &mp : Models)
 	{
-		int culled = 0;
-		for (const std::unique_ptr<Model> &mp : Models)
-			for (const DrawItem &d : mp->Draws)
-				culled += (int)d.Order.size() - (int)d.Packed.size();
-		DrawCulled = culled;
+		for (const DrawItem &d : mp->Draws)
+		{
+			visible += d.Drawn;
+			culled += (int)d.Order.size() - d.Drawn;
+		}
 	}
+	if (DrawCulling) DrawCulled = culled;
 	SortedDrawItems = sortedItems;
 	VisibleInstances = visible;
 	BufferWrites = writes;
@@ -3319,54 +3493,127 @@ bool W3DInstancer::cull_frustum(std::vector<Plane> &planes, Transform3D &nodeXf)
 	return true;
 }
 
+const std::vector<int> &W3DInstancer::live_instances()
+{
+	if (LiveDirty)
+	{
+		LiveIds.clear();
+		for (const std::unique_ptr<Model> &m : Models)
+		{
+			LiveIds.insert(LiveIds.end(), m->InstanceIds.begin(), m->InstanceIds.end());
+		}
+		LiveDirty = false;
+	}
+	return LiveIds;
+}
+
+W3DShadowLight W3DInstancer::shadow_light() const
+{
+	W3DShadowLight light;
+	light.Valid = ShadowLightValid && ShadowMapsEnabled;
+	if (light.Valid)
+	{
+		light.X = ShadowLightDirection.x;
+		light.Y = ShadowLightDirection.y;
+		light.Z = ShadowLightDirection.z;
+		light.LowestReceiver = LowestShadowReceiver;
+	}
+	return light;
+}
+
+void W3DInstancer::begin_view_pass(ViewPass &pass, const std::vector<Plane> &planes, const Transform3D &nodeXf) const
+{
+	pass.Planes.clear();
+	for (const Plane &pl : planes)
+	{
+		W3DCullPlane plane;
+		plane.X = pl.normal.x;
+		plane.Y = pl.normal.y;
+		plane.Z = pl.normal.z;
+		plane.D = pl.d;
+		pass.Planes.push_back(plane);
+	}
+	pass.NodeXf = nodeXf;
+	const Vector3 ns = nodeXf.basis.get_scale_abs();
+	pass.NodeScale = std::max(ns.x, std::max(ns.y, ns.z));
+	pass.Camera = level_camera();
+	pass.Light = shadow_light();
+}
+
+// the bounding sphere of the model around the instance's origin (S-1730), scaled by the larger of the node's and the instance's scale
+W3DInstancer::ViewSphere W3DInstancer::view_sphere(const ViewPass &pass, const Instance &inst) const
+{
+	const Vector3 centre = pass.NodeXf.xform(inst.Xf.origin);
+	const Vector3 sc = inst.Xf.basis.get_scale_abs();
+	ViewSphere sphere;
+	sphere.X = centre.x;
+	sphere.Y = centre.y;
+	sphere.Z = centre.z;
+	sphere.Scale = std::max(sc.x, std::max(sc.y, sc.z)) * pass.NodeScale;
+	sphere.Radius = Models[(size_t)inst.Model]->CullRadius * sphere.Scale;
+	return sphere;
+}
+
+std::uint8_t W3DInstancer::view_level(const ViewPass &pass, const Instance &inst, const ViewSphere &sphere) const
+{
+	if (pass.Planes.size() == 12 && !W3D_Sphere_Outside(&pass.Planes[6], 6, sphere.X, sphere.Y, sphere.Z, sphere.Radius))
+	{
+		return 1; // the caster's picture shows it from a camera of its own, close by: the full model
+	}
+	if (W3D_Sphere_Outside(pass.Planes.data(), 6, sphere.X, sphere.Y, sphere.Z, sphere.Radius))
+	{
+		return 0;
+	}
+	int level = 0;
+	const ModelLevels &levels = Models[(size_t)inst.Model]->Levels;
+	if (levels.Count() > 1 && pass.Camera.PixelsPerUnit > 0.0)
+	{
+		const Vector3 centre(sphere.X, sphere.Y, sphere.Z);
+		const double depth = pass.Camera.Orthogonal ? 1.0 : std::max(1.0, (double)(centre - pass.Camera.Origin).dot(pass.Camera.Forward));
+		level = levels.Choose(pass.Camera.PixelsPerUnit * sphere.Scale / depth, W3D_MODEL_LEVEL_PIXELS);
+	}
+	return (std::uint8_t)(1 + level);
+}
+
+bool W3DInstancer::shadow_reaches(const ViewPass &pass, const ViewSphere &sphere, float slack) const
+{
+	if (!pass.Light.Valid)
+	{
+		return true;
+	}
+	const float radius = sphere.Radius + slack;
+	return W3D_Shadow_Reaches(pass.Planes.data(), 6, pass.Light, sphere.X, sphere.Y, sphere.Z, radius) ||
+		(pass.Planes.size() == 12 && W3D_Shadow_Reaches(&pass.Planes[6], 6, pass.Light, sphere.X, sphere.Y, sphere.Z, radius));
+}
+
+void W3DInstancer::note_view_pass(const std::vector<Plane> &planes, const Transform3D &nodeXf, const ViewPass &pass)
+{
+	CullPlanes = planes;
+	CullNodeXf = nodeXf;
+	CullCamera = pass.Camera;
+	CullLight = pass.Light;
+	InViewValid = true;
+	++InViewEpoch;
+}
+
 void W3DInstancer::compute_in_view(const std::vector<Plane> &planes, const Transform3D &nodeXf)
 {
 	InView.assign(Instances.size(), 0);
-	const LevelCamera camera = level_camera();
-	const Vector3 ns = nodeXf.basis.get_scale_abs();
-	const real_t nodeScale = std::max(ns.x, std::max(ns.y, ns.z));
-	auto inside = [&](const Vector3 &c, real_t r, size_t first, size_t last) {
-		for (size_t k = first; k < last; ++k)
+	ShadowView.assign(Instances.size(), 0);
+	ViewPass pass;
+	begin_view_pass(pass, planes, nodeXf);
+	const std::vector<int> &live = live_instances();
+	JobSystem::client().parallelFor(live.size(), kInstanceGrain, [&](size_t, size_t begin, size_t end) {
+		for (size_t k = begin; k < end; ++k)
 		{
-			if (planes[k].distance_to(c) > r)
-			{
-				return false;
-			}
+			const Instance &inst = Instances[(size_t)live[k]];
+			const ViewSphere sphere = view_sphere(pass, inst);
+			const std::uint8_t view = view_level(pass, inst, sphere);
+			InView[(size_t)live[k]] = view;
+			ShadowView[(size_t)live[k]] = view || shadow_reaches(pass, sphere, 0.0f) ? 1 : 0;
 		}
-		return true;
-	};
-	for (std::unique_ptr<Model> &mp : Models)
-	{
-		const float radius = cull_radius(*mp); // S-1730: the sphere the pose culling uses
-		for (int id : mp->InstanceIds)
-		{
-			const Instance &inst = Instances[(size_t)id];
-			if (inst.Removed) continue;
-			const Vector3 centre = nodeXf.xform(inst.Xf.origin);
-			const Vector3 sc = inst.Xf.basis.get_scale_abs();
-			const real_t scale = std::max(sc.x, std::max(sc.y, sc.z)) * nodeScale;
-			const real_t r = radius * scale;
-			if (planes.size() == 12 && inside(centre, r, 6, 12))
-			{
-				InView[(size_t)id] = 1; // the caster's picture shows it from a camera of its own, close by: the full model
-			}
-			else if (inside(centre, r, 0, 6))
-			{
-				int level = 0;
-				if (mp->Levels.Count() > 1 && camera.PixelsPerUnit > 0.0)
-				{
-					const double depth = camera.Orthogonal ? 1.0 : std::max(1.0, (double)(centre - camera.Origin).dot(camera.Forward));
-					level = mp->Levels.Choose(camera.PixelsPerUnit * scale / depth, W3D_MODEL_LEVEL_PIXELS);
-				}
-				InView[(size_t)id] = (std::uint8_t)(1 + level);
-			}
-		}
-	}
-	CullPlanes = planes;
-	CullNodeXf = nodeXf;
-	CullCamera = camera;
-	InViewValid = true;
-	++InViewEpoch;
+	});
+	note_view_pass(planes, nodeXf, pass);
 }
 
 // Godot selects the transparent pass per surface, not per MultiMesh entry.
@@ -3398,132 +3645,126 @@ void W3DInstancer::ensure_fade_mesh(MeshGpu &gpu)
 	}
 }
 
-void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
+std::uint8_t W3DInstancer::pack_mask(const DrawItem &d, int id, const Instance &inst, float fade) const
+{
+	const bool culling = DrawCulling && InViewValid && (size_t)id < InView.size();
+	const std::uint8_t view = culling ? InView[(size_t)id] : (std::uint8_t)1; // lane GPUPERF-2: 0 is outside every camera's frustum
+	const bool solid = !d.Mesh->HasOpaque || fade >= kSolidFade;
+	std::uint8_t mask = 1u << PACK_MEMBER;
+	if (view)
+	{
+		mask |= (std::uint8_t)(1u << (!solid ? (int)PACK_FADE : d.Lighter[0].Mesh ? view - 1 : 0));
+	}
+	// lane GPUPERF-2 review: the shadow batch has every caster whose shadow can be seen, not the instances in view: one behind the camera or beside its
+	// frustum still throws a shadow onto the visible ground (update_now keeps it posed for exactly this case). A transparent copy must not write a solid
+	// silhouette to the shadow map.
+	if (solid && casts_shadow(inst) && (!culling || ShadowView[(size_t)id]))
+	{
+		mask |= 1u << PACK_SHADOW;
+	}
+	return mask;
+}
+
+// the instance matrix (transform, palette, fade, house colour, shading flags): the same for the colour and the shadow batches
+void W3DInstancer::pack_instance(const DrawItem &d, const Instance &inst, float *o) const
 {
 	const int bone = d.Sub->BoneIndex;
+	const Instance &src = pose_source(inst); // lane PERF-HD
+	const float fade = src.Pose.PivotFade[(size_t)bone] * inst.Opacity;
+	const Basis &b = inst.Xf.basis;
+	o[0] = b.rows[0][0]; o[1] = b.rows[0][1]; o[2] = b.rows[0][2]; o[3] = inst.Xf.origin.x;
+	o[4] = b.rows[1][0]; o[5] = b.rows[1][1]; o[6] = b.rows[1][2]; o[7] = inst.Xf.origin.y;
+	o[8] = b.rows[2][0]; o[9] = b.rows[2][1]; o[10] = b.rows[2][2]; o[11] = inst.Xf.origin.z;
+	o[12] = inst.InfantryLight ? -(float)(src.PaletteOffset + 1) : (float)src.PaletteOffset;
+	o[13] = fade + 2.0f * (float)inst.TintSlot; // lane TINT-1
+	o[14] = inst.HcPacked;
+	o[15] = (float)((d.Rigid ? (int)bone : 0) + 1024 * inst.Sway + (inst.Fogged ? 16384 : 0) // lane VISUAL-2: the sway type, the fogged light
+		+ (inst.OcclusionSlot << W3D_OCCLUSION_SLOT_SHIFT) + (inst.Occluder ? W3D_OCCLUSION_OCCLUDER_BIT : 0) // lane OCCLUDE-1
+		+ (inst.NoSceneFog ? W3D_NO_SCENE_FOG_BIT : 0)); // lane INGAMEBG-1
+}
+
+void W3DInstancer::add_pack(Model &m, DrawItem &d, bool members, bool noteOffsets, bool shadow)
+{
+	PackDraw pack;
+	pack.Owner = &m;
+	pack.Draw = &d;
+	pack.Members = members;
+	pack.NoteOffsets = noteOffsets;
+	pack.Shadow = shadow;
+	Packs.push_back(pack);
+	Packer.Add(members ? m.InstanceIds.size() : d.Order.size());
+}
+
+void W3DInstancer::classify_packs()
+{
+	Packer.Classify(JobSystem::client(), [this](size_t segment, size_t item) -> std::uint8_t {
+		const PackDraw &pack = Packs[segment];
+		const DrawItem &d = *pack.Draw;
+		const size_t bone = (size_t)d.Sub->BoneIndex;
+		if (!pack.Members)
+		{
+			const int id = d.Order[item];
+			const Instance &inst = Instances[(size_t)id];
+			return pack_mask(d, id, inst, pose_source(inst).Pose.PivotFade[bone] * inst.Opacity);
+		}
+		const int id = pack.Owner->InstanceIds[item];
+		Instance &inst = Instances[(size_t)id];
+		const Instance &src = pose_source(inst); // lane PERF-HD: a shared member is drawn with its group's pose
+		if (pack.NoteOffsets)
+		{
+			inst.DrawnOffset = src.PaletteOffset;
+		}
+		// Cache every consumed pose before membership filters, including queried culled/hidden/zero-fade instances.
+		const std::uint8_t visible = src.Pose.IsVisible[bone];
+		const float pivotFade = src.Pose.PivotFade[bone];
+		inst.DrawPoseState[(size_t)(&d - pack.Owner->Draws.data())] = std::make_pair(visible, pivotFade);
+		if ((!inst.HiddenSubs.empty() && inst.HiddenSubs[(size_t)d.SubIndex]) || !visible || pivotFade * inst.Opacity <= 0.0f)
+		{
+			return 0;
+		}
+		return pack_mask(d, id, inst, pivotFade * inst.Opacity);
+	});
+}
+
+void W3DInstancer::set_drawn(const Ref<MultiMesh> &mm, int &drawn, int count)
+{
+	if (drawn != count)
+	{
+		mm->set_visible_instance_count(count);
+		drawn = count;
+	}
+}
+
+void W3DInstancer::write_packs()
+{
 	const bool culling = DrawCulling && InViewValid;
-	const float radius = culling || d.Mesh->HasOpaque ? cull_radius(m) : 0.0f;
-	int fading = 0;
-	d.Packed.clear();
-	d.PackedLevels.clear();
-	float *buf[W3D_MODEL_LEVELS] = {}; // by version: the full model's MultiMesh, then the lighter ones'
-	int count[W3D_MODEL_LEVELS] = {};
-	AABB box[W3D_MODEL_LEVELS];
-	// the instance matrix (transform, palette, fade, house colour, shading flags): shared by the colour and the shadow batches, so a shadow batch can
-	// be built from instances the camera culling left out
-	auto fill = [&](const Instance &inst, float *o) {
-		const Instance &src = pose_source(inst); // lane PERF-HD
-		const float fade = src.Pose.PivotFade[(size_t)bone] * inst.Opacity;
-		const Basis &b = inst.Xf.basis;
-		o[0] = b.rows[0][0]; o[1] = b.rows[0][1]; o[2] = b.rows[0][2]; o[3] = inst.Xf.origin.x;
-		o[4] = b.rows[1][0]; o[5] = b.rows[1][1]; o[6] = b.rows[1][2]; o[7] = inst.Xf.origin.y;
-		o[8] = b.rows[2][0]; o[9] = b.rows[2][1]; o[10] = b.rows[2][2]; o[11] = inst.Xf.origin.z;
-		o[12] = inst.InfantryLight ? -(float)(src.PaletteOffset + 1) : (float)src.PaletteOffset;
-		o[13] = fade + 2.0f * (float)inst.TintSlot; // lane TINT-1
-		o[14] = inst.HcPacked;
-		o[15] = (float)((d.Rigid ? (int)bone : 0) + 1024 * inst.Sway + (inst.Fogged ? 16384 : 0) // lane VISUAL-2: the sway type, the fogged light
-			+ (inst.OcclusionSlot << W3D_OCCLUSION_SLOT_SHIFT) + (inst.Occluder ? W3D_OCCLUSION_OCCLUDER_BIT : 0) // lane OCCLUDE-1
-			+ (inst.NoSceneFog ? W3D_NO_SCENE_FOG_BIT : 0)); // lane INGAMEBG-1
-	};
-	auto sphereBoxOf = [&](const Instance &inst) {
-		const Vector3 sc = inst.Xf.basis.get_scale_abs();
-		const real_t r = radius * std::max(sc.x, std::max(sc.y, sc.z));
-		return AABB(inst.Xf.origin - Vector3(r, r, r), Vector3(2 * r, 2 * r, 2 * r));
-	};
-	for (int id : d.Order)
+	for (size_t s = 0; s < Packs.size(); ++s)
 	{
-		if (culling && (size_t)id < InView.size() && !InView[(size_t)id])
+		PackDraw &pack = Packs[s];
+		if (!pack.Color && !pack.Shadow)
 		{
-			continue; // lane GPUPERF-2: outside every camera's frustum
+			continue; // dropped
 		}
-		const Instance &inst = Instances[(size_t)id];
-		d.Packed.push_back(id);
-		const std::uint8_t view = culling && d.Lighter[0].Mesh && (size_t)id < InView.size() ? InView[(size_t)id] : (std::uint8_t)1;
-		d.PackedLevels.push_back(view);
-		if (d.Mesh->HasOpaque && pose_source(inst).Pose.PivotFade[(size_t)bone] * inst.Opacity < kSolidFade)
+		DrawItem &d = *pack.Draw;
+		if (pack.Members)
 		{
-			// Give each fading copy its own bounds so Godot can order it
-			// against other transparent objects, including other models.
-			if (fading == (int)d.FadeNodes.size())
+			d.Order.resize(Packer.Count(s, PACK_MEMBER));
+		}
+		d.Packed.resize(d.Order.size());
+		if (pack.Color)
+		{
+			for (int level = 0; level < W3D_MODEL_LEVELS; ++level)
 			{
-				ensure_fade_mesh(*d.Mesh);
-				Ref<MultiMesh> mm;
-				mm.instantiate();
-				mm->set_transform_format(MultiMesh::TRANSFORM_3D);
-				mm->set_use_custom_data(true);
-				mm->set_mesh(d.Mesh->FadeMesh);
-				mm->set_instance_count(1);
-				auto *node = memnew(MultiMeshInstance3D);
-				node->set_multimesh(mm);
-				node->set_layer_mask(d.Node->get_layer_mask());
-				node->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-				node->set_sorting_use_aabb_center(true);
-				add_child(node);
-				d.FadeNodes.push_back(node);
+				if (Packer.Count(s, level) > 0)
+				{
+					pack.Out[level] = (level == 0 ? d.Buffer : level_batch(d, level).Buffer).ptrw();
+				}
 			}
-			auto *node = d.FadeNodes[(size_t)fading++];
-			const Ref<MultiMesh> mm = node->get_multimesh();
-			PackedFloat32Array data;
-			data.resize(16);
-			fill(inst, data.ptrw());
-			mm->set_custom_aabb(sphereBoxOf(inst));
-			mm->set_buffer(data);
-			node->show();
-			continue;
 		}
-		const int level = view - 1;
-		if (!buf[level]) buf[level] = (level == 0 ? d.Buffer : level_batch(d, level).Buffer).ptrw();
-		fill(inst, buf[level] + (size_t)count[level] * 16);
-		if (culling)
+		if (pack.Shadow && Packer.Count(s, PACK_SHADOW) > 0)
 		{
-			const AABB sphereBox = sphereBoxOf(inst);
-			box[level] = count[level] == 0 ? sphereBox : box[level].merge(sphereBox);
-		}
-		++count[level];
-	}
-	for (int j = fading; j < d.Fading; ++j) d.FadeNodes[(size_t)j]->hide();
-	BlendedFadeInstances += fading - d.Fading;
-	d.Fading = fading;
-	for (int level = 0; level < W3D_MODEL_LEVELS; ++level)
-	{
-		if (level > 0 && !d.Lighter[level - 1].Node) continue; // no instance was ever drawn with it
-		const Ref<MultiMesh> &mm = level == 0 ? d.MM : d.Lighter[level - 1].MM;
-		if (count[level] > 0)
-		{
-			mm->set_buffer(level == 0 ? d.Buffer : d.Lighter[level - 1].Buffer);
-		}
-		mm->set_visible_instance_count(count[level]);
-		if (culling)
-		{
-			// the drawn instances' spheres in the instancer's space (the draw item nodes sit at its origin); a box for an empty list too (a large one would
-			// make Godot walk the slots again)
-			mm->set_custom_aabb(count[level] > 0 ? box[level] : AABB(Vector3(), Vector3(1, 1, 1)));
-		}
-	}
-	d.PackedEpoch = culling ? InViewEpoch : 0;
-	if (!updateShadow)
-	{
-		return;
-	}
-	// Share the actual surface shaders: skinning, vegetation sway and alpha cutouts must match the visible mesh.
-	// Separate batches are necessary because casting is a GeometryInstance property, while eligibility is per drawable.
-	// lane GPUPERF-2 review: the shadow batch is built from every caster of the draw item, not from the camera-visible Packed list: an instance behind the
-	// camera or outside its frustum still throws a shadow onto the visible ground (update_now keeps such a caster posed for exactly this case), and a
-	// shadow-only batch culled with the colour batch would lose it. Its box is the casters' spheres, so the shadow pass has the casters it needs.
-	// Because the shadow batch does not depend on camera frustum membership, cull_draws skips this pass once ShadowBoxValid is set.
-	int shadowCount = 0;
-	AABB shadowBox;
-	float *shadowBuffer = nullptr;
-	for (int id : d.Order)
-	{
-		const Instance &inst = Instances[(size_t)id];
-		// A transparent copy must not write a solid silhouette to the shadow map.
-		if (!casts_shadow(inst) || (d.Mesh->HasOpaque && pose_source(inst).Pose.PivotFade[(size_t)bone] * inst.Opacity < kSolidFade))
-		{
-			continue;
-		}
-		if (!shadowBuffer)
-		{
+			// Share the actual surface shaders: skinning, vegetation sway and alpha cutouts must match the visible mesh.
+			// Separate batches are necessary because casting is a GeometryInstance property, while eligibility is per drawable.
 			if (d.ShadowMM.is_null())
 			{
 				d.ShadowMM.instantiate();
@@ -3540,31 +3781,160 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 			{
 				d.ShadowMM->set_instance_count(d.Allocated);
 				d.ShadowBuffer.resize((int64_t)d.Allocated * 16);
+				d.DrawnShadow = -1;
 			}
-			shadowBuffer = d.ShadowBuffer.ptrw();
+			pack.ShadowOut = d.ShadowBuffer.ptrw();
 		}
-		fill(inst, shadowBuffer + (size_t)shadowCount * 16);
+	}
+	PackBoxes.assign(culling ? Packer.Part_Count() : 0, PackBounds());
+	Packer.Write(JobSystem::client(), [&](size_t part, size_t segment, size_t item, std::uint8_t mask, const size_t *position) {
+		if (!mask)
+		{
+			return;
+		}
+		const PackDraw &pack = Packs[segment];
+		DrawItem &d = *pack.Draw;
+		const int id = pack.Members ? pack.Owner->InstanceIds[item] : d.Order[item];
+		if (pack.Members)
+		{
+			d.Order[position[PACK_MEMBER]] = id;
+		}
+		d.Packed[position[PACK_MEMBER]] = mask;
+		const Instance &inst = Instances[(size_t)id];
+		float *shadow = pack.ShadowOut && (mask >> PACK_SHADOW & 1u) ? pack.ShadowOut + position[PACK_SHADOW] * 16 : nullptr;
+		float *color = nullptr;
+		int level = 0;
+		for (int k = 0; k < W3D_MODEL_LEVELS; ++k)
+		{
+			if ((mask >> k & 1u) && pack.Out[k])
+			{
+				level = k;
+				color = pack.Out[k] + position[k] * 16;
+			}
+		}
+		if (!color && !shadow)
+		{
+			return;
+		}
+		pack_instance(d, inst, color ? color : shadow);
+		if (color && shadow)
+		{
+			std::memcpy(shadow, color, sizeof(float) * 16);
+		}
 		if (culling)
 		{
-			const AABB sphereBox = sphereBoxOf(inst);
-			shadowBox = shadowCount == 0 ? sphereBox : shadowBox.merge(sphereBox);
+			// the drawn instances' spheres in the instancer's space (the draw item nodes sit at its origin)
+			const Vector3 sc = inst.Xf.basis.get_scale_abs();
+			const float r = pack.Owner->CullRadius * std::max(sc.x, std::max(sc.y, sc.z));
+			const Vector3 &c = inst.Xf.origin;
+			if (color) PackBoxes[part].Level[level].Add(c.x, c.y, c.z, r);
+			if (shadow) PackBoxes[part].Shadow.Add(c.x, c.y, c.z, r);
 		}
-		++shadowCount;
-	}
-	if (d.ShadowMM.is_valid())
+	});
+	// a box for an empty list too: a large one would make Godot walk the slots again
+	const auto box = [](const W3DBoundsUnion &b) {
+		return b.Empty() ? AABB(Vector3(), Vector3(1, 1, 1))
+						 : AABB(Vector3(b.Min[0], b.Min[1], b.Min[2]), Vector3(b.Max[0] - b.Min[0], b.Max[1] - b.Min[1], b.Max[2] - b.Min[2]));
+	};
+	size_t part = 0;
+	for (size_t s = 0; s < Packs.size(); ++s)
 	{
-		if (shadowCount > 0)
+		PackBounds bounds;
+		for (; part < Packer.Part_Count() && Packer.Part_Segment(part) == s; ++part)
 		{
-			d.ShadowMM->set_buffer(d.ShadowBuffer);
-			++ShadowBufferWrites;
+			if (!culling) continue;
+			for (int level = 0; level < W3D_MODEL_LEVELS; ++level) bounds.Level[level].Join(PackBoxes[part].Level[level]);
+			bounds.Shadow.Join(PackBoxes[part].Shadow);
 		}
-		d.ShadowMM->set_visible_instance_count(shadowCount);
-		if (culling)
+		const PackDraw &pack = Packs[s];
+		DrawItem &d = *pack.Draw;
+		if (pack.Color)
 		{
-			d.ShadowMM->set_custom_aabb(shadowCount > 0 ? shadowBox : AABB(Vector3(), Vector3(1, 1, 1)));
+			show_fading(d, pack.Owner->CullRadius);
+			d.Drawn = d.Fading;
+			for (int level = 0; level < W3D_MODEL_LEVELS; ++level)
+			{
+				if (level > 0 && !d.Lighter[level - 1].Node) continue; // no instance was ever drawn with it
+				const int count = (int)Packer.Count(s, level);
+				const Ref<MultiMesh> &mm = level == 0 ? d.MM : d.Lighter[level - 1].MM;
+				if (count > 0)
+				{
+					mm->set_buffer(level == 0 ? d.Buffer : d.Lighter[level - 1].Buffer);
+				}
+				set_drawn(mm, d.DrawnSolid[level], count);
+				if (culling)
+				{
+					mm->set_custom_aabb(box(bounds.Level[level]));
+				}
+				d.Drawn += count;
+			}
+			d.PackedEpoch = culling ? InViewEpoch : 0;
+		}
+		if (pack.Shadow)
+		{
+			if (d.ShadowMM.is_valid())
+			{
+				const int count = (int)Packer.Count(s, PACK_SHADOW);
+				if (count > 0)
+				{
+					d.ShadowMM->set_buffer(d.ShadowBuffer);
+					++ShadowBufferWrites;
+				}
+				set_drawn(d.ShadowMM, d.DrawnShadow, count);
+				if (culling)
+				{
+					d.ShadowMM->set_custom_aabb(box(bounds.Shadow));
+				}
+			}
+			d.ShadowBoxValid = culling;
+			d.ShadowCulled = culling && CullLight.Valid;
 		}
 	}
-	d.ShadowBoxValid = culling;
+}
+
+// Every fading instance in view gets a copy of its own, with its own bounds, so that Godot can order it against other transparent objects, including
+// other models.
+void W3DInstancer::show_fading(DrawItem &d, float radius)
+{
+	int fading = 0;
+	for (size_t k = 0; k < d.Order.size(); ++k)
+	{
+		if (!(d.Packed[k] >> PACK_FADE & 1u))
+		{
+			continue;
+		}
+		if (fading == (int)d.FadeNodes.size())
+		{
+			ensure_fade_mesh(*d.Mesh);
+			Ref<MultiMesh> mm;
+			mm.instantiate();
+			mm->set_transform_format(MultiMesh::TRANSFORM_3D);
+			mm->set_use_custom_data(true);
+			mm->set_mesh(d.Mesh->FadeMesh);
+			mm->set_instance_count(1);
+			auto *node = memnew(MultiMeshInstance3D);
+			node->set_multimesh(mm);
+			node->set_layer_mask(d.Node->get_layer_mask());
+			node->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+			node->set_sorting_use_aabb_center(true);
+			add_child(node);
+			d.FadeNodes.push_back(node);
+		}
+		auto *node = d.FadeNodes[(size_t)fading++];
+		const Ref<MultiMesh> mm = node->get_multimesh();
+		const Instance &inst = Instances[(size_t)d.Order[k]];
+		PackedFloat32Array data;
+		data.resize(16);
+		pack_instance(d, inst, data.ptrw());
+		const Vector3 sc = inst.Xf.basis.get_scale_abs();
+		const real_t r = radius * std::max(sc.x, std::max(sc.y, sc.z));
+		mm->set_custom_aabb(AABB(inst.Xf.origin - Vector3(r, r, r), Vector3(2 * r, 2 * r, 2 * r)));
+		mm->set_buffer(data);
+		node->show();
+	}
+	for (int j = fading; j < d.Fading; ++j) d.FadeNodes[(size_t)j]->hide();
+	BlendedFadeInstances += fading - d.Fading;
+	d.Fading = fading;
 }
 
 void W3DInstancer::cull_draws()
@@ -3581,7 +3951,8 @@ void W3DInstancer::cull_draws()
 		return; // no camera: the lists stay as written
 	}
 	// the window's or the render scale's new size changes the versions, not the planes
-	bool same = InViewValid && nodeXf == CullNodeXf && planes.size() == CullPlanes.size() && (LevelModels.empty() || level_camera() == CullCamera);
+	bool same = InViewValid && nodeXf == CullNodeXf && planes.size() == CullPlanes.size() && (LevelModels.empty() || level_camera() == CullCamera) &&
+		shadow_light() == CullLight;
 	for (size_t k = 0; same && k < planes.size(); ++k)
 	{
 		same = planes[k] == CullPlanes[k];
@@ -3590,39 +3961,61 @@ void W3DInstancer::cull_draws()
 	{
 		compute_in_view(planes, nodeXf); // the cameras moved: every list is checked against them
 	}
-	// a list packed with this InView is current; the others (packed before the cameras moved, or before write_buffers recomputed InView for moved
+	// a list packed with this InView is current; the others (packed before the cameras moved, or before update_now marked the views of moved
 	// instances) are checked and packed again where their drawn set changed
-	int culled = 0;
-	int visible = 0;
+	Packs.clear();
+	Packer.Clear();
 	for (std::unique_ptr<Model> &mp : Models)
 	{
 		for (DrawItem &d : mp->Draws)
 		{
 			if (d.PackedEpoch != InViewEpoch)
 			{
-				PackScratch.clear();
-				PackLevelScratch.clear();
-				for (int id : d.Order)
-				{
-					if ((size_t)id < InView.size() && InView[(size_t)id])
-					{
-						PackScratch.push_back(id);
-						PackLevelScratch.push_back(d.Lighter[0].Mesh ? InView[(size_t)id] : (std::uint8_t)1);
-					}
-				}
-				const bool needShadow = d.ShadowMM.is_valid() && !d.ShadowBoxValid;
-				if (PackScratch != d.Packed || PackLevelScratch != d.PackedLevels || drawn_solid(d) + d.Fading != (int)d.Packed.size() || needShadow)
-				{
-					pack_draw(*mp, d, needShadow);
-				}
-				d.PackedEpoch = InViewEpoch;
+				add_pack(*mp, d, false, false, false);
 			}
-			culled += (int)d.Order.size() - (int)d.Packed.size();
-			visible += (int)d.Packed.size();
+		}
+	}
+	bool any = false;
+	if (!Packs.empty())
+	{
+		classify_packs();
+		for (size_t s = 0; s < Packs.size(); ++s)
+		{
+			PackDraw &pack = Packs[s];
+			DrawItem &d = *pack.Draw;
+			const std::uint8_t *mask = Packer.Mask(s);
+			unsigned changed = 0;
+			for (size_t k = 0; k < d.Order.size(); ++k)
+			{
+				changed |= (unsigned)(mask[k] ^ d.Packed[k]);
+			}
+			pack.Shadow = (changed >> PACK_SHADOW & 1u) || (d.ShadowMM.is_valid() && !d.ShadowBoxValid);
+			pack.Color = (changed & ~(1u << PACK_SHADOW)) != 0;
+			d.PackedEpoch = InViewEpoch;
+			if (!pack.Color && !pack.Shadow)
+			{
+				Packer.Drop(s);
+			}
+			any = any || pack.Color || pack.Shadow;
+		}
+		if (any)
+		{
+			write_packs();
+		}
+	}
+	int culled = 0;
+	int visible = 0;
+	for (const std::unique_ptr<Model> &mp : Models)
+	{
+		for (const DrawItem &d : mp->Draws)
+		{
+			culled += (int)d.Order.size() - d.Drawn;
+			visible += d.Drawn;
 		}
 	}
 	DrawCulled = culled;
 	VisibleInstances = visible; // lane GPUPERF-2 review: this compaction changes what is drawn, so the reported count follows it
+	send_mappers(); // of what came into view with this camera
 	CullMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
@@ -3637,26 +4030,73 @@ void W3DInstancer::update_mappers()
 	}
 	MapperSyncMs = syncMs;
 	MapperCount = Mappers.size();
-	for (W3DMapperBinding &b : Mappers)
+	MapperMatrices.resize(Mappers.size());
+	MapperDue.assign(Mappers.size(), 1);
+	for (size_t i = 0; i < Mappers.size(); ++i)
 	{
-		W3DTexMatrix m;
-		b.Mapper->Calculate_Texture_Matrix(m, syncMs);
-		// SMOOTH-1: the uniform names as StringNames made once per stage (building two Strings per mapper per frame showed in the frame time)
-		const size_t stage = (size_t)std::max(0, b.Stage);
-		while (MapperNames.size() <= stage)
+		Mappers[i].Mapper->Calculate_Texture_Matrix(MapperMatrices[i], syncMs);
+	}
+	send_mappers();
+	MapperMs = msSince(t0);
+}
+
+void W3DInstancer::send_mapper(size_t index)
+{
+	if (!MapperDue[index])
+	{
+		return;
+	}
+	MapperDue[index] = 0;
+	const W3DMapperBinding &b = Mappers[index];
+	const W3DTexMatrix &m = MapperMatrices[index];
+	// SMOOTH-1: the uniform names as StringNames made once per stage (building two Strings per mapper per frame showed in the frame time)
+	const size_t stage = (size_t)std::max(0, b.Stage);
+	while (MapperNames.size() <= stage)
+	{
+		const String ss = String::num_int64((int64_t)MapperNames.size());
+		MapperNames.push_back({ StringName(String("w3d_m") + ss + "r0"), StringName(String("w3d_m") + ss + "r1") });
+	}
+	b.Material->set_shader_parameter(MapperNames[stage].first, Vector4(m.M[0][0], m.M[0][1], m.M[0][2], m.M[0][3]));
+	b.Material->set_shader_parameter(MapperNames[stage].second, Vector4(m.M[1][0], m.M[1][1], m.M[1][2], m.M[1][3]));
+	if (b.FadeMaterial.is_valid())
+	{
+		b.FadeMaterial->set_shader_parameter(MapperNames[stage].first, Vector4(m.M[0][0], m.M[0][1], m.M[0][2], m.M[0][3]));
+		b.FadeMaterial->set_shader_parameter(MapperNames[stage].second, Vector4(m.M[1][0], m.M[1][1], m.M[1][2], m.M[1][3]));
+	}
+}
+
+void W3DInstancer::send_mappers()
+{
+	const size_t known = MapperDue.size(); // a mesh made since the last clock has its first matrices from its making
+	if (known == 0)
+	{
+		return;
+	}
+	const auto send = [&](const std::shared_ptr<MeshGpu> &mesh) {
+		if (mesh)
 		{
-			const String ss = String::num_int64((int64_t)MapperNames.size());
-			MapperNames.push_back({ StringName(String("w3d_m") + ss + "r0"), StringName(String("w3d_m") + ss + "r1") });
+			for (size_t i = mesh->MapperBegin; i < std::min(known, mesh->MapperBegin + mesh->Mappers.size()); ++i)
+			{
+				send_mapper(i);
+			}
 		}
-		b.Material->set_shader_parameter(MapperNames[stage].first, Vector4(m.M[0][0], m.M[0][1], m.M[0][2], m.M[0][3]));
-		b.Material->set_shader_parameter(MapperNames[stage].second, Vector4(m.M[1][0], m.M[1][1], m.M[1][2], m.M[1][3]));
-		if (b.FadeMaterial.is_valid())
+	};
+	for (const std::unique_ptr<Model> &mp : Models)
+	{
+		for (const DrawItem &d : mp->Draws)
 		{
-			b.FadeMaterial->set_shader_parameter(MapperNames[stage].first, Vector4(m.M[0][0], m.M[0][1], m.M[0][2], m.M[0][3]));
-			b.FadeMaterial->set_shader_parameter(MapperNames[stage].second, Vector4(m.M[1][0], m.M[1][1], m.M[1][2], m.M[1][3]));
+			if (d.Drawn <= 0 && (d.ShadowMM.is_null() || d.DrawnShadow == 0))
+			{
+				continue;
+			}
+			send(d.Mesh);
+			send(d.ShadowMesh);
+			for (const LevelBatch &lighter : d.Lighter)
+			{
+				send(lighter.Mesh);
+			}
 		}
 	}
-	MapperMs = msSince(t0);
 }
 
 Array W3DInstancer::get_mapper_state() const
@@ -3693,6 +4133,13 @@ void W3DInstancer::update_now()
 {
 	if (!Assets) return;
 	if (LayoutDirty) rebuild_layout();
+	for (int id : RetiredIds)
+	{
+		Instance &inst = Instances[(size_t)id];
+		inst.Pose = HTreePose();
+		decltype(inst.DrawPoseState)().swap(inst.DrawPoseState);
+	}
+	RetiredIds.clear();
 	assign_tint_slots();
 	if (SeenMappingEpoch != ShadowMappingEpoch)
 	{
@@ -3717,23 +4164,12 @@ void W3DInstancer::update_now()
 	std::mutex errorMutex;
 	const bool timeMoved = GlobalTime != PosedTime;
 	PosedTime = GlobalTime;
-	// lane PERF-3: pose culling (set_pose_culling): the viewport camera's world-space frustum
-	Plane frustum[6];
-	bool cull = false;
+	// lane PERF-3 pose culling, lane GPUPERF-2 draw culling: the viewport camera's world-space frustum (and the PiP camera's)
+	std::vector<Plane> planes;
 	Transform3D nodeXf;
-	if (PoseCulling && is_inside_tree() && get_viewport() != nullptr && get_viewport()->get_camera_3d() != nullptr)
-	{
-		const TypedArray<Plane> planes = get_viewport()->get_camera_3d()->get_frustum();
-		if (planes.size() == 6)
-		{
-			for (int k = 0; k < 6; ++k)
-			{
-				frustum[k] = planes[k];
-			}
-			nodeXf = get_global_transform();
-			cull = true;
-		}
-	}
+	const bool camera = (PoseCulling || DrawCulling) && cull_frustum(planes, nodeXf);
+	const bool cullPoses = PoseCulling && camera;
+	const bool cullDraws = DrawCulling && camera;
 	// #622: if RD palette texture creation failed on an earlier render-thread pass, drop RD now before deciding
 	// whether to dispatch GPU poses for this frame.
 	if (PaletteOnRd && PaletteQueue && PaletteQueue->create_failed.load(std::memory_order_acquire))
@@ -3777,159 +4213,208 @@ void W3DInstancer::update_now()
 		}
 	}
 
-	PoseCulled = 0;
-	StaleScratch.clear();
-	for (size_t i = 0; i < Instances.size(); ++i)
+	// One pass over the live instances decides what each needs: whether its pose is evaluated now, left pending or current, and (draw culling) which
+	// cameras see it or its shadow. It writes only the instance's own state; the lists are made from its codes, in order, afterwards.
+	enum : std::uint8_t
 	{
-		Instance &inst = Instances[i];
-		if (!inst.Removed && (inst.PoseStale || (timeMoved && inst.Anim != nullptr && !inst.Explicit) || inst.ShareLeader >= 0))
+		POSE_CURRENT = 0,
+		POSE_PENDING = 1, // outside the frustum: posed by the first update that sees it (with the inputs of that frame)
+		POSE_NEEDED = 2,
+		POSE_SHARABLE = 3
+	};
+	const std::vector<int> &live = live_instances();
+	const bool share = PoseSharing && PoseCulling;
+	ViewPass pass;
+	if (camera)
+	{
+		begin_view_pass(pass, planes, nodeXf);
+	}
+	if (cullDraws)
+	{
+		InView.assign(Instances.size(), 0);
+		ShadowView.assign(Instances.size(), 0);
+	}
+	else
+	{
+		InViewValid = false;
+	}
+	CodeScratch.assign(live.size(), POSE_CURRENT);
+	LiveShareScratch.resize(live.size());
+	JobSystem::client().parallelFor(live.size(), kInstanceGrain, [&](size_t, size_t begin, size_t end) {
+		for (size_t k = begin; k < end; ++k)
 		{
-			const bool shadowCaster = casts_shadow(inst) && ShadowMapsEnabled;
-			if (cull && (!shadowCaster || ShadowPoseMargin >= 0.0f)) // an off-screen caster near the frustum still throws an on-screen shadow
+			const size_t id = (size_t)live[k];
+			Instance &inst = Instances[id];
+			const bool stale = inst.PoseStale || (timeMoved && inst.Anim != nullptr && !inst.Explicit) || inst.ShareLeader >= 0;
+			const bool caster = casts_shadow(inst) && ShadowMapsEnabled;
+			bool wanted = true;
+			if (cullDraws || (cullPoses && stale))
 			{
-				// the bounding sphere of the model around the instance's origin, scaled by the larger of the node's and the instance's scale
-				const Vector3 centre = nodeXf.xform(inst.Xf.origin);
-				const Vector3 sc = inst.Xf.basis.get_scale_abs();
-				const Vector3 ns = nodeXf.basis.get_scale_abs();
-				real_t r = cull_radius(*Models[(size_t)inst.Model]) * std::max(sc.x, std::max(sc.y, sc.z)) * std::max(ns.x, std::max(ns.y, ns.z));
-				if (shadowCaster)
+				const ViewSphere sphere = view_sphere(pass, inst);
+				const std::uint8_t view = view_level(pass, inst, sphere);
+				if (cullDraws)
 				{
-					r += (real_t)ShadowPoseMargin;
+					InView[id] = view;
+					ShadowView[id] = view || shadow_reaches(pass, sphere, 0.0f) ? 1 : 0;
 				}
-				bool outside = false;
-				for (const Plane &pl : frustum)
+				if (cullPoses && stale && !view)
 				{
-					if (pl.distance_to(centre) > r)
+					// an off-screen caster still throws an on-screen shadow
+					if (!caster)
 					{
-						outside = true;
-						break;
+						wanted = false;
 					}
-				}
-				if (outside && !ExtraPoseFrustum.empty())
-				{
-					outside = false;
-					for (const Plane &pl : ExtraPoseFrustum)
+					else if (pass.Light.Valid)
 					{
-						if (pl.distance_to(centre) > r)
-						{
-							outside = true;
-							break;
-						}
+						wanted = shadow_reaches(pass, sphere, kShadowPoseSlack);
 					}
-				}
-				if (outside)
-				{
-					inst.PoseStale = true; // pending: posed by the first update that sees it (with the inputs of that frame)
-					++PoseCulled;
-					if (inst.ShareLeader >= 0)
+					else if (ShadowPoseMargin >= 0.0f)
 					{
-						inst.ShareLeader = -1; // lane PERF-HD: off screen it is drawn with its own (pending) block again
-						Models[(size_t)inst.Model]->BuffersDirty = true;
+						ViewSphere wide = sphere;
+						wide.Radius += ShadowPoseMargin;
+						wanted = view_level(pass, inst, wide) != 0;
 					}
-					continue;
 				}
 			}
-			StaleScratch.push_back(i);
+			if (!stale)
+			{
+				continue;
+			}
+			const int before = inst.ShareLeader;
+			inst.ShareLeader = -1; // lane PERF-HD: off screen it is drawn with its own (pending) block again; a group is made anew each update
+			if (!wanted)
+			{
+				inst.PoseStale = true;
+				if (before >= 0)
+				{
+					Models[(size_t)inst.Model]->BuffersDirty.store(true, std::memory_order_relaxed);
+				}
+				CodeScratch[k] = POSE_PENDING;
+				continue;
+			}
+			if (before >= 0)
+			{
+				inst.PoseStale = true; // it was drawn with another's pose: its own is still pending
+			}
+			CodeScratch[k] = POSE_NEEDED;
+			if (share && inst.ShareDelta >= 0.0f && inst.Explicit && inst.Anim != nullptr && inst.Anim1 == nullptr && inst.BoneSpins.empty() && inst.PaletteSize > 0)
+			{
+				CodeScratch[k] = POSE_SHARABLE;
+				ShareKey &key = LiveShareScratch[k];
+				key.Model = inst.Model;
+				key.Anim = inst.Anim;
+				key.Frame0 = inst.Frame0;
+				key.ShareDelta = inst.ShareDelta;
+				key.Id = id;
+			}
+		}
+	});
+	if (cullDraws)
+	{
+		note_view_pass(planes, nodeXf, pass);
+	}
+	PoseCulled = 0;
+	StaleScratch.clear();
+	ShareScratch.clear();
+	for (size_t k = 0; k < live.size(); ++k)
+	{
+		if (CodeScratch[k] == POSE_PENDING)
+		{
+			++PoseCulled;
+		}
+		else if (CodeScratch[k] != POSE_CURRENT)
+		{
+			StaleScratch.push_back((size_t)live[k]);
+			if (CodeScratch[k] == POSE_SHARABLE) ShareScratch.push_back(LiveShareScratch[k]);
 		}
 	}
 	// lane PERF-HD: retail's horde pose sharing (W3DHordeModelDrawManager::ProcessGroup, PartOfSameGroup: the same model, clip and mode, frames within the
 	// draw's MaxAnimFrameDelta of the group's first). The candidates are sorted by (model, clip, frame), so a group is a run whose frames stay within the delta
 	// of its first; its first is posed and written, the others are drawn with that block and keep their own pose pending (the bone queries evaluate it).
 	// INFERENCE: retail groups the handles in its own list order; sorting by frame makes the groups as large as the delta allows
-	PoseShared = 0;
-	ShareScratch.clear();
-	const bool share = PoseSharing && PoseCulling;
-	for (size_t k = 0; k < StaleScratch.size(); ++k)
-	{
-		Instance &inst = Instances[StaleScratch[k]];
-		const int before = inst.ShareLeader;
-		inst.ShareLeader = -1;
-		if (share && inst.ShareDelta >= 0.0f && inst.Explicit && inst.Anim != nullptr && inst.Anim1 == nullptr && inst.BoneSpins.empty() && inst.PaletteSize > 0)
-		{
-			ShareScratch.push_back(StaleScratch[k]);
-		}
-		if (before >= 0)
-		{
-			inst.PoseStale = true; // it was drawn with another's pose: its own is still pending
-		}
-	}
 	if (ShareScratch.size() > 1)
 	{
-		std::sort(ShareScratch.begin(), ShareScratch.end(), [&](size_t a, size_t b) {
-			const Instance &x = Instances[a], &y = Instances[b];
+		std::sort(ShareScratch.begin(), ShareScratch.end(), [](const ShareKey &x, const ShareKey &y) {
 			if (x.Model != y.Model) return x.Model < y.Model;
 			if (x.Anim != y.Anim) return std::less<const HAnimClass *>()(x.Anim, y.Anim);
 			if (x.Frame0 != y.Frame0) return x.Frame0 < y.Frame0;
-			return a < b;
+			return x.Id < y.Id;
 		});
 		for (size_t g = 0; g < ShareScratch.size();)
 		{
-			const Instance &first = Instances[ShareScratch[g]];
+			const ShareKey &first = ShareScratch[g];
 			size_t e = g + 1;
 			while (e < ShareScratch.size())
 			{
-				Instance &x = Instances[ShareScratch[e]];
+				const ShareKey &x = ShareScratch[e];
 				if (x.Model != first.Model || x.Anim != first.Anim || x.Frame0 - first.Frame0 > std::min(first.ShareDelta, x.ShareDelta))
 				{
 					break;
 				}
-				x.ShareLeader = (int)ShareScratch[g];
+				Instances[x.Id].ShareLeader = (int)first.Id;
 				++e;
 			}
 			g = e;
 		}
 	}
-	// the members leave the evaluation list; an instance whose records point at another block than they were written with rewrites its model's records
-	MemberScratch.clear();
+	// the members leave the evaluation list; an instance whose records point at another block than they were written with rewrites its model's records.
+	// The GPU jobs of the others are prepared in the same pass; a hierarchy or clip that is not baked yet waits for the loop below, which may bake it
+	enum : std::uint8_t
 	{
-		size_t kept = 0;
-		for (size_t k = 0; k < StaleScratch.size(); ++k)
+		STALE_MEMBER = 0,
+		STALE_GPU,
+		STALE_CPU,
+		STALE_UNBAKED
+	};
+	const bool useGpuPose = GpuSkinning && PaletteOnRd && PaletteQueue != nullptr && !GpuPoseFailed;
+	CodeScratch.assign(StaleScratch.size(), STALE_CPU);
+	JobScratch.resize(useGpuPose ? StaleScratch.size() : 0);
+	JobSystem::client().parallelFor(StaleScratch.size(), kInstanceGrain, [&](size_t, size_t begin, size_t end) {
+		for (size_t k = begin; k < end; ++k)
 		{
 			Instance &inst = Instances[StaleScratch[k]];
+			Model &m = *Models[(size_t)inst.Model];
 			if (pose_source(inst).PaletteOffset != inst.DrawnOffset)
 			{
-				Models[(size_t)inst.Model]->BuffersDirty = true;
+				m.BuffersDirty.store(true, std::memory_order_relaxed);
 			}
 			if (inst.ShareLeader >= 0)
 			{
-				MemberScratch.push_back(StaleScratch[k]);
-				++PoseShared;
-				continue;
+				CodeScratch[k] = STALE_MEMBER;
 			}
-			StaleScratch[kept++] = StaleScratch[k];
+			else if (useGpuPose)
+			{
+				bool unbaked = false;
+				if (try_prepare_gpu_pose(inst, m, JobScratch[k], &unbaked)) CodeScratch[k] = STALE_GPU;
+				else if (unbaked) CodeScratch[k] = STALE_UNBAKED;
+			}
 		}
-		StaleScratch.resize(kept);
-	}
-	const bool useGpuPose = GpuSkinning && PaletteOnRd && PaletteQueue != nullptr && !GpuPoseFailed;
+	});
 	++GpuUpdateEpoch;
+	MemberScratch.clear();
 	CpuStaleScratch.clear();
 	GpuStaleScratch.clear();
 	GpuJobsScratch.clear();
-	if (useGpuPose)
+	for (size_t k = 0; k < StaleScratch.size(); ++k)
 	{
-		GpuJobsScratch.reserve(StaleScratch.size());
-		for (size_t k = 0; k < StaleScratch.size(); ++k)
+		const size_t id = StaleScratch[k];
+		Instance &inst = Instances[id];
+		if (CodeScratch[k] == STALE_MEMBER)
 		{
-			const size_t id = StaleScratch[k];
-			Instance &inst = Instances[id];
-			const Model &m = *Models[(size_t)inst.Model];
-			W3DGpuPoseJob job;
-			if (try_prepare_gpu_pose(inst, m, job))
-			{
-				inst.GpuDispatchedEpoch = GpuUpdateEpoch;
-				GpuStaleScratch.push_back(id);
-				GpuJobsScratch.push_back(job);
-			}
-			else
-			{
-				CpuStaleScratch.push_back(id);
-			}
+			MemberScratch.push_back(id);
+		}
+		else if (CodeScratch[k] == STALE_GPU || (CodeScratch[k] == STALE_UNBAKED && try_prepare_gpu_pose(inst, *Models[(size_t)inst.Model], JobScratch[k])))
+		{
+			inst.GpuDispatchedEpoch = GpuUpdateEpoch;
+			GpuStaleScratch.push_back(id);
+			GpuJobsScratch.push_back(JobScratch[k]);
+		}
+		else
+		{
+			CpuStaleScratch.push_back(id);
 		}
 	}
-	else
-	{
-		CpuStaleScratch.assign(StaleScratch.begin(), StaleScratch.end());
-	}
+	PoseShared = (int)MemberScratch.size();
 	PaletteWrite = CpuStaleScratch.empty() || PaletteImage.is_null() ? nullptr : reinterpret_cast<float *>(PaletteImage->ptrw()); // the image's buffer (not shared: no copy)
 	run_parallel(CpuStaleScratch.size(), [&](size_t begin, size_t end) {
 		for (size_t k = begin; k < end; ++k)
@@ -3955,36 +4440,50 @@ void W3DInstancer::update_now()
 			inst.PoseStale = false;
 		}
 	});
-	for (size_t i : MemberScratch)
+	for (size_t i : CpuStaleScratch)
 	{
-		StaleScratch.push_back(i); // lane PERF-HD: the members' visibility and fades (their group's) are checked below too; their rows are not written
+		note_palette_rows(Instances[i].PaletteOffset, Instances[i].PaletteSize);
 	}
-	for (size_t i : StaleScratch)
-	{
-		const Instance &inst = Instances[i];
-		const Instance &src = pose_source(inst);
-		if (inst.ShareLeader < 0 && !inst.GpuPosed)
+	// which draws have to be written again because a pivot's visibility or fade changed (lane PERF-HD: a member's are its group's)
+	CodeScratch.assign(StaleScratch.size(), 0);
+	JobSystem::client().parallelFor(StaleScratch.size(), kInstanceGrain, [&](size_t, size_t begin, size_t end) {
+		for (size_t k = begin; k < end; ++k)
 		{
-			note_palette_rows(inst.PaletteOffset, inst.PaletteSize);
+			const Instance &inst = Instances[StaleScratch[k]];
+			Model &m = *Models[(size_t)inst.Model];
+			if (!m.PoseEvaluated.load(std::memory_order_relaxed))
+			{
+				m.PoseEvaluated.store(true, std::memory_order_relaxed);
+			}
+			if (m.BuffersDirty.load(std::memory_order_relaxed)) continue; // the full rewrite will consume and cache all poses, including queried culled ones
+			const Instance &src = pose_source(inst);
+			for (size_t j = 0; j < m.Draws.size() && !CodeScratch[k]; ++j)
+			{
+				const DrawItem &d = m.Draws[j];
+				const size_t bone = (size_t)d.Sub->BoneIndex;
+				CodeScratch[k] = !d.Mesh->HasSorted && inst.DrawPoseState[j] != std::make_pair(src.Pose.IsVisible[bone], src.Pose.PivotFade[bone]) ? 1 : 0;
+			}
 		}
-		Model &m = *Models[(size_t)inst.Model];
-		m.PoseEvaluated = true;
-		if (m.BuffersDirty) continue; // the full rewrite will consume and cache all poses, including queried culled ones
-		for (size_t k = 0; k < m.Draws.size(); ++k)
+	});
+	for (const std::unique_ptr<Model> &mp : Models)
+	{
+		if (!mp->HasSorted || !mp->PoseEvaluated.load(std::memory_order_relaxed) || mp->BuffersDirty.load(std::memory_order_relaxed)) continue;
+		for (DrawItem &d : mp->Draws)
 		{
-			DrawItem &d = m.Draws[k];
-			if (d.PoseDirty) continue; // one changed instance already guarantees this draw's full rewrite
-			if (d.Mesh->HasSorted)
-			{
-				d.PoseDirty = true;
-				continue;
-			}
+			d.PoseDirty = d.PoseDirty || d.Mesh->HasSorted;
+		}
+	}
+	for (size_t k = 0; k < StaleScratch.size(); ++k)
+	{
+		if (!CodeScratch[k]) continue;
+		const Instance &inst = Instances[StaleScratch[k]];
+		const Instance &src = pose_source(inst);
+		Model &m = *Models[(size_t)inst.Model];
+		for (size_t j = 0; j < m.Draws.size(); ++j)
+		{
+			DrawItem &d = m.Draws[j];
 			const size_t bone = (size_t)d.Sub->BoneIndex;
-			const auto state = std::make_pair(src.Pose.IsVisible[bone], src.Pose.PivotFade[bone]);
-			if (inst.DrawPoseState[k] != state)
-			{
-				d.PoseDirty = true;
-			}
+			d.PoseDirty = d.PoseDirty || (!d.Mesh->HasSorted && inst.DrawPoseState[j] != std::make_pair(src.Pose.IsVisible[bone], src.Pose.PivotFade[bone]));
 		}
 	}
 	GpuPoseEvaluations = (int)GpuStaleScratch.size();
@@ -3999,12 +4498,7 @@ void W3DInstancer::update_now()
 		UtilityFunctions::push_error("W3DInstancer: ", toGodot(Errors.back()));
 	}
 	PoseMs = msSince(t0);
-	int inexact = 0;
-	for (const Instance &inst : Instances)
-	{
-		inexact += (!inst.Removed && inst.Inexact) ? 1 : 0;
-	}
-	InexactPoseInstances = inexact;
+	const int inexact = InexactPoseInstances.load(std::memory_order_relaxed);
 	if (inexact > 0)
 	{
 		InexactPoseTotal = inexact;
@@ -4017,6 +4511,7 @@ void W3DInstancer::update_now()
 
 	t0 = std::chrono::steady_clock::now();
 	write_buffers();
+	send_mappers(); // of what this update draws for the first time
 	// Changed rows only. A static prop stays where it was uploaded; a prop that starts animating has been moved into the animated pool
 	// so its row is inside this span. A missed row would keep the previous pose on the GPU.
 	upload_palette();
@@ -4025,33 +4520,35 @@ void W3DInstancer::update_now()
 	// (and wasn't already dispatched this frame) so its GPU-computed matrices are restored immediately after Op::Upload.
 	if (PaletteRowsUploaded > 0 && PaletteOnRd && PaletteQueue && !GpuPoseFailed)
 	{
-		for (const Instance &inst : Instances)
-		{
-			if (inst.Removed || !inst.GpuPosed || !inst.HasLastGpuJob || inst.ShareLeader >= 0 ||
-				inst.GpuDispatchedEpoch == GpuUpdateEpoch || inst.PaletteSize <= 0)
+		CodeScratch.assign(live.size(), 0);
+		JobSystem::client().parallelFor(live.size(), kInstanceGrain, [&](size_t, size_t begin, size_t end) {
+			for (size_t k = begin; k < end; ++k)
 			{
-				continue;
-			}
-			bool clobbered = PaletteUploadFull;
-			if (!clobbered && PaletteUploadedMask.size() == (size_t)PaletteHeight)
-			{
-				const int r0 = std::max(0, inst.PaletteOffset / W3D_PALETTE_WIDTH);
-				const int r1 = std::min(PaletteHeight - 1, (inst.PaletteOffset + inst.PaletteSize - 1) / W3D_PALETTE_WIDTH);
-				for (int r = r0; r <= r1; ++r)
+				const Instance &inst = Instances[(size_t)live[k]];
+				if (!inst.GpuPosed || !inst.HasLastGpuJob || inst.ShareLeader >= 0 || inst.GpuDispatchedEpoch == GpuUpdateEpoch || inst.PaletteSize <= 0)
 				{
-					if (PaletteUploadedMask[(size_t)r] != 0u)
+					continue;
+				}
+				bool clobbered = PaletteUploadFull;
+				if (!clobbered && PaletteUploadedMask.size() == (size_t)PaletteHeight)
+				{
+					const int r0 = std::max(0, inst.PaletteOffset / W3D_PALETTE_WIDTH);
+					const int r1 = std::min(PaletteHeight - 1, (inst.PaletteOffset + inst.PaletteSize - 1) / W3D_PALETTE_WIDTH);
+					for (int r = r0; r <= r1 && !clobbered; ++r)
 					{
-						clobbered = true;
-						break;
+						clobbered = PaletteUploadedMask[(size_t)r] != 0u;
 					}
 				}
+				CodeScratch[k] = clobbered ? 1 : 0;
 			}
-			if (clobbered)
-			{
-				W3DGpuPoseJob restore = inst.LastGpuJob;
-				restore.paletteOffset = (std::uint32_t)inst.PaletteOffset;
-				GpuJobsScratch.push_back(restore);
-			}
+		});
+		for (size_t k = 0; k < live.size(); ++k)
+		{
+			if (!CodeScratch[k]) continue;
+			const Instance &inst = Instances[(size_t)live[k]];
+			W3DGpuPoseJob restore = inst.LastGpuJob;
+			restore.paletteOffset = (std::uint32_t)inst.PaletteOffset;
+			GpuJobsScratch.push_back(restore);
 		}
 	}
 	if (PaletteOnRd && PaletteQueue && !GpuPoseFailed && !GpuJobsScratch.empty())
@@ -4171,6 +4668,70 @@ float W3DInstancer::get_instance_max_fade_native(int64_t instance) const
 		best = std::max(best, pose.PivotFade[bone] * inst.Opacity);
 	}
 	return best;
+}
+
+void W3DInstancer::collect_emissive_lights(const Vector3 &camPos, float maxDist, std::vector<WorldEmissiveLight> &out) const
+{
+	if (!is_visible_in_tree())
+	{
+		return;
+	}
+	const float maxDistSq = maxDist * maxDist;
+	const Transform3D nodeXf = get_global_transform();
+	for (const Instance &inst : Instances)
+	{
+		if (inst.Removed || inst.Opacity <= 0.05f || inst.Model < 0 || (size_t)inst.Model >= Models.size())
+		{
+			continue;
+		}
+		const Model &m = *Models[(size_t)inst.Model];
+		if (m.Draws.empty())
+		{
+			continue;
+		}
+		bool anyHints = false;
+		for (const DrawItem &d : m.Draws)
+		{
+			if (d.Mesh && !d.Mesh->EmissiveHints.empty())
+			{
+				anyHints = true;
+				break;
+			}
+		}
+		if (!anyHints)
+		{
+			continue;
+		}
+		const Transform3D worldXf = nodeXf * inst.Xf;
+		if (worldXf.origin.distance_squared_to(camPos) > maxDistSq)
+		{
+			continue;
+		}
+		const float scale = std::clamp(worldXf.basis.get_column(0).length(), 0.25f, 4.0f);
+		for (const DrawItem &d : m.Draws)
+		{
+			if (!d.Mesh || d.Mesh->EmissiveHints.empty())
+			{
+				continue;
+			}
+			if (d.SubIndex >= 0 && (size_t)d.SubIndex < inst.HiddenSubs.size() && inst.HiddenSubs[(size_t)d.SubIndex])
+			{
+				continue;
+			}
+			for (const MeshGpu::EmissiveLightHint &h : d.Mesh->EmissiveHints)
+			{
+				WorldEmissiveLight wl;
+				wl.worldPos = worldXf.xform(h.localPos);
+				// Lift slightly off ground so low doorway / spire emitters illuminate surrounding flagstones cleanly.
+				wl.worldPos.y += 10.0f * scale;
+				wl.color = h.color;
+				wl.radius = h.radius * scale;
+				wl.energy = h.energy * inst.Opacity;
+				wl.flicker = h.flicker;
+				out.push_back(wl);
+			}
+		}
+	}
 }
 
 Dictionary W3DInstancer::get_stats() const
@@ -4371,6 +4932,44 @@ void W3DInstancer::warm_built_shaders(ShaderWarmup &out)
 			material.instantiate();
 			material->set_shader(Materials->Get_Shader(key));
 			out.add(material, layout, ShaderWarmup::MULTI_CUSTOM, key.Blend == W3D_GODOT_BLEND_OPAQUE);
+		}
+	}
+}
+
+void W3DInstancer::set_enhanced_pbr(bool enabled)
+{
+	if (EnhancedPbrEnabled == enabled && (!Materials || Materials->Is_Enhanced_Pbr() == enabled))
+	{
+		return;
+	}
+	EnhancedPbrEnabled = enabled;
+	if (!Materials)
+	{
+		return;
+	}
+	Materials->Set_Enhanced_Pbr(enabled);
+	for (auto &kv : MeshCache)
+	{
+		if (!kv.second)
+		{
+			continue;
+		}
+		MeshGpu &gpu = *kv.second;
+		const size_t n = std::min(gpu.Materials.size(), gpu.Keys.size());
+		for (size_t i = 0; i < n; ++i)
+		{
+			W3DShaderKey &key = gpu.Keys[i];
+			const bool eligible = (key.Blend == W3D_GODOT_BLEND_OPAQUE && !key.AlphaOverride && !key.OpaqueFade && !key.OcclusionPass);
+			if (!eligible || key.EnhancedPbr == enabled)
+			{
+				continue;
+			}
+			key.EnhancedPbr = enabled;
+			if (gpu.Materials[i].is_valid())
+			{
+				gpu.Materials[i]->set_shader(Materials->Get_Shader(key));
+				Materials->Apply_Enhanced_Pbr_Maps(gpu.Materials[i], key, enabled);
+			}
 		}
 	}
 }

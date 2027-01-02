@@ -9,12 +9,12 @@ On GitHub's runners (the inputs come from the environment the workflow sets, IN_
 command line, so no input is ever pasted into a script):
     actions_release.py plan                      the request: workflow_dispatch on refs/heads/main of this repository; a
                                                  v<x.y.z>-nightly.<YYMMDD><1|2>00 (or <YYYYMMDD>) tag or (RELGH-3) a stable v<x.y.z>; the
-                                                 tag names the commit; the commit is on main (an ancestor of the run's main head); the newest
-                                                 published stable release (stable-key signed, 14+ days old) trusts the commit's nightly keys,
-                                                 or for a stable release the commit's stable Actions key (trusted_by_stable); for a stable
-                                                 release also the environment stable-signing exactly as configured and the run's triggering
-                                                 actor no reviewer of it (stable_environment.py check); writes kind=nightly|stable to
-                                                 $GITHUB_OUTPUT
+                                                 tag names the commit; the commit is on main (an ancestor of the run's main head); the
+                                                 published stable releases (stable-key signed, newest down to one 14+ days old) continuously
+                                                 trust the commit's nightly keys, or for a stable release the commit's stable Actions key
+                                                 (trusted_by_stable); for a stable release also the environment stable-signing exactly as
+                                                 configured and the run's triggering actor no reviewer of it (stable_environment.py check);
+                                                 writes kind=nightly|stable to $GITHUB_OUTPUT
     actions_release.py checkout-is-tag           the checkout is the commit and `git describe` is the tag (the builds embed it)
     actions_release.py sign --in DIR --pkg DIR   the build jobs' artifacts into one release folder (exactly the files a release has), the
                                                  strict package checks, then sealing and signing with the key of the run's kind: the
@@ -66,6 +66,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -215,19 +216,85 @@ def _trust_days() -> int:
     return TRUST_DAYS
 
 
+def _verify_stable_trust(rel: dict, stable_keys: list, want: list[str], kind: str, repo: str,
+                         cwd: Path | None, remote: str | None, now: float, *, newest: bool) -> tuple[bool, float | str]:
+    """Verify one published stable release's manifest, signature, key list and publication age.
+    For the newest published stable release (`newest=True`), any failure raises Fail immediately (preserving
+    immediate revocation and exact error reporting). For an older release walked to prove continuous trust
+    across a newer stable release, download/fetch failures still raise Fail, while an unverified manifest or
+    missing key returns (False, reason) so the caller stops extending the trust window and fails closed."""
+    import calendar
+    import release_keys
+    tag = rel["tag_name"]
+    assets = {x.get("name"): x for x in rel.get("assets") or [] if isinstance(x, dict)}
+    if "manifest.json" not in assets or "manifest.json.sig" not in assets:
+        msg = f"{tag} has no manifest.json / manifest.json.sig"
+        if newest:
+            raise Fail(f"the newest published stable release {msg}")
+        return False, msg
+    data, sig = (_download(repo, assets[n]) for n in ("manifest.json", "manifest.json.sig"))
+    if release_keys.verify_detail(stable_keys, "manifest.json", data, sig) is None:
+        if newest:
+            raise Fail(f"the manifest of the newest published stable release {tag} is not signed by a stable key")
+        return False, f"the manifest of {tag} is not signed by a stable key"
+    try:
+        m = json.loads(data)
+    except ValueError:
+        msg = f"the manifest of {tag} is not JSON"
+        if newest:
+            raise Fail(msg) from None
+        return False, msg
+    if not isinstance(m, dict) or (m.get("version"), m.get("channel"), m.get("repo")) != (tag, "stable", repo) \
+            or not isinstance(m.get("commit"), str) or not HEX40.match(m["commit"]):
+        msg = f"the manifest of {tag} does not name {tag}, the stable channel, {repo} and a commit"
+        if newest:
+            raise Fail(msg)
+        return False, msg
+    rev = m["commit"]
+    if remote is not None:
+        git("fetch", "-q", "--no-tags", remote, rev, cwd=cwd)
+    lst = "nightly_keys.pub" if kind == "nightly" else "release_keys.pub"
+    try:
+        text = git("show", f"{rev}:launcher/{lst}", cwd=cwd)
+        if kind == "nightly":
+            have = set(_nightly_hexes(text, f"nightly_keys.pub of {tag}"))
+        else:
+            have = {k.hex() for _, k in release_keys.parse(text, f"release_keys.pub of {tag}")}
+    except (Fail, release_keys.KeyListError):
+        have = set()
+    missing = [k[:16] for k in want if k not in have]
+    if missing:
+        if newest:
+            raise Fail(f"the newest published stable release {tag} does not trust the {kind} key(s) {', '.join(missing)}...: its launchers "
+                       f"would refuse the {kind} release. Ship a stable release (signed with a key they trust) whose launcher/{lst} lists "
+                       f"them first, then sign {'nightlies' if kind == 'nightly' else 'stable releases'} here (docs/RELEASE.md, the transition)")
+        return False, f"{tag} does not trust the {kind} key(s) {', '.join(missing)}..."
+    when = str(rel.get("published_at") or "")
+    try:
+        age = now - calendar.timegm(time.strptime(when, "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        msg = f"the release {tag} has no publication time ({when!r})"
+        if newest:
+            raise Fail(msg) from None
+        return False, msg
+    return True, age
+
+
 def trusted_by_stable(commit: str, keys_hex: list[str] | None = None, cwd: Path | None = None, remote: str | None = None,
                       repo: str = TARGET, kind: str = "nightly") -> str:
     """RELGH-2, the transition rule (Sol r1: a tag alone is no evidence): the newest PUBLISHED stable release of `repo` on GitHub (not a
-    draft, not a pre-release, a plain v<x.y.z>) must
+    draft, not a pre-release, a plain v<x.y.z>) — and if it is younger than TRUST_DAYS, every consecutive older published stable release
+    back to one published TRUST_DAYS days ago or more — must
       * carry manifest.json and its .sig, the signature valid under the STABLE list (the commit's launcher/release_keys.pub: every
         launcher already installed can authenticate that release), the manifest naming the release's tag, the stable channel, `repo`
         and its commit;
       * list, in that commit's launcher/nightly_keys.pub, every nightly key of `commit`'s list (keys_hex: these keys instead, e.g. the one
         the sign job holds): its launchers and games trust them; RELGH-3, kind "stable": list keys_hex (the stable Actions key) in that
-        commit's launcher/release_keys.pub instead;
-      * have been published TRUST_DAYS days ago or more.
+        commit's launcher/release_keys.pub instead.
+    Shipping a newer stable release that keeps trusting the same keys therefore preserves the 14-day transition window instead of resetting
+    it, while adding a new key still waits TRUST_DAYS and removing a key revokes trust immediately.
     The release's commit is read from this repository (fetched by its id from `remote` first, when given: the Deck's archive commit is
-    not on the public history). Returns the release's tag; Fail on anything else."""
+    not on the public history). Returns the release's tag (the earliest verified release in the continuous window); Fail on anything else."""
     import release_keys
     want = keys_hex
     if kind not in KINDS or (kind == "stable" and not want):
@@ -249,49 +316,25 @@ def trusted_by_stable(commit: str, keys_hex: list[str] | None = None, cwd: Path 
                  and isinstance(r.get("tag_name"), str) and KINDS["stable"].match(r["tag_name"])]
     if not published:
         raise Fail(f"{repo} has no published stable release")
-    rel = max(published, key=lambda r: _version(r["tag_name"]))
-    tag = rel["tag_name"]
-    assets = {x.get("name"): x for x in rel.get("assets") or [] if isinstance(x, dict)}
-    if "manifest.json" not in assets or "manifest.json.sig" not in assets:
-        raise Fail(f"the newest published stable release {tag} has no manifest.json / manifest.json.sig")
-    data, sig = (_download(repo, assets[n]) for n in ("manifest.json", "manifest.json.sig"))
-    if release_keys.verify_detail(stable_keys, "manifest.json", data, sig) is None:
-        raise Fail(f"the manifest of the newest published stable release {tag} is not signed by a stable key")
-    try:
-        m = json.loads(data)
-    except ValueError:
-        raise Fail(f"the manifest of {tag} is not JSON") from None
-    if not isinstance(m, dict) or (m.get("version"), m.get("channel"), m.get("repo")) != (tag, "stable", repo) \
-            or not isinstance(m.get("commit"), str) or not HEX40.match(m["commit"]):
-        raise Fail(f"the manifest of {tag} does not name {tag}, the stable channel, {repo} and a commit")
-    rev = m["commit"]
-    if remote is not None:
-        git("fetch", "-q", "--no-tags", remote, rev, cwd=cwd)
-    lst = "nightly_keys.pub" if kind == "nightly" else "release_keys.pub"
-    try:
-        text = git("show", f"{rev}:launcher/{lst}", cwd=cwd)
-        if kind == "nightly":
-            have = set(_nightly_hexes(text, f"nightly_keys.pub of {tag}"))
-        else:
-            have = {k.hex() for _, k in release_keys.parse(text, f"release_keys.pub of {tag}")}
-    except (Fail, release_keys.KeyListError):
-        have = set()
-    missing = [k[:16] for k in want if k not in have]
-    if missing:
-        raise Fail(f"the newest published stable release {tag} does not trust the {kind} key(s) {', '.join(missing)}...: its launchers "
-                   f"would refuse the {kind} release. Ship a stable release (signed with a key they trust) whose launcher/{lst} lists "
-                   f"them first, then sign {'nightlies' if kind == 'nightly' else 'stable releases'} here (docs/RELEASE.md, the transition)")
-    when = str(rel.get("published_at") or "")
-    try:
-        import calendar
-        age = time.time() - calendar.timegm(time.strptime(when, "%Y-%m-%dT%H:%M:%SZ"))
-    except ValueError:
-        raise Fail(f"the release {tag} has no publication time ({when!r})") from None
+    ordered = sorted(published, key=lambda r: _version(r["tag_name"]), reverse=True)
     days = _trust_days()
-    if age < days * 86400:
-        raise Fail(f"the transition release {tag} was published {age / 86400:.1f} days ago, under {days}: launchers that have not "
-                   f"started since would refuse the {kind} release. Sign on the Deck until then")
-    return tag
+    now = time.time()
+    earliest_tag = ""
+    earliest_age = -1.0
+    stopped_why = ""
+    for idx, rel in enumerate(ordered):
+        ok, res = _verify_stable_trust(rel, stable_keys, want, kind, repo, cwd, remote, now, newest=(idx == 0))
+        if not ok:
+            stopped_why = str(res)
+            break
+        age = float(res)
+        if idx == 0 or age > earliest_age:
+            earliest_tag, earliest_age = rel["tag_name"], age
+        if earliest_age >= days * 86400:
+            return earliest_tag
+    detail = f" (stopped at {stopped_why})" if stopped_why else ""
+    raise Fail(f"the transition release {earliest_tag} was published {earliest_age / 86400:.1f} days ago, under {days}: launchers that have not "
+               f"started since would refuse the {kind} release{detail}. Sign on the Deck until then")
 
 
 def _download(repo: str, asset: dict) -> bytes:
@@ -480,10 +523,14 @@ def sign_folder(a, e: dict, keyfile: Path, label: str, keys_file: Path, nightly_
     T = str(HERE)
     archives = [f for f in lin if f.startswith("openbfme-")]
     run([sys.executable, f"{T}/audit_package.py", "--sums", f"SHA256SUMS-{version}.txt", *archives], cwd=pkg)
-    for f in archives:
+
+    def audit(f: str) -> None:
         ap = ("launcher-linux" if f.endswith("linux-x64.tar.gz") else "launcher-windows") if f.startswith("openbfme-launcher-") \
             else ("linux" if f.endswith("linux-x64.tar.gz") else "windows")
         run([sys.executable, f"{T}/audit_package.py", "--release", ap, f], cwd=pkg)
+
+    with ThreadPoolExecutor(max_workers=len(archives)) as pool:   # one process per archive, at the same time; any failure is raised
+        list(pool.map(audit, archives))
     maczip = mac[0]
     run([sys.executable, f"{T}/make_macos_manifest.py", "--verify-package", str(src_mac / maczip), "--checksum", str(src_mac / mac[1]),
          "--version", version, "--commit", e["commit"], "--repo", TARGET, "--release-key-file", str(REPO / "launcher" / "release_key.pub"),

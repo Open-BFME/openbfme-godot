@@ -1864,7 +1864,8 @@ TEST_CASE("wallmelee1 retail: on Helm's Deep a hero ordered to attack an enemy p
 				   << "; the wall top at " << top.x << ", " << top.y << " (layer " << (int)wallLayer << ")");
 	// pin: the wall tops' rim zones join as CLEAR (the zone descriptor's three type bits, RW 0x937B14): reachableWallTop finds another, nearer wall top, now
 	// reachable, at 2575, 3285, with a longer walk up to it; measured in two runs: 68 -> 86
-	CHECK(hit == 86); // the walk up the ramp and along the top, then the first blow (measured once on the lane's tree, on main with #220 and #225)
+	// pin: accuracy/attack-approach-move-ability: the attack starts by aiming, whose first condition sends it on to the approach (RW 0x7486FD, RW 0x7457DF): 86 -> 87
+	CHECK(hit == 87); // the walk up the ramp and along the top, then the first blow (measured once on the lane's tree, on main with #220 and #225)
 	CHECK(isWallLayer(heroLayer)); // main: sent to the ground under the orc (the melee goal on the ground layer) and hit it from below
 	CHECK(at.z == pf.getLayerHeight(at.x, at.y, heroLayer));
 }

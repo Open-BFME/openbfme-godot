@@ -80,6 +80,7 @@ var _produce_at := Vector2.INF
 var _produce_rally := Vector2(0, -120)
 var _order_arg := ""
 var _spawn_args: Array = []
+var _upgrade_args: Array = []
 var _spawned := {}
 var _order_at := 0.0
 var _follow_template := ""
@@ -96,6 +97,13 @@ var _game_world: Node3D
 var _focus := {}
 var _world_env: WorldEnvironment
 var _sun: DirectionalLight3D
+var _enhanced_mode := false   # --enhanced: enable the Enhanced Graphics Overhaul in the viewer
+var _no_overlay := false      # --no-overlay: hide HUD debug text for clean visual captures
+var _night_override := -1.0   # --night=<0..1>: preview dusk/night dynamic lighting
+var _snow_override := -1.0    # --snow-dust=<0..1>: preview frost/snow dusting on armor & roofs
+var _enhanced_gfx: Node3D
+var _viewer_weather_fx: Node3D
+var _lighting_rep := {}
 
 var _builder: RefCounted
 var _fs: RefCounted
@@ -193,6 +201,8 @@ func _ready() -> void:
 			_slots_arg = arg.substr(8)
 		elif arg.begins_with("--spawn="):
 			_spawn_args.append(arg.substr(8))
+		elif arg.begins_with("--upgrade="):
+			_upgrade_args.append(arg.substr(10))
 		elif arg.begins_with("--order="):
 			_order_arg = arg.substr(8)
 		elif arg.begins_with("--order-at="):
@@ -225,6 +235,14 @@ func _ready() -> void:
 			_objects_on = arg.substr(10) != "off"
 		elif arg == "--markers":
 			_markers_on = true
+		elif arg == "--enhanced":
+			_enhanced_mode = true
+		elif arg == "--no-overlay":
+			_no_overlay = true
+		elif arg.begins_with("--night="):
+			_night_override = float(arg.substr(8))
+		elif arg.begins_with("--snow-dust="):
+			_snow_override = float(arg.substr(12))
 		elif arg.begins_with("--objopt="):
 			var kv := arg.substr(9).split("=")
 			if kv.size() == 2:
@@ -288,11 +306,13 @@ func _build_stage() -> void:
 	_label.position = Vector2(12, 8)
 	_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_label.add_theme_constant_override("outline_size", 4)
+	_label.visible = not _no_overlay
 	ui.add_child(_label)
 	_live_label = Label.new()
 	_live_label.position = Vector2(12, 90)
 	_live_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_live_label.add_theme_constant_override("outline_size", 4)
+	_live_label.visible = not _no_overlay
 	ui.add_child(_live_label)
 	add_child(ui)
 
@@ -342,6 +362,35 @@ func _load_map() -> void:
 	if _pf_on:
 		_build_pathfind()
 	_set_camera_preset(report)
+	if _enhanced_mode and _enhanced_gfx == null:
+		_install_enhanced_viewer()
+
+
+func _install_enhanced_viewer() -> void:
+	if _enhanced_gfx != null and is_instance_valid(_enhanced_gfx):
+		_enhanced_gfx.queue_free()
+		_enhanced_gfx = null
+	if _viewer_weather_fx != null and is_instance_valid(_viewer_weather_fx):
+		_viewer_weather_fx.queue_free()
+		_viewer_weather_fx = null
+	if not _enhanced_mode:
+		return
+	var eg: Node3D = load("res://scripts/enhanced_graphics.gd").new()
+	eg.force_enhanced = true
+	eg.detail = 1.0
+	eg.night_override = _night_override
+	eg.snow_dust_override = _snow_override
+	var scene_root: Node3D = _game_world if _game_world != null else _root
+	eg.setup(scene_root, _root, _camera, _world_env.environment, _sun, _lighting_rep)
+	add_child(eg)
+	_enhanced_gfx = eg
+	if _game_world != null:
+		var wfx: Node3D = load("res://scripts/weather_fx.gd").new()
+		wfx.look_enhanced = true
+		wfx.detail = 1.0
+		wfx.setup(_game_world, _camera, _audio, PackedStringArray(), _world_env.environment, _sun)
+		add_child(wfx)
+		_viewer_weather_fx = wfx
 
 
 ## The pathfinder debug view: the classified cells as a translucent vertex-coloured mesh draped on the terrain and the computed path.
@@ -572,6 +621,11 @@ func _build_live() -> void:
 		print("SPAWN %s for player %s at (%s, %s): object %d" % [f[0], f[1], xy[0], xy[1], sid])
 		if sid > 0:
 			_spawned[f[0]] = sid
+	for up: String in _upgrade_args:
+		var uf: PackedStringArray = up.split(":")
+		if uf.size() >= 2:
+			var ok_u: bool = _game_world.debug_grant_upgrade(int(uf[0]), uf[1])
+			print("UPGRADE player %s %s -> %s" % [uf[0], uf[1], ok_u])
 	if not _produce_arg.is_empty():
 		_start_production(rep)
 	var steps := int(_advance_seconds / 0.1)
@@ -580,12 +634,28 @@ func _build_live() -> void:
 	if not _follow_template.is_empty():
 		_follow_id = _find_template(_follow_template)
 		print("LIVE follow '%s': object %d" % [_follow_template, _follow_id])
+		if _follow_id > 0:
+			var fo0: Dictionary = _game_world.get_object(_follow_id)
+			if fo0.get("ok", false):
+				var fp0 := Vector3(fo0.x, fo0.z + 8.0, -fo0.y)
+				_camera.position = fp0 + Vector3(_follow_dist * 0.4, _follow_dist * 0.8, _follow_dist)
+				_camera.look_at(fp0)
+	if _enhanced_mode:
+		_install_enhanced_viewer()
 	for k in maxi(steps, 1 if not order_done else 0):
 		if not order_done and k * 0.1 >= _order_at:
 			order_done = true
 			_order_from_arg()
 		if k < steps:
 			_game_world.advance(0.1)
+			if _enhanced_gfx != null and is_instance_valid(_enhanced_gfx):
+				if _follow_id > 0:
+					var fof: Dictionary = _game_world.get_object(_follow_id)
+					if fof.get("ok", false):
+						var fpf := Vector3(fof.x, fof.z + 8.0, -fof.y)
+						_camera.position = fpf + Vector3(_follow_dist * 0.4, _follow_dist * 0.8, _follow_dist)
+						_camera.look_at(fpf)
+				_enhanced_gfx.step_advance(0.1)
 			_update_economy_overlay()
 	if not order_done:
 		_order_from_arg()
@@ -806,6 +876,7 @@ func _apply_object_lighting(rep: Dictionary) -> void:
 		_world_env.environment.ambient_light_color = Color(0.6, 0.6, 0.6)
 		return
 	var lit: Dictionary = rep.lighting
+	_lighting_rep = lit
 	_world_env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_world_env.environment.ambient_light_color = lit.ambient
 	_world_env.environment.ambient_light_energy = 1.0
@@ -821,6 +892,8 @@ func _apply_object_lighting(rep: Dictionary) -> void:
 	if dir.length() > 0.0001:
 		_sun.transform = Transform3D(Basis.looking_at(dir.normalized(), Vector3.UP if absf(dir.normalized().y) < 0.99 else Vector3.RIGHT), Vector3.ZERO)
 	add_child(_sun)
+	if _enhanced_gfx != null and is_instance_valid(_enhanced_gfx):
+		_enhanced_gfx.update_lighting(_sun, lit)
 	print("MAPOBJ object lighting: tod %d ambient %s diffuse %s direction %s" % [lit.time_of_day, lit.ambient, lit.diffuse, lit.direction])
 
 
@@ -956,6 +1029,8 @@ func _process(delta: float) -> void:
 				_report_frame_times()
 				get_tree().quit(0)
 	elif not _screenshot_path.is_empty() and _frames == WARMUP_FRAMES:
+		if _enhanced_gfx != null and is_instance_valid(_enhanced_gfx):
+			print("MAPVIEW enhanced: ", JSON.stringify(_enhanced_gfx.report()))
 		var image := get_viewport().get_texture().get_image()
 		DirAccess.make_dir_recursive_absolute(_screenshot_path.get_base_dir())
 		var err := image.save_png(_screenshot_path)

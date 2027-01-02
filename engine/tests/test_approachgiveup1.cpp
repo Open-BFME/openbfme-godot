@@ -101,13 +101,14 @@ TEST_CASE("approachgiveup1: StopChaseDistance defaults to 500 (the module data c
 	CHECK(a->getAIUpdateInterface()->combatSettings().stopChaseDistance == 500.0f);
 }
 
-TEST_CASE("approachgiveup1 (a): an idle-acquired victim that flees is given up beyond StopChaseDistance; a player's order keeps chasing it")
+TEST_CASE("approachgiveup1 (a): a computer player's unit gives a fleeing victim it picked itself up beyond StopChaseDistance; a player's order keeps chasing it")
 {
 	for (const bool playerOrder : { false, true })
 	{
 		CAPTURE(playerOrder);
 		CombatWorld w(kExtra);
 		w.combat().setAutoAcquireEnabled(!playerOrder);
+		w.playerOf('A')->setPlayerType(playerOrder ? PLAYER_HUMAN : PLAYER_COMPUTER, false); // a human's archer does not chase by itself (next case)
 		Object *archer = w.unit("Archer", 'A', 100, 500);
 		Object *runner = w.unit("Runner", 'B', 280, 500); // inside the bow's 200: the idle scan finds it
 		w.frames(2);
@@ -149,13 +150,13 @@ TEST_CASE("approachgiveup1 (a): an idle-acquired victim that flees is given up b
 		if (playerOrder)
 		{
 			CHECK_FALSE(gaveUp); // no flag: the port's and retail's approach chases on
-			CHECK(farthest > 600.0f); // tolerance: the rule is "farther than 500"; the chase passed it by 100 before the runner stopped at the map's edge
+			CHECK(farthest > 540.0f); // tolerance: the rule is "farther than 500"; the chase passed it by 40 before the runner stopped at the map's edge (measured 550.33)
 		}
 		else
 		{
 			CHECK(gaveUp); // before the lane the archer chased the runner across the map
 			// the limit is tested before the update's move: the last frame still attacking ends one frame's gap growth (22 - 11) past 500 at most
-			CHECK(lastAttackDistance > 500.0f);  // tolerance: the rule's own threshold (measured 502.667694, the frame before the give-up)
+			CHECK(lastAttackDistance > 500.0f);  // tolerance: the rule's own threshold (measured 510, the frame before the give-up)
 			CHECK(lastAttackDistance < 511.0f);  // tolerance: within one frame's gap growth of the threshold
 			CHECK(farthest == lastAttackDistance); // the gap only grew until the give-up
 			CHECK(ai->currentStateId() == (unsigned)AI_IDLE);
@@ -163,12 +164,30 @@ TEST_CASE("approachgiveup1 (a): an idle-acquired victim that flees is given up b
 	}
 }
 
-TEST_CASE("approachgiveup1 (b): an attacker on an island that cannot get nearer to its victim gives it up ten seconds after its last move ends")
+TEST_CASE("approachgiveup1 (a): a human player's archer without a ChaseWeapon does not chase a victim it picked itself at all (RW 0x7459B7, asked at RW 0x74E7F0)")
+{
+	CombatWorld w(kExtra);
+	w.combat().setAutoAcquireEnabled(true);
+	Object *archer = w.unit("Archer", 'A', 100, 500);
+	Object *runner = w.unit("Runner", 'B', 280, 500);
+	AIUpdateInterface *ai = archer->getAIUpdateInterface();
+	w.runUntil([&] { return attacking(ai); }, 40);
+	REQUIRE(attacking(ai));
+	CHECK(ai->victimAutoAcquired());
+	runner->getAIUpdateInterface()->aiMoveToPosition(Coord3D{ 990.0f, 500.0f, 0.0f }, CMD_FROM_PLAYER);
+	w.runUntil([&] { return !attacking(ai); }, 40);
+	CHECK(ai->currentStateId() == (unsigned)AI_IDLE); // as soon as the runner is out of the bow's reach
+	w.frames(60);
+	CHECK(archer->getPosition()->x == 100.0f);
+	CHECK(archer->getPosition()->y == 500.0f);
+}
+
+TEST_CASE("approachgiveup1 (b): an attacker on an island that cannot get nearer to its victim gives it up ten seconds after the order")
 {
 	CombatWorld w(kExtra);
 	w.combat().setAutoAcquireEnabled(false);
-	// a cliff ring around the 40 x 40 island x 180 .. 220, y 480 .. 520: the archer walks to its east shore, then its next move ends where it began
-	// (neither side moved more than 10) and no cell near the victim can be reached (RW 0x6FB754 false)
+	// a cliff ring around the 40 x 40 island x 180 .. 220, y 480 .. 520: no cell near the victim can be reached (RW 0x6FB754 false), nor one on the way back
+	// from it (RW 0x74616C), so the approach asks for no path and waits
 	for (int x = 17; x <= 22; ++x)
 	{
 		for (int y = 47; y <= 52; ++y)
@@ -202,12 +221,11 @@ TEST_CASE("approachgiveup1 (b): an attacker on an island that cannot get nearer 
 			idleFrame = f;
 		}
 	}
-	// before the lane the archer stood in its attack for good. Its only move is the step to its cell's centre (frame 2), the wait is 10 *
-	// LOGICFRAMES_PER_SECOND = 50 frames from the update that saw the move end, the failure comes on the update after it
-	CHECK(idleFrame == 53);
-	CHECK(lastMoveFrame == 2);
-	CHECK(archer->getPosition()->x == 200.5f); // still on the island
-	CHECK(archer->getPosition()->y == 500.5f);
+	// the wait is 10 * LOGICFRAMES_PER_SECOND = 50 frames from the order; the first update later than that fails
+	CHECK(idleFrame == 52);
+	CHECK(lastMoveFrame == 0);
+	CHECK(archer->getPosition()->x == 200.0f);
+	CHECK(archer->getPosition()->y == 500.0f);
 }
 
 TEST_CASE("approachgiveup1 (c): a StandGround unit on a raised layer with no quick path waits, then gives up; on the ground it walks")
@@ -220,7 +238,7 @@ TEST_CASE("approachgiveup1 (c): a StandGround unit on a raised layer with no qui
 		cliffBand(w); // no quick path from the archer to the victim
 		w.buildMap();
 		Object *archer = w.unit("HoldArcher", 'A', 200, 500);
-		Object *victim = w.unit("Runner", 'B', 600, 500);
+		Object *victim = w.unit("Runner", 'B', 590, 500);
 		w.frames(2);
 		AIUpdateInterface *ai = archer->getAIUpdateInterface();
 		if (raised)
@@ -241,15 +259,15 @@ TEST_CASE("approachgiveup1 (c): a StandGround unit on a raised layer with no qui
 		}
 		if (raised)
 		{
-			// onEnter's two seconds (RW 0x74E6CE), the update's wait-over failure: no path asked, no step taken
-			CHECK(idleFrame == 12);
+			// onEnter's two seconds (RW 0x74E6CE) from the order, the update's wait-over failure: no path asked, no step taken
+			CHECK(idleFrame == 11);
 			CHECK(archer->getPosition()->x == start.x);
 			CHECK(archer->getPosition()->y == start.y);
 		}
 		else
 		{
 			CHECK(idleFrame == -1); // still attacking: it walked to the cliff's edge, from where its bow reaches the victim
-			CHECK(archer->getPosition()->x > 380.0f); // tolerance: the cliff starts at x 400 (measured stop 389.07)
+			CHECK(archer->getPosition()->x > 370.0f); // tolerance: the cliff starts at x 400 (measured stop 379.67, where the bow reaches 590)
 		}
 	}
 }

@@ -272,33 +272,71 @@ TEST_CASE("retail game start: the objects after the map's have the original's id
 	CHECK(line(87) == "MordorPorter 4590.5000 4310.5000 80.0000");
 	CHECK(line(88) == "MenSpellBook 0.0000 0.0000 0.0000");
 	CHECK(line(89) == "MordorSpellBook 0.0000 0.0000 0.0000");
-	// the trees' ids lie outside the counter: LiveGame::load() runs frame 1 (which spawns 27 creep/fortress-pad objects, ids 90..116, so nextObjectID is 117),
-	// a saved game takes them back, and the render snapshot finds them beside its direct table
-	CHECK(game.logic().getNextObjectID() == (ObjectID)117);
-	CHECK(game.logic().idTableSizeForTest() < 1000u); // tolerance: dense table stays proportional to nextObjectID (117), never 100M for tree stand-in ids
+	// LiveGame::load() runs frame 1: the lairs' creeps and the two castles' parts, with the original's ids, order and places (RotWK 2.01's own object list after its
+	// frame 1 of this game: the map, the seed, Men and a brutal Mordor as above). A castle's citadel is followed by its worker
+	// pin: accuracy/construction-dozer-action: the two workers (ids 109 and 118) are new: the castles make their parts with the plots' function, which tells the
+	// structure's GettingBuiltBehavior (RW 0x858701 -> RW 0x6AAF3B / BFME2 0x85569D); without them the next id was 117
+	const char *const original[] = {
+		"BarrowWight_Slaved 2688.3750 2677.0400 70.0000",
+		"BarrowWight_Slaved 2297.8733 2677.9417 70.0000",
+		"BarrowWight_Slaved 2266.8428 2325.2810 70.0000",
+		"BarrowWight_Slaved 2704.1777 2295.4688 70.0000",
+		"MordorGoblinSwordsman_Slaved 1059.9318 3849.2275 58.0078",
+		"MordorGoblinSwordsman_Slaved 3901.4255 4038.3440 58.0078",
+		"MordorGoblinSwordsman_Slaved 2479.8848 1033.3621 58.0078",
+		"MordorGoblinSwordsman_Slaved 3948.4475 1153.7815 58.0078",
+		"MordorGoblinSwordsman_Slaved 1178.6960 1040.5748 58.0078",
+		"MordorGoblinSwordsman_Slaved 1048.1298 2445.7812 58.2246",
+		"MordorGoblinSwordsman_Slaved 2536.3040 3983.4341 58.0078",
+		"MordorGoblinSwordsman_Slaved 3991.1765 2617.5217 71.7477",
+		"MenFortressExpansionPadSide 2716.6487 4625.4155 80.0000",
+		"MenFortressExpansionPadSide 2628.9675 4537.7339 80.0000",
+		"MenFortressExpansionPadCorner 2582.2983 4581.5747 80.0000",
+		"MenFortressExpansionPadCorner 2672.8081 4491.0649 80.0000",
+		"MenFortressExpansionPadCorner 2672.8081 4672.0845 80.0000",
+		"MenFortressExpansionPadCorner 2763.3179 4581.5747 80.0000",
+		"MenFortressCitadel 2672.8081 4581.5747 80.0000",
+		"GondorWorkerNoSelect 2672.8081 4581.5747 80.0000",
+		"MordorFortressExpansionPadCorner 4376.7500 4359.9053 80.0000",
+		"MordorFortressExpansionPadCorner 4376.7500 4521.7998 80.0000",
+		"MordorFortressExpansionPadCorner 4538.6470 4521.8022 80.0000",
+		"MordorFortressExpansionPadCorner 4457.2017 4570.2524 80.0000",
+		"MordorFortressExpansionPadCorner 4328.7930 4440.8525 80.0000",
+		"MordorFortressExpansionPadCorner 4457.6973 4311.9482 80.0000",
+		"MordorFortressExpansionPadCorner 4586.6016 4440.8525 80.0000",
+		"MordorFortressCitadel 4457.6973 4440.8525 80.0000",
+		"MordorWorkerNoSelect 4457.6973 4440.8525 80.0000",
+	};
+	for (unsigned i = 0; i < 29; ++i)
+	{
+		CHECK(line(90 + i) == original[i]);
+	}
+	// the trees' ids lie outside the counter, a saved game takes them back, and the render snapshot finds them beside its direct table
+	CHECK(game.logic().getNextObjectID() == (ObjectID)119);
+	CHECK(game.logic().idTableSizeForTest() < 1000u); // tolerance: dense table stays proportional to nextObjectID (119), never 100M for tree stand-in ids
 	std::vector<std::uint8_t> saved;
 	REQUIRE_MESSAGE(game.logic().saveSnapshot(saved, &error), error);
 	REQUIRE_MESSAGE(game.loadSnapshot(saved, &error), error);
 	CHECK(line(99999999) == "TheOneTree 0.0000 0.0000 0.0000");
-	CHECK(game.logic().getNextObjectID() == (ObjectID)117);
-	CHECK(game.logic().idTableSizeForTest() < 1000u); // tolerance: dense table stays proportional to nextObjectID (117), never 100M for tree stand-in ids
+	CHECK(game.logic().getNextObjectID() == (ObjectID)119);
+	CHECK(game.logic().idTableSizeForTest() < 1000u); // tolerance: dense table stays proportional to nextObjectID (119), never 100M for tree stand-in ids
 	std::vector<std::uint8_t> resaved;
 	REQUIRE_MESSAGE(game.logic().saveSnapshot(resaved, &error), error);
 	CHECK(resaved == saved);
 	const std::shared_ptr<const LogicSnapshot> drawn = LogicSnapshot::build(game.logic(), nullptr, false, 0);
-	CHECK(drawn->idToIndex.size() == 117);
+	CHECK(drawn->idToIndex.size() == 119);
 	for (unsigned id : { 82u, 89u, 99999996u, 99999999u })
 	{
 		REQUIRE(drawn->find((ObjectID)id));
 		CHECK(drawn->find((ObjectID)id)->id == (ObjectID)id);
 	}
-	CHECK_FALSE(drawn->find((ObjectID)117));
+	CHECK_FALSE(drawn->find((ObjectID)119));
 	CHECK_FALSE(drawn->find((ObjectID)99999995));
 	// LiveGame::presentedObjectPosition: present tree id -> 1, destroyed tree id -> 0 (gone, not -1 "newer than snapshot")
 	game.refreshClient(0.0, 1.0);
 	Coord3D treePos{};
 	CHECK(game.presentedObjectPosition((ObjectID)99999999, treePos) == 1);
-	CHECK(game.presentedObjectPosition((ObjectID)117, treePos) == -1);
+	CHECK(game.presentedObjectPosition((ObjectID)119, treePos) == -1);
 	Object *oneTree = game.logic().findObjectByID((ObjectID)99999999);
 	REQUIRE(oneTree != nullptr);
 	game.logic().destroyObject(oneTree);

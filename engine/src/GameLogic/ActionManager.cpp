@@ -3,12 +3,15 @@
 
 #include "GameLogic/ActionManager.h"
 
+#include "Common/Audio/AudioEditionRules.h"
 #include "Common/Player.h"
 #include "Common/SpecialPower.h"
+#include "Common/Thing/ThingTemplate.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Combat/CombatQueries.h"
+#include "GameLogic/CoreEditionRules.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -16,6 +19,7 @@
 #include "GameLogic/Object/Contain/OpenContainRuntime.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/CastleModules.h"
+#include "GameLogic/Module/ConstructionModules.h"
 #include "GameLogic/Module/GiantBirdAIUpdate.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
 #include "GameLogic/Module/ProductionUpdate.h"
@@ -34,6 +38,7 @@
 
 #include <memory>
 #include <stdexcept>
+#include <variant>
 
 namespace
 {
@@ -48,7 +53,7 @@ const char *const kStopRequirements =
 	"command frame) is not ported (answers no for that type); only SpecialAbilityUpdate answers the special power update interface (vslot 0x64)";
 const char *const kStopObjectTypeTest =
 	"[S-7140] ActionManager::canDoSpecialPowerAtObject (RW 0x82D925, lane MODCOMPAT-MOD1): the per-power-type object tests of the capture types (0x1D "
-	"and the capture branch of 0x1A / 0x1D: RW 0x82D0A1), 0x33 (RW 0x82D780), 0x8A (a STRUCTURE's canRepairObject RW 0x82D7F2) and the grab types' fake "
+	"and the capture branch of 0x1A / 0x1D: RW 0x82D0A1), 0x33 (RW 0x82D780) and the grab types' fake "
 	"tree target (an object id 0x5F5E0FC .. 0x5F5E0FF: the GrabPassengerSpecialPower's AllowTree and the template's byte + 0x5FB, RW 0x82DB01 .. 0x82DB5D) are "
 	"not ported: they answer no (counted per type); the grab types' object test (RW 0x82DB6A .. 0x82DC80) is ported";
 
@@ -233,7 +238,8 @@ bool moduleAllows(Object &obj, SpecialPowerModuleInterface &m, const SpecialPowe
 	return true;
 }
 
-// TheTerrainLogic vslots 0x50 (isCliffCell) / 0x58 (ImpassabilityToPlayers plane, MAP-1's planeA) at the location (fld / fstp of the floats: exact)
+// TheTerrainLogic vslots 0x50 (isCliffCell) / 0x58 (ImpassabilityToPlayers plane, MAP-1's planeA) at the location (fld / fstp of the floats: exact); BFME2 asks
+// the first one only (CoreEditionRules.h)
 bool cliffOrImpassable(GameLogic &logic, const Coord3D &loc)
 {
 	const PathfindTerrain *terrain = terrainOf(logic);
@@ -241,7 +247,8 @@ bool cliffOrImpassable(GameLogic &logic, const Coord3D &loc)
 	{
 		throw std::logic_error("ActionManager RW 0x82E184: the game has no terrain");
 	}
-	return terrain->isCliffCell(loc.x, loc.y) || terrain->impassableToPlayers(loc.x, loc.y);
+	return terrain->isCliffCell(loc.x, loc.y) ||
+		(CoreEditionRules::powerAvoidsCellsImpassableToPlayers(logic.edition()) && terrain->impassableToPlayers(loc.x, loc.y));
 }
 
 // RW 0x82E913's table (types 10 .. 0x9E)
@@ -376,7 +383,7 @@ const CastleBehavior *findCastleBehavior(const Object &o)
 
 // RW 0x82E2DE .. 0x82E541 / BFME2 0x81D94A .. 0x81DBB0 (building powers 0x52, 0x61, 0x67, 0x6A):
 // CYLINDER (height 20.0f RW 0xBDBC6C, radii r = RadiusCursorRadius) at loc, angle 0; STRUCTURE objects (no alive filter in retail) within r + 500.0f
-// (RW 0xBDD97C, FROM_CENTER_3D): with a CastleBehavior (RW 0x68BDA5 / 0x797ED7) reject if MaxCastleRadius + r > dist3D (x87 PC24), else reject if
+// (RW 0xBDD97C, FROM_BOUNDINGSPHERE_2D): with a CastleBehavior (RW 0x68BDA5 / 0x797ED7) reject if MaxCastleRadius + r > dist3D (x87 PC24), else reject if
 // GeometryInfo::collidesWith (RW 0xAD2CE0); then the 0.2*r thirdPlane/cliff grid scan; finally shroud status is CLEAR (0).
 bool buildingSpotClear(Object &obj, const Coord3D &loc, const SpecialPowerTemplate &t)
 {
@@ -390,7 +397,7 @@ bool buildingSpotClear(Object &obj, const Coord3D &loc, const SpecialPowerTempla
 	cylShape.minorRadius = r;
 	const std::vector<ObjectGeometry::Shape> cyl{ cylShape };
 	PartitionFilterFn structure([](Object &o) { return hasKindBit(o, kStructure); });
-	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(loc, SimMath::addf32(r, 500.0f), FROM_CENTER_3D, { &structure }, ITER_FASTEST))
+	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(loc, SimMath::addf32(r, 500.0f), FROM_BOUNDINGSPHERE_2D, { &structure }, ITER_FASTEST))
 	{
 		const Object &c = *h.object;
 		if (const CastleBehavior *castle = findCastleBehavior(c))
@@ -606,6 +613,22 @@ bool hasSpecialPowerOfType(const Object &obj, int type)
 
 namespace ActionManager
 {
+bool canGetHealedAt(const Object *obj, const Object *healDest, CommandSourceType source)
+{
+	static const int kSold = ObjectTemplateInfoBuilder::objectStatusIndex("SOLD");
+	static const int kInfantry = ObjectTemplateInfoBuilder::kindOfIndex("INFANTRY");
+	static const int kHealPad = ObjectTemplateInfoBuilder::kindOfIndex("HEAL_PAD");
+	if (!obj || !healDest || obj->getRelationship(*healDest) != ALLIES || healDest->isEffectivelyDead() || obj->isUnderConstruction() ||
+	    healDest->isUnderConstruction() || (kSold >= 0 && healDest->testStatus((unsigned)kSold)) ||
+	    !obj->isKindOf((unsigned)kInfantry) || !healDest->isKindOf((unsigned)kHealPad) ||
+	    (ShroudManager::isShroudedForAction(*obj, *healDest) && source != CMD_FROM_SCRIPT))
+	{
+		return false;
+	}
+	const BodyModuleInterface *body = obj->getBodyModule();
+	return !body || body->getHealth() != body->getMaxHealth();
+}
+
 Stats &stats()
 {
 	static thread_local Stats s;
@@ -840,7 +863,7 @@ bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialP
 		const ObjectFilter &f = filterOrDefault(t.m_forbiddenObjectFilter);
 		PartitionFilterFn pass([&](Object &o) { return ObjectFilterMatch::allows(logic, f, o, player); });
 		PartitionFilterFn alive([](Object &o) { return !o.isEffectivelyDead(); });
-		if (logic.partition().getClosestObject(loc, t.m_forbiddenObjectRange, FROM_CENTER_3D, { &pass, &alive }))
+		if (logic.partition().getClosestObject(loc, t.m_forbiddenObjectRange, FROM_BOUNDINGSPHERE_2D, { &pass, &alive }))
 		{
 			return false;
 		}
@@ -854,7 +877,7 @@ bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialP
 			return false;
 		}
 	}
-	// RW 0x82E184: 0x38, 0x41 and 0x8C: no cliff and no ImpassabilityToPlayers cell at the location
+	// RW 0x82E184 / BFME2 0x81D78A: 0x38, 0x41 and 0x8C: no cliff and, in RotWK, no ImpassabilityToPlayers cell at the location
 	if ((type == 0x38 || type == 0x41 || type == 0x8C) && cliffOrImpassable(logic, loc))
 	{
 		return false;
@@ -870,11 +893,11 @@ bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialP
 	case 0x41:
 	{
 		// RW 0x82E252 .. 0x82E2B9 / BFME2 0x81D8BE .. 0x81D928: moduleAllows (already checked above), no STRUCTURE (no alive filter in retail) within obj
-		// boundingCircleRadius (Object + 0xB8, FROM_CENTER_3D), and TheTerrainLogic->getLayerForDestination(nullptr, &loc) == LAYER_GROUND; then falls through
+		// boundingCircleRadius (Object + 0xB8, FROM_BOUNDINGSPHERE_2D), and TheTerrainLogic->getLayerForDestination(nullptr, &loc) == LAYER_GROUND; then falls through
 		// to finalTestOf(0x41) (FINAL_CLEAR).
 		static const int kStructure = kindBit("STRUCTURE");
 		PartitionFilterFn structure([](Object &o) { return hasKindBit(o, kStructure); });
-		if (logic.partition().getClosestObject(loc, CombatQueries::boundingCircleRadius(obj), FROM_CENTER_3D, { &structure }))
+		if (logic.partition().getClosestObject(loc, CombatQueries::boundingCircleRadius(obj), FROM_BOUNDINGSPHERE_2D, { &structure }))
 		{
 			return false;
 		}
@@ -1090,7 +1113,7 @@ bool canDoSpecialPowerAtObject(Object &obj, Object *target, CommandSourceType so
 		{
 			return false;
 		}
-		return unportedObjectTypeTest(logic, type, unported); // RW 0x82D7F2 (canRepairObject, S-1282)
+		return canRepairObject(&obj, target, source);
 	}
 	default:
 		return false;
@@ -1116,13 +1139,17 @@ std::vector<std::string> stopLines()
 // PR 284: RW 0x82CEFB (see ActionManager.h)
 EnterMessage getEnterMessage(const Object &target, const std::vector<const Object *> &selection)
 {
+	const GameEdition edition = target.logic().edition();
+	auto retailMessage = [edition](AudioEditionRules::EnterKind kind) {
+		return static_cast<EnterMessage>(AudioEditionRules::enterMessageId(edition, kind));
+	};
 	static const int kCanEnterAnything = ObjectTemplateInfoBuilder::objectStatusIndex("CAN_ENTER_ANYTHING"); // 0x5D
 	static const int kHoldingTheRing = ObjectTemplateInfoBuilder::objectStatusIndex("HOLDING_THE_RING");     // 0x5E
 	static const int kCommandCenter = ObjectTemplateInfoBuilder::kindOfIndex("COMMANDCENTER");               // 17
 	ContainModuleInterface *contain = const_cast<Object &>(target).getContain(); // Object + 0x258
 	if (selection.empty() || !contain) // RW 0x82CF04 .. 0x82CF22
 	{
-		return ENTER_MESSAGE_ENTER;
+		return retailMessage(AudioEditionRules::EnterKind::Enter);
 	}
 	if (contain->getContainCount() > 0) // RW 0x82CF2A .. 0x82CF36: vslot 0x114(0)
 	{
@@ -1130,7 +1157,7 @@ EnterMessage getEnterMessage(const Object &target, const std::vector<const Objec
 		// RW 0x82CF48 .. 0x82CF75: the contain's vslot 0x20 is RW 0x9188EB (false) in every contain table, so only the status decides
 		if (first.getControllingPlayer() != target.getControllingPlayer() && first.testStatus((unsigned)kCanEnterAnything))
 		{
-			return ENTER_MESSAGE_CONTEST;
+			return retailMessage(AudioEditionRules::EnterKind::Contest);
 		}
 	}
 	if (target.isKindOf((unsigned)kCommandCenter)) // RW 0x82CF84
@@ -1139,10 +1166,73 @@ EnterMessage getEnterMessage(const Object &target, const std::vector<const Objec
 		{
 			if (o->testStatus((unsigned)kHoldingTheRing))
 			{
-				return ENTER_MESSAGE_DELIVER_RING;
+				return retailMessage(AudioEditionRules::EnterKind::DeliverRing);
 			}
 		}
 	}
-	return contain->isSlaughterContain() ? ENTER_MESSAGE_SLAUGHTER : ENTER_MESSAGE_ENTER; // RW 0x82CFB1 .. 0x82CFC1: vslot 0x30
+	// RW 0x82CFB1 .. 0x82CFC1: vslot 0x30
+	return retailMessage(contain->isSlaughterContain() ? AudioEditionRules::EnterKind::Slaughter : AudioEditionRules::EnterKind::Enter);
+}
+
+// RW 0x82D7F2 / BFME2 1.06 0x81CE99 (ZH ActionManager::canRepairObject is the donor of the name; the tests are the binaries', in their order)
+bool canRepairObject(const Object *dozer, const Object *target, CommandSourceType source)
+{
+	static const int kDozer = kindBit("DOZER"), kStructure = kindBit("STRUCTURE"), kBridge = kindBit("BRIDGE"), kBridgeTower = kindBit("BRIDGE_TOWER");
+	static const int kRebuildHole = kindBit("REBUILD_HOLE"), kWallUpgrade = kindBit("WALL_UPGRADE");
+	const auto is = [](const Object &o, int bit) { return bit >= 0 && o.isKindOf((unsigned)bit); };
+	if (!dozer || !target || target->isDestroyed())
+	{
+		return false;
+	}
+	if (dozer->getTemplate()->getName() == "MordorWorker") // RW 0xC523D0: this template by name
+	{
+		return false;
+	}
+	if (dozer->getRelationship(*target) != ALLIES)
+	{
+		return false;
+	}
+	if (target->isEffectivelyDead()) // Object + 0x458 bit 0; template + 0x642 KeepSelectableWhenDead lets a dead one through
+	{
+		const FieldValue *v = static_cast<const ThingTemplate *>(target->getTemplate())->getFinalOverride()->findField("KeepSelectableWhenDead");
+		const bool *keep = v ? std::get_if<bool>(v) : nullptr;
+		if (!keep || !*keep)
+		{
+			return false;
+		}
+	}
+	if (is(*target, kBridge) || is(*target, kBridgeTower) || dozer->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) ||
+		target->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || is(*target, kRebuildHole) || !is(*dozer, kDozer) || !is(*target, kStructure))
+	{
+		return false;
+	}
+	const BodyModuleInterface *body = target->getBodyModule();
+	if (!body || body->getHealth() == body->getMaxHealth()) // RW 0x82D8AC .. 0x82D8CE: nothing to repair (retail has no test for a missing body and would crash)
+	{
+		return false;
+	}
+	if (is(*target, kWallUpgrade)) // RW 0x82D8D3
+	{
+		return false;
+	}
+	// RW 0x82D8DE .. 0x82D8EB, GettingBuiltBehavior slot 9 (RW 0x8564F6): a structure without a WorkerName builds and repairs itself
+	const auto *built = dynamic_cast<const GettingBuiltBehavior *>(target->findModule("GettingBuiltBehavior"));
+	if (built && built->data()->m_workerName.empty())
+	{
+		return false;
+	}
+	const ObjectID id = target->getID(); // RW 0x82C167 / BFME2 0x81B85D, as canDoSpecialPowerAtObject has it
+	const bool treeId = (int)id >= 0x5F5E0FC && (int)id <= 99999999;
+	if (!treeId && source != CMD_FROM_SCRIPT && ShroudManager::isShroudedForAction(*dozer, *target))
+	{
+		return false;
+	}
+	if (dozer->getContainedBy()) // + 0x27C
+	{
+		return false;
+	}
+	// RW 0x68B8D3 / BFME2 0x68B204: the one healer of the structure, while its time runs
+	const ObjectID healer = dozer->logic().getFrame() > target->soleHealingBenefactorExpiry() ? (ObjectID)INVALID_ID : target->soleHealingBenefactor();
+	return healer == INVALID_ID || healer == dozer->getID();
 }
 } // namespace ActionManager

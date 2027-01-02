@@ -88,7 +88,8 @@ r1 to r4 showed exactly that). Tampering is handled by **reproducibility and che
 - `package.sh --verify <folder>` rebuilds them from the same commit in a clean folder and
   compares every archive and the checksum file byte for byte; any difference, at any layer
   (archive headers, padding, compression, a member, a byte inside the pack), is a finding;
-  every package run verifies itself this way before it reports success;
+  every package run verifies itself this way before it reports success (it makes that rebuild in a
+  second folder while it makes the packages, then compares the two);
 - `SHA256SUMS-<version>.txt` lists every archive of the run exactly once; testers check
   the archive they downloaded against it, and the published checksum file is what the
   owner signs off.
@@ -1108,7 +1109,7 @@ always `actions`:
 | --- | --- | --- |
 | `OPENBFME_RELEASE_MAC_BUILDER` | refused since RELGH-2 (it was the owner's Mac) | the default and the only value: the package is built on `macos-15` (arm64) by `package_macos.py` |
 | `OPENBFME_RELEASE_LINUX_BUILDER` | the build host's GDExtension | GitHub builds it too (`build_linux.sh`, ubuntu-24.04) and the build host's, inside the returned package, must be byte for byte GitHub's |
-| `OPENBFME_RELEASE_WINDOWS_BUILDER` | the build host's GDExtension | the same with `build_windows.sh --no-export` (ubuntu-24.04, the pinned llvm-mingw) |
+| `OPENBFME_RELEASE_WINDOWS_BUILDER` | the build host's GDExtension | the same with `build_windows.sh --no-tests --no-export` (ubuntu-24.04, the pinned llvm-mingw) |
 
 The Windows DLL is built on `ubuntu-24.04`, not on a `windows-2022` runner: `build_windows.sh` is a Linux-hosted cross build with a pinned
 llvm-mingw (`...-ubuntu-22.04-x86_64`), and only the same toolchain binary gives bytes the release can compare with the build host's; a
@@ -1186,6 +1187,22 @@ while the public tree holds the four PNGs as plain blobs, and a git-lfs clean fi
 
 So the comparison is a release step for Linux and Windows (`actions-compare`), and not for macOS: two Mac builds of one commit do not
 match today, and the Mac host would have to be awake to compare, which is what this lane removes.
+
+**How long the GitHub builds take.** Measured on eight Linux and eight Windows runs of 2026-12-09 to 26 and eight Mac runs on `macos-15` of
+2026-12-13 to 21 (step times; the runners' processors differ, so one job varies by a factor of two):
+
+| job | build step | what it was made of |
+| --- | --- | --- |
+| Windows | 22 to 41 minutes | 60 % the two test programs, which no release job runs, 23 % the engine, 13 % godot-cpp |
+| Linux | 12 to 23 minutes | 57 % the engine, 32 % godot-cpp, 10 % the extension's own files |
+| macOS | 10 to 18 minutes | the build, the two exports, the archive written twice |
+| `package.sh`, `sign` in `release.yml` (2026-10-26) | 3m46, 2m04 | one step after the other, one processor in use |
+
+So the Windows job builds the extension alone (`build_windows.sh --no-tests`): the configure is the same, so are the extension's compile and
+link commands, and the DLL of v0.4.13-nightly.261226100 built that way is byte for byte the one GitHub built with the tests. `package.sh`,
+`build_launcher.sh`, `seal_package.py` and `actions_release.py sign` do independent work at the same time (`background_jobs.sh`, threads):
+the same checks and the same bytes. `OPENBFME_GODOTCPP_UNITY`, which the pull request builds use, stays off for a release: it made that
+nightly's `.dll` 12 % and its `.so` 15 % larger, so the bytes are others.
 
 **The proof** (2026-10-22, lane head `185e35641`, a stable dry run with all three builders on `actions`, on the nightly builder's
 hosts, notes since `afedb8cf9`): staging/v0.4.12 at the candidate `a3455cb23d`, runs
@@ -1328,11 +1345,15 @@ nothing makes them any more, and a nightly-key signature is never valid there un
    launcher, on either channel, updates itself to one of them at its next start (they are signed with the key it already trusts).
 2. The next stable release (signed by the Deck key as always) is the transition release.
 3. The switch (`OPENBFME_RELEASE_SIGNER=actions` for the nightly) is possible only once the transition release has been published for
-   14 days (`TRUST_DAYS` in `actions_release.py`, committed). `trust-check` on the Deck and `plan` / `sign` on the runner read the newest
-   PUBLISHED stable release on GitHub (not a draft, not a pre-release; a tag alone counts for nothing), verify its `manifest.json.sig`
-   under the stable key list, check that its manifest names its tag, the stable channel and the repository, and read
-   `launcher/nightly_keys.pub` at the manifest's commit: it must list the key, and the release must be 14 days old or more. So the order
-   cannot be skipped by mistake, and a stable release that was tagged but never published does not count.
+   14 days (`TRUST_DAYS` in `actions_release.py`, committed). `trust-check` on the Deck and `plan` / `sign` on the runner read the
+   PUBLISHED stable releases on GitHub (not drafts, not pre-releases; tags alone count for nothing), starting from the newest. Every
+   release checked must have a valid `manifest.json.sig` under the stable key list, a manifest naming its tag, the stable channel and
+   the repository, and must list the key(s) in `launcher/nightly_keys.pub` (or `launcher/release_keys.pub` for `stable`) at its commit.
+   If the newest stable release is younger than 14 days, the check walks backwards through consecutive older published stable releases
+   until it reaches one published 14 days ago or more that also verifies and lists the same key(s). Shipping a newer stable release
+   that keeps trusting an existing key therefore preserves its 14-day transition window rather than resetting the clock, while adding a
+   new key still waits a full 14 days and removing a key in the newest stable release revokes trust immediately. So the order cannot be
+   skipped by mistake, and a stable release that was tagged but never published does not count.
 4. A Nightly launcher that was not started at all in that window (it never updated past the last launcher from before this lane)
    refuses the first Actions-signed nightly ("the manifest's signature is not valid") and keeps playing its installed version. It does
    not fall back to the stable release by itself (the launchers from before this lane stop at the newest release of their channel). The

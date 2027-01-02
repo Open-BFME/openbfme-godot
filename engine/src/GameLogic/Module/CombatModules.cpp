@@ -15,6 +15,7 @@
 #include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "GameLogic/BitFlags.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/GameLogic.h"
@@ -447,7 +448,7 @@ float SlowDeathBehavior::heightAboveTerrain() const
 //   * the LOD death scale (TheGameLODManager + 0x179C; 1.0 in 2.01) 0 with no OCL / Weapon entry (+ 0x18C & 6): destroyed at once;
 //   * a HULK with TheGameLogic + 0xA0 != -1: sink 1, midpoint 5 / 2 + 1, destruction 5 + 1 (not reached: see the header);
 //   * otherwise sink = _ftol2(fild(GameLogicRandomValue(0, SinkDelayVariance) [line 0x1A5] + SinkDelay) * scale), destruction likewise ([line 0x1A6]), decay =
-//     _ftol2(DecayBeginTime * scale); midpoint: DoNotRandomizeMidpoint: _ftol2(destruction * 0.5 (double)), otherwise GameLogicRandomValue(_ftol2(destruction * 0.35),
+//     _ftol2(DecayBeginTime * scale); midpoint: DoNotRandomizeMidpoint (RotWK only, CombatEditionRules::deathMidpointCanBeFixed): _ftol2(destruction * 0.5 (double)), otherwise GameLogicRandomValue(_ftol2(destruction * 0.35),
 //     _ftol2(0.65 * destruction)) [line 0x1AB]; FadeDelay other than 0xFACADE00: the fade frame _ftol2(FadeDelay * scale);
 //   * FlingForce > 0: with a PhysicsBehavior: a body less than 1.0 above the ground is raised by 1.0 (RW 0x70C201); the fling vector RW 0x860664 (FlingForce +
 //     FlingForceVariance, FlingPitch + FlingPitchVariance), fling (RW 0x792DBD), the angle atan2(v.y, v.x) (RW 0x441BF4, 0x70C31E), EXPLODED_FLAILING (120), flag 4; the
@@ -493,7 +494,7 @@ void SlowDeathBehavior::beginSlowDeath(const DieModuleInterface::Event &)
 	m_sinkFrame = scaled((unsigned)logic.random().getValue(0, (int)d->m_sinkDelayVariance, "SlowDeathBehavior.cpp", 0x1A5) + d->m_sinkDelay);
 	m_destructionFrame = scaled((unsigned)logic.random().getValue(0, (int)d->m_destructionDelayVariance, "SlowDeathBehavior.cpp", 0x1A6) + d->m_destructionDelay);
 	m_decayFrame = scaled(d->m_decayBeginTime);
-	if (d->m_doNotRandomizeMidpoint)
+	if (d->m_doNotRandomizeMidpoint && CombatEditionRules::deathMidpointCanBeFixed(logic.edition()))
 	{
 		m_midpointFrame = (unsigned)SimMath::ftol2(SimMath::mulD((double)m_destructionFrame, 0.5)); // fmul qword 0.5 (RW 0xBD86A0)
 	}

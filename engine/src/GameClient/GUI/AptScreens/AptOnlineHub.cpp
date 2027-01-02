@@ -596,6 +596,10 @@ bool AptOnlineHub::lobbyEvent(const OnlineLobbyClient::Event &e)
 			m_room.nextJoin = now() + kJoinRetryMs; // the host has not made the room yet
 			return true;
 		}
+		if (e.code == "started" && (e.request == "slot" || e.request == "ready") && m_room.phase == Room::Phase::InRoom)
+		{
+			return true; // the host's start was quicker than this player's choices: the START comes with the next poll
+		}
 		if (e.request == "poll" && e.code == "transport")
 		{
 			return true; // the next poll goes out (the shell's own rule); the room's deadline still holds

@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "Common/StateHashRuns.h"
 #include "GameLogic/AI/AIPathfindHost.h"
 #include "GameLogic/Locomotor.h"
 
@@ -125,6 +126,8 @@ private:
 };
 
 class Pathfinder;
+class PathfindParallel;
+struct PathfindSearchPlan;
 struct PathfindWaypoint;
 
 // lane WALL-2: what a Path asks about the waypoint a node stands for (RW TheTerrainLogic vslot 0x8C getWaypointByID); the Pathfinder answers for its portal waypoints
@@ -158,8 +161,8 @@ public:
 	// lane WALL-2: Path::GetNextPortalID (BFME2 WB 0xf1d500, RW 0x765710): the waypoint id of the first node from the current one that carries one
 	int nextPortalID() const;
 	// lane WALL-2: Path::AdvancePastPortal (BFME2 WB 0xf1d2b0): the current node becomes the node of `portal`, then the nodes after it that carry ids while
-	// their next one does too; the tail when none is left; t = 0
-	void advancePastPortal(int portal);
+	// their next one does too; the tail when none is left; t = 0. True when a node was passed (RW 0x767E36 lists the passed ids)
+	bool advancePastPortal(int portal);
 	// lane WALL-2: RW 0x765522 (Path::hasInvalidPortals, called through RW 0x76573F): a node's waypoint id names no waypoint any more
 	bool hasInvalidPortals() const;
 	// lane WALL-2: RW 0x765522 itself (cached by RW at + 0x24): a node of the optimised chain from the head carries a waypoint id
@@ -358,6 +361,9 @@ public:
 	void setExhausted(bool on) { m_exhausted = on; } ///< lane SAVE-4c: a loaded game keeps the flag of the saved one
 	void freeOccupant(PathfindOccupant *o);
 	size_t occupantsInUse() const { return m_occupantsInUse; }
+	// lane UBER-MT: a search worker's pool (AIPathfindParallel.h) lists every record it hands out, and gives all of them back before its next search
+	void keepIssueLog(bool on) { m_logIssued = on; }
+	void reclaimIssued();
 
 private:
 	void addBlock(int count);
@@ -371,6 +377,8 @@ private:
 	PathfindOccupant *m_occFree = nullptr;
 	size_t m_occUsedInChunk = 0;
 	size_t m_occupantsInUse = 0;
+	bool m_logIssued = false;                  // lane UBER-MT
+	std::vector<PathfindCellInfo *> m_issued;  // lane UBER-MT
 };
 
 enum { COST_ORTHOGONAL = 10, COST_DIAGONAL = 14 };
@@ -445,6 +453,9 @@ public:
 
 	bool allocateInfo(PathfindCellInfoPool &pool, const ICoord2D &pos);
 	void releaseInfo(PathfindCellInfoPool &pool);
+	// lane UBER-MT: this cell becomes `from` (another pathfinder's cell at `pos`) for one search: its class, its obstacle and its occupant lists (the
+	// nodes stay the other pathfinder's, read only), with a record of `pool` and no search state
+	void copyForSearch(const PathfindCell &from, PathfindCellInfoPool &pool, const ICoord2D &pos);
 	bool hasInfo() const { return m_info != nullptr; }
 	zoneStorageType getZone() const { return m_zone; }
 	void setZone(zoneStorageType zone) { m_zone = zone; }
@@ -773,6 +784,13 @@ public:
 	virtual void doPathfind(PathfindObjectID id) = 0;
 	// the second queue (RW 0x6F2364 pass 1, AI vtable +0x234): a blocked unit's repath
 	virtual void doBlockedRepath(PathfindObjectID id) { (void)id; }
+	// lane UBER-MT (Enhanced only): the search doPathfind(id) will ask for if nothing changes until then, without changing anything; false: none known
+	virtual bool planPathfind(PathfindObjectID id, PathfindSearchPlan &plan)
+	{
+		(void)id;
+		(void)plan;
+		return false;
+	}
 };
 
 enum { PATHFIND_QUEUE_LEN = 512 };
@@ -905,7 +923,12 @@ public:
 					return c;
 				}
 			}
-			return &m_blockOfMapCells[(size_t)x * (size_t)m_stride + (size_t)y];
+			const size_t k = (size_t)x * (size_t)m_stride + (size_t)y;
+			if (m_master && m_fetchStamp[k] != m_fetchGen)
+			{
+				fetchCell(k, x, y); // lane UBER-MT: a search worker's grid holds the cells its search asked for
+			}
+			return &m_blockOfMapCells[k];
 		}
 		return nullptr;
 	}
@@ -1080,12 +1103,17 @@ public:
 	// RW 0x6F1584. `out` (may be null) is the count the blocker callback accumulates; `ignoreUnits` skips the unit tests.
 	bool checkDestination(const PathfindObject *obj, int cellX, int cellY, PathfindLayerEnum layer, int iRadius, bool centerInCell,
 		int *out = nullptr, bool ignoreUnits = false);
+	// RW 0x6EF3C3: no other unit stands in the unit's footprint at `pos` (its cell and layer there) or holds a ground goal in it, and every cell can be stood on
+	bool footprintFreeOfUnits(const PathfindObject &obj, const Coord3D &pos);
+	bool cellFreeOfUnits(const PathfindObject &obj, const PathfindCell &cell, bool centerInCell); // the same at a cell's point (RW 0x6EA0A1)
 	void adjustCoordToCell(int cellX, int cellY, bool centerInCell, Coord3D &pos, PathfindLayerEnum layer);
 	// lane MOVE-2: RW 0x6F0889 (reached from the horde member order through RW 0x871897), a horde member's slot destination. True with `dest` unchanged when the
 	// member's footprint at the slot passes RW 0x6EA5B2 (every cell present, not pinched, on the horde's layer, valid for the member's movement, within 10 of the
 	// first cell's height, and a straight cell line to the horde's cell free of anything but clear / water cells); else the first of the points 1/16 .. 15/16 of the
 	// way to the horde (in new cells only) that passes, `dest` moved there with its height. False when none does: `dest` is then the horde's cell (RW 0x6E8E19)
 	bool adjustHordeMemberDestination(const PathfindObject &member, const PathfindLocomotorInfo &loco, const PathfindObject &horde, Coord3D *dest);
+	// lane UBER-MT: the same answer without RW's write to the ignored obstacle id: it only reads the grid, so the job pool may ask
+	bool hordeMemberDestination(const PathfindObject &member, const PathfindLocomotorInfo &loco, const PathfindObject &horde, Coord3D *dest);
 	bool memberFootprintFits(const PathfindMovement &mv, PathfindLayerEnum memberLayer, PathfindLayerEnum hordeLayer, const ICoord2D &hordeCell, int radius,
 		bool center, const ICoord2D &cell);
 	void snapPosition(PathfindObject &obj, Coord3D *pos);
@@ -1138,8 +1166,10 @@ public:
 	// path cost (`costMultiplier`); `rawTo` is left as given (RW writes only its local copy). Null when nothing qualifies. The caller owns the result
 	Path *findClosestPath(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D *from, const Coord3D *rawTo, bool blocked, float costMultiplier,
 		bool moveAllies);
-	// findPath as it was before lane PATHPERF-1 (no corridor, every block passable): AIMover::pathReachingGoal's stand-in for RW 0x6F74D0
+	// Corridor-free A* used by focused pathfinder tests; the retail straight-step detour uses findSimplePath.
 	Path *findPathWithoutCorridor(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D *from, const Coord3D *to, bool *partial);
+	// RW 0x6F74D0: the detour of a unit whose straight step is refused (terrain and structures only, 200 cells; the path reaches the goal's cell or null)
+	Path *findSimplePath(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D &from, const Coord3D &to);
 	// lane PATHPERF-1 (AIPathfindHierarchical.cpp): RW FindClosestHierarchicalPath 0x6F9829 -> 0x6F8601, the A* over the 16 x 16 zone blocks. True when a
 	// corridor was built: its blocks are marked passable (RW 0x6F49BC) and `adjustedTo` is the goal, or the centre of the closest block cell reached when the
 	// goal's block cannot be. False: no corridor (the caller marks every block passable)
@@ -1174,9 +1204,19 @@ public:
 	{
 		return obj ? quickDoesPathExist(*obj, from, to, &loco) : clientSafeQuickDoesPathExist(loco, from, to, nullptr);
 	}
-	// RW 0x6F2FC3: the straight line is passable for the unit (the optimiser's test)
+	// RW 0x6F2F51: the straight line is passable for the unit (computePath RW 0x6661CC, the turn-arc test RW 0x7676E4). The goals other units reserved do not count
 	bool isLinePassable(const PathfindObject *obj, unsigned acceptableSurfaces, PathfindLayerEnum layer, const Coord3D &startWorld,
-		const Coord3D &endWorld, bool blocked, bool allowPinched = false);
+		const Coord3D &endWorld, bool blocked, bool allowPinched = false)
+	{
+		return linePassable(obj, acceptableSurfaces, layer, startWorld, endWorld, blocked, allowPinched, false);
+	}
+	// RW 0x6F2FC3: the path optimiser's test (RW 0x7661A3): a cell another unit reserved as its goal blocks the line too, a line that entered extra-passable
+	// cells does not leave them, and a MACHINE passes allied units
+	bool isLinePassableForOptimize(const PathfindObject *obj, unsigned acceptableSurfaces, PathfindLayerEnum layer, const Coord3D &startWorld,
+		const Coord3D &endWorld, bool blocked)
+	{
+		return linePassable(obj, acceptableSurfaces, layer, startWorld, endWorld, blocked, false, true);
+	}
 	// RW 0x6EE5E3: the cell line between two positions meets no non-ground-layer cell (Bresenham, layer 1)
 	bool isGroundLineClear(const Coord3D &a, const Coord3D &b);
 	void clip(Coord3D *from, Coord3D *to);
@@ -1245,16 +1285,19 @@ public:
 	// ---- lane WALL-2: portal waypoints (AIPathfindPortals.cpp) ----
 	// THE PORTAL API (for DynamicPortalBehaviour, FakePathfindPortalBehaviour and the siege lane's ladders and towers, which plug in through the first of them):
 	//   1. createWaypoint(w): a dynamic waypoint (RW Waypoint ctor RW 0x6829B0 with id 0x7FFFFFFE): `w` is copied, its id becomes the next of the counter
-	//      (0x40000000 at each newMap); returns the id;
+	//      (0x40000000 at each newMap); returns the id. `portal` false: the constructor's portal flag is cleared (the mineshafts, RW 0x7751FC);
 	//   2. addWaypointLink(from, to) (RW 0x67262C Waypoint::addLink) and setWaypointNext(a, b) (the intermediate chain, `b`'s portal flag cleared);
+	//      removeWaypointLink(from, to) (RW 0x774FD0) takes the first link to `to` out, waypointLinksTo(from, to) (RW 0x775014) asks for one;
 	//   3. addPortal(id) (RW 0x6EA42D): the waypoint's cell (centred, RW 0x6E8CE6) on the ground grid gets it when the cell has no portal yet, and the cell's
 	//      zone block lists it; the waypoint's portal flag is set either way;
 	//   4. removePortal(id) (RW 0x6EA48A) and destroyWaypoint(id) undo it; then pathsLostPortals() (RW 0x6E8454) asks every unit whose path crosses a
 	//      waypoint that is gone to react (PathfindWorld::onPathLostPortals).
 	// A search crosses a portal at its start cell to every link's cell (checkChangeLayers), the unit walks the link's intermediates (the path's waypoint nodes).
-	int createWaypoint(const PathfindWaypoint &w);
+	int createWaypoint(const PathfindWaypoint &w, bool portal = true);
 	void destroyWaypoint(int id);
 	bool addWaypointLink(int from, int to);
+	void removeWaypointLink(int from, int to);
+	bool waypointLinksTo(int from, int to) const;
 	void setWaypointNext(int a, int b);
 	void addPortal(int id);
 	void removePortal(int id);
@@ -1303,9 +1346,16 @@ public:
 	// lane PERF-HD (Uber only): a search the queue serves may count at most the budget the call has left, and at least this many cells (Helm's Deep: one
 	// search of 130,000 cells took 1.2 s of one logic frame; retail's budget is checked only between requests)
 	enum { kUberSearchFloor = 2000 };
+	// lane UBER-MT (Uber only): a logic frame asks the queue six times (once per phase); the six budgets are one allowance, given at the frame's first call,
+	// so the searches it pays for are independent work for the job pool instead of two or three a call (AIPathfindParallel.h)
+	enum { kUberCallsPerFrame = 6 };
 	// lane PERF-HD (Uber only): a second search of the request being served counts against the cap afresh (AIMover::computeAttackPath's fallback after
 	// findAttackPath), so the first search's cells do not end it at its first cell
 	void restartUberSearchCount() { m_uberSearchAllocs = 0; }
+	// lane UBER-MT: the queue's search batches (tests, reports); null when none was made
+	const PathfindParallel *parallelSearches() const { return m_parallel.get(); }
+	// lane UBER-MT (tests): one batch of these searches on the logic pool, as the queue solves them; the results wait for the same calls
+	void solveSearchesForTest(const std::vector<PathfindSearchPlan> &plans);
 	void setUberLimits(bool on);
 	bool uberLimits() const { return m_uberLimits; }
 	bool uberBurst() const { return m_uberBurst; } // lane PATHPERF-4: the request queue is draining a burst (the snapshot keeps it)
@@ -1328,6 +1378,11 @@ public:
 	// The persistent pathfinder state in canonical order, for the lockstep state hash (MOVE-1): the configuration that shaped the grid, the extents, every cell
 	// (passability class, layer, the cell bits, pinch, zone, obstacle identity and flags, the five ordered occupant chains), the zone manager, the queues and
 	// every unit's reservation slots. Excluded: the pointers, the pool's free list and the open / closed search scratch.
+	// lane UBER-MT (Enhanced only; StateHashRuns): the long parts of crc as independent runs, made by the state hash's jobs before crc is asked
+	static constexpr size_t kCellsPerHashRun = 8192;
+	static constexpr size_t kUnitIdsPerHashRun = 2048;
+	size_t beginHashRuns() const; ///< the number of runs (none in a Faithful game)
+	void hashRun(size_t run) const;
 	void crc(StateHasher &hasher) const;
 	// lane SAVE-4c (AIPathfindSnapshot.cpp): the part of the obfme:AIWorld block crc covers, loaded into the grid the game's map made (its extents and
 	// configuration must be the saved ones)
@@ -1410,6 +1465,7 @@ private:
 		int width = 0, depth = 0;       // + 8 / + 0xC (cells)
 		std::vector<PathfindCell> cells; // + 0 / + 4, column-major: cells[x * depth + y]
 		ICoord2D connect[2] = { { -1, -1 }, { -1, -1 } }; // + 0x18 / + 0x20: the wall connect cells (reset by ClassifyWallCells RW 0x768832)
+		std::vector<std::uint32_t> fetchStamp; // lane UBER-MT: a search worker's copy: the search each cell was fetched for
 		bool used() const { return !areas.empty(); }      // RW 0x768326 (+ 0x34 the bridge, none of the wall kind, or + 0x38 the areas)
 		// AddWallConnectCell (RW 0x76879E): a cell that is neither connect cell yet takes the first free one; a third is dropped
 		void addWallConnectCell(const ICoord2D &c)
@@ -1436,8 +1492,17 @@ private:
 		{
 			return nullptr;
 		}
-		PathfindCell *c = &l.cells[(size_t)dx * (size_t)l.depth + (size_t)dy];
-		return c->getType() == PathfindCell::CELL_BRIDGE_IMPASSABLE ? nullptr : c;
+		const size_t k = (size_t)dx * (size_t)l.depth + (size_t)dy;
+		PathfindCell *c = &l.cells[k];
+		if (c->getType() == PathfindCell::CELL_BRIDGE_IMPASSABLE)
+		{
+			return nullptr;
+		}
+		if (m_master && l.fetchStamp[k] != m_fetchGen)
+		{
+			fetchRaisedCell(l, (size_t)layer, k, x, y); // lane UBER-MT
+		}
+		return c;
 	}
 	PathfindLayerEnum raisedLayerFor(const PathfindWallSurface &s, PathfindObjectID owner);
 	void rebuildRaisedLayer(PathfindLayerEnum layer); // the cells (rebuildRaisedCells), then the units' slots on the layer registered again
@@ -1508,7 +1573,7 @@ private:
 		std::uint16_t f = 0;
 	};
 	CellMoveFacts cellMoveFacts(const PathfindObject *obj, const PathfindCheckMovement &info, const PathfindCell *c);
-	void cellCostFacts(const PathfindObject *obj, const PathfindCell *c, int i, int j, std::uint16_t &fixed8, std::vector<float> &reach);
+	void cellCostFacts(const PathfindObject *obj, const PathfindCell *c, std::uint16_t &fixed8, std::vector<PathfindObjectID> &moving);
 	struct CellFactsSlot
 	{
 		std::vector<std::uint32_t> stamp;
@@ -1531,8 +1596,8 @@ private:
 		std::uint16_t count = 0;
 	};
 	std::vector<CellCostRecord> m_cellCost;
-	std::vector<float> m_cellCostReach;
-	std::vector<float> m_cellCostScratch;
+	std::vector<PathfindObjectID> m_cellCostMoving;
+	std::vector<PathfindObjectID> m_cellCostScratch;
 	std::uint32_t m_cellCostGen = 0;
 	unsigned m_cellCostMemoGen = 0;
 	bool m_cellCostBound = false;
@@ -1633,8 +1698,9 @@ private:
 	int patchCellCost(const PathfindObject &obj, const ICoord2D *parent, const ICoord2D &cell, PathfindLayerEnum layer, int r, int n, bool skipHordePositions);
 	// RW 0x6ECFC5: the footprint of RW 0x6ED071 is centred on a cell (its size is odd)
 	bool cellCentred(const PathfindObject &obj) const;
+	static void cellPoint(int cellX, int cellY, bool centerInCell, float &x, float &y); // adjustCoordToCell's x and y
 	bool checkForAdjust(PathfindObject &obj, const PathfindLocomotorInfo &loco, bool isHuman, int cellX, int cellY, PathfindLayerEnum layer, Coord3D *dest, bool &candidate);
-	bool checkForPossible(const PathfindMovement &mv, int fromZone, bool center, const PathfindLocomotorInfo &loco, int cellX, int cellY, PathfindLayerEnum layer, Coord3D *dest, bool startingInObstacle);
+	bool checkForPossible(const PathfindMovement &mv, int fromZone, bool center, int cellX, int cellY, PathfindLayerEnum layer, Coord3D *dest, bool startingInObstacle);
 	void markClosed(PathfindCell *cell);
 	void note(const char *stop);
 
@@ -1690,6 +1756,10 @@ private:
 	int m_uberSearchCap = 0x7fffffff; // lane PERF-HD: the cap of the search being served (kUberSearchFloor .. the budget left); no cap outside the queue
 	int m_uberSearchAllocs = 0;       // lane PERF-HD: the cells the search being served closed (markClosed) or walked (examineShortcutCell), against the cap
 	bool m_uberBurst = false;  // lane PATHPERF-4: the queue is draining a burst (hashed in an Uber game)
+	// lane UBER-MT (Uber only): the frame whose allowance is being spent, its queue calls and the cells they took. Not hashed: every frame starts it afresh
+	unsigned m_uberFrame = 0xFFFFFFFFu;
+	int m_uberFrameCalls = 0;
+	long long m_uberFrameCells = 0;
 	// lane PATHPERF-2: the line memo (LineMemoScope): an open-addressed table of (cell index * 10 + entry code + 1) -> blocked, entries valid in generation
 	// m_lineMemoGen; the parameters are bound by the scope's first isLinePassable call
 	struct LineMemoEntry
@@ -1697,6 +1767,8 @@ private:
 		std::uint32_t key = 0, gen = 0;
 		bool blocked = false;
 	};
+	bool linePassable(const PathfindObject *obj, unsigned acceptableSurfaces, PathfindLayerEnum layer, const Coord3D &startWorld, const Coord3D &endWorld, bool blocked,
+		bool allowPinched, bool forOptimize); // the line info RW 0x6EE12D and the walk RW 0x6F20D5
 	bool lineMemoFind(std::uint32_t key, bool &blocked) const;
 	void lineMemoStore(std::uint32_t key, bool blocked);
 	std::vector<LineMemoEntry> m_lineMemo;
@@ -1708,6 +1780,23 @@ private:
 	bool m_lineMemoBlockedArg = false, m_lineMemoPinchedArg = false;
 	PathfindLayerEnum m_lineMemoLayer = LAYER_GROUND;
 	std::vector<std::string> m_stops;
+	// ---- lane UBER-MT (Enhanced only): searches on the logic job pool (AIPathfindParallel.h) ----
+	friend class PathfindParallel;
+	std::unique_ptr<PathfindParallel> m_parallel; ///< the request queue's search batches; null until the first (and always in a Faithful game)
+	const Pathfinder *m_master = nullptr;         ///< a search worker: the game's pathfinder, whose grid and units it reads
+	std::vector<std::uint32_t> m_fetchStamp;      ///< a search worker: the search (m_fetchGen) each grid cell was copied for
+	std::uint32_t m_fetchGen = 0;
+	std::uint32_t m_structVersion = 1; ///< counts the changes of what a worker copies whole: zones, walls, raised layers, waypoints (not state)
+	void fetchCell(size_t k, int x, int y);
+	void fetchRaisedCell(RaisedLayer &l, size_t layer, size_t k, int x, int y);
+	void beginWorkerSearch(const Pathfinder &master, PathfindObjectID ignoreObstacle, int searchCap); ///< clean search state on the master's state
+	mutable StateHashRunValues m_hashRuns; ///< crc's cells in runs of kCellsPerHashRun, the units in runs of kUnitIdsPerHashRun ids, all the rest (Enhanced only)
+	size_t cellHashRuns() const { return (m_blockOfMapCells.size() + kCellsPerHashRun - 1) / kCellsPerHashRun; }
+	size_t unitHashRuns() const; ///< the ids below kUnitIndexMax; the units above are part of the rest
+	void crcCells(StateHasher &h, size_t begin, size_t end) const;
+	void crcAfterCells(StateHasher &h) const; ///< up to the units
+	void crcUnit(StateHasher &h, PathfindObjectID id, const UnitRecord &unit) const;
+	void processRequestsInBatches(PathfindRequestHandler &handler, int budget); ///< the Enhanced queue's second pass
 	// lane WALL-1: the wall-top heights (RW pathfinder + 0x1BEBC, index layer - 0x11, at most 0x30 of them) and the wall pieces in insertion order (RW keeps their
 	// ids in a set at + 0x1C1C0; the port keeps each piece's surfaces so overlapping pieces can be classified again)
 	std::vector<float> m_wallHeights;

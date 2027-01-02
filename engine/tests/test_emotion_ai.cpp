@@ -304,7 +304,7 @@ TEST_CASE("emotion AI r2: a group move order to a locked unit changes none of it
 	CHECK(a->currentStateId() != (unsigned)AI_MOVE_TO);
 }
 
-TEST_CASE("emotion AI r2: a refused attack-move arms nothing; an armed attack-move does not continue while the gate refuses (RW 0x667174)")
+TEST_CASE("emotion AI r2: a refused attack-move starts nothing: an emotion's locked state or prevented player commands (RW 0x667174)")
 {
 	{
 		movetest::MoveWorld f;
@@ -327,11 +327,10 @@ TEST_CASE("emotion AI r2: a refused attack-move arms nothing; an armed attack-mo
 		Object *u = f.spawn("Walker", 500.0f, 500.0f);
 		f.frames(2);
 		AIUpdateInterface *a = u->getAIUpdateInterface();
-		REQUIRE(a->armAttackMove(Coord3D{ 900.0f, 500.0f, 0.0f }));
 		a->setPreventPlayerCommands(true);
-		CHECK_FALSE(a->resumeAttackMove());
+		CHECK_FALSE(a->aiAttackMoveToPosition(Coord3D{ 900.0f, 500.0f, 0.0f }, CMD_FROM_PLAYER));
 		CHECK(a->currentStateId() == (unsigned)AI_IDLE);
-		CHECK(a->attackMoveActive()); // still armed: the march goes on once the gate allows it
+		CHECK_FALSE(a->attackMoveActive());
 	}
 	{
 		movetest::MoveWorld f;
@@ -340,10 +339,10 @@ TEST_CASE("emotion AI r2: a refused attack-move arms nothing; an armed attack-mo
 		Object *s = f.spawn("Walker", 700.0f, 500.0f);
 		f.frames(2);
 		AIUpdateInterface *a = u->getAIUpdateInterface();
-		REQUIRE(a->armAttackMove(Coord3D{ 900.0f, 500.0f, 0.0f }));
 		a->emotionEnterAIState(EMOTION_AI_IDLE, s); // -1
-		CHECK_FALSE(a->resumeAttackMove());
-		CHECK(a->currentStateId() == (unsigned)AI_IDLE);
+		CHECK_FALSE(a->aiAttackMoveToPosition(Coord3D{ 900.0f, 500.0f, 0.0f }, CMD_FROM_PLAYER));
+		CHECK_FALSE(a->attackMoveActive());
+		CHECK(a->stateMachine().temporaryStateLocked());
 	}
 }
 

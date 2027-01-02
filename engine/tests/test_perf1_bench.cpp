@@ -622,6 +622,29 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96; bannerCheck joins the
 // horde's banner carrier via combine, RW 0x870204 -> 0x876481; spawnReplacementMember draws a random free slot and hands down upgrades, RW 0x873AE3): moves big_battle_400
 // from frame 54 and skirmish4_6000 from frame 590; allied_blob_300 (no deaths or banner joins) is unchanged. Re-measured on main 6bdf7bac + the change with OPENBFME_PERF1_REGEN=1.
+// pin: accuracy/simmath-terrain-geometry: three changes each move both vectors: the ground height and normal in the original's order and precision (RW 0x46A575 /
+// BFME2 0x46AD6A; both from frame 0), the CRT's arc cosine (MSVCR71 0x7C34394E; the battle from frame 0, the skirmish from vector frame 23) and the partition's
+// distance types 1 and 2 (RW 0xDBDAF8 / BFME2 0xDD7EC0; from vector frame 12 and 480). The 24-bit length, the standing water and GeometryIsSmall alone keep both
+// vectors, and with all of them switched back the old ones hold. Re-measured on main 51f7c283c + the change with OPENBFME_PERF1_REGEN=1.
+// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/units/rebuild parity (updatePos on footprint insert RW 0x936B7D,
+// turned rectangle RW 0x6F0195 / 0x8E216E, behind-goal offset RW 0x6FD1FE, findSimplePath RW 0x6F74D0, cellFreeOfUnits RW 0x6EF3C3, fast inverse sqrt rebuild RW 0x441C56)
+// moves both vectors from frame 0. Re-measured on main 4f046256e + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the collision manager (RW 0xDE4360, BFME2 1.06 has the same class: CollisionManager.h) decides who touches and hashes its lists: both vectors move from frame 0. With the old
+// passes back and its state left out of the hash both old vectors hold in all 400 and 6000 frames, so nothing else moves. The first changed contact is a BirdEmitter that
+// stands against a ruin (GondorAmonHenR3): only one of the two is IMMOBILE, so they are a pair (RW 0xB6D730) and the emitter draws its FX at frame 1 (CritterEmitter.cpp:127),
+// which shifts every later random draw. With that contact and the hash left out, the next differences are the old flat circles against the shapes (RW 0xAD2CE0), again at a
+// BirdEmitter: vector frame 16 of the battle (a MordorFighterHorde's circle reaches it, its box does not) and 31 of the skirmish (a Crow 60 above it). Re-measured on
+// merged main c118a8217 with OPENBFME_PERF1_REGEN=1.
+// pin: accuracy/construction-dozer-action: both vectors move from frame 0. The plots', castles' and BuildingBehavior's updates are in the scheduler's hashed lists from their
+// creation (RW 0x85826C, 0x8592BE / BFME2 0x8551B3, 0x856217; with the plots' first-update flag), the castles make their parts with the plots' own function (RW 0x858701 /
+// BFME2 0x85569D: producers, upgrades, workers and the push out's draws) and a lair's troll or drake leaves through the middle of its exit's cell (RW 0x8A4156 / BFME2
+// 0x8A0A8A): with these three switched back the big battle's old vector holds. The skirmish then still differs at frame 0 by the parts turned by exactly -pi, now pi
+// (RW 0x644FD0 / BFME2 0x638954), and with that switched back too from vector frame 20, where the computer players' builders start to play by the change's other rules.
+// Re-measured on main 3f294b73e + the change with OPENBFME_PERF1_REGEN=1.
+// pin: accuracy/attack-approach-move-ability (both editions' code): moves both vectors from frame 0: every AI machine starts the four attack machines nested in its states as it
+// is made and each start draws the generator (RW 0x753755, RW 0x7489B6 / BFME2 0x751C48, 0x746FD0), and the attack, approach and attack-move states hash their new fields.
+// Later frames also move because an attack starts by aiming (RW 0x7486FD / BFME2 0x746D17), an attack-move is the state 0x21 (RW 0x755798 / BFME2 0x753C8B) and a battalion's
+// member keeps its detour (RW 0x66CC8C .. 0x66CCD0). Re-measured on merged main ef065815f with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
@@ -692,6 +715,19 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // frame, from frame 0. With the update, the removal's side effects and the hashed fields switched off the
 // old vector holds. Re-measured with OPENBFME_PERF1_REGEN=1.
 // pin: the same pool update on top of #894 (above): each of the two moves the vector from frame 0. Re-measured on main c9ae5d67 + the change with OPENBFME_PERF1_REGEN=1.
+// pin: accuracy/simmath-terrain-geometry: the ground height and normal in the original's order and precision (RW 0x46A575 / BFME2 0x46AD6A) and the CRT's arc
+// cosine (MSVCR71 0x7C34394E) each move the vector from frame 0; the branch's other rules alone keep it (nobody fights here, so the closest-enemy search does not
+// count), and with all of them switched back the old vector holds. Re-measured on main 51f7c283c + the change with OPENBFME_PERF1_REGEN=1.
+// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/units/rebuild parity (RW 0x936B7D / 0x6F0195 / 0x8E216E / 0x6FD1FE / 0x441C56)
+// moves allied_blob_300 from frame 0. Re-measured on main 4f046256e + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the collision manager (CollisionManager.h, as above) moves the vector from frame 0: its hashed lists and the BirdEmitter against the ruin. With that one contact and the
+// hash left out the next difference is vector frame 29: a Crow flies 60 above a BirdEmitter whose shape is 0.8 high; the old flat circles met, the shapes (RW 0xAD2CE0) do not.
+// With the old passes back the old vector holds. Re-measured on merged main c118a8217 with OPENBFME_PERF1_REGEN=1.
+// pin: accuracy/construction-dozer-action: two changes each move the vector from frame 0: the plots', castles' and BuildingBehavior's updates are in the scheduler's hashed
+// lists from their creation (RW 0x85826C, 0x8592BE / BFME2 0x8551B3, 0x856217; with the plots' first-update flag), and a lair's troll or drake leaves through the middle of
+// its exit's cell (RW 0x8A4156 / BFME2 0x8A0A8A). With both switched back the old vector holds. Re-measured on main 3f294b73e + the change with OPENBFME_PERF1_REGEN=1.
+// pin: accuracy/attack-approach-move-ability: the AI machines' draws and hashed fields, as above, move the vector from frame 0. Re-measured on merged main ef065815f with
+// OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");

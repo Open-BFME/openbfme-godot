@@ -114,6 +114,33 @@ void Object::setWeaponSetFlag(int bit, bool on)
 	}
 }
 
+// RW 0x68DECA (on) / 0x6911B7 (off)
+void Object::setWeaponSetFlags(const WeaponConditionFlags &mask, bool on)
+{
+	if (m_weapons)
+	{
+		m_weapons->setWeaponSetFlags(mask, on);
+	}
+	else
+	{
+		for (size_t i = 0; i < m_weaponlessSetFlags.size(); ++i)
+		{
+			m_weaponlessSetFlags[i] = on ? (m_weaponlessSetFlags[i] | mask[i]) : (m_weaponlessSetFlags[i] & ~mask[i]);
+		}
+	}
+	if (on)
+	{
+		return;
+	}
+	for (int bit = 0; bit < 0x68; ++bit) // RW 0x6911D8 .. 0x691212
+	{
+		if ((mask[(size_t)bit >> 5] & (1u << (bit & 31))) != 0 && testModelCondition(bit))
+		{
+			setModelConditionState(bit, false);
+		}
+	}
+}
+
 namespace WeaponSetToggle
 {
 int modelConditionForWeaponSetBit(int bit)

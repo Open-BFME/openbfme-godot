@@ -25,6 +25,8 @@ struct Shared
 };
 // nullptr when the install variables are unset (the caller prints the SKIP); a failure to load is a doctest failure at the caller
 Shared *shared();
+// BFME2 edition fixture: the mounted BFME2 1.06 data, its campaign legend and its edition-specific rules.
+Shared *bfme2Shared();
 // lane MAPRESET-1: a newly loaded world of its own (about 12 s), as a fresh process has it; nullptr when the install variables are unset. (PLAY-4 r2's
 // private world for the fortress map tests is gone: every game now starts from a freshly loaded world, S-3808.)
 std::unique_ptr<Shared> freshWorld();
@@ -39,6 +41,17 @@ Shared *peerWorld();
 	if (!var)                                                                               \
 	{                                                                                       \
 		retailtest::printSkip("a START-1 retail test (" __FILE__ ")");                     \
+		return;                                                                             \
+	}                                                                                       \
+	REQUIRE_MESSAGE(var->mount->fs != nullptr, var->mount->error);                          \
+	REQUIRE_MESSAGE(var->world != nullptr, var->error);                                     \
+	auto var##Context = var->world->enterContext()
+
+#define OPENBFME_REQUIRE_BFME2_START(var)                                                   \
+	starttest::Shared *var = starttest::bfme2Shared();                                       \
+	if (!var)                                                                               \
+	{                                                                                       \
+		retailtest::printSkip("a BFME2 1.06 edition retail test (" __FILE__ ")");         \
 		return;                                                                             \
 	}                                                                                       \
 	REQUIRE_MESSAGE(var->mount->fs != nullptr, var->mount->error);                          \

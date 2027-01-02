@@ -954,7 +954,7 @@ static std::vector<TextureSwap> floorWeatherSwaps(const ModuleData *data, int we
 	return swaps;
 }
 
-void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work)
+void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work, bool enhancedPbr)
 {
 	W3DInstancer *staticInst = memnew(W3DInstancer);
 	staticInst->set_shadow_receiving(true);
@@ -969,6 +969,10 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 		{
 			errors.push_back(e[i]);
 		}
+	}
+	if (enhancedPbr)
+	{
+		staticInst->set_enhanced_pbr(true);
 	}
 	staticInst->set_house_colors_enabled(false); // client-only trees and props have no owner
 	staticInst->Set_Object_Shroud(true); // vegetation.fxo's ShroudSampler; RW 0x4EE041 (the prop buffer's shroud pass)
@@ -1148,6 +1152,7 @@ Dictionary GameWorld::load_map(const String &map_name, const Dictionary &options
 			sp.team = (int)optInt(sd, "team", -1);
 			sp.color = (std::uint32_t)optInt(sd, "color", 0);
 			sp.startIndex = (int)optInt(sd, "start_index", (int64_t)i);
+			sp.isPreorder = optBool(sd, "preorder", false);
 			if (sd.has("create_a_hero"))
 			{
 				// lane HERO-2: the slot's Create-a-Hero record (get_create_a_hero_record at the setup), installed by the game start (LiveGame::load)
@@ -1544,10 +1549,11 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		}
 	}
 
+	const bool enhancedPbr = optBool(options, "enhanced_pbr", false);
 	t0 = nowMs();
 	LoadWork scenery;
 	if (weighted) scenery = [&](size_t done, size_t total) { present(35 + int(20 * done / total), "Placing scenery"); };
-	build_static_layer(m_fs, report, errors, stops, scenery);
+	build_static_layer(m_fs, report, errors, stops, scenery, enhancedPbr);
 	W3DInstancer *dyn = memnew(W3DInstancer);
 	dyn->set_shadow_receiving(true);
 	dyn->set_name("LiveObjects");
@@ -1564,11 +1570,29 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 			}
 		}
 	}
+	if (enhancedPbr)
+	{
+		// Enable Enhanced PBR before prewarm_match_models & warm_shaders so Enhanced matches compile
+		// their _epbr Vulkan pipelines directly on the loading screen (zero wasted Original shader build
+		// and zero mid-match _epbr shader compilation stutters!).
+		dyn->set_enhanced_pbr(true);
+	}
 	dyn->set_house_colors_enabled(m_houseColors);
 	dyn->reserve_live_palette();
 	dyn->set_playing(false); // time only enters through set_instance_pose
 	dyn->set_pose_culling(m_perf3Client); // PiP supplies an additional frustum when a second camera sees the live objects.
 	dyn->set_draw_culling(m_drawCulling); // lane GPUPERF-2: the same frusta decide what is drawn
+	const LoadedMap &loaded = m_game->map();
+	if (loaded.hasHeightMap && !loaded.heightMap.m_data.empty())
+	{
+		// where the shadows of this map end: its lowest ground, with room for what stands sunk into it (instancepack.h, W3D_Shadow_Reaches)
+		constexpr float kSunk = 50.0f;
+		const std::uint16_t lowest = *std::min_element(loaded.heightMap.m_data.begin(), loaded.heightMap.m_data.end());
+		for (W3DInstancer *layer : { dyn, instancerOf(m_staticId) })
+		{
+			if (layer) layer->set_lowest_shadow_receiver((double)((float)lowest * MAP_HEIGHT_SCALE - kSunk));
+		}
+	}
 	if (m_modelLevels)
 	{
 		dyn->Set_Level_Models(levelModels()); // before the first model is built (the preload below)
@@ -1919,8 +1943,28 @@ void GameWorld::prefetch_view(size_t id, size_t viewSlots) const
 	}
 }
 
+bool GameWorld::EntryView::animKeyHolds(const W3DDrawPoseView &f, bool shown, bool houseColors, const HouseColorParams &palette, bool flagsChanged) const
+{
+	if (!animKeyValid || animKeyShown != shown || animKeyHouse != houseColors || animKeyKind != palette.kind || animKeyGlow != f.glow)
+	{
+		return false;
+	}
+	for (int i = 0; i < 3; ++i)
+	{
+		if (animKeyColors[i] != (std::uint32_t)palette.colors[i])
+		{
+			return false;
+		}
+	}
+	if (!flagsChanged)
+	{
+		return animKeyName == f.modelName && animKeySwaps == (const void *)f.textureSwaps;
+	}
+	return !shown || (*f.modelName == rawModel && f.textureSwaps->empty() && !animKeySwapped);
+}
+
 // lane PERF-CLIENT: whether refresh_view of this drawable changes only its own view and its instances' per-instance state (transform, opacity, fogged
-// light, shadow flag, pose request with a clip the instance's memo answers): it reads what refresh_view reads and decides as it does, conservatively
+// light, shadow flag, pose request with a clip the model has resolved before): it reads what refresh_view reads and decides as it does, conservatively
 // (any branch that makes, removes or rebuilds an instance, builds a model key, hides sub objects or spins bones is not local). It changes nothing.
 bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSnapshot *presented, W3DDrawPoseView &f) const
 {
@@ -1964,11 +2008,7 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 			e.draw->poseView(f);
 			const bool shown = f.model && !e.moduleHidden && !fogHidden;
 			const auto palette = Render_House_Color_Params(d->getHouseColor(), d->customColorKind(), d->customColors());
-			const bool keySame = !flagsChanged && ev.animKeyValid && ev.animKeyShown == shown && ev.animKeyHouse == m_houseColors && ev.animKeyName == f.modelName
-				&& ev.animKeySwaps == (const void *)f.textureSwaps && ev.animKeyKind == palette.kind && ev.animKeyGlow == f.glow
-				&& ev.animKeyColors[0] == (std::uint32_t)palette.colors[0] && ev.animKeyColors[1] == (std::uint32_t)palette.colors[1]
-				&& ev.animKeyColors[2] == (std::uint32_t)palette.colors[2];
-			if (!keySame)
+			if (!ev.animKeyHolds(f, shown, m_houseColors, palette, flagsChanged))
 			{
 				return false; // the model key is made again (a new model or instance may follow)
 			}
@@ -2038,6 +2078,71 @@ Dictionary GameWorld::get_object_tint(int64_t object) const
 		}
 	}
 	return out;
+}
+
+W3DInstancer *GameWorld::dynamic_instancer() const
+{
+	return instancerOf(m_dynamicId);
+}
+
+W3DInstancer *GameWorld::static_instancer() const
+{
+	return instancerOf(m_staticId);
+}
+
+void GameWorld::collect_enhanced_trail_actors(std::vector<EnhancedTrailActor> &out) const
+{
+	out.clear();
+	if (!m_game)
+	{
+		return;
+	}
+	const std::shared_ptr<const LogicSnapshot> presented = m_game->presentedSnapshot();
+	if (!presented)
+	{
+		return;
+	}
+	const float alpha = (float)std::clamp(m_game->presentedAlpha(), 0.0, 1.0);
+	out.reserve(std::min<size_t>(presented->objects.size(), 1024));
+	for (const ObjectSnapshot &os : presented->objects)
+	{
+		// Note: horde soldiers have containedBy == hordeId while visibly marching on foot
+		// (garrisoned/transported units have drawableHidden == true), so filter by drawableHidden.
+		if (os.structure || os.effectivelyDead || os.drawableHidden || os.shroudedForLocal ||
+			os.projectile || os.aboveTerrain || !os.tmpl)
+		{
+			continue;
+		}
+		bool isHorde = false;
+		bool isSkip = false;
+		bool isHeavy = false;
+		for (const RawTokens &row : os.tmpl->kindOfRows())
+		{
+			for (const std::string &tok : row.tokens)
+			{
+				if (tok.empty()) continue;
+				const bool neg = tok[0] == '-';
+				const std::string name = (tok[0] == '+' || tok[0] == '-') ? tok.substr(1) : tok;
+				if (name == "HORDE") isHorde = !neg;
+				else if (name == "AIRCRAFT" || name == "IMMOBILE" || name == "SHRUBBERY" || name == "PROP" || name == "INERT") isSkip = !neg;
+				else if (name == "CAVALRY" || name == "VEHICLE" || name == "MONSTER" || name == "MACHINE" || name == "SIEGEENGINE") isHeavy = !neg;
+			}
+		}
+		if (isHorde || isSkip)
+		{
+			continue;
+		}
+		EnhancedTrailActor a;
+		a.id = (std::uint32_t)os.id;
+		const bool interp = os.hasRecorded && !os.teleported;
+		a.sageX = interp ? (os.recordedPos.x + (os.position.x - os.recordedPos.x) * alpha) : os.position.x;
+		a.sageY = interp ? (os.recordedPos.y + (os.position.y - os.recordedPos.y) * alpha) : os.position.y;
+		a.sageZ = interp ? (os.recordedPos.z + (os.position.z - os.recordedPos.z) * alpha) : os.position.z;
+		a.angle = os.angle;
+		a.radius = std::clamp(os.radar.boundingRadius > 0.5f ? os.radar.boundingRadius : (isHeavy ? 13.0f : 5.5f), 3.0f, 24.0f);
+		a.heavy = isHeavy;
+		out.push_back(a);
+	}
 }
 
 // S-096: the current camera's position on the map (Godot x = x, z = -y), for camera_opacity
@@ -2301,11 +2406,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			ev.colorsRevision = d->customColorRevision();
 			// lane PERF-HD: the model key below (the lowered name, the house colour's "#..." suffix, the swap suffix) depends only on these inputs;
 			// while they hold the key is `ev.model` already, so the strings are not made and compared again (every animated troop, every frame)
-			const bool keySame = !flagsChanged && ev.animKeyValid && ev.animKeyShown == shown && ev.animKeyHouse == m_houseColors && ev.animKeyName == f.modelName
-				&& ev.animKeySwaps == (const void *)f.textureSwaps && ev.animKeyKind == palette.kind && ev.animKeyGlow == f.glow
-				&& ev.animKeyColors[0] == (std::uint32_t)palette.colors[0] && ev.animKeyColors[1] == (std::uint32_t)palette.colors[1]
-				&& ev.animKeyColors[2] == (std::uint32_t)palette.colors[2];
-			if (!keySame)
+			if (!ev.animKeyHolds(f, shown, m_houseColors, palette, flagsChanged))
 			{
 			if (shown && *f.modelName != ev.rawModel)
 			{
@@ -2415,8 +2516,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			ev.animKeyValid = true;
 			ev.animKeyShown = shown;
 			ev.animKeyHouse = m_houseColors;
-			ev.animKeyName = f.modelName;
-			ev.animKeySwaps = f.textureSwaps;
+			ev.animKeySwapped = !swappedModel.empty();
 			ev.animKeyKind = palette.kind;
 			ev.animKeyGlow = f.glow;
 			for (int i = 0; i < 3; ++i)
@@ -2424,6 +2524,8 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				ev.animKeyColors[i] = (std::uint32_t)palette.colors[i];
 			}
 			}
+			ev.animKeyName = f.modelName; // the new state's, also where it makes the same key
+			ev.animKeySwaps = f.textureSwaps;
 			if (ev.instance >= 0)
 			{
 				if (entryXfChanged && ev.posed)
@@ -2622,6 +2724,27 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	v.seenChange = d->getChangeCount();
 }
 
+bool GameWorld::note_occlusion(DrawableView &v, const W3DInstancer &dyn, const std::vector<Plane> &frustum, const Transform3D &nodeXf) const
+{
+	bool ordered = v.siteVisible;
+	if (!v.valid)
+	{
+		return ordered;
+	}
+	for (const std::uint32_t k : v.occlusionCalls)
+	{
+		EntryView &ev = v.entries[k];
+		if (ev.instance < 0)
+		{
+			continue;
+		}
+		// RW 0x470C71: nor does a hidden one (a camera fade or a drawable's fade at 0)
+		ev.occlusionOutside = ev.opacity <= 0.0f || dyn.instance_outside(ev.instance, frustum, nodeXf);
+		ordered = ordered || !ev.occlusionOutside || ev.occlusion != 0 || ev.occlusionInstance != ev.instance;
+	}
+	return ordered;
+}
+
 void GameWorld::refresh_views(double deltaMs, bool paused)
 {
 	// lane STEALTHLOOK-1: the stealth pulse steps per client frame inside DrawableManager::advance (RW 0x673114), no clock needed here
@@ -2672,6 +2795,7 @@ void GameWorld::refresh_views(double deltaMs, bool paused)
 			}
 		}
 	}
+	const Transform3D instancerXf = dyn->is_inside_tree() ? dyn->get_global_transform() : dyn->get_transform();
 	const size_t viewSlots = std::min(dm.slotCount(), m_views.size());
 	// lane PERF-CLIENT: the drawables whose view work stays inside their own instances (view_is_local: no instance made or removed, no model
 	// built, no clip or palette block looked up in the instancer's shared tables) are refreshed on the client job pool; the others follow on
@@ -2693,11 +2817,12 @@ void GameWorld::refresh_views(double deltaMs, bool paused)
 			{
 				prefetch_view(id, viewSlots);
 				const bool local = view_is_local(id, *dyn, presentedRaw, f);
-				m_viewSerial[id] = local ? 0 : 1;
+				m_viewSerial[id] = local ? 0 : VIEW_SERIAL;
 				if (local)
 				{
 					refreshed += m_views[id].valid ? 1 : 0;
 					refresh_view(id, dyn, presentedRaw, f, anim);
+					m_viewSerial[id] = note_occlusion(m_views[id], *dyn, occlusionFrustum, instancerXf) ? VIEW_ORDERED : 0;
 				}
 			}
 			animatedLocal.fetch_add(anim, std::memory_order_relaxed);
@@ -2713,10 +2838,11 @@ void GameWorld::refresh_views(double deltaMs, bool paused)
 		{
 			prefetch_view(id, viewSlots);
 		}
-		if (!parallel || m_viewSerial[id])
+		if (!parallel || (m_viewSerial[id] & VIEW_SERIAL))
 		{
 			m_lastViewsSerial += m_views[id].valid ? 1 : 0;
 			refresh_view(id, dyn, presentedRaw, m_viewPose, animated);
+			m_viewSerial[id] = note_occlusion(m_views[id], *dyn, occlusionFrustum, instancerXf) ? VIEW_ORDERED : 0;
 		}
 	}
 	// Only the main thread creates and retires placement nodes. A cancelled
@@ -2731,6 +2857,10 @@ void GameWorld::refresh_views(double deltaMs, bool paused)
 	// colour (slot = player index + 1) or plain
 	for (size_t id = 1; id < viewSlots; ++id)
 	{
+		if (!(m_viewSerial[id] & VIEW_ORDERED))
+		{
+			continue;
+		}
 		DrawableView &v = m_views[id];
 		if (v.siteVisible)
 		{
@@ -2750,8 +2880,7 @@ void GameWorld::refresh_views(double deltaMs, bool paused)
 			{
 				continue;
 			}
-			// RW 0x470C71: nor does a hidden one (a camera fade or a drawable's fade at 0)
-			const RTS3DSceneOcclusion::Role role = ev.opacity <= 0.0f || dyn->instance_outside(ev.instance, occlusionFrustum) ? RTS3DSceneOcclusion::ROLE_NONE
+			const RTS3DSceneOcclusion::Role role = ev.occlusionOutside ? RTS3DSceneOcclusion::ROLE_NONE
 				: occlusionBudget.admit(v.occlusionEligible, ev.opacity < 1.0f);
 			int code = 0;
 			if (role == RTS3DSceneOcclusion::ROLE_OCCLUDER)
@@ -4734,14 +4863,13 @@ Dictionary GameWorld::get_frame_timings() const
 	}
 	if (W3DInstancer *d = instancerOf(m_dynamicId))
 	{
-		const Dictionary ds = d->get_stats();
-		t["dyn_pose_ms"] = ds["pose_ms"];
-		t["dyn_upload_ms"] = ds["upload_ms"];
-		t["dyn_mapper_ms"] = ds["mapper_ms"];
+		t["dyn_pose_ms"] = d->pose_ms();
+		t["dyn_upload_ms"] = d->upload_ms();
+		t["dyn_mapper_ms"] = d->mapper_ms();
 	}
 	if (W3DInstancer *st = instancerOf(m_staticId))
 	{
-		t["static_mapper_ms"] = st->get_stats()["mapper_ms"];
+		t["static_mapper_ms"] = st->mapper_ms();
 	}
 	return t;
 }
@@ -7510,6 +7638,12 @@ Dictionary GameWorld::get_fx_report() const
 		d["played"] = played;
 		d["skipped"] = skipped;
 		d["missing_fx_lists"] = missingLists;
+		Array laserErrors;
+		for (const std::string &n : st.laserErrors)
+		{
+			laserErrors.push_back(toGodot(n));
+		}
+		d["laser_errors"] = laserErrors;
 		d["unresolved_particle_systems"] = missingSystems; // lane FX-3: names retail also resolves to NULL (RW 0x73AECB): not played, as in retail
 		d["fire_fx_at_bone"] = (int64_t)st.fireFXAtBone;
 		d["fire_fx_on_object"] = (int64_t)st.fireFXOnObject;

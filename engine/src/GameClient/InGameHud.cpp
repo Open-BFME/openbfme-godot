@@ -949,6 +949,7 @@ void InGameHud::updateRadarEvents()
 		m_radar->noteLogicEvents(m_config.game.logic()); // lane BACKLOG3 (S-2452): the scripts' and the dozer's events
 		m_radar->noteStealthReveals(m_config.game.logic(), m_config.game.drawables());
 	}
+	m_config.game.drawables().updateRadarMarkers(*m_radar); // RW 0x8CE116: the crates' markers stand where their drawables do
 	int pic[4];
 	if (!m_palantirRef || !m_radar->picture(pic))
 	{
@@ -1447,6 +1448,12 @@ void InGameHud::closeSpellStore()
 	m_store.reset();
 }
 
+bool InGameHud::radarDrawn() const
+{
+	const Player *local = m_config.game.players().getLocalPlayer();
+	return m_radar->drawn(local && local->hasRadar());
+}
+
 bool InGameHud::radarSquare(float out[4])
 {
 	if (!m_booted || !m_palantirRef)
@@ -1508,7 +1515,7 @@ bool InGameHud::radarClick(HudInput::Button button, int x, int y, int timeMs)
 	{
 		return true; // lane OWNERFIX-1 (INFERENCE, S-4964): the radar is the radar window's click, which moves neither the view nor the selection while a script has the input off
 	}
-	if (!m_radar->drawn(false)) // lane RADAR-1: LeftHUDInput's gate (RW 0x803CF2; Player::hasRadar is not ported, S-2453)
+	if (!radarDrawn()) // lane RADAR-1: LeftHUDInput's gate (RW 0x803CF2)
 	{
 		return true; // MSG_HANDLED: the click is the radar window's, nothing happens
 	}

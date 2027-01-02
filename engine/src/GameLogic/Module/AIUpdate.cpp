@@ -3,6 +3,8 @@
 
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/ProneUpdate.h"
+#include "GameLogic/AI/AIAbilityApproach.h"
+#include "GameLogic/AI/AIAttackMove.h"
 #include "GameLogic/AI/AIDock.h"
 #include "GameLogic/AI/AIHarvest.h"
 #include "GameLogic/Module/AmbientAIUpdate.h"
@@ -39,6 +41,7 @@
 #include "GameLogic/Module/GiantBirdAIUpdate.h"
 #include "GameLogic/Module/HordeAIUpdate.h"
 #include "GameLogic/Module/InvisibilityModules.h"
+#include "GameLogic/Module/MineshaftPortalBehaviour.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
@@ -66,8 +69,7 @@ const char *const kStopLocomotor =
 	"was not read. The locomotor 'crusher' flag of the path searches (RW loco+0x15) is ScalesWalls (inference)";
 const char *const kStopStates =
 	"S-221 the AI state ids are BFME1's (Idle 0, MoveTo 1, FollowPath 6, FollowExitProductionPath 7, Wait 8, Busy 42; RotWK's own numbering is not read: RW tests 0x2A = Busy and "
-	"0x47 = a state RotWK added); AIIdleState::onEnter draws its random sleep offset as ZH does (GetGameLogicRandomValue(0, 10, \"AIStates.cpp\", 0x520)): the RW draw was not read, "
-	"so a retail replay's RNG sequence can differ at the first idle of every unit";
+	"0x47 = a state RotWK added)";
 const char *const kStopHost =
 	"S-222 the movement host reports no river (RiverModifier), no crew power, no charge order, no physics suppression and no turn limiting "
 	"(the modules behind RW 0x68BF11, 0x5E3A1B and the terrain river query are other lanes'); the pending position of the movers lives in the AI";
@@ -157,14 +159,7 @@ public:
 
 	Coord3D getPosition() const override { return *obj().getPosition(); }
 	float getAngle() const override { return obj().getOrientation(); }
-	Coord2D getUnitDirectionVector2D() const override
-	{
-		const float *b = obj().getBasis(); // the X axis of the transform: (cos, sin) of the angle
-		Coord2D d;
-		d.x = b[0];
-		d.y = b[3];
-		return d;
-	}
+	Coord2D getUnitDirectionVector2D() const override { return obj().getUnitDirectionVector2D(); }
 	float getBoundingRadius() const override { return m_ai.adapter().getGeometry().boundingCircleRadius(); }
 	LocomotorMatrix getTransform() const override
 	{
@@ -314,10 +309,10 @@ public:
 		const PathfindLayerEnum layer = m_ai.adapter().getLayer();
 		const Coord3D start = *o.getPosition();
 		const float height = pf.getLayerHeight(start.x, start.y, layer); // RW 0x5E89E2-0x5E8A00
-		const float *basis = o.getBasis();
+		const Coord2D facing = o.getUnitDirectionVector2D();
 		const float step = desiredSpeed < 7.0f ? desiredSpeed : 7.0f; // RW 0xBE4AD4
 		// RW 0x5E8A30-0x5E8A55: the unit direction RW 0x70B9E0 is (cos, sin, 0), horizontal even when the basis is pitched (review prtrlo)
-		const Coord3D dir{ SimMath::mulf32(basis[0], step), SimMath::mulf32(basis[3], step), SimMath::mulf32(0.0f, step) };
+		const Coord3D dir{ SimMath::mulf32(facing.x, step), SimMath::mulf32(facing.y, step), SimMath::mulf32(0.0f, step) };
 		Coord3D ahead{ SimMath::addf32(start.x, dir.x), SimMath::addf32(start.y, dir.y), SimMath::addf32(start.z, dir.z) };
 		const float nextHeight = pf.getLayerHeight(ahead.x, ahead.y, layer); // RW 0x5E8A8C
 		float bias = SimMath::addf32(SimMath::subf32(height, nextHeight), 0.1f); // RW 0x5E8A97-0x5E8AB1
@@ -368,9 +363,8 @@ public:
 					}
 					else // RW 0x5E8CDC: turn to the wall's facing, clamp the local x, and hug the face
 					{
-						const float *wb = wall->getBasis();
-						const float myx = basis[0], myy = basis[3]; // RW 0x70B9E0 of both objects: z 0
-						const float dot = SimMath::addf32(SimMath::mulf32(myx, wb[0]), SimMath::mulf32(myy, wb[3]));
+						const Coord2D wallFacing = wall->getUnitDirectionVector2D(); // RW 0x70B9E0 of both objects: z 0
+						const float dot = SimMath::addf32(SimMath::mulf32(facing.x, wallFacing.x), SimMath::mulf32(facing.y, wallFacing.y));
 						float angle = wall->getOrientation();
 						if (!(dot >= 0.0f))
 						{
@@ -661,6 +655,8 @@ std::unique_ptr<AIStateMachine> AIUpdateInterface::makeStateMachine()
 	m->defineState(AI_IDLE, std::make_unique<AIIdleState>(*m), AI_IDLE, AI_GOING_IDLE);
 	// lane PLAY-4: RotWK's move states 1 and 0x1A end in AIGoingIdleState 0x4E (RW 0x753755), which tells the stances the move ended, then goes idle
 	m->defineState(AI_MOVE_TO, std::make_unique<AIMoveToMachineState>(*m), AI_GOING_IDLE, AI_GOING_IDLE);
+	m->defineState(AI_ABILITY_APPROACH, std::make_unique<AIAbilityApproachState>(*m), AI_GOING_IDLE, AI_GOING_IDLE); // RW 0x75384E
+	m->defineState(AI_ATTACK_MOVE_TO, std::make_unique<AIAttackMoveToState>(*m), AI_GOING_IDLE, AI_GOING_IDLE); // RW 0x75396C
 	m->defineState(AI_FOLLOW_PATH, std::make_unique<AIFollowPathState>(*m, false), AI_IDLE, AI_IDLE);
 	m->defineState(AI_FOLLOW_EXITPRODUCTION_PATH, std::make_unique<AIFollowPathState>(*m, true), AI_IDLE, AI_IDLE);
 	m->defineState(AI_FOLLOW_PATH_AS_TEAM, std::make_unique<AIFollowPathAsTeamState>(*m, false), AI_IDLE, AI_IDLE);       // lane BACKLOG-8 r2: RW state 54
@@ -669,6 +665,9 @@ std::unique_ptr<AIStateMachine> AIUpdateInterface::makeStateMachine()
 	m->defineState(AI_BUSY, std::make_unique<AIBusyState>(*m), AI_IDLE, AI_IDLE);
 	m->defineState(AI_MOVE_OUT_OF_THE_WAY, makeMoveOutOfTheWayState(*m), AI_GOING_IDLE, AI_GOING_IDLE); // lane PHYS-1: state 26 (AIUpdateAllies.cpp); PLAY-4: -> 0x4E
 	// COMBAT-1 (B1 AIStateMachineConstructor.cpp:563-567, 579): attack object 50, force attack object 51, dead 13; an attack ends in idle, which looks for the next target
+	// RW 0x753755: an attack order enters 0xA / 0xB, which choose the weapon and go on to 0x32 / 0x33 whether or not one was found
+	m->defineState(AI_CHOOSE_WEAPON_ATTACK_OBJECT, std::make_unique<AIChooseWeaponState>(*m), AI_ATTACK_OBJECT, AI_ATTACK_OBJECT);
+	m->defineState(AI_CHOOSE_WEAPON_FORCE_ATTACK_OBJECT, std::make_unique<AIChooseWeaponState>(*m), AI_FORCE_ATTACK_OBJECT, AI_FORCE_ATTACK_OBJECT);
 	m->defineState(AI_ATTACK_OBJECT, std::make_unique<AIAttackState>(*m, false, true, false), AI_IDLE, AI_IDLE);
 	m->defineState(AI_FORCE_ATTACK_OBJECT, std::make_unique<AIAttackState>(*m, false, true, true), AI_IDLE, AI_IDLE);
 	m->defineState(AI_ATTACK_POSITION, std::make_unique<AIAttackState>(*m, false, false, false), AI_IDLE, AI_IDLE); // lane PLAY-2: ZH AIStates.cpp:710
@@ -717,12 +716,25 @@ std::unique_ptr<AIStateMachine> AIUpdateInterface::makeStateMachine()
 	return m;
 }
 
+// RW 0x753755 (AIStateMachine's constructor) makes four states that each hold an attack-then-idle machine (RW 0x74E083) and start it at once, before the
+// machine's own default state: AIAttackMoveToState 0x21 (RW 0x75057C), AIAttackFollowWaypointPathState 0x23 and 0x22 (RW 0x750AE7) and
+// AIFollowPathAsTeamState 0x3D (RW 0x74FC9B). Each start enters the idle state (RW 0x7489B6), which draws its sleep offset. The port makes those machines when
+// their state is entered, so the draws are made here
+void AIUpdateInterface::drawNestedMachineStarts()
+{
+	for (int i = 0; i < 4; ++i)
+	{
+		getObject()->logic().random().getValue(0, 2 * (int)LOGICFRAMES_PER_SECOND, "AIStates.cpp", 0x94A);
+	}
+}
+
 // B1 AIUpdate.cpp:2006
 void AIUpdateInterface::onObjectCreated()
 {
 	if (!m_machine)
 	{
 		m_machine = makeStateMachine();
+		drawNestedMachineStarts();
 		m_machine->initDefaultState();
 		m_stateMachineMade = true;
 	}
@@ -744,6 +756,7 @@ void AIUpdateInterface::beginDefectedStateMachine()
 	}
 	m_defectedMachine = std::move(m_machine);
 	m_machine = makeStateMachine(); // RW 0x66315E: vslot 0x258
+	drawNestedMachineStarts();
 	m_machine->initDefaultState();  // RW 0x66316C: slot 0x1C
 	wakeUpNow();
 }
@@ -780,6 +793,7 @@ void AIUpdateInterface::beginTemporaryStateMachine()
 	// RW 0x6630B4: AI vslot 0x160 (RW 0x63F3BF in every AI class: nothing)
 	m_temporaryKeptMachine = std::move(m_machine); // RW 0x6630BA: + 0x34 = + 0x30
 	m_machine = makeStateMachine();                // RW 0x6630C4: vslot 0x258
+	drawNestedMachineStarts();
 	m_machine->initDefaultState();                 // RW 0x6630D2: machine slot 0x1C
 }
 
@@ -853,20 +867,6 @@ UpdateSleepTime AIUpdateInterface::update()
 	// the weapon model conditions (RW 0x68E197) are the WeaponStatusHelper's (lane PROJ-2) and the FiringTracker's update (RW 0x8E30DD) is the
 	// FiringTrackerHelper's (lane FIRINGTRACKER-1): both PHASE_FINAL modules, after this update, not calls at the start of every AI update
 	updateBeforeBase();
-	if (m_attackMoveActive && !m_mover->isAiDead() && !stunnedNormalUnit)
-	{
-		// ZH AIAttackMoveToState::update: look around while marching; a target interrupts the march (the idle state resumes it). Lane TARGET-1: the scan is
-		// RotWK's mood scan (RW 0x755798 -> RW 0x66844A(1, 0)); its cadence is the mood check's (AI + 0x21C)
-		const unsigned id = currentStateId();
-		if (id == (unsigned)AI_MOVE_TO || id == (unsigned)AI_FOLLOW_PATH)
-		{
-			if (Object *t = attackMoveTarget())
-			{
-				aiAttackObject(t, CMD_FROM_AI);
-				setVictimAutoAcquired(); // lane APPROACHGIVEUP-1: RW 0x7558AB (retail switches its own machine; the port's command cleared the flag first)
-			}
-		}
-	}
 	unsigned finalSleep = 1;
 	if (memberUpdate)
 	{
@@ -901,6 +901,11 @@ UpdateSleepTime AIUpdateInterface::update()
 	else
 	{
 		unsigned sleep = (unsigned)UPDATE_SLEEP_FOREVER;
+		if (m_olderAttackMove)
+		{
+			aiAttackMoveToPosition(Coord3D(m_olderAttackMoveGoal), m_lastCommandSource);
+			m_olderAttackMove = false; // a refused one too
+		}
 		m_completedWaypoint = -1; // RW 0x66971E: AI + 0x13C cleared before the machine runs (TEAM_REACHED_WAYPOINTS_END reads it)
 		// lane MODCOMPAT-MOD1: RW 0x669725 .. 0x66974E: AI + 0x3E0 = a machine is kept (AI + 0x34) around the machine's update (endTemporaryStateMachine reads it)
 		m_updatingWithTemporaryMachine = m_temporaryKeptMachine != nullptr;
@@ -987,6 +992,14 @@ void AIUpdateInterface::doMovementCompleteBookkeeping()
 	pf.updatePos(*m_adapter);
 }
 
+void AIUpdateInterface::onCollide(Object *other, const Coord3D *, const Coord3D *)
+{
+	if (AIUpdateInterface *ai = other->getAIUpdateInterface())
+	{
+		onCollide(ai->adapter());
+	}
+}
+
 bool AIUpdateInterface::reactToTransformChange()
 {
 	return m_world->mapReady() && m_world->pathfinder().updatePos(*m_adapter);
@@ -1048,10 +1061,6 @@ void AIUpdateInterface::aiMoveToPosition(const Coord3D &pos, CommandSourceType s
 		}
 	}
 	m_world->noteStop(kStopCommands);
-	if (source != CMD_FROM_AI)
-	{
-		m_attackMoveActive = false; // a move order ends an attack-move (COMBAT-1)
-	}
 	privateMoveToPosition(pos, source);
 	wakeUpNow();
 }
@@ -1094,70 +1103,8 @@ void AIUpdateInterface::aiMoveToPositionEvenIfSleeping(const Coord3D &pos, Comma
 		}
 	}
 	m_world->noteStop(kStopCommands);
-	if (source != CMD_FROM_AI)
-	{
-		m_attackMoveActive = false;
-	}
 	privateMoveToPosition(pos, source);
 	wakeUpNow();
-}
-
-// RW 0x696266 dispatches only command 0xF, never AIGroup's move/stealth path.
-// RW 0x66C0B9..0x66C145 clears the old machine and installs the goal/source/shot limit.
-// Execution still uses the existing march representation (S-328), but must replace a busy unit's march.
-bool AIUpdateInterface::aiAttackMoveToPosition(const Coord3D &pos, CommandSourceType source)
-{
-	if (!acceptCommand(source, 0xF)) return false;
-	RoutedCommand command;
-	command.type = 0xF;
-	command.position = pos;
-	command.source = source;
-	command.maxShots = 0x7fffffff;
-	if (routeCommand(command)) return true;
-	Object *obj = getObject();
-	static const int rampage = CombatNames::weaponSetBit("RAMPAGE");
-	if (m_mover->isAiDead() || !GarrisonRules::isMobile(*obj) || BitFlagsTest(obj->getWeaponSetFlags(), (size_t)rampage)) return false;
-	Coord3D goal;
-	goalPositionClipped(pos, source, goal);
-	m_machine->clear();
-	m_machine->setGoalPosition(goal);
-	m_machine->setGoalObject(INVALID_ID);
-	setLastCommandSource(source);
-	m_attackMoveActive = true;
-	m_attackMoveGoal = goal;
-	m_attackMoveRetries = kAttackMoveRetries; // lane ATTACKMOVE-2: RW 0x75060F (onEnter: + 0x5C = 5)
-	m_attackMoveSleepUntil = 0;
-	m_machine->setState(AI_MOVE_TO);
-	if (ObjectWeapons *weapons = obj->getWeapons())
-		if (Weapon *weapon = weapons->currentWeapon())
-		{
-			weapon->clearWhenFiringEnds(); // RW 0x66C121
-			weapon->setMaxShotCount(0x7fffffff);
-		}
-	resetNextMoodCheckTime();
-	wakeUpNow();
-	return true;
-}
-
-bool AIUpdateInterface::aiMoveToPositionFromAttackMove(const Coord3D &goal)
-{
-	if (!acceptCommand(CMD_FROM_PLAYER, 0))
-	{
-		return false; // lane MODULES-3 r2: RW 0x667174 before any change
-	}
-	{
-		RoutedCommand c; // lane FLY-1
-		c.type = 0;
-		c.position = goal;
-		c.source = CMD_FROM_PLAYER;
-		if (routeCommand(c))
-		{
-			return true;
-		}
-	}
-	privateMoveToPosition(goal, CMD_FROM_PLAYER);
-	wakeUpNow();
-	return true;
 }
 
 const char *AIUpdateInterface::preferredPointStopLine()
@@ -1203,7 +1150,7 @@ void AIUpdateInterface::privateMoveToPosition(const Coord3D &pos, CommandSourceT
 	}
 }
 
-bool AIUpdateInterface::aiMoveToPositionAndOrientate(const Coord3D &pos, float angle, CommandSourceType source, Coord3D *takenGoal)
+bool AIUpdateInterface::aiMoveToPositionAndOrientate(const Coord3D &pos, float angle, CommandSourceType source)
 {
 	if (!acceptCommand(source, kCommandUnidentifiedMove))
 	{
@@ -1217,10 +1164,6 @@ bool AIUpdateInterface::aiMoveToPositionAndOrientate(const Coord3D &pos, float a
 		c.source = source;
 		if (routeCommand(c))
 		{
-			if (takenGoal)
-			{
-				*takenGoal = pos; // the subclass owns the command; the base goal and attack-move stay untouched, as in aiMoveToPosition
-			}
 			return true;
 		}
 	}
@@ -1232,16 +1175,8 @@ bool AIUpdateInterface::aiMoveToPositionAndOrientate(const Coord3D &pos, float a
 	{
 		return false;
 	}
-	if (source != CMD_FROM_AI)
-	{
-		m_attackMoveActive = false; // an accepted player / script move order ends an attack-move, as aiMoveToPosition (COMBAT-1)
-	}
 	Coord3D goal;
 	goalPositionClipped(pos, source, goal);
-	if (takenGoal)
-	{
-		*takenGoal = goal;
-	}
 	m_machine->clear();
 	m_machine->setGoalPosition(goal);
 	m_machine->setGoalObject(INVALID_ID);
@@ -1272,18 +1207,88 @@ void AIUpdateInterface::aiMoveToObject(Object *target, CommandSourceType source)
 	wakeUpNow();
 }
 
+void AIUpdateInterface::aiApproachPosition(const Coord3D &pos, CommandSourceType source)
+{
+	if (!acceptCommand(source, 0x47))
+	{
+		return;
+	}
+	Object *obj = getObject();
+	static const int kRampage = CombatNames::weaponSetBit("RAMPAGE");
+	if (!GarrisonRules::isMobile(*obj) || BitFlagsTest(obj->getWeaponSetFlags(), (size_t)kRampage))
+	{
+		return;
+	}
+	if (m_curLocomotor)
+	{
+		m_curLocomotor->setPreferredPoint(*obj->getPosition()); // RW 0x5E39CE
+	}
+	m_machine->clear();
+	Coord3D goal;
+	goalPositionClipped(pos, source, goal); // RW 0x6654AD
+	m_machine->setGoalPosition(goal);
+	m_mover->clearBlocked();
+	setLastCommandSource(source);
+	m_machine->setState(AI_ABILITY_APPROACH);
+	wakeUpNow();
+}
+
+void AIUpdateInterface::aiApproachObject(Object *target, CommandSourceType source)
+{
+	if (!acceptCommand(source, 0x48))
+	{
+		return;
+	}
+	Object *obj = getObject();
+	if (!target || m_mover->isAiDead() || !GarrisonRules::isMobile(*obj))
+	{
+		return;
+	}
+	if (m_curLocomotor)
+	{
+		m_curLocomotor->setPreferredPoint(*obj->getPosition()); // RW 0x5E39CE
+	}
+	m_machine->clear();
+	m_machine->setGoalObject(target->getID());
+	m_machine->setGoalPosition(*target->getPosition());
+	m_mover->clearBlocked();
+	setLastCommandSource(source);
+	m_machine->setState(AI_ABILITY_APPROACH);
+	wakeUpNow();
+}
+
+bool AIUpdateInterface::isOnStandingOrder() const
+{
+	switch (currentStateId())
+	{
+	case 0x02: // the waypoint paths (RW 0x7445B5), exact (RW 0x744670) and 0x49 (RW 0x74464E)
+	case 0x03:
+	case 0x04:
+	case 0x05:
+	case 0x49:
+	case 0x11: // hunt (RW 0x741133)
+	case 0x12: // wander (RW 0x74469E, RW 0x744720)
+	case 0x13:
+	case 0x1F: // attack area (RW 0x74115E)
+	case 0x21: // attack-move (RW 0x75057C)
+	case 0x22: // attack-follow waypoint path (RW 0x750AE7)
+	case 0x23:
+	case 0x36: // follow path as a team (RW 0x74FC9B)
+	case 0x3D:
+		return true;
+	default:
+		return false;
+	}
+}
+
 // B1 AIUpdate.cpp:4722
 void AIUpdateInterface::aiIdle(CommandSourceType source)
 {
-	if (!acceptCommand(source, -1))
+	if (!acceptCommand(source, kCommandIdle))
 	{
 		return; // lane MODULES-3: RW 0x667174
 	}
 	m_world->noteStop(kStopCommands);
-	if (source != CMD_FROM_AI)
-	{
-		m_attackMoveActive = false;
-	}
 	setLastCommandSource(source);
 	m_machine->clear();
 	m_machine->setGoalObject(INVALID_ID);
@@ -1388,10 +1393,6 @@ void AIUpdateInterface::aiFollowPathAsTeam(const std::vector<Coord3D> &path, Obj
 	{
 		return;
 	}
-	if (source != CMD_FROM_AI)
-	{
-		m_attackMoveActive = false;
-	}
 	m_machine->setGoalPosition(path.back());
 	m_machine->setGoalPath(path);
 	setLastCommandSource(source);
@@ -1416,10 +1417,6 @@ void AIUpdateInterface::aiFollowPathAsTeamAttack(const std::vector<Coord3D> &pat
 	if (path.empty())
 	{
 		return;
-	}
-	if (source != CMD_FROM_AI)
-	{
-		m_attackMoveActive = false;
 	}
 	m_machine->setGoalPosition(path.back());
 	m_machine->setGoalPath(path);
@@ -1485,7 +1482,6 @@ bool AIUpdateInterface::aiEnter(Object *container, CommandSourceType source)
 
 void AIUpdateInterface::moveWithoutCommand(const Coord3D &pos, CommandSourceType source)
 {
-	m_attackMoveActive = false;
 	privateMoveToPosition(pos, source);
 	wakeUpNow();
 }
@@ -1876,7 +1872,18 @@ LocomotorHost &AIUpdateInterface::locomotorHost()
 	return *m_locoHost;
 }
 
-PathfindLocomotorInfo AIUpdateInterface::locomotorInfo() const
+void AIUpdateInterface::prefetchUpdate() const
+{
+	getObject()->prefetch();
+	const char *mover = reinterpret_cast<const char *>(m_mover.get()), *machine = reinterpret_cast<const char *>(m_machine.get());
+	for (int line = 0; line < 3; ++line)
+	{
+		OPENBFME_PREFETCH(mover + 64 * line);
+		OPENBFME_PREFETCH(machine + 64 * line);
+	}
+}
+
+PathfindLocomotorInfo AIUpdateInterface::locomotorInfo(bool withSpeed) const
 {
 	PathfindLocomotorInfo info;
 	if (m_curLocomotor)
@@ -1894,7 +1901,7 @@ PathfindLocomotorInfo AIUpdateInterface::locomotorInfo() const
 		info.present = true;
 		info.fastTurnRadius = t.m_fastTurnRadius;
 		info.slowTurnRadius = t.m_slowTurnRadius;
-		info.fasterThanQuarterSpeed = m_curLocomotor->isFasterThanQuarterSpeed(*m_locoHost); // the host is made with the module (the constructor)
+		info.fasterThanQuarterSpeed = withSpeed && m_curLocomotor->isFasterThanQuarterSpeed(*m_locoHost); // the host is made with the module (the constructor)
 		info.canReverse = t.m_appearance == LOCO_WHEELS_FOUR && t.m_canMoveBackwards != 0;
 		info.maxTurnWithoutReform = t.m_maxTurnWithoutReform;
 		info.turnThresholdHS = t.m_turnThresholdHighSpeed;
@@ -2039,9 +2046,7 @@ Coord2D AIUpdateInterface::unitDirectionOf(const PathfindObject &o) const
 	d.y = 0.0f;
 	if (const ObjectPathfindAdapter *a = dynamic_cast<const ObjectPathfindAdapter *>(&o))
 	{
-		const float *b = a->object().getBasis();
-		d.x = b[0];
-		d.y = b[3];
+		d = a->object().getUnitDirectionVector2D();
 	}
 	return d;
 }
@@ -2254,6 +2259,19 @@ void AIUpdateInterface::idleFromAI()
 	aiIdle(CMD_FROM_AI);
 }
 
+void AIUpdateInterface::expectAtMineshaft(PathfindObjectID exit)
+{
+	if (MineshaftPortalBehaviour *portal = MineshaftPortalBehaviour::of(getObject()->logic().findObjectByID((ObjectID)exit)))
+	{
+		portal->addObjectToExit(*getObject());
+	}
+}
+
+void AIUpdateInterface::enterContainerFromAI(PathfindObjectID container)
+{
+	aiEnter(getObject()->logic().findObjectByID((ObjectID)container), CMD_FROM_AI);
+}
+
 bool AIUpdateInterface::setModelCondition(const char *name, bool on)
 {
 	if (m_destroying)
@@ -2424,14 +2442,24 @@ void AIUpdateInterface::crc(StateHasher &h) const
 		h.addU32(0x70u);
 		h.addString(m_attackInfoName);
 	}
-	h.addU32(m_targetHorde);
+	h.addU32(m_orderedVictim);
+	if (m_olderAttackMove)
+	{
+		h.addU32(0x21u);
+		h.addFloat(m_olderAttackMoveGoal.x);
+		h.addFloat(m_olderAttackMoveGoal.y);
+		h.addFloat(m_olderAttackMoveGoal.z);
+	}
 	h.addU32(m_moveAwayRequesters[0]); // lane PHYS-1
 	h.addU32(m_moveAwayRequesters[1]);
 	h.addBool(m_canPathThroughUnits);
-	h.addBool(m_attackMoveActive);
 	if (m_victimAutoAcquired) // lane APPROACHGIVEUP-1: RW AI + 0x3C7, hashed while set
 	{
 		h.addU32(0x3C7u);
+	}
+	if (m_allowedToChase) // RW AI + 0x3C1, hashed while set
+	{
+		h.addU32(0x3C1u);
 	}
 	if (m_completedWaypoint >= 0) // RW AI + 0x13C, hashed while set (one AI update at most)
 	{
@@ -2446,14 +2474,6 @@ void AIUpdateInterface::crc(StateHasher &h) const
 	h.addBool(m_fastCower);
 	h.addU32(m_minCowerTime);
 	h.addU32(m_maxCowerTime);
-	h.addFloat(m_attackMoveGoal.x);
-	h.addFloat(m_attackMoveGoal.y);
-	h.addFloat(m_attackMoveGoal.z);
-	if (attackMoveRetryStateSet()) // lane ATTACKMOVE-2: hashed once a march used a retry
-	{
-		h.addI32(m_attackMoveRetries);
-		h.addU32(m_attackMoveSleepUntil);
-	}
 	h.addU32(m_nextMoodCheck);
 	h.addBool(m_randomlyOffsetMoodCheck); // lane TARGET-1: AI + 0x3BC / + 0x1A4
 	h.addU32(m_orderedMeleeTarget);
@@ -2513,7 +2533,7 @@ void AIUpdateInterface::registerClasses(ModuleFactory &modules)
 			continue;
 		}
 		const bool horde = name == "HordeAIUpdate";
-		modules.bindModuleProc(name, MODULETYPE_BEHAVIOR, [horde, name](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &info) -> std::unique_ptr<Module> {
+		modules.bindModuleProc(name, MODULETYPE_BEHAVIOR, [horde](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &info) -> std::unique_ptr<Module> {
 			// a logic without an AIWorld (the LOGIC-1 fixtures) has no pathfinder to move on: the class is then the explicit unported module of S-140, as before
 			if (!thing->asObject() || !thing->asObject()->logic().aiWorld())
 			{
@@ -2522,10 +2542,6 @@ void AIUpdateInterface::registerClasses(ModuleFactory &modules)
 			if (horde)
 			{
 				return std::make_unique<HordeAIUpdate>(thing, data);
-			}
-			if (name == "WanderAIUpdate")
-			{
-				return std::make_unique<AmbientAIUpdate>(thing, data, false);
 			}
 			return std::make_unique<AIUpdateInterface>(thing, data);
 		});

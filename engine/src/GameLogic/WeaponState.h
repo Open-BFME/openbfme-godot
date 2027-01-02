@@ -183,7 +183,7 @@ public:
 	std::uint32_t whenFiringEnds() const { return m_whenFiringEnds; }    // +0x20
 	// +0x20 = 0: every attack command ends the FiringDuration lock after the state change (lane ATKRESET-1): privateAttackObject RW 0x66BE77,
 	// privateForceAttackObject RW 0x66C01A, privateAttackTeam RW 0x66C08E (lane BFME2CAMP1), privateAttackPosition RW 0x66E04E, privateAttackFollowWaypointPath
-	// RW 0x66C223 (lane WARG-1); unported: bfmePrivateCommand39 RW 0x66BF2B, privateAttackMoveToPositionAndOrientation RW 0x66C121 (S-325)
+	// RW 0x66C223 (lane WARG-1); the attack-move RW 0x66C121; unported: bfmePrivateCommand39 RW 0x66BF2B (S-325)
 	void clearWhenFiringEnds() { m_whenFiringEnds = 0; }
 	std::uint32_t followThruEnd() const { return m_followThruEnd; }      // +0x24
 	std::uint32_t timerStart() const { return m_timerStart; }            // +0x28
@@ -353,6 +353,13 @@ public:
 	int shotCount() const { return m_count; }               // +0x20
 	unsigned victimID() const { return m_victimID; }        // +0x24
 	unsigned auxiliaryID() const { return m_auxiliaryID; }  // +0x38
+	// RW 0x8E2E0A: the horde of the last HORDE_MEMBER shot at, given once (AIUpdateInterface::getNextMoodTarget RW 0x6688EE)
+	unsigned takeAuxiliaryID()
+	{
+		const unsigned id = m_auxiliaryID;
+		m_auxiliaryID = 0;
+		return id;
+	}
 	// RW 0x007489B6 (0x007489EF, AIIdleState::onEnter): ShouldClearShotsOnIdle zeroes m_count (+0x20) only.
 	void clearShotCount() { m_count = 0; }
 	std::uint32_t autoReloadDeadline() const { return m_autoReloadDeadline; } // +0x40
@@ -366,7 +373,7 @@ private:
 	unsigned m_victimID = 0;              // +0x24
 	Coord3D m_victimPos{};                // +0x28
 	int m_positionMode = 0;               // +0x34 (a byte)
-	unsigned m_auxiliaryID = 0;           // +0x38: the last HORDE_MEMBER victim's horde (no RotWK reader found besides the module's xfer)
+	unsigned m_auxiliaryID = 0;           // +0x38: the last HORDE_MEMBER victim's horde (takeAuxiliaryID)
 	std::uint32_t m_coastEnd = 0;         // +0x3C
 	std::uint32_t m_autoReloadDeadline = 0; // +0x40
 	std::uint32_t m_lastShotFrame = 0;    // +0x44

@@ -694,6 +694,7 @@ TEST_CASE("aidata1 retail: knights running down a fleeing troll hit within Chase
 		}
 		else
 		{
+			a.logic.combat().setAutoAcquireEnabled(false); // it stands: a troll that picks a knight itself walks past the others and is run down as well
 			troll->getAIUpdateInterface()->aiIdle(CMD_FROM_AI);
 		}
 		Object *knights = a.place("GondorKnightsofDolHorde", 0, 250.0f, 600.0f, 0.0f);
@@ -729,13 +730,16 @@ TEST_CASE("aidata1 retail: knights running down a fleeing troll hit within Chase
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): first hit 62 -> 60
 	// pin: lane DECOMPFIX-1109 (FLEECHASE-1, retail rule: the horde melee wait state fails on a fleeing target, RW 0x7469FD / 0x74AD1A, BFME2 decomp AIAttackMeleeHordeWaitState.cpp:42, so the knights leave the melee and
 	// approach again instead of standing in it; measured on the lane's tree merged with the archive at 1ef945faf): first hit 60 -> 66
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): the corrected cell reservations and search move the pursuing horde's first hit to frame 68.
+	// pin: accuracy/attack-approach-move-ability: the attack starts by aiming in the frame of its order (the machine's first state, RW 0x7486FD / BFME2 0x746D17): first hit 68 -> 66
 	CHECK(none.frame == 66);
 	CHECK_FALSE(none.runningDown);
 	const Hit standRetail = firstHit(false, 50.0f);
 	const Hit standNone = firstHit(false, 0.0f);
 	// merge queue q34 (measured once on the merged tree and at each merge point): 50 -> 52 from #160's merge point on (the members walk to their slots, RW 0x871536)
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): the standing troll first hit 52 -> 20
-	CHECK(standRetail.frame == 20);
+	// pin: accuracy/attack-approach-move-ability: the standing troll is told not to look for targets itself (it would walk to the knights before they reach it): first hit 20 -> 22
+	CHECK(standRetail.frame == 22);
 	CHECK_FALSE(standRetail.runningDown);
 	CHECK(standNone.frame == standRetail.frame);
 }

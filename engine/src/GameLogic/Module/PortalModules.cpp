@@ -627,6 +627,21 @@ int FakePathfindPortalBehaviour::makeWaypoint(const Coord3D &pos)
 	return pf->createWaypoint(w);
 }
 
+// the maths of FakePathfindPortalBehaviour's creation (RW 0x864D02), the same instructions in MineshaftPortalBehaviour's (RW 0x775C56, BFME2 0x7738F6)
+Coord2D PortalModules::portalOffset(const Object &obj)
+{
+	const float angle = obj.getOrientation();
+	Coord3D lo, hi;
+	localBounds(ConstructionSite::objectShapes(obj), lo, hi); // RW 0xAD2040 on the object's geometry
+	const float minX = lo.x > 0.0f ? lo.x : hi.x;          // RW 0x864D36: comiss with 0.0, else the max x
+	const float d = SimMath::addf32(10.0f, minX);           // RW 0x864D51: addss (10.0 RW 0xDAE904, x)
+	const float s = SimMath::fstpDword(SimMath::sind(angle)); // RW 0x864D5D (CRT sin)
+	const float c = SimMath::fstpDword(SimMath::cosd(angle)); // RW 0x864D6B (CRT cos)
+	const float ox = SimMath::subf32(SimMath::mulf32(c, d), SimMath::mulf32(s, 0.0f)); // RW 0x864D88 .. 0x864DA2
+	const float oy = SimMath::addf32(SimMath::mulf32(d, s), SimMath::mulf32(c, 0.0f)); // RW 0x864D93 .. 0x864DA6
+	return Coord2D{ ox, oy };
+}
+
 void FakePathfindPortalBehaviour::create()
 {
 	// RW 0x864D02
@@ -641,20 +656,12 @@ void FakePathfindPortalBehaviour::create()
 		return;
 	}
 	GameLogic &logic = obj->logic();
-	const float angle = obj->getOrientation();
-	Coord3D lo, hi;
-	localBounds(ConstructionSite::objectShapes(*obj), lo, hi); // RW 0xAD2040 on the object's geometry
-	const float minX = lo.x > 0.0f ? lo.x : hi.x;          // RW 0x864D36: comiss with 0.0, else the max x
-	const float d = SimMath::addf32(10.0f, minX);           // RW 0x864D51: addss (10.0 RW 0xDAE904, x)
-	const float s = SimMath::fstpDword(SimMath::sind(angle)); // RW 0x864D5D (CRT sin)
-	const float c = SimMath::fstpDword(SimMath::cosd(angle)); // RW 0x864D6B (CRT cos)
-	const float ox = SimMath::subf32(SimMath::mulf32(c, d), SimMath::mulf32(s, 0.0f)); // RW 0x864D88 .. 0x864DA2
-	const float oy = SimMath::addf32(SimMath::mulf32(d, s), SimMath::mulf32(c, 0.0f)); // RW 0x864D93 .. 0x864DA6
+	const Coord2D offset = PortalModules::portalOffset(*obj);
 	const Coord3D &p = *obj->getPosition();
-	Coord3D a{ SimMath::addf32(p.x, ox), SimMath::addf32(p.y, oy), 0.0f };
+	Coord3D a{ SimMath::addf32(p.x, offset.x), SimMath::addf32(p.y, offset.y), 0.0f };
 	a.z = logic.getGroundHeight(a.x, a.y); // TheTerrainLogic vslot 0x18
 	m_waypoints[0] = makeWaypoint(a);
-	const float nx = SimMath::subf32(0.0f, ox), ny = SimMath::subf32(0.0f, oy); // RW 0x864E17 / 0x864E1F
+	const float nx = SimMath::subf32(0.0f, offset.x), ny = SimMath::subf32(0.0f, offset.y); // RW 0x864E17 / 0x864E1F
 	Coord3D b{ SimMath::addf32(p.x, nx), SimMath::addf32(p.y, ny), 0.0f };
 	b.z = logic.getGroundHeight(b.x, b.y);
 	m_waypoints[1] = makeWaypoint(b);

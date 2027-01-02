@@ -11,12 +11,16 @@
 #include "Common/Thing/RawModuleData.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameClient/AnimatedParticleSysBoneClientUpdate.h"
 #include "GameClient/LiveGame.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDrawBones.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/Combat/CombatQueries.h"
+#include "GameLogic/Combat/CombatState.h"
+#include "GameLogic/Combat/WeaponDelivery.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Object/ObjectGeometry.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 
@@ -184,6 +188,10 @@ LiveFX::LiveFX(LiveGame &game, FXPlayback &playback) : m_game(game), m_mapWeathe
 
 LiveFX::~LiveFX()
 {
+	for (DrawableID id : m_lasers)
+	{
+		m_game.drawables().destroyClientDrawable(id); // their particle systems are this playback's
+	}
 	m_game.drawables().services().lightPulses = nullptr;
 	m_game.drawables().setFXHost(nullptr);
 	if (m_game.logic().fxEvents().sink() == this)
@@ -207,14 +215,15 @@ std::vector<std::string> LiveFX::stops()
 				  "state, the sub objects of every state); not ported: the rubble neighbours (RW 0x8BDF08, S-342), the OCL's secondary position (S-530), an OCL "
 				  "call without a damage source (retail reads an invalid pointer); the drawable of RW 0x8BDDAC is taken as present; FXList and particle system "
 				  "names are not checked at parse time (TransitionDamageFX::stops() counts the calls)");
+	out.push_back(LaserUpdate::stopLine());
 	out.push_back("[S-687] FXList nugget sinks (lane FEAT-BLDFX-1): TerrainScorch (RW 0x5E0045 -> donor BFME2 0x67EA3; the 500-entry buffer and the 3 x 3 atlas), DynamicDecal "
 				  "(RW 0x5E05AB -> donor BFME2 0x1E0E43 / 0x330A37 / 0x10C785), LightPulse (RW 0x5DFAA3 -> donor BFME2 0x4423C -> 0x6DF81 / 0x6DE3D) and "
 				  "CameraShakerVolume (RW 0x5DFE90 -> donor BFME2 0x65DAD -> 0x65B09) are presented by "
 				  "the client (GameClient/ClientEffects.h, the device's terrain decals, the object shaders' four dynamic lights); INFERENCE: the light pulse adds a "
 				  "linear-attenuation point light to the object shading (the D3D light's exact attenuation scale was not decoded), at most four pulses reach the "
 				  "shader at once, and the camera shaker's random fudge uses a private fixed-seed generator (WWMath::Random_Float's state is not reproduced). Not "
-				  "presented: AttachedModel (RW 0x5DFFA8), RayEffect (RW 0x5DF95D), CursorParticleSystem (RW 0x5E0441) and Laser "
-				  "(RW 0x5DFC2E) are noted as events (no retail FXList uses Laser, RayEffect or CursorParticleSystem; two use AttachedModel); "
+				  "presented: AttachedModel (RW 0x5DFFA8), RayEffect (RW 0x5DF95D) and CursorParticleSystem (RW 0x5E0441) are noted as events (no retail "
+				  "FXList uses RayEffect or CursorParticleSystem; two use AttachedModel); Laser is S-7800's; "
 				  "EvaEvent plays through TheEva (RW 0x5DD9EE, AudioApi::reportEva) and is noted only when no Eva is installed; W3DLightDraw is still not drawn (S-113)");
 	// lane SPELL-4
 	out.push_back("[S-4642] BuffNugget buffs (GameClient/BuffDraw.h): BuffManager / BuffInstance / TBuff are ported (RW 0x671E56, 0x764483, 0x7641A2, 0x707FFF, "
@@ -608,21 +617,22 @@ FXParticleSystem::ParticleAttachInfo LiveFX::attachedObject(std::uint32_t object
 bool LiveFX::boneWorldMatrix(const FXObject &obj, const std::string &boneName, Matrix3D &out)
 {
 	const Drawable *d = m_game.drawables().findByObject(obj.objectId()); // the render side's drawable (SMOOTH-1)
-	if (!d)
-	{
-		return false;
-	}
+	return d && drawableBoneWorldMatrix(*d, boneName, out);
+}
+
+bool LiveFX::drawableBoneWorldMatrix(const Drawable &d, const std::string &boneName, Matrix3D &out)
+{
 	std::string lower = boneName;
 	for (char &c : lower)
 	{
 		c = (char)std::tolower((unsigned char)c);
 	}
-	for (const DrawEntry &e : d->entries())
+	for (const DrawEntry &e : d.entries())
 	{
 		Matrix3D bone;
-		if (e.draw && modelBone(e.draw->frame().model, lower, d->getInstanceScale(), bone))
+		if (e.draw && modelBone(e.draw->frame().model, lower, d.getInstanceScale(), bone))
 		{
-			Matrix3D::Multiply(thingMatrix(*d->getPosition(), d->getBasis()), bone, &out);
+			Matrix3D::Multiply(thingMatrix(*d.getPosition(), d.getBasis()), bone, &out);
 			return true;
 		}
 	}
@@ -654,6 +664,128 @@ std::vector<FXBoneTransform> LiveFX::boneWorldTransforms(const FXObject &obj, co
 		out.push_back(t);
 	}
 	return out;
+}
+
+bool LiveFX::laser(const std::string &laserTemplate, const FXObject *parent, const Coord3D *start, const Coord3D *end, const FXObject *secondary)
+{
+	// RW 0x5DFC5A .. 0x5DFCB7: no such template or no LaserUpdate on its drawable: retail does nothing more (the drawable of the second stays for good)
+	const ThingTemplate *tt = m_game.logic().things().findTemplate(laserTemplate);
+	if (!tt)
+	{
+		m_stats.laserErrors.insert(laserTemplate + ": no such template");
+		return true;
+	}
+	Drawable *d = m_game.drawables().createClientDrawable(*tt, &m_game.logic().modules());
+	LaserUpdate *update = nullptr;
+	for (size_t i = 0; d && !update && i < d->clientModules().size(); ++i)
+	{
+		update = dynamic_cast<LaserUpdate *>(d->clientModules()[i].get());
+	}
+	if (!update)
+	{
+		m_stats.laserErrors.insert(laserTemplate + ": its drawable has no LaserUpdate");
+		if (d)
+		{
+			m_game.drawables().destroyClientDrawable(d->getID());
+		}
+		return true;
+	}
+	const auto drawableOf = [this](const FXObject &o) -> std::uint32_t {
+		const Drawable *od = m_game.drawables().findByObject(o.objectId());
+		return od ? od->getID() : 0;
+	};
+	const std::uint32_t parentObject = parent ? parent->objectId() : 0;
+	const bool lives = secondary && parent ? update->initLaserBetween(*this, parentObject, drawableOf(*parent), drawableOf(*secondary))
+										   : update->initLaser(*this, parentObject, start, end);
+	if (!lives)
+	{
+		m_game.drawables().destroyClientDrawable(d->getID());
+		return true;
+	}
+	m_lasers.push_back(d->getID());
+	return true;
+}
+
+void LiveFX::clientStep()
+{
+	// the lasers' client updates, in the order they were made; one that is over goes
+	DrawableManager &drawables = m_game.drawables();
+	const auto over = [&](DrawableID id) {
+		const Drawable *d = drawables.find(id);
+		if (!d)
+		{
+			return true;
+		}
+		for (const std::unique_ptr<DrawableModule> &m : d->clientModules())
+		{
+			auto *update = dynamic_cast<LaserUpdate *>(m.get());
+			if (update && !update->clientUpdate(*this))
+			{
+				drawables.destroyClientDrawable(id);
+				return true;
+			}
+		}
+		return false;
+	};
+	m_lasers.erase(std::remove_if(m_lasers.begin(), m_lasers.end(), over), m_lasers.end());
+}
+
+const FXParticleSystem::ParticleSystemTemplate *LiveFX::laserParticleTemplate(const std::string &name)
+{
+	const FXParticleSystem::ParticleSystemTemplate *t = m_playback.particleTemplates().findTemplate(name);
+	if (!t)
+	{
+		m_stats.unresolvedParticleSystems.insert(name);
+	}
+	return t;
+}
+
+bool LiveFX::laserLogicBone(std::uint32_t parentObject, const std::string &bone, bool onTurret, Coord3D &out)
+{
+	const Object *o = object(parentObject);
+	ProjectileLaunchOffsets *bones = m_game.logic().combat().launchOffsets();
+	float m[12];
+	if (onTurret || !o || !bones || !bones->singleLogicalBone(*o, bone, m)) // on a turret (RW 0x68E807): S-7800
+	{
+		m_stats.laserErrors.insert("no laser: " + std::string(onTurret ? "ParentFireBoneOnTurret is not ported (S-7800), bone " : "the parent has no one bone ") + bone);
+		return false;
+	}
+	out = ConvertBonePosToWorldPos(*o, Coord3D{ m[3], m[7], m[11] }); // RW 0x68C5AF
+	return true;
+}
+
+bool LiveFX::laserDrawablePosition(std::uint32_t drawable, Coord3D &out)
+{
+	const Drawable *d = m_game.drawables().find(drawable);
+	if (d)
+	{
+		out = *d->getPosition();
+	}
+	return d != nullptr;
+}
+
+bool LiveFX::laserDrawableBone(std::uint32_t drawable, const std::string &bone, Coord3D &out)
+{
+	const Drawable *d = m_game.drawables().find(drawable);
+	Matrix3D m;
+	if (!d || !drawableBoneWorldMatrix(*d, bone, m))
+	{
+		return false;
+	}
+	const Vector3 t = m.Get_Translation();
+	out = Coord3D{ t.X, t.Y, t.Z };
+	return true;
+}
+
+bool LiveFX::laserObjectHeight(std::uint32_t drawable, float &out)
+{
+	const Drawable *d = m_game.drawables().find(drawable);
+	const Object *o = d ? object(d->getObjectID()) : nullptr;
+	if (o)
+	{
+		out = ObjectGeometry::maxHeightAbovePosition(o->geometryShapes());
+	}
+	return o != nullptr;
 }
 
 // DONOR ZH W3DModelDraw::handleWeaponFireFX through RW 0x671402 (every model draw in list order, the first that takes it wins)
@@ -1186,6 +1318,15 @@ void LiveFX::followAnimatedBones(Drawable &d, Attached &a, int callArg)
 		poses[i].world = world;
 		const W3DModelDrawModuleData *data = e.data ? dynamic_cast<const W3DModelDrawModuleData *>(e.data) : nullptr;
 		poses[i].follow = data && ParticleBoneFollow::wantsFollow(*data);
+	}
+	if (callArg == 0 && AnimatedParticleSysBoneClientUpdate::on(d))
+	{
+		// RW 0x8CD472 (BFME2 0x8C9053): the module makes the first model draw's systems follow too, whatever that draw's data says
+		const auto first = std::find_if(poses.begin(), poses.end(), [](const ParticleBoneFollow::Pose &p) { return p.draw != nullptr; });
+		if (first != poses.end())
+		{
+			first->follow = true;
+		}
 	}
 	m_boneCounters = ParticleBoneFollow::Counters();
 	ParticleBoneFollow::followFrame(a.records, m_playback.particles(), poses.data(), poses.size(), &m_boneCounters, callArg);

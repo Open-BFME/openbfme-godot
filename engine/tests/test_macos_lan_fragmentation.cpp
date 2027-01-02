@@ -436,7 +436,7 @@ TEST_CASE("LANLobby: fragment version mismatch is refused by name and send failu
 		NetByteReader r(reply);
 		CHECK(r.u16() == 0x4C42);
 		CHECK(r.u8() == 3); // LOBBY_REFUSE
-		CHECK(r.str() == "lobby version 12 (the host speaks 14)");
+		CHECK(r.str() == "lobby version 12 (the host speaks 16)");
 		CHECK(r.atEnd());
 	}
 
@@ -460,7 +460,7 @@ TEST_CASE("LANLobby: fragment version mismatch is refused by name and send failu
 			CHECK_FALSE(client.poll());
 			return !client.error().empty();
 		}));
-		CHECK(client.error() == "lobby fragment version 12 (this build speaks 14)");
+		CHECK(client.error() == "lobby fragment version 12 (this build speaks 16)");
 	}
 
 	// 3. Unbound socket causes UDP::sendTo to fail -> client reports the fragment send failure in error()
