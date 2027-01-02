@@ -203,9 +203,15 @@ public:
 	Dictionary get_detail_state() const;
 	// lane OPTS-2: the page Options.apt shows when it is the shell's top screen (AptOptions + 0x27C: 1 basic, 2 advanced), else 0
 	int options_page() const;
-	// lane OPTS-2: the CommandMap's hot keys for the Controls tab: { ok, error, rows: [{ name, key, transition, ctrl, shift, alt, game, shell, category,
-	// display_name, description }] } in file order
-	Dictionary get_command_map();
+	// lane OPTS-2 / KEYBIND-3 / KEYBIND-5: the CommandMap's hot keys and OpenBFMEKeys.ini bindings for the Controls tab.
+	// `key_bindings_path` empty uses the default user data folder path.
+	Dictionary get_command_map(const String &key_bindings_path = String());
+	// lane KEYBIND-5 (issue #259): validates a candidate binding for `action` against CommandMap.ini and `pending_overrides` ({ action -> key_text }).
+	// Returns { ok, error, action, label, key, display, default, changed }.
+	Dictionary validate_key_binding(const String &action, const String &key_text, const Dictionary &pending_overrides);
+	// lane KEYBIND-5 (issue #259): validates `overrides` ({ action -> key_text }) against CommandMap.ini and writes OpenBFMEKeys.ini (`path` empty = default).
+	// Returns { ok, error, path, rows }.
+	Dictionary save_key_bindings(const Dictionary &overrides, const String &path = String());
 	Dictionary font_metrics(const String &name, int point_size, bool bold, const String &text) const; // lane UI-4
 	Array drawn_texts(bool clear); // lane UI-4: the gadgets' and render callbacks' texts drawn since the last clear
 	// lane OPTS-4 (scripted layout checks): the gadget layer's draw commands of the last frame, in draw order: { kind ("image" "fill" "rect" "line" "text"

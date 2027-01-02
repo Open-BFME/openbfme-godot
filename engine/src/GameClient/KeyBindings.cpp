@@ -382,45 +382,13 @@ bool KeyBindings::parse(const std::string &text, const MetaMap *commandMap, cons
 			continue;
 		}
 		const Action a = (Action)action;
-		Binding b;
 		std::string why;
-		if (!parseBinding(line.substr(eq + 1), b, &why))
+		if (!setBindingText(a, line.substr(eq + 1), commandMap, &why))
 		{
-			refuse(std::string(actionName(a)) + ": " + why);
+			refuse(why);
 			continue;
 		}
-		if (isHeld(a) && b.modState != MOD_NONE)
-		{
-			refuse(std::string(actionName(a)) + " is a held camera key: it acts whatever modifier is down and takes no modifier");
-			continue;
-		}
-		if (b.key != KEY_NONE)
-		{
-			std::string taken;
-			for (int other = 0; other < ActionCount && taken.empty(); ++other)
-			{
-				// a held key takes its key whatever the modifiers; two press actions share a key only when no press fires both
-				if (other != action && overlap(a, b, (Action)other, m_bindings[other]))
-				{
-					taken = kActions[other].name;
-				}
-			}
-			if (!taken.empty())
-			{
-				refuse(std::string(actionName(a)) + " = " + bindingText(b) + ": the key is " + taken + "'s");
-				continue;
-			}
-			if (commandMap && b != defaultBinding(a))
-			{
-				const std::string record = commandMapConflict(*commandMap, b, isHeld(a), takesMoreModifiers(a));
-				if (!record.empty())
-				{
-					refuse(std::string(actionName(a)) + " = " + bindingText(b) + ": the CommandMap binds the key to " + record);
-					continue;
-				}
-			}
-		}
-		m_bindings[a] = b;
+		const Binding &b = m_bindings[a];
 		if (b != defaultBinding(a))
 		{
 			m_messages.push_back(source + " line " + std::to_string(lineNo) + ": " + actionName(a) + " = " + bindingText(b) + " (default " +
@@ -428,6 +396,128 @@ bool KeyBindings::parse(const std::string &text, const MetaMap *commandMap, cons
 		}
 	}
 	return ok;
+}
+
+bool KeyBindings::setBinding(Action a, const Binding &b, const MetaMap *commandMap, std::string *error)
+{
+	if (a < 0 || a >= ActionCount)
+	{
+		if (error) *error = "unknown action";
+		return false;
+	}
+	if (isHeld(a) && b.modState != MOD_NONE)
+	{
+		if (error) *error = std::string(actionName(a)) + " is a held camera key: it acts whatever modifier is down and takes no modifier";
+		return false;
+	}
+	if (b.key != KEY_NONE)
+	{
+		std::string taken;
+		for (int other = 0; other < ActionCount && taken.empty(); ++other)
+		{
+			// a held key takes its key whatever the modifiers; two press actions share a key only when no press fires both
+			if (other != (int)a && overlap(a, b, (Action)other, m_bindings[other]))
+			{
+				taken = kActions[other].name;
+			}
+		}
+		if (!taken.empty())
+		{
+			if (error) *error = std::string(actionName(a)) + " = " + bindingText(b) + ": the key is " + taken + "'s";
+			return false;
+		}
+		if (commandMap && b != defaultBinding(a))
+		{
+			const std::string record = commandMapConflict(*commandMap, b, isHeld(a), takesMoreModifiers(a));
+			if (!record.empty())
+			{
+				if (error) *error = std::string(actionName(a)) + " = " + bindingText(b) + ": the CommandMap binds the key to " + record;
+				return false;
+			}
+		}
+	}
+	m_bindings[a] = b;
+	return true;
+}
+
+bool KeyBindings::setBindingText(Action a, const std::string &keyText, const MetaMap *commandMap, std::string *error)
+{
+	if (a < 0 || a >= ActionCount)
+	{
+		if (error) *error = "unknown action";
+		return false;
+	}
+	Binding b;
+	std::string why;
+	if (!parseBinding(keyText, b, &why))
+	{
+		if (error) *error = std::string(actionName(a)) + ": " + why;
+		return false;
+	}
+	return setBinding(a, b, commandMap, error);
+}
+
+std::string KeyBindings::serialize() const
+{
+	std::ostringstream out;
+	out << "; OpenBFMEKeys.ini: one \"Action = Key\" line per binding\n";
+	// If any changed action claims the default key of another changed action (e.g. a swap or cycle),
+	// free those default keys with NONE first so sequential parse() reloads the file without spurious conflicts.
+	bool freed[ActionCount] = {};
+	for (int a = 0; a < ActionCount; ++a)
+	{
+		if (m_bindings[a] == kActions[a].binding || m_bindings[a].key == KEY_NONE)
+		{
+			continue;
+		}
+		for (int other = 0; other < ActionCount; ++other)
+		{
+			if (other != a && m_bindings[other] != kActions[other].binding && !freed[other] &&
+				overlap((Action)a, m_bindings[a], (Action)other, kActions[other].binding))
+			{
+				freed[other] = true;
+				out << kActions[other].name << " = NONE\n";
+			}
+		}
+	}
+	for (int a = 0; a < ActionCount; ++a)
+	{
+		if (m_bindings[a] != kActions[a].binding && !(freed[a] && m_bindings[a].key == KEY_NONE))
+		{
+			out << kActions[a].name << " = " << bindingText(m_bindings[a]) << "\n";
+		}
+	}
+	return out.str();
+}
+
+bool KeyBindings::save(const std::string &path, std::string *error) const
+{
+	std::error_code ec;
+	const auto native = PathIO::native(path);
+	const auto parent = native.parent_path();
+	if (!parent.empty())
+	{
+		std::filesystem::create_directories(parent, ec);
+		if (ec)
+		{
+			if (error) *error = std::string(kFileName) + ": cannot create directory: " + ec.message();
+			return false;
+		}
+	}
+	std::ofstream f(native, std::ios::binary | std::ios::trunc);
+	if (!f)
+	{
+		if (error) *error = std::string(kFileName) + ": cannot open file for writing";
+		return false;
+	}
+	const std::string content = serialize();
+	f.write(content.data(), (std::streamsize)content.size());
+	if (!f || f.bad())
+	{
+		if (error) *error = std::string(kFileName) + ": write failed";
+		return false;
+	}
+	return true;
 }
 
 bool KeyBindings::load(const std::string &path, const MetaMap *commandMap)
@@ -481,5 +571,139 @@ bool KeyBindings::loadForGame(ArchiveFileSystem &fs, const std::string &path, Ke
 		return false;
 	}
 	keys.load(path, &map);
+	return true;
+}
+
+namespace
+{
+bool applyOverridesOrderIndependent(const std::vector<std::pair<std::string, std::string>> &overrides,
+	const MetaMap *commandMap, KeyBindings::Binding out[KeyBindings::ActionCount], std::string *error)
+{
+	for (int a = 0; a < KeyBindings::ActionCount; ++a)
+	{
+		out[a] = KeyBindings::defaultBinding((KeyBindings::Action)a);
+	}
+	for (const auto &ov : overrides)
+	{
+		const int idx = KeyBindings::actionByName(ov.first);
+		if (idx < 0)
+		{
+			if (error) *error = "unknown action \"" + ov.first + "\"";
+			return false;
+		}
+		const KeyBindings::Action a = (KeyBindings::Action)idx;
+		KeyBindings::Binding b;
+		std::string why;
+		if (!parseBinding(ov.second, b, &why))
+		{
+			if (error) *error = std::string(KeyBindings::actionName(a)) + ": " + why;
+			return false;
+		}
+		out[a] = b;
+	}
+	for (int a = 0; a < KeyBindings::ActionCount; ++a)
+	{
+		const KeyBindings::Action act = (KeyBindings::Action)a;
+		const KeyBindings::Binding &b = out[a];
+		if (KeyBindings::isHeld(act) && b.modState != MOD_NONE)
+		{
+			if (error) *error = std::string(KeyBindings::actionName(act)) + " is a held camera key: it acts whatever modifier is down and takes no modifier";
+			return false;
+		}
+		if (b.key == KEY_NONE)
+		{
+			continue;
+		}
+		for (int other = 0; other < KeyBindings::ActionCount; ++other)
+		{
+			if (other != a && overlap(act, b, (KeyBindings::Action)other, out[other]))
+			{
+				if (error) *error = std::string(KeyBindings::actionName(act)) + " = " + KeyBindings::bindingText(b) + ": the key is " + KeyBindings::actionName((KeyBindings::Action)other) + "'s";
+				return false;
+			}
+		}
+		if (commandMap && b != KeyBindings::defaultBinding(act))
+		{
+			const std::string record = commandMapConflict(*commandMap, b, KeyBindings::isHeld(act), KeyBindings::takesMoreModifiers(act));
+			if (!record.empty())
+			{
+				if (error) *error = std::string(KeyBindings::actionName(act)) + " = " + KeyBindings::bindingText(b) + ": the CommandMap binds the key to " + record;
+				return false;
+			}
+		}
+	}
+	return true;
+}
+} // namespace
+
+bool KeyBindings::validateForGame(ArchiveFileSystem &fs, Action action, const std::string &keyText,
+	const std::vector<std::pair<std::string, std::string>> &pendingOverrides, Row &outRow, std::string *error)
+{
+	if (action < 0 || action >= ActionCount)
+	{
+		if (error) *error = "unknown action";
+		return false;
+	}
+	INIEnvironment env;
+	env.fileSystem = &fs;
+	MetaMap map;
+	map.registerBlocks(env);
+	const bool bfme1Keys = isBfme1Data(fs);
+	if (!map.load(env, "Data\\INI\\CommandMap.ini", error) || (!bfme1Keys && !map.load(env, "CommandMap.ini", error)))
+	{
+		return false;
+	}
+	std::vector<std::pair<std::string, std::string>> combined;
+	combined.reserve(pendingOverrides.size() + 1);
+	for (const auto &ov : pendingOverrides)
+	{
+		if (actionByName(ov.first) != (int)action)
+		{
+			combined.push_back(ov);
+		}
+	}
+	combined.emplace_back(actionName(action), keyText);
+	Binding finalBindings[ActionCount];
+	if (!applyOverridesOrderIndependent(combined, &map, finalBindings, error))
+	{
+		return false;
+	}
+	const Binding &b = finalBindings[action];
+	outRow.action = actionName(action);
+	outRow.label = actionLabel(action);
+	outRow.key = bindingText(b);
+	outRow.display = displayText(b);
+	outRow.defaultKey = bindingText(defaultBinding(action));
+	outRow.changed = b != defaultBinding(action);
+	return true;
+}
+
+bool KeyBindings::saveForGame(ArchiveFileSystem &fs, const std::string &path,
+	const std::vector<std::pair<std::string, std::string>> &overrides, std::vector<Row> &outRows, std::string *error)
+{
+	INIEnvironment env;
+	env.fileSystem = &fs;
+	MetaMap map;
+	map.registerBlocks(env);
+	const bool bfme1Keys = isBfme1Data(fs);
+	if (!map.load(env, "Data\\INI\\CommandMap.ini", error) || (!bfme1Keys && !map.load(env, "CommandMap.ini", error)))
+	{
+		return false;
+	}
+	Binding finalBindings[ActionCount];
+	if (!applyOverridesOrderIndependent(overrides, &map, finalBindings, error))
+	{
+		return false;
+	}
+	KeyBindings keys;
+	for (int a = 0; a < ActionCount; ++a)
+	{
+		keys.m_bindings[a] = finalBindings[a];
+	}
+	if (!keys.save(path, error))
+	{
+		return false;
+	}
+	outRows = keys.rows();
 	return true;
 }

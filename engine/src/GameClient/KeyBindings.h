@@ -117,6 +117,14 @@ public:
 	bool parse(const std::string &text, const MetaMap *commandMap, const std::string &source = kFileName);
 	// The file at `path`: a missing file is no error (true, nothing changes); a file that exists and cannot be read is a message and false.
 	bool load(const std::string &path, const MetaMap *commandMap);
+	// lane KEYBIND-5 (issue #259): validates and applies a single binding with the exact rules of parse(); leaves m_bindings[action] unchanged and sets
+	// *error when refused.
+	bool setBinding(Action action, const Binding &binding, const MetaMap *commandMap, std::string *error = nullptr);
+	bool setBindingText(Action action, const std::string &keyText, const MetaMap *commandMap, std::string *error = nullptr);
+	// lane KEYBIND-5: serializes non-default bindings to OpenBFMEKeys.ini format (round-trips through parse()).
+	std::string serialize() const;
+	// lane KEYBIND-5: writes serialize() to `path` (creating parent directories if needed); false + *error on I/O failure.
+	bool save(const std::string &path, std::string *error = nullptr) const;
 	// one line per refused line or unreadable file ("OpenBFMEKeys.ini line 3: ..."); one per binding that differs from its default ("... set: ...")
 	const std::vector<std::string> &messages() const { return m_messages; }
 	// lane KEYBIND-3: how many of messages() are refused lines or an unreadable file (the others are changed keys)
@@ -127,6 +135,12 @@ public:
 	// on BFME1 data: GodotInGameHud attach, ListCommandMap), then the file at `path` over `keys` against it (load). False + *error when the CommandMap
 	// does not load (`keys` unchanged); a refused line is one of keys.messages() and returns true.
 	static bool loadForGame(ArchiveFileSystem &fs, const std::string &path, KeyBindings &keys, std::string *error);
+	// lane KEYBIND-5 (issue #259): validates a candidate binding against the game's CommandMap and pending overrides; returns false + *error on refusal.
+	static bool validateForGame(ArchiveFileSystem &fs, Action action, const std::string &keyText,
+		const std::vector<std::pair<std::string, std::string>> &pendingOverrides, Row &outRow, std::string *error);
+	// lane KEYBIND-5 (issue #259): validates all overrides against the game's CommandMap and writes OpenBFMEKeys.ini at `path`.
+	static bool saveForGame(ArchiveFileSystem &fs, const std::string &path,
+		const std::vector<std::pair<std::string, std::string>> &overrides, std::vector<Row> &outRows, std::string *error);
 
 private:
 	Binding m_bindings[ActionCount];

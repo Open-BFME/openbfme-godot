@@ -42,6 +42,13 @@ var _social_pending: Dictionary = {}
 var _social_save_error := ""
 var _save_error := ""
 var _social_unsupported := false ## ONLINEMENU-1: the lobby the player is signed in to has no social service
+var key_bindings_path := "" ## lane KEYBIND-5: optional override path for OpenBFMEKeys.ini (empty = default user data dir)
+var _keys_original: Dictionary = {}
+var _keys_pending: Dictionary = {}
+var _keys_rows: Array = []
+var _keys_list_offset := -1
+var _capturing_action := ""
+var _keys_error := ""
 const UNSUPPORTED_HELP := "Online privacy is not available on this server yet."
 ## lane OPTS-5: the help lines of OpenBFME's own rows and the tabs' notes (NOT RETAIL; one table: the original game's rows take theirs from the game's
 ## string file, AptOptionsScreen::retailRowTable in the engine). Key: the row's key, or "note:<tab>".
@@ -88,7 +95,7 @@ const HELP := {
 	"OpenBFMEShareResults": "After each LAN or online game: your install id, nickname and the game's summary (map, armies, teams, winner) go to the OpenBFME statistics service. Off: nothing is sent.",
 	"note:Online": "The original game's network settings, and what OpenBFME's online services receive.",
 	"note:Mode": "Original and Enhanced players can't share a game or a replay.",
-	"note:Controls": "The original game's hot keys (CommandMap.ini), then OpenBFME's (OpenBFMEKeys.ini). Changing them here comes later.",
+	"note:Controls": "CommandMap.ini hot keys (read only), then OpenBFME keys (OpenBFMEKeys.ini): double-click an OpenBFME key to rebind it.",
 }
 ## the retail keys this script writes itself (the original game's screen has no control for them); the shell's retail Save writes the others
 const OWN_RETAIL_KEYS := ["AlternateMouseSetup"]
@@ -191,7 +198,14 @@ func _process(_delta: float) -> void:
 			"tab":
 				if int(e.value) >= 0 and int(e.value) < TABS.size():
 					_save_error = ""
+					if not _capturing_action.is_empty():
+						_capturing_action = ""
+						_hotkeys.clear()
+					_keys_error = ""
 					_show_tab(TABS[int(e.value)])
+			"list_activate":
+				if _tab == "Controls":
+					_on_controls_activate(int(e.value))
 			"cancel":
 				close(false)
 			"reset":
@@ -214,6 +228,13 @@ func open(first_tab := 0) -> void:
 	_social_pending = _social_original.duplicate(true)
 	_social_save_error = ""
 	_save_error = ""
+	_capturing_action = ""
+	_keys_error = ""
+	_keys_original.clear()
+	_keys_pending.clear()
+	_keys_rows.clear()
+	_keys_list_offset = -1
+	_hotkeys.clear()
 	var root := get_tree().root
 	_original = settings.copy()
 	_runtime = DisplaySettings.snapshot(root)
@@ -235,6 +256,8 @@ func open(first_tab := 0) -> void:
 func close(keep: bool) -> void:
 	if not _open:
 		return
+	_capturing_action = ""
+	_keys_error = ""
 	if game_options != null:
 		game_options.hold_gamma = false # the saved brightness is back in effect from here (ACCEPT: the shell's Save; CANCEL: its Cancel)
 	if keep:
@@ -275,6 +298,18 @@ func close(keep: bool) -> void:
 				return
 			print("GAME OPTIONS accepted and saved: ", JSON.stringify(owned))
 			game_options.apply_global(game_options.current())
+		if not _keys_pending.is_empty() and _keys_pending != _keys_original and shell != null and shell.has_method("save_key_bindings"):
+			var kr: Dictionary = shell.save_key_bindings(_keys_pending, key_bindings_path)
+			if not kr.get("ok", false):
+				var kerr: String = str(kr.get("error", "?"))
+				printerr("GAME OPTIONS OpenBFMEKeys.ini: ", kerr)
+				_save_error = "Key bindings were not saved: " + kerr
+				if game_options != null: game_options.hold_gamma = _menu
+				_show_tab("Controls")
+				return
+			_keys_original = _keys_pending.duplicate()
+			_hotkeys.clear()
+			print("GAME OPTIONS OpenBFMEKeys.ini accepted and saved: ", JSON.stringify(_keys_pending))
 	else:
 		# everything the game ran with at the opening comes back (not the file's values: a --max-fps cap or a maximised window stays as it was);
 		# the file is untouched (the hotkeys pressed while the page was up changed only the page's settings)
@@ -344,7 +379,25 @@ func reset_defaults() -> void:
 		var r: Dictionary = shell.openbfme_menu_reset() # lane OPTS-5: RotWK's Reset of the original game's settings
 		if not r.get("ok", false):
 			printerr("GAME OPTIONS the Options menu: ", r.get("error", "?"))
-	_sync()
+	_ensure_keys_loaded()
+	if not _keys_rows.is_empty():
+		_capturing_action = ""
+		_keys_error = ""
+		for i in _keys_rows.size():
+			var act := String(_keys_rows[i].action)
+			var def_key := String(_keys_rows[i].default)
+			_keys_pending[act] = def_key
+			if shell != null and shell.has_method("validate_key_binding"):
+				var vr: Dictionary = shell.validate_key_binding(act, def_key, {})
+				if vr.get("ok", false):
+					_keys_rows[i].key = String(vr.key)
+					_keys_rows[i].display = String(vr.display)
+					_keys_rows[i].changed = false
+		_hotkeys.clear()
+	if _tab == "Controls":
+		_show_tab("Controls")
+	else:
+		_sync()
 
 
 ## lane OPTS-2: an extra (or mirrored retail) setting changed on the page: applied at once, written by ACCEPT
@@ -468,6 +521,10 @@ func _spec() -> Dictionary:
 			rows = _mode_rows()
 		"Controls":
 			rows = []
+			if not _capturing_action.is_empty():
+				note = "Press a key for %s (Esc cancels, Backspace clears)." % _action_label(_capturing_action)
+			elif not _keys_error.is_empty():
+				note = _keys_error
 	if not _save_error.is_empty():
 		note = _save_error
 	var spec := {
@@ -481,6 +538,7 @@ func _spec() -> Dictionary:
 	}
 	if _tab == "Controls":
 		spec["list"] = _hotkey_list()
+		spec["list_activates"] = true
 	return spec
 
 
@@ -718,7 +776,7 @@ func _mode_rows() -> Array:
 
 func _hotkey_list() -> Array:
 	if _hotkeys.is_empty() and shell != null and shell.has_method("get_command_map"):
-		var r: Dictionary = shell.get_command_map()
+		var r: Dictionary = shell.get_command_map(key_bindings_path)
 		if not r.get("ok", false):
 			return [["The hot keys could not be read: " + str(r.get("error", "?")), ""]]
 		for row in r.rows:
@@ -738,18 +796,175 @@ func _hotkey_list() -> Array:
 	return _hotkeys
 
 
-## lane KEYBIND-3 (issue #259; not retail): OpenBFME's own keys under the CommandMap's (OpenBFMEKeys.ini as the game reads it, GameClient/KeyBindings.h),
-## a moved key with its default; the file's refused lines are counted here and printed to the log
+## lane KEYBIND-3 / KEYBIND-5 (issue #259; not retail): OpenBFME's own keys under the CommandMap's (OpenBFMEKeys.ini as the game reads it,
+## GameClient/KeyBindings.h), a moved key with its default; double-clicking an OpenBFME key rebinds it in place
 func _openbfme_key_rows(r: Dictionary) -> Array:
 	var out := [["OpenBFME keys (OpenBFMEKeys.ini)", ""]]
-	for k in r.get("keys", []):
-		out.append([k.label, k.display + (" (default %s)" % k.default if k.changed else "")])
-	for m in r.get("key_messages", []):
-		print("GAME key bindings: ", m)
+	if _keys_rows.is_empty():
+		for k in r.get("keys", []):
+			var row: Dictionary = k.duplicate()
+			_keys_rows.append(row)
+			_keys_original[String(row.action)] = String(row.key)
+			_keys_pending[String(row.action)] = String(row.key)
+		for m in r.get("key_messages", []):
+			print("GAME key bindings: ", m)
+	_keys_list_offset = _hotkeys.size() + 1
+	for k in _keys_rows:
+		var val: String = "[Press a key...]" if String(k.action) == _capturing_action else (
+			String(k.display) + (" (default %s)" % k.default if k.changed else ""))
+		out.append([k.label, val])
 	var refused := int(r.get("keys_refused", 0))
 	if refused > 0:
 		out.append(["OpenBFMEKeys.ini: %d line%s not used (see the log)" % [refused, "" if refused == 1 else "s"], ""])
 	return out
+
+
+func _action_label(action: String) -> String:
+	for k in _keys_rows:
+		if String(k.action) == action:
+			return String(k.label)
+	return action
+
+
+func _ensure_keys_loaded() -> void:
+	if not _keys_rows.is_empty() or shell == null or not shell.has_method("get_command_map"):
+		return
+	var r: Dictionary = shell.get_command_map(key_bindings_path)
+	if not r.get("ok", false):
+		return
+	for k in r.get("keys", []):
+		var row: Dictionary = k.duplicate()
+		_keys_rows.append(row)
+		_keys_original[String(row.action)] = String(row.key)
+		_keys_pending[String(row.action)] = String(row.key)
+
+
+func _on_controls_activate(row_index: int) -> void:
+	if _keys_list_offset < 0:
+		return
+	var idx := row_index - _keys_list_offset
+	if idx < 0 or idx >= _keys_rows.size():
+		return
+	_capturing_action = String(_keys_rows[idx].action)
+	_keys_error = ""
+	_hotkeys.clear()
+	_show_tab("Controls")
+
+
+func _input(event: InputEvent) -> void:
+	if not _open or _capturing_action.is_empty():
+		return
+	if not (event is InputEventKey):
+		return
+	var kev := event as InputEventKey
+	if not kev.pressed or kev.echo:
+		return
+	var code: int = kev.physical_keycode if kev.physical_keycode != KEY_NONE else kev.keycode
+	if code in [KEY_CTRL, KEY_SHIFT, KEY_ALT, KEY_META]:
+		return
+	get_viewport().set_input_as_handled()
+	if code == KEY_ESCAPE:
+		_capturing_action = ""
+		_keys_error = ""
+		_hotkeys.clear()
+		_show_tab("Controls")
+		return
+	if code == KEY_BACKSPACE:
+		_apply_key_capture("NONE")
+		return
+	var key_text := _godot_key_to_binding_text(kev)
+	if key_text.is_empty():
+		_keys_error = "That key is not supported by OpenBFMEKeys.ini."
+		_capturing_action = ""
+		_hotkeys.clear()
+		_show_tab("Controls")
+		return
+	_apply_key_capture(key_text)
+
+
+func _apply_key_capture(key_text: String) -> void:
+	var action := _capturing_action
+	_capturing_action = ""
+	if shell == null or not shell.has_method("validate_key_binding"):
+		_keys_error = "Key binding validation is not available."
+		_hotkeys.clear()
+		_show_tab("Controls")
+		return
+	var vr: Dictionary = shell.validate_key_binding(action, key_text, _keys_pending)
+	if not vr.get("ok", false):
+		_keys_error = str(vr.get("error", "Invalid key binding"))
+		_hotkeys.clear()
+		_show_tab("Controls")
+		return
+	_keys_error = ""
+	_keys_pending[action] = String(vr.key)
+	for i in _keys_rows.size():
+		if String(_keys_rows[i].action) == action:
+			_keys_rows[i] = {
+				"action": String(vr.action),
+				"label": String(vr.label),
+				"key": String(vr.key),
+				"display": String(vr.display),
+				"default": String(vr.default),
+				"changed": bool(vr.changed),
+			}
+			break
+	_hotkeys.clear()
+	_show_tab("Controls")
+
+
+static func _godot_key_to_binding_text(kev: InputEventKey) -> String:
+	var code: int = kev.physical_keycode if kev.physical_keycode != KEY_NONE else kev.keycode
+	var name := _godot_keycode_name(code)
+	if name.is_empty():
+		return ""
+	var prefix := ""
+	if kev.ctrl_pressed:
+		prefix += "CTRL+"
+	if kev.shift_pressed:
+		prefix += "SHIFT+"
+	if kev.alt_pressed:
+		prefix += "ALT+"
+	return prefix + name
+
+
+static func _godot_keycode_name(code: int) -> String:
+	if code >= KEY_A and code <= KEY_Z:
+		return "KEY_" + char(code)
+	if code >= KEY_0 and code <= KEY_9:
+		return "KEY_" + char(code)
+	if code >= KEY_F1 and code <= KEY_F12:
+		return "KEY_F%d" % (code - KEY_F1 + 1)
+	if code >= KEY_KP_0 and code <= KEY_KP_9:
+		return "KEY_KP%d" % (code - KEY_KP_0)
+	match code:
+		KEY_UP: return "KEY_UP"
+		KEY_DOWN: return "KEY_DOWN"
+		KEY_LEFT: return "KEY_LEFT"
+		KEY_RIGHT: return "KEY_RIGHT"
+		KEY_TAB: return "KEY_TAB"
+		KEY_PAUSE: return "KEY_PAUSE"
+		KEY_SPACE: return "KEY_SPACE"
+		KEY_ENTER: return "KEY_ENTER"
+		KEY_HOME: return "KEY_HOME"
+		KEY_END: return "KEY_END"
+		KEY_PAGEUP: return "KEY_PGUP"
+		KEY_PAGEDOWN: return "KEY_PGDN"
+		KEY_INSERT: return "KEY_INS"
+		KEY_DELETE: return "KEY_DEL"
+		KEY_MINUS: return "KEY_MINUS"
+		KEY_EQUAL: return "KEY_EQUAL"
+		KEY_BRACKETLEFT: return "KEY_LBRACKET"
+		KEY_BRACKETRIGHT: return "KEY_RBRACKET"
+		KEY_SEMICOLON: return "KEY_SEMICOLON"
+		KEY_APOSTROPHE: return "KEY_APOSTROPHE"
+		KEY_QUOTELEFT: return "KEY_TICK"
+		KEY_BACKSLASH: return "KEY_BACKSLASH"
+		KEY_COMMA: return "KEY_COMMA"
+		KEY_PERIOD: return "KEY_PERIOD"
+		KEY_SLASH: return "KEY_SLASH"
+		KEY_KP_DIVIDE: return "KEY_KPSLASH"
+		_: return ""
 
 
 func hotkey_count() -> int:

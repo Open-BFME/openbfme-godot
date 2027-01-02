@@ -1,4 +1,4 @@
-# Key bindings (KEYBIND-1 to KEYBIND-3, issue #259)
+# Key bindings (KEYBIND-1 to KEYBIND-5, issue #259)
 
 Most keyboard commands come from the games' `CommandMap.ini` files. A few keys
 were read directly by OpenBFME's code instead. KEYBIND-1 gives those keys
@@ -50,7 +50,10 @@ The OpenBFME screen's Controls tab lists every action under the
 `CommandMap.ini` hot keys, with its key as the game will use it (the file
 checked against the same `CommandMap.ini`). A moved key shows its default.
 When the file has lines the game does not use, the tab counts them and the
-log names each one. The tab is read only: the keys are moved in the file.
+log names each one. Double-clicking an OpenBFME key enters key capture
+(Esc cancels, Backspace clears to `NONE`), validates the candidate against
+`CommandMap.ini` and the other OpenBFME actions, and saves `OpenBFMEKeys.ini`
+on ACCEPT (CANCEL restores the opening bindings, RESET TO DEFAULTS resets them).
 
 ## Refused lines
 
@@ -75,10 +78,7 @@ had. A line is refused when:
 - The ping wheel's key (`Options.ini` `OpenBFMEPingKey`).
 - A check against the command buttons' hotkeys, which change with the
   selection.
-- Editing the bindings in the Options screen's Controls tab (it lists them).
-- The Controls tab reads the file at its default place only, not a
-  `key_bindings_path` a test gives the HUD.
 
 The code is `engine/src/GameClient/KeyBindings.h`; the tests are
-`engine/tests/test_keybind1.cpp`, `engine/tests/test_keybind2.cpp` and
-`engine/tests/test_keybind3.cpp`.
+`engine/tests/test_keybind1.cpp`, `engine/tests/test_keybind2.cpp`,
+`engine/tests/test_keybind3.cpp` and `engine/tests/test_keybind5.cpp`.
