@@ -36,6 +36,7 @@
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/ExitInterface.h"
+#include "GameLogic/Module/ModuleEditionRules.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/ObjectFilter.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -1126,14 +1127,15 @@ bool AutoHealBehavior::eligible(Object &target) const
 		const UnsignedInt now = target.logic().getFrame();
 		UnsignedInt last = 0xFFFFFFFFu;
 		bool known = false;
-		if (const auto *horde = dynamic_cast<const HordeContain *>(healer->getContain()))
+		const auto *horde = dynamic_cast<const HordeContain *>(healer->getContain());
+		if (horde && ModuleEditionRules::healerHordeCountsHitsOnItsMen(healer->logic().edition()))
 		{
 			last = horde->lastMemberDamageFrame(); // RW 0x86EB60, horde interface slot 0x26C
 			known = true;
 		}
 		else if (const ActiveBody *b = dynamic_cast<const ActiveBody *>(healer->getBodyModule()))
 		{
-			last = b->lastDamageFrame(); // body vslot 0x44 (-1 = never)
+			last = b->lastDamageFrame(); // body vslot 0x44, BFME2 0x40 (-1 = never)
 			known = true;
 		}
 		// RW 0x8555A2 .. 0x8555D8: a last damage frame at or after now skips the test; else a damage within LOGICFRAMES_PER_SECOND frames (last + 5 > now) is an attack
