@@ -912,7 +912,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 			specColor = Color(vm.Specular.R / 255.0f, vm.Specular.G / 255.0f, vm.Specular.B / 255.0f, 1.0f);
 			shininess = vm.Shininess;
 		}
-		if (key.ConvertedFx && st.PriGradient == W3D_GRADIENT_DISABLE)
+		if (key.ConvertedFx && st.PriGradient == W3D_GRADIENT_DISABLE && !BuffPass) // a buff keeps its vertex material's emissive (RW 0x4D1B9A)
 		{
 			// MeshMatDescFXShaderConversion.cpp:286-327 / RW 0x599865-0x599a62: useMaterialColors = Get_Lighting() && primary gradient != 0, so an unlit surface
 			// hands DefaultW3D.fx ColorAmbient / ColorDiffuse / ColorSpecular as the record's zero vector (the record constructor RW 0x550B8C clears it), ColorEmissive
@@ -1028,6 +1028,15 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 		specColor = Color(0, 0, 0, 1);
 	}
 
+	const bool buff = BuffPass != 0 && surf.Kind == MATERIAL_CLASSIC;
+	if (buff)
+	{
+		// RW 0x4D1B9A .. 0x4D2013: the buff buffer's vertices carry the emissive only, unlit
+		W3D_Apply_Buff_Pass(key, BuffPass);
+		diffuse = Color(0, 0, 0, 1);
+		ambientMat = Color(0, 0, 0, 1);
+		specColor = Color(0, 0, 0, 1);
+	}
 	key.ParticleMaterial = ParticleMaterial && surf.Kind == MATERIAL_CLASSIC;
 
 	// stop S-5015: the ModelConditionState's `Texture = A B` pairs of the model being built (the SNOW state's KBHall.tga -> KBHall_snow.tga of 159 faction
@@ -1071,7 +1080,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 
 	// house colour (S-119): the stage 0 texture's housecolor.ini texture
 	Ref<Texture2D> hcTex;
-	if (HouseColors && surf.Kind == MATERIAL_CLASSIC && key.Tex[0])
+	if (HouseColors && surf.Kind == MATERIAL_CLASSIC && key.Tex[0] && !buff)
 	{
 		if (const std::string *hc = HouseColors->Find(tex[0]))
 		{

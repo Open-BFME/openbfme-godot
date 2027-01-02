@@ -21,6 +21,7 @@
 #include "GameLogic/AttributeModifiers.h"
 #include "GameLogic/Object/AttributeModifierPool.h"
 #include "GameLogic/Object/Object.h"
+#include "Libraries/WWVegas/WW3D2/meshrender.h"
 
 #include <map>
 #include <memory>
@@ -219,12 +220,12 @@ TEST_CASE("SPELL-4: a buff's model is counted by its meshes; one that does not l
 	fs.Add("art\\w3d\\sb\\sbnone.w3d", hlodChunk("SBNONE", "SBNONE", {}));
 	WW3DAssetManager assets(fs);
 	std::string error;
-	CHECK(LiveFX::buffMeshCount(assets, "SBTWO", &error) == 2u);
+	CHECK(LiveFX::buffMeshCount(assets, "SBTWO", error) == 2u);
 	CHECK(error.empty());
-	CHECK(LiveFX::buffMeshCount(assets, "SBNONE", &error) == 0u);
+	CHECK(LiveFX::buffMeshCount(assets, "SBNONE", error) == 0u);
 	CHECK(error == "its model SBNONE has no mesh");
 	error.clear();
-	CHECK(LiveFX::buffMeshCount(assets, "SBGONE", &error) == 0u);
+	CHECK(LiveFX::buffMeshCount(assets, "SBGONE", error) == 0u);
 	CHECK(error.rfind("its model SBGONE does not load: ", 0) == 0u);
 }
 
@@ -428,6 +429,72 @@ void checkExpiry(BuffWorld &w, const std::set<ObjectID> &ids, unsigned expire, s
 	FAIL("the buffs never went");
 }
 } // namespace
+
+TEST_CASE("SPELL-4 retail: the 22 buff templates' W3DBuffDraw: the model, its meshes and PreDraw (only the Leadership glows are drawn first)")
+{
+	if (!hudtest::haveWorld("spell4 buff templates"))
+	{
+		return;
+	}
+	hudtest::SharedWorld &s = hudtest::shared();
+	BuffWorld w(s, "FactionMen", "MenFortressCitadel", {});
+	struct Want
+	{
+		const char *thing, *model;
+		unsigned meshes;
+		bool preDraw;
+	};
+	std::vector<Want> all = { { "HealingBuff", "EXHealbuff", 1u, false }, { "HealingBuffBig", "EXHealbiggest", 1u, false }, { "CripplingStrikeBuff", "EXCripple", 3u, false },
+		{ "DominateBuff", "EXDominate", 3u, false }, { "DeBuff", "EXDebuff", 1u, false }, { "PositiveAtkBuff", "EXPosBuff", 1u, false },
+		{ "PoisonBuff", "EXPoisonBuff", 1u, false }, { "IceStunBuff", "EXIceStun", 2u, false } };
+	for (const char *leader : { "InfantryLvl1", "InfantryLvl2", "InfantryLvl3", "OrcLvl1", "OrcLvl2", "OrcLvl3", "CavalryLvl1", "CavalryLvl2", "CavalryLvl3", "TrollLvl1",
+			 "TrollLvl2", "TrollLvl3", "Cavalry", "Troll" })
+	{
+		all.push_back({ leader, "EXLeaderbuff", 1u, true });
+	}
+	REQUIRE(all.size() == 22u);
+	FXDummyObject unit;
+	for (const Want &want : all)
+	{
+		const std::string thing = want.preDraw ? std::string("LeadershipBuff") + want.thing : want.thing;
+		CAPTURE(thing);
+		++unit.id;
+		REQUIRE(w.fx.turnOnBuff(unit, 1, thing, 10));
+		auto it = w.fx.buffs().buffs().find(std::make_pair((ObjectID)unit.id, 1));
+		REQUIRE(it != w.fx.buffs().buffs().end());
+		CHECK(it->second.model == want.model);
+		CHECK(it->second.meshCount == want.meshes);
+		CHECK(it->second.preDraw == want.preDraw);
+		// plain meshes all: W3D_Apply_Buff_Pass's vertex path (pivot translation only) is the one that draws them
+		const RenderObjPrototype *proto = w.rig.game->assets().Create_Render_Obj(want.model, nullptr);
+		REQUIRE(proto);
+		for (const RenderSubObject &sub : proto->SubObjects)
+		{
+			if (sub.Mesh)
+			{
+				CHECK((sub.Mesh->Header.Attributes & W3D_MESH_FLAG_GEOMETRY_TYPE_MASK) == (unsigned)W3D_MESH_FLAG_GEOMETRY_TYPE_NORMAL);
+				// and every surface takes the buff pass: an FX shader material would keep its own look (S-4642)
+				MeshRenderData render;
+				std::string error;
+				REQUIRE_MESSAGE(Build_Mesh_Render_Data(*sub.Mesh, render, &error), error);
+				CHECK_FALSE(render.Surfaces.empty());
+				for (const MeshDrawSurface &surface : render.Surfaces)
+				{
+					CHECK(surface.Kind == MATERIAL_CLASSIC);
+				}
+			}
+		}
+	}
+	CHECK(w.fx.buffErrors().empty());
+	// the load's list (GameWorld::prewarm_match_models): each model an FXList can put on a unit, once, with its pass
+	const std::vector<std::pair<std::string, bool>> listed = w.fx.buffModels();
+	std::string names;
+	for (const auto &[model, preDraw] : listed)
+	{
+		names += model + (preDraw ? "+pre " : " ");
+	}
+	CHECK(names == "EXCripple EXDebuff EXDominate EXHealbiggest EXHealbuff EXIceStun EXLeaderbuff+pre EXPoisonBuff EXPosBuff ");
+}
 
 TEST_CASE("SPELL-4 retail: a unit that dies fades its buff out (RW 0x68D950, LiveFX::updateBuffOwners), a living one keeps its own")
 {
