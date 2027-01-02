@@ -35,6 +35,7 @@
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/transform3d.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/vector4.hpp>
 
 #include <algorithm>
@@ -221,6 +222,18 @@ void EnhancedGraphicsHost::applyEnhancedShaders(bool enabled)
 	Ref<Shader> terrainEnh = rl->load("res://shaders/terrain_enhanced.gdshader");
 	Ref<Shader> roadEnh = rl->load("res://shaders/road_enhanced.gdshader");
 	Ref<Shader> waterEnh = rl->load("res://shaders/water_enhanced.gdshader");
+	if (terrainEnh.is_null())
+	{
+		UtilityFunctions::push_error("EnhancedGraphicsHost: failed to load res://shaders/terrain_enhanced.gdshader");
+	}
+	if (roadEnh.is_null())
+	{
+		UtilityFunctions::push_error("EnhancedGraphicsHost: failed to load res://shaders/road_enhanced.gdshader");
+	}
+	if (waterEnh.is_null())
+	{
+		UtilityFunctions::push_error("EnhancedGraphicsHost: failed to load res://shaders/water_enhanced.gdshader");
+	}
 
 	std::unordered_set<uint64_t> seen;
 	auto trySwap = [&](const Ref<Material> &baseMat) {
@@ -1460,6 +1473,7 @@ void EnhancedGraphicsHost::clear_foliage()
 	m_foliageTuftCount = 0;
 	m_rockCount = 0;
 	m_foliageBuilt = false;
+	m_foliageError.clear();
 }
 
 void EnhancedGraphicsHost::rebuild_foliage(Node3D *terrain_root)
@@ -1474,19 +1488,61 @@ void EnhancedGraphicsHost::rebuild_foliage(Node3D *terrain_root)
 	{
 		return;
 	}
+	auto failFoliage = [&](const char *reason) {
+		m_foliageError = reason;
+		m_foliageBuilt = true; // Stop update_frame() from retrying a broken foliage setup every frame.
+		UtilityFunctions::push_error(String("EnhancedGraphicsHost::rebuild_foliage: ") + String(reason));
+	};
+
+	// Load shared grass & rock shaders first so missing shaders fail fast with a named error before
+	// decompressing the terrain atlas or scanning roads and water.
+	ResourceLoader *rl = ResourceLoader::get_singleton();
+	if (!rl)
+	{
+		failFoliage("ResourceLoader singleton unavailable");
+		return;
+	}
+	if (m_grassMaterial.is_null())
+	{
+		Ref<Shader> sh = rl->load("res://shaders/enhanced_grass.gdshader");
+		if (sh.is_null())
+		{
+			failFoliage("failed to load res://shaders/enhanced_grass.gdshader");
+			return;
+		}
+		m_grassMaterial.instantiate();
+		m_grassMaterial->set_shader(sh);
+	}
+	if (m_rockMaterial.is_null())
+	{
+		Ref<Shader> rsh = rl->load("res://shaders/enhanced_rock.gdshader");
+		if (rsh.is_null())
+		{
+			UtilityFunctions::push_error("EnhancedGraphicsHost::rebuild_foliage: failed to load res://shaders/enhanced_rock.gdshader");
+		}
+		else
+		{
+			m_rockMaterial.instantiate();
+			m_rockMaterial->set_shader(rsh);
+		}
+	}
+
 	Ref<ShaderMaterial> terrainMat = firstChunk->get_mesh()->surface_get_material(0);
 	if (terrainMat.is_null())
 	{
+		failFoliage("terrain chunk surface 0 has no ShaderMaterial");
 		return;
 	}
 	Ref<Texture2D> baseAtlasTex = terrainMat->get_shader_parameter("base_atlas");
 	if (baseAtlasTex.is_null())
 	{
+		failFoliage("terrain ShaderMaterial has no base_atlas texture");
 		return;
 	}
 	Ref<Image> atlasImg = baseAtlasTex->get_image();
 	if (atlasImg.is_null() || atlasImg->is_empty())
 	{
+		failFoliage("terrain base_atlas image is empty");
 		return;
 	}
 	if (atlasImg->is_compressed())
@@ -1494,6 +1550,7 @@ void EnhancedGraphicsHost::rebuild_foliage(Node3D *terrain_root)
 		atlasImg = atlasImg->duplicate();
 		if (atlasImg->decompress() != OK)
 		{
+			failFoliage("failed to decompress terrain base_atlas");
 			return;
 		}
 	}
@@ -1508,6 +1565,7 @@ void EnhancedGraphicsHost::rebuild_foliage(Node3D *terrain_root)
 	const uint8_t *atlasPtr = atlasBytes.ptr();
 	if ((size_t)atlasBytes.size() < (size_t)aw * (size_t)ah * 4u)
 	{
+		failFoliage("terrain base_atlas RGBA8 buffer smaller than expected dimensions");
 		return;
 	}
 
@@ -1566,29 +1624,9 @@ void EnhancedGraphicsHost::rebuild_foliage(Node3D *terrain_root)
 		}
 	}
 
-	// Load shared grass & rock shaders/materials.
-	if (m_grassMaterial.is_null())
-	{
-		Ref<Shader> sh = ResourceLoader::get_singleton()->load("res://shaders/enhanced_grass.gdshader");
-		if (sh.is_null())
-		{
-			return;
-		}
-		m_grassMaterial.instantiate();
-		m_grassMaterial->set_shader(sh);
-	}
 	Ref<ArrayMesh> clumpMesh = buildGrassClumpMesh();
 	clumpMesh->surface_set_material(0, m_grassMaterial);
 
-	if (m_rockMaterial.is_null())
-	{
-		Ref<Shader> rsh = ResourceLoader::get_singleton()->load("res://shaders/enhanced_rock.gdshader");
-		if (rsh.is_valid())
-		{
-			m_rockMaterial.instantiate();
-			m_rockMaterial->set_shader(rsh);
-		}
-	}
 	Ref<ArrayMesh> rockMesh = buildRockMesh();
 	if (m_rockMaterial.is_valid())
 	{
@@ -2049,6 +2087,7 @@ Dictionary EnhancedGraphicsHost::get_stats() const
 	d["detail_atlas_ms"] = m_detailAtlasMs;
 	d["shader_swap_ms"] = m_shaderSwapMs;
 	d["foliage_build_ms"] = m_foliageBuildMs;
+	d["foliage_error"] = String(m_foliageError.c_str());
 	return d;
 }
 

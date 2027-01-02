@@ -28,6 +28,7 @@
 #include <godot_cpp/variant/vector3.hpp>
 
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -179,6 +180,7 @@ private:
 	int m_foliageTuftCount = 0;
 	int m_rockCount = 0;
 	bool m_foliageBuilt = false;
+	std::string m_foliageError;
 	double m_detailAtlasMs = 0.0;
 	double m_shaderSwapMs = 0.0;
 	double m_foliageBuildMs = 0.0;

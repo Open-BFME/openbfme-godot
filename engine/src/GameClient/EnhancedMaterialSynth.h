@@ -60,6 +60,11 @@ struct DetailAtlasLayer
 // Deterministic 64-bit FNV-1a content hash of source RGBA pixels + synthesis options (for disk cache keys).
 uint64_t computeContentHash(const uint8_t *rgba, uint32_t width, uint32_t height, const SynthOptions &opt);
 
+// Full-buffer 64-bit content hash over every byte of source texture data (zero stride skipping),
+// so any single-byte edit in an archive texture, paired alpha PNG, or asset-pack file invalidates
+// the persistent disk PBR cache without needing a GPU-to-CPU readback on warm hits.
+uint64_t computeSourceBytesHash(const uint8_t *data, size_t nBytes, uint32_t width, uint32_t height, uint32_t formatTag, uint32_t reduction);
+
 // Synthesize multi-scale tangent normals, integrated height, cavity AO, per-texel roughness/metallic/
 // material-class maps, and optional 2x edge-directed upscaled diffuse from a single legacy RGBA8 texture.
 // Wraps seamlessly modulo (width, height) so tiled walls and floors have zero edge seams.

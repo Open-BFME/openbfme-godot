@@ -223,6 +223,25 @@ TEST_CASE("enhanced graphics: EnhancedMaterialSynth synthesizes masonry height, 
 		CHECK(a.rgba.size() == 64u * 64u * 4u);
 		CHECK(a.rgba == b.rgba);
 	}
+
+	// Full-buffer source hash inspects every byte (even past 64 KiB and in trailing non-multiple-of-8 bytes),
+	// so small single-byte edits to large modded/pack textures never collide in the persistent disk cache.
+	std::vector<uint8_t> largeTex(98309u, 0x5Au);
+	const uint64_t baseHash = computeSourceBytesHash(largeTex.data(), largeTex.size(), 512u, 512u, 1u, 0u);
+	CHECK(baseHash != 0ull);
+	CHECK(baseHash == computeSourceBytesHash(largeTex.data(), largeTex.size(), 512u, 512u, 1u, 0u));
+
+	// Flip a single byte past 64 KiB that stride sampling used to skip.
+	largeTex[70003u] ^= 0x01u;
+	const uint64_t midEditHash = computeSourceBytesHash(largeTex.data(), largeTex.size(), 512u, 512u, 1u, 0u);
+	CHECK(midEditHash != baseHash);
+
+	// Restore and flip the final tail byte.
+	largeTex[70003u] ^= 0x01u;
+	largeTex.back() ^= 0x80u;
+	const uint64_t tailEditHash = computeSourceBytesHash(largeTex.data(), largeTex.size(), 512u, 512u, 1u, 0u);
+	CHECK(tailEditHash != baseHash);
+	CHECK(tailEditHash != midEditHash);
 }
 
 TEST_CASE("enhanced graphics: all modified and new shaders fit Intel Arc DG2's 29-varying limit")

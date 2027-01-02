@@ -525,14 +525,13 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 			Ref<ImageTexture> tex = ImageTexture::create_from_image(image);
 			if (tex.is_valid())
 			{
-				uint64_t sh = 14695981039346656037ull;
-				for (char ch : cacheKey)
-				{
-					sh ^= (uint8_t)ch;
-					sh *= 1099511628211ull;
-				}
-				sh ^= (uint64_t)image->get_width() * 2654435761ull;
-				sh ^= (uint64_t)image->get_height() * 2246822519ull;
+				// Hash full decoded image bytes (never just the disk path) so replacing an asset-pack file
+				// in place with different pixels always invalidates the persistent disk PBR cache.
+				const PackedByteArray imgData = image->get_data();
+				const uint64_t sh = EnhancedMaterialSynth::computeSourceBytesHash(
+					imgData.ptr(), (size_t)imgData.size(),
+					(uint32_t)image->get_width(), (uint32_t)image->get_height(),
+					0x5041434Bu ^ (uint32_t)image->get_format(), (uint32_t)reduction);
 				LocalSourceHashes[(uint64_t)tex->get_instance_id()] = sh;
 			}
 			Textures[cacheKey] = tex;
@@ -596,15 +595,15 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 	Ref<Image> image;
 	image.instantiate();
 	Error err;
+	bool pairedJpg = false;
 	if (isPng)
 		err = image->load_png_from_buffer(buffer);
 	else if (res.Path.size() >= 4 && res.Path.substr(res.Path.size() - 4) == ".jpg")
 	{
 		AptArchiveFileSource source(Fs);
-		bool paired = false;
-		image = loadPackedTexture(source, res.Path.substr(0, res.Path.size() - 4), &paired, &buffer);
+		image = loadPackedTexture(source, res.Path.substr(0, res.Path.size() - 4), &pairedJpg, &buffer);
 		err = image.is_valid() ? OK : ERR_FILE_CORRUPT;
-		if (paired)
+		if (pairedJpg)
 		{
 			const std::string note = "[S-1482] model texture " + res.Path + ": packed PNG colour multiplication and alpha replacement are inferred; the loader merge was not read";
 			PackedTextureNotes[cacheKey] = note;
@@ -630,23 +629,24 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 	textureTime.finish();
 	if (tex.is_valid())
 	{
-		// Fast FNV-1a hash over compressed archive bytes (computed before GPU upload) so Enhanced PBR
-		// warm-cache lookups skip GPU-to-CPU ImageTexture::get_image() readbacks and DXT decompression!
-		uint64_t sh = 14695981039346656037ull;
-		const uint64_t meta = ((uint64_t)(uint32_t)image->get_width() << 32) | (uint64_t)(uint32_t)image->get_height();
-		sh ^= meta;
-		sh *= 1099511628211ull;
-		sh ^= (uint64_t)reduction;
-		sh *= 1099511628211ull;
-		const size_t nBytes = bytes.size();
-		const size_t stride = nBytes > 65536u ? (nBytes / 16384u) : 1u;
-		for (size_t bi = 0; bi < nBytes; bi += stride)
+		// Hash every byte of the source texture before GPU upload (full decoded bytes for paired JPG+PNG
+		// so companion PNG edits invalidate the cache; full raw archive bytes for DDS/TGA/PNG/JPG).
+		uint64_t sh = 0;
+		if (pairedJpg)
 		{
-			sh ^= (uint64_t)bytes[bi];
-			sh *= 1099511628211ull;
+			const PackedByteArray imgData = image->get_data();
+			sh = EnhancedMaterialSynth::computeSourceBytesHash(
+				imgData.ptr(), (size_t)imgData.size(),
+				(uint32_t)image->get_width(), (uint32_t)image->get_height(),
+				0x50414952u ^ (uint32_t)image->get_format(), (uint32_t)reduction);
 		}
-		sh ^= (uint64_t)nBytes;
-		sh *= 1099511628211ull;
+		else
+		{
+			sh = EnhancedMaterialSynth::computeSourceBytesHash(
+				bytes.data(), bytes.size(),
+				(uint32_t)image->get_width(), (uint32_t)image->get_height(),
+				(res.IsDDS ? 1u : (isPng ? 2u : 3u)), (uint32_t)reduction);
+		}
 		const uint64_t tid = (uint64_t)tex->get_instance_id();
 		LocalSourceHashes[tid] = sh;
 		if (SharedTextures)
@@ -1298,25 +1298,26 @@ void W3DMaterialFactory::Apply_Enhanced_Pbr_Maps(const Ref<ShaderMaterial> &mat,
 
 	auto buildCachePath = [](uint64_t h) -> std::string {
 		static bool s_cacheDirReady = false;
-		static String s_cacheDir;
+		static std::string s_cacheDirUtf8;
 		if (!s_cacheDirReady)
 		{
 			if (OS *os = OS::get_singleton())
 			{
-				s_cacheDir = os->get_user_data_dir() + String("/enhanced_pbr_cache/v3");
-				DirAccess::make_dir_recursive_absolute(s_cacheDir);
-				s_cacheDirReady = true;
+				const String cacheDir = os->get_user_data_dir() + String("/enhanced_pbr_cache/v4");
+				DirAccess::make_dir_recursive_absolute(cacheDir);
+				const CharString utf8 = cacheDir.utf8();
+				s_cacheDirUtf8.assign(utf8.get_data(), (size_t)utf8.length());
+				s_cacheDirReady = !s_cacheDirUtf8.empty();
 			}
 		}
-		if (!s_cacheDirReady || s_cacheDir.is_empty())
+		if (!s_cacheDirReady || s_cacheDirUtf8.empty())
 		{
 			return std::string();
 		}
-		const CharString utf8 = (s_cacheDir + String("/") + String(EnhancedMaterialSynth::cacheFileName(h).c_str())).utf8();
-		return std::string(utf8.get_data(), (size_t)utf8.length());
+		return s_cacheDirUtf8 + "/" + EnhancedMaterialSynth::cacheFileName(h);
 	};
 
-	// Level 2 (zero GPU readback on warm disk cache!): look up precomputed archive-byte hash first.
+	// Level 2 (zero GPU readback on warm disk cache!): look up precomputed full-byte source hash first.
 	uint64_t fastHash = 0;
 	if (auto sit = LocalSourceHashes.find(texId); sit != LocalSourceHashes.end())
 	{
@@ -1333,7 +1334,7 @@ void W3DMaterialFactory::Apply_Enhanced_Pbr_Maps(const Ref<ShaderMaterial> &mat,
 	uint64_t diskHash = 0;
 	if (fastHash != 0)
 	{
-		diskHash = fastHash ^ (optFlags * 0x9E3779B97F4A7C15ull) ^ 0x4F42504D00000003ull;
+		diskHash = fastHash ^ (optFlags * 0x9E3779B97F4A7C15ull) ^ 0x4F42504D00000004ull;
 		if (auto ramIt = EnhancedPbrCache.find(diskHash); ramIt != EnhancedPbrCache.end())
 		{
 			EnhancedPbrByTexKey[texCacheKey] = ramIt->second;

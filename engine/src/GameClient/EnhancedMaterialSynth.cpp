@@ -13,7 +13,7 @@ namespace
 {
 
 constexpr char kCacheMagic[4] = { 'O', 'B', 'P', 'M' };
-constexpr uint32_t kCacheVersion = 3u;
+constexpr uint32_t kCacheVersion = 4u;
 constexpr uint32_t kMaxSynthDim = 256u;
 
 inline float clamp01(float v)
@@ -328,6 +328,40 @@ uint64_t computeContentHash(const uint8_t *rgba, uint32_t width, uint32_t height
 		}
 	}
 	return h;
+}
+
+uint64_t computeSourceBytesHash(const uint8_t *data, size_t nBytes, uint32_t width, uint32_t height, uint32_t formatTag, uint32_t reduction)
+{
+	auto mix64 = [](uint64_t h, uint64_t x) -> uint64_t {
+		h ^= x;
+		h *= 1099511628211ull;
+		h ^= h >> 33;
+		return h;
+	};
+	uint64_t h = 14695981039346656037ull;
+	h = mix64(h, ((uint64_t)width << 32) | (uint64_t)height);
+	h = mix64(h, ((uint64_t)formatTag << 32) | (uint64_t)reduction);
+	h = mix64(h, (uint64_t)nBytes);
+	if (data && nBytes > 0)
+	{
+		size_t i = 0;
+		for (; i + 8u <= nBytes; i += 8u)
+		{
+			uint64_t w = 0;
+			std::memcpy(&w, data + i, 8u);
+			h = mix64(h, w);
+		}
+		if (i < nBytes)
+		{
+			uint64_t tail = 0;
+			for (size_t k = 0; i + k < nBytes; ++k)
+			{
+				tail |= (uint64_t)data[i + k] << (k * 8u);
+			}
+			h = mix64(h, tail ^ 0xFF00000000000000ull);
+		}
+	}
+	return h == 0 ? 1ull : h;
 }
 
 SynthesizedPbrMaps synthesizeMaterialMaps(
