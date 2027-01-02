@@ -227,6 +227,14 @@ protected:
 		(void)slot;
 		return true;
 	}
+	// BFME1's setup movie has no Kick button: the host of a network game removes a player by giving the slot another state (BFME1 1.03 0x00517B60). May this
+	// player do that now, and the removal itself (the slot is open afterwards)
+	virtual bool mayReplacePlayer(int slot) const
+	{
+		(void)slot;
+		return false;
+	}
+	virtual void replacePlayer(int slot, SlotState state) { (void)slot; (void)state; }
 	// MpGameSetup::OnReadyPress / OnKickPlayer and AptMpChat::Send (the skirmish lobby has no use for them: reported)
 	// lane CAH-1: the owner's applySlotHero (BFME2 MpGameSetup owner vslot 6 after 0x43DD34): the skirmish lobby stores the record on the slot; the LAN
 	// lobby asks the host (LANAPI::requestSlotCreateAHero). `hero` null: no hero
@@ -268,6 +276,9 @@ protected:
 	// INFERENCE [S-4551]: retail's chat helper fills it with the chat's recipients (the room's players; its fill, RW 0x9BECCB's source, was not read)
 	// and sends a line only to the ones selected; here it lists who is in the room and every line goes to everyone
 	void refreshChatPlayers();
+	void initChatGadget(const std::string &name, GameWindow *window); ///< one of the chat's gadgets: "Chat", "ChatPlayers", "ChatEntry"
+	void sendChat();                                                  ///< the entry's text goes to onChatSend
+	std::u16string playerNoMapLine(const std::u16string &player, const std::string &mapName) const; ///< BFME1 1.03 0x00527930: GUI:PlayerNoMap
 	/// The names of the ChatPlayers list while this screen is in no game (issue #762: the LAN lobby's players); false: the setup's human slots
 	virtual bool lobbyChatPlayers(std::vector<UnicodeString> &) const { return false; }
 	/// The game the map panel shows (its map, the start spots' labels): the setup's own; null: none, the panel is empty
@@ -329,8 +340,6 @@ private:
 	void initSkirmishGadget(const std::string &name, GameWindow *window);
 	void initMpGameSetupGadget(const std::string &name, GameWindow *window);
 	void initMapPreviewGadget(const std::string &name, GameWindow *window);
-	void initChatGadget(const std::string &name, GameWindow *window);
-	void sendChat();
 	// ---- lobby ----
 	void populateSlotGadget(int slot, Leaf leaf, GameWindow *combo);
 	void fillHeroCombo(int slot, GameWindow *combo); ///< lane CAH-1, RW 0x842C93
@@ -500,7 +509,8 @@ private:
 		}
 		return a;
 	}
-	std::array<int, MAX_SLOTS> m_playerComboKind = filledSlots(-1); // lane MP-2: 1 the name entry, 0 the slot states
+	std::vector<SkirmishComboEntry> playerComboEntries(int slot) const; // the Player combo's entries: a player's name alone, or the slot states
+	std::array<int, MAX_SLOTS> m_playerComboKind = filledSlots(-1); // lane MP-2: 1 the name entry, 2 the name over the slot states (mayReplacePlayer), 0 the slot states
 	std::array<int, MAX_SLOTS> m_slotHero = filledSlots(-1);        // lane CAH-1: GameSlot + 0x5C
 	bool m_heroStopReported = false;
 	// lane RULES-1: AptMpGameRules + 0x64 / + 0x70 (the combo and check widgets by row), + 0x7C (the widget of each rule), + 0x88 (input gate), + 0x89

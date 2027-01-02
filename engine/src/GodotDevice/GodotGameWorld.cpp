@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0.
 // See GodotDevice/GodotGameWorld.h.
 
+#include "Common/BfmeGame.h"
 #include "Common/GameEdition.h"
 #include "GodotDevice/GodotLoadProfile.h"
 #include "Common/ModEngineFeatures.h"
@@ -8096,6 +8097,10 @@ Dictionary GameWorld::gameRecordBase(GameLogic &logic, const std::vector<int> &s
 	r["players"] = list;
 	r["me"] = m_recordLocalSlot;
 	r["winner_team"] = split ? -1 : winner;
+	if (bfme1Mounted())
+	{
+		r["bfme1"] = true;
+	}
 	if (g.cheatModeOn())
 	{
 		r["cheat_mode"] = true; // lane CHEAT-1: kept, never counted nor reported (GameClient/GameRecords.h)

@@ -305,6 +305,14 @@ bool parse(const JsonValue &root, GameRecord &out, std::string *error)
 		}
 	}
 	r.winnerTeam = (int)winner;
+	if (const JsonValue *bfme1 = root.get("bfme1"); bfme1 && bfme1->type != JsonValue::NUL)
+	{
+		if (bfme1->type != JsonValue::BOOL)
+		{
+			return fail(error, "bfme1 is not true / false");
+		}
+		r.bfme1 = bfme1->boolean;
+	}
 	// lane CHEAT-1: "cheat_mode" (optional, absent: false; anything but true / false is refused)
 	if (const JsonValue *cheat = root.get("cheat_mode"); cheat && cheat->type != JsonValue::NUL)
 	{
@@ -335,6 +343,10 @@ std::string toJson(const GameRecord &r)
 	if (!r.replayHash.empty())
 	{
 		out += ",\"replay_hash\":" + q(r.replayHash);
+	}
+	if (r.bfme1)
+	{
+		out += ",\"bfme1\":true";
 	}
 	if (r.cheatMode)
 	{

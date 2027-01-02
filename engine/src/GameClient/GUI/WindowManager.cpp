@@ -816,7 +816,7 @@ bool WindowManager::setAptRootMember(int level, const std::string &name, const A
 	return true;
 }
 
-bool WindowManager::setAptVisible(int level, const std::string &path, bool visible, std::string *error)
+AptCharacterInst *WindowManager::aptPart(int level, const std::string &path, std::string *error)
 {
 	AptSpriteInst *root = levelRoot(level);
 	// "<path>#<depth>": the child placed at that depth of the clip at <path> (an unnamed child: a field frame drawn by a shape)
@@ -832,12 +832,18 @@ bool WindowManager::setAptVisible(int level, const std::string &path, bool visib
 			inst = child->depth() == depth ? child : inst;
 		}
 	}
+	if (!inst && error)
+	{
+		*error = root ? "path '" + path + "' does not resolve in _level" + std::to_string(level) : "no movie in _level" + std::to_string(level);
+	}
+	return inst;
+}
+
+bool WindowManager::setAptVisible(int level, const std::string &path, bool visible, std::string *error)
+{
+	AptCharacterInst *inst = aptPart(level, path, error);
 	if (!inst)
 	{
-		if (error)
-		{
-			*error = root ? "path '" + path + "' does not resolve in _level" + std::to_string(level) : "no movie in _level" + std::to_string(level);
-		}
 		return false;
 	}
 	inst->visible = visible;
@@ -854,25 +860,9 @@ bool WindowManager::hasAptPath(int level, const std::string &path)
 
 bool WindowManager::setAptMember(int level, const std::string &path, const std::string &name, const AptValue &value, std::string *error)
 {
-	AptSpriteInst *root = levelRoot(level);
-	const std::size_t hash = path.find('#');
-	AptCharacterInst *inst = root ? m_apt->resolvePath(root, path.substr(0, hash)) : nullptr;
-	if (inst && hash != std::string::npos)
-	{
-		const int depth = std::atoi(path.c_str() + hash + 1);
-		AptSpriteInst *sprite = inst->asSprite();
-		inst = nullptr;
-		for (AptCharacterInst *child : sprite ? sprite->children() : std::vector<AptCharacterInst *>())
-		{
-			inst = child->depth() == depth ? child : inst;
-		}
-	}
+	AptCharacterInst *inst = aptPart(level, path, error);
 	if (!inst)
 	{
-		if (error)
-		{
-			*error = root ? "path '" + path + "' does not resolve in _level" + std::to_string(level) : "no movie in _level" + std::to_string(level);
-		}
 		return false;
 	}
 	inst->setMember(name, value);
@@ -881,8 +871,7 @@ bool WindowManager::setAptMember(int level, const std::string &path, const std::
 
 bool WindowManager::setAptFieldText(int level, const std::string &path, const std::string &text, std::string *error)
 {
-	AptSpriteInst *root = levelRoot(level);
-	AptTextInst *field = root ? dynamic_cast<AptTextInst *>(m_apt->resolvePath(root, path)) : nullptr;
+	AptTextInst *field = dynamic_cast<AptTextInst *>(aptPart(level, path));
 	if (!field)
 	{
 		if (error)

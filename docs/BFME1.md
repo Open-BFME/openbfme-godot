@@ -7,7 +7,8 @@ both menus and gameplay, without mixing in BFME2 or RotWK data.
 
 BFME1 support is **frozen in maintenance-only experimental mode** (stop `S-5017`:
 RotWK's rules on BFME1 data) while active development focuses on BFME2 1.06 and
-RotWK 2.01 parity:
+RotWK 2.01 parity. The frozen version is the one with multiplayer: skirmish, LAN
+and online games through BFME1's own screens ([Multiplayer](#multiplayer)).
 
 - **Out of scope during the freeze:** new BFME1-specific simulation rules,
   BFME1 campaign work, or new BFME1-only UI features.
@@ -15,7 +16,9 @@ RotWK 2.01 parity:
   parsers, data tables, or startup paths must continue to check BFME1 data and
   must not regress BFME1 startup or break `test_bfme1_fields` /
   `test_bfme1_isolation` (a field BFME1 uses is handled or reported, never
-  rejected by accident).
+  rejected by accident). The same holds for its multiplayer screens:
+  `test_bfme1_multiplayer`, the `bfme1 multiplayer:*` cases and, with a BFME1
+  installation, `tools/net/bfme1_multiplayer.sh`.
 
 The main menu loads BFME1's mapped textures from `art/textures`, including
 JPEG colour with a companion PNG alpha mask. The backdrop and native
@@ -249,6 +252,38 @@ These are the places where BFME1's data or menus differ from RotWK's. Each one i
   with `PopUpControl("close")`, and it sends `Skirmish::PersonaAccept` / `PersonaCancel` / `PersonaRemove` /
   `PersonaOk`. The Start button is `bottomNav.StartGame`.
 
+## Multiplayer
+
+**Multiplayer** in the main menu leads to **Network** (LAN) and **Online**. Both use BFME1's own movies, and the networking,
+the lobby service and the relay of the other games ([ONLINE.md](ONLINE.md)). Players need the same archives: a game of
+another installation or another game of the series is refused, as between RotWK and BFME2.
+
+- **Network:** the lobby's list shows the host, the map and the players (retail's list has the host's name alone).
+  Create Game, Join Game, the chat and the setup page work as in the skirmish lobby.
+- **Online:** Log In takes a name. Custom Match lists the games, makes one (with a password, if wanted) and joins one; Quick
+  Match looks for an opponent. The home page (army last played, level, streaks, its film) and
+  the profile page count the online games this installation played, since GameSpy's statistics are gone: three points for a
+  game won, one for a game lost, and retail's thresholds for the ten levels (`0x004DAFA0`, `0x00628C8F`). Ladder ranks and the
+  community's percentages show `--`. The Chat page says that players chat in a game's room.
+- **No Ready box:** BFME1's setup page has none, and its host may start whenever it likes. OpenBFME's lobbies want every player's
+  consent to the game's current options, so a player who has the map gives it at once, again after every change. If a player
+  lacks the map, Play Game says so in the chat (`GUI:PlayerNoMap`), as retail does.
+- **No Kick button:** the host removes a player by choosing another state (Open, Closed, a computer player) in the slot's player box.
+
+How the movies differ from RotWK's (the addresses are BFME1 1.03's):
+
+| | BFME1 | RotWK |
+|---|---|---|
+| Main menu | `AptMainMenu::MultiplayerButtonPressed`; the engine answers with the movie's `StartMultiplayerNav()` (`0x0051DB30`) | the movie opens the page itself |
+| LAN lobby's commands (`0x00519F90`) | `AptLanLobby::CreateGame`, `JoinGameButtonPressed`, `StartGame`, `Cancel`, `Exit`, `Options`, `Chat::OnBttnEnterText` | `AptLanLobby::On...Bttn` |
+| LAN lobby's functions (`0x0051A5D0`) | `HostGame()`, `JoinGame()` | `DoCreateGame()`, `DoJoinGame()` |
+| Slot gadgets | `MpGameSetup::GadgetInit` | `MpGameSetup::InitGadgets` |
+| Online games page | `OnlineCustomMatch`; one function for all calls, `HandleGameCall(name, argument)` | `OnlineOpenPlay` with a function for each |
+| Message box | the root of `GuiFX.apt`: `ShowMessageBox(type, large)` (`0x00521C50`), records `APT:MessageBoxGeneric...`, commands `AptGuiFX::MessageBox...` (`0x00522E00`) | the clip `MessageBox`: `Show`, records and commands with the clip's path |
+
+Not ported: retail's hint about the Windows firewall before the first Multiplayer page, and the ping pictures beside the
+slots of a room. War of the Ring and tournaments have no page in BFME1's movies.
+
 ## Limits
 
 This is not yet a complete or retail-compatible BFME1 implementation. The shared
@@ -315,6 +350,21 @@ The whole launch, scripted with real mouse events (main menu → Solo Play → S
 ```sh
 BFME1_INSTALL="$PWD/games/BFME1" godot --headless --path godot -- --game=bfme1 --auto --check --advance=10 \
   "--map=maps/map mp fords of isen/map mp fords of isen.map" --faction=FactionGondor
+```
+
+Multiplayer without game data (in-memory movies with BFME1's names, a LAN on 127.0.0.1, a scripted lobby):
+
+```sh
+engine/build/openbfme_tests --test-case="bfme1 multiplayer:*"
+```
+
+With BFME1's own movies, two headless clients that only move and press the mouse, from the main menu into a game against each
+other, 150 logic frames with equal state hashes. `online` starts a lobby, a relay and the platform's stand-in of its own on
+127.0.0.1 (Node.js; `RELAY` is the built `openbfme_relay`), never the public service:
+
+```sh
+BFME1_INSTALL="$PWD/games/BFME1" tools/net/bfme1_multiplayer.sh lan workspace/bfme1-lan
+BFME1_INSTALL="$PWD/games/BFME1" RELAY=engine/build/relay/openbfme_relay tools/net/bfme1_multiplayer.sh online workspace/bfme1-online
 ```
 
 `godot/tests/bfme1_quit_test.gd` checks the camp-floor material and all six pause-menu buttons with real movie clicks, including confirmations.

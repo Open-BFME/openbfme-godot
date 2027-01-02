@@ -17,6 +17,10 @@
 //   * WOTR2 milestone 5: AptStrategicMessageBox (RW 0x953007, built by AptGuiFX::Init RW 0x782FF4) holds the same box on the clip
 //     "StrategicMessageBox" (the strategic notices, spec M); the state callback (+ 0x20) is replaced by every show: _OnShowing / _OnShown / _OnHiding
 //     give it 0 / 1 / 2, _OnHidden 3 and then clears it, an instant hide gives 2 and 3 at once (RW 0x953141 .. 0x953459).
+// BFME1 (1.03, docs/BFME1.md): the box belongs to GuiFX.apt's root: ShowMessageBox(type name, large) / HideMessageBox(instant) (0x00521C50), the texts are the
+// records APT:MessageBoxGenericTitle / APT:MessageBoxGenericText, the commands AptGuiFX::MessageBoxOk / Cancel / Yes / No / Showing / Shown / Hiding / Hidden
+// (registered by 0x00522E00). It has no box with a Cancel button alone. A button's command comes when the clip has closed, from the clip's last frame, so a
+// box shown by the answer waits for the next update, as retail's does.
 // OpenBFME DIFFERENCES: GuiFX.apt is at its BFME1 level 11 here (RotWK: 13, see EndGame.h / S-1060); the records and commands use the level the movie is
 // in, so the clip's own names match. The box's timeout (+ 0x24, timeGetTime) and Change (state 4) are not used by the callers ported here.
 
@@ -72,17 +76,22 @@ public:
 	const std::vector<std::string> &calls() const { return m_calls; }
 	// the commands the clip sent, in order ("button 0", "state 3"), for tests
 	const std::vector<std::string> &trace() const { return m_trace; }
+	// the command the clip sends for a button (tests, the scripted menu runs)
+	std::string buttonCommand(const std::string &button) const; // "Ok", "Cancel", "Yes" or "No"
 	std::u16string title() const { return m_title; }
 	std::u16string text() const { return m_text; }
 
 private:
 	void registerCommands();
+	void answer(int button);
 	std::string prefix() const; // "_level<n>.MessageBox"
+	std::string textRecord(const char *which) const; // the record of "Title" / "Text"
 	void state(int s);
 
 	WindowManager &m_windows;
 	std::string m_clip;
 	std::unique_ptr<AptScreen> m_guiFX;
+	bool m_bfme1 = false; // the movie is BFME1's
 	Type m_type = TYPE_NONE;
 	int m_pending = 0; // RW + 0x14: 0 nothing, 2 show, 3 hide
 	bool m_instant = false;

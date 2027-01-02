@@ -617,6 +617,11 @@ screens, connected to the OpenBFME lobby instead of the old GameSpy service:
    "Online games can't start yet: no relay server is available." With a
    relay, the game loads and plays through it.
 
+**BFME1** has its own screens for the same steps: **Multiplayer**, then **Online**;
+Open Play is called **Custom Match**. Its rooms have no **Ready** box (having the
+map is enough), and the host removes a player by choosing Open, Closed or a
+computer player in that slot. See [BFME1.md](BFME1.md#multiplayer).
+
 **If your game closed during a match** (a crash, a lost connection), start
 OpenBFME again on the same installation identity, choose **Online** and log in.
 A matching nickname alone does not recover another installation's slot. The game

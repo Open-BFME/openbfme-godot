@@ -8,6 +8,7 @@
 #include "Common/GameEdition.h"
 #include <godot_cpp/classes/input.hpp>
 #include "GodotDevice/GodotVideoStream.h"
+#include "Common/BfmeGame.h"
 #include "GameClient/GUI/PlatformIcons.h"
 #include "GameClient/CameraSettings.h"
 #include "GameNetwork/Transport.h"
@@ -969,6 +970,10 @@ struct AptMenuPlayer::Impl
 				px.resize((int64_t)entry.rgba.size());
 				memcpy(px.ptrw(), entry.rgba.data(), entry.rgba.size());
 				Ref<godot::Image> image = godot::Image::create_from_data(entry.width, entry.height, false, godot::Image::FORMAT_RGBA8, px);
+				if (bfme1Mounted() && image->is_invisible())
+				{
+					image->convert(godot::Image::FORMAT_RGB8); // BFME1's four army pictures (AptComponents_002.tga) leave their alpha unused: 0 throughout
+				}
 				Ref<ImageTexture> texture = ImageTexture::create_from_image(image);
 				it = godotTextures.emplace(key, texture).first;
 				if (!rawFile)
@@ -3608,7 +3613,7 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 		if (AptMessageBox *box = lan->messageBox())
 		{
 			box->hide(true);
-			sm.wm->invokeCallback("_level" + std::to_string(box->level()) + ".MessageBox_OnButton" + toNative(String(spec["box"])), "");
+			sm.wm->invokeCallback(box->buttonCommand(toNative(String(spec["box"]))), "");
 			out["ok"] = true;
 		}
 		else
@@ -3619,7 +3624,7 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 	}
 	if (lan && spec.has("join_row"))
 	{
-		// LanLobby::CustomGamesList: the row's selection, then the Join button (AptLanLobby::OnJoinGameBttn)
+		// LanLobby::CustomGamesList: the row's selection, then the Join button (AptLanLobby::OnJoinGameBttn; BFME1's has another name)
 		GameWindow *list = lan->gamesList();
 		if (!list)
 		{
@@ -3627,7 +3632,7 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 			return out;
 		}
 		GadgetListBoxSetSelected(list, (int)(int64_t)spec["join_row"]);
-		sm.wm->invokeCallback("AptLanLobby::OnJoinGameBttn", "");
+		sm.wm->invokeCallback(bfme1Mounted() ? "AptLanLobby::JoinGameButtonPressed" : "AptLanLobby::OnJoinGameBttn", "");
 		out["ok"] = errors.is_empty();
 		return out;
 	}
@@ -3643,7 +3648,7 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 		AptMessageBox *box = screen->ruleBox();
 		if (box && box->type() != AptMessageBox::TYPE_NONE)
 		{
-			sm.wm->invokeCallback("_level" + std::to_string(box->level()) + ".MessageBox_OnButton" + toNative(String(spec["box"])), "");
+			sm.wm->invokeCallback(box->buttonCommand(toNative(String(spec["box"]))), "");
 			out["ok"] = true;
 			out["box_type_after"] = (int64_t)box->type();
 		}
@@ -6066,6 +6071,8 @@ Array AptMenuPlayer::list_buttons(int level)
 		if (b->hitBounds(hb))
 		{
 			d["hit_bounds"] = Rect2(hb[0], hb[1], hb[2] - hb[0], hb[3] - hb[1]); // stage
+			// BFME1's games list has buttons whose hit area does not lie on their own picture
+			d["reachable"] = m->A()->input().hitTestButtons((hb[0] + hb[2]) / 2, (hb[1] + hb[3]) / 2) == b;
 		}
 		d["bounds"] = [&]() {
 			float ax = 1e30f, ay = 1e30f, bx = -1e30f, by = -1e30f;
@@ -9085,7 +9092,7 @@ Dictionary AptMenuPlayer::online_apply(const Dictionary &spec)
 		if (AptMessageBox *box = screen->messageBox())
 		{
 			box->hide(true);
-			sm.wm->invokeCallback("_level" + std::to_string(box->level()) + ".MessageBox_OnButton" + toNative(String(spec["box"])), "");
+			sm.wm->invokeCallback(box->buttonCommand(toNative(String(spec["box"]))), "");
 		}
 		else
 		{

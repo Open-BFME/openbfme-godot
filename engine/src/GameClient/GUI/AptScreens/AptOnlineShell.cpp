@@ -15,14 +15,17 @@
 #include "GameClient/GUI/Gadgets.h"
 #include "GameClient/GUI/GameTextSource.h"
 #include "GameClient/GUI/GameWindow.h"
+#include "GameClient/GUI/LoadScreenInfo.h"
 #include "GameClient/GUI/ProfileSwitch.h"
 #include "GameClient/GUI/Shell/Shell.h"
 #include "GameClient/GUI/ShellServices.h"
 #include "GameClient/GUI/Skirmish/SkirmishGameSetup.h"
+#include "GameClient/LocalizedText.h"
 #include "GameNetwork/OnlineLobbyClient.h"
 #include "GameNetwork/OnlineStart.h"
 #include "GameNetwork/RelayProbe.h"
 #include "GameNetwork/Transport.h"
+#include "Common/BfmeGame.h"
 #include "GameClient/GUI/AptScreens/AptMessenger.h"
 
 #include <algorithm>
@@ -75,6 +78,7 @@ const char16_t *const kNoRelay = u"Online games can't start yet: no relay server
 const char16_t *const kRejoinTitle = u"Rejoin";
 const char16_t *const kModeTitle = u"Game mode"; // lane UBERJOIN-1
 const char16_t *const kOnlineTitle = u"Online";          // lane ONLINEUX-1: the title of the screens' own messages (GUI:GSErrorTitle is empty in RotWK)
+constexpr std::uint64_t kPlayersWaitMs = 3000;            // BFME1's rooms: how long a player's ready may take (it crosses the lobby twice)
 constexpr size_t kWrap = 58;                              // lane ONLINEUX-1: the characters of a box line (the box's text field squeezes one long line)
 } // namespace
 
@@ -174,7 +178,8 @@ AptOnlineShell::~AptOnlineShell()
 }
 
 AptOnlineShell::AptOnlineShell(WindowManager &windows, Shell &shell, ShellEnvironment &environment)
-	: AptSkirmish(windows, shell, environment, "OnlineShell.apt", "AptOnline", true), m_ctx(environment.online),
+	: AptSkirmish(windows, shell, environment, "OnlineShell.apt", "AptOnline", true), m_bfme1(environment.fileSystem && isBfme1Data(*environment.fileSystem)),
+	  m_ctx(environment.online),
 	  m_client(environment.online ? environment.online->client : nullptr)
 {
 	// RW 0x91D7A3: RW 0x6230B6(1) after the push. INFERENCE (S-4070): the front-end background as the LAN opener's (RW 0x847180)
@@ -341,7 +346,16 @@ std::u16string AptOnlineShell::unavailablePageText(const std::string &page)
 	{
 		return u"War of the Ring online games are not available yet: its strategy map game is still being rebuilt.";
 	}
+	if (page == "OnlineChat")
+	{
+		return u"The online chat room is not available: players chat in a game's room (Custom Match).";
+	}
 	return std::u16string();
+}
+
+bool AptOnlineShell::gamesPageUp() const
+{
+	return std::any_of(m_pages.begin(), m_pages.end(), [this](const auto &page) { return isGamesPage(page.first); });
 }
 
 void AptOnlineShell::callChild(const std::string &function, const std::vector<std::string> &args)
@@ -362,8 +376,14 @@ void AptOnlineShell::callPage(const std::string &function, const std::vector<std
 {
 	// the custom match screen calls its page's functions at its own Apt path (vslot 0x28 composes it: RW 0x9AFAA4 .. 0x9AFAB6 for OnStartLobby)
 	std::string err;
-	const std::string page = m_currentName == "OnlineStrategic" ? "OnlineStrategic" : "OnlineOpenPlay";
-	if (level() < 0 || !windows().invokeASAt(level(), page, function, args, nullptr, &err))
+	const std::string page = m_currentName == "OnlineStrategic" ? "OnlineStrategic" : gamesPage();
+	std::vector<std::string> call = args;
+	if (m_bfme1)
+	{
+		// BFME1's page has one entry for all of them, HandleGameCall(name, argument) (BFME1 1.03: through the shell's CallChild), and no GotoAndPlay of its own
+		call.insert(call.begin(), function == "GotoAndPlay" ? "gotoAndPlay" : function);
+	}
+	if (level() < 0 || !windows().invokeASAt(level(), page, m_bfme1 ? "HandleGameCall" : function, call, nullptr, &err))
 	{
 		windows().note("movie-function-missing", page + "." + function + ": " + err);
 	}
@@ -416,6 +436,17 @@ void AptOnlineShell::loadPage(const std::string &name)
 	{
 		m_pages[name];
 		registerHome();
+	}
+	else if (m_bfme1 && name == gamesPage())
+	{
+		m_pages[name];
+		registerOpenPlay(name);
+		registerBfme1CustomMatch(name);
+	}
+	else if (m_bfme1 && name == "OnlineProfile")
+	{
+		m_pages[name];
+		registerBfme1Profile();
 	}
 	else if (name == "OnlineOpenPlay" || name == "OnlineStrategic")
 	{
@@ -478,6 +509,11 @@ void AptOnlineShell::loadPage(const std::string &name)
 
 void AptOnlineShell::navTo(const std::string &page)
 {
+	if (m_bfme1)
+	{
+		navToBfme1(page.substr(std::min<size_t>(page.size(), 6))); // "Online" off, as the movie does
+		return;
+	}
 	// lane ONLINEUX-1: OnlineShell.apt's ButtonNav clip (Toggles.ButtonNav) has one frame label per page, _Home, _QuickMatch, _OpenPlay, _Strategic and
 	// _Profile (the STATS button), whose frame plays "_hit" on that page's Select* button and "_up" on the others, then stops and loads its targetScreen
 	// when one is set (the movie's frame scripts, decoded from the player's OnlineShell.apt). A refused page (OnlineStrategic) left the refused button
@@ -494,6 +530,35 @@ void AptOnlineShell::navTo(const std::string &page)
 	m_navDue = it->second;
 	m_navTries = 0;
 	retryNav();
+}
+
+void AptOnlineShell::navToBfme1(const std::string &label)
+{
+	// BFME1's OnlineShell.apt: Toggles.nav shows the pages' names, its labels are the pages' (Home ... Profile). Beside it stands a clip without a name
+	// whose frames (_Home ... _Profile) hold the areas to press: the current page's is left out, so this clip goes back as well
+	std::string err;
+	if (level() < 0 || !windows().invokeASAt(level(), "Toggles.nav", "gotoAndPlay", { label }, nullptr, &err))
+	{
+		windows().note("movie-function-missing", "Toggles.nav.gotoAndPlay(" + label + "): " + err);
+		return;
+	}
+	AptCharacterInst *toggles = windows().apt().resolvePath(windows().apt().level(level()), "Toggles");
+	AptSpriteInst *bar = toggles ? toggles->asSprite() : nullptr;
+	for (AptCharacterInst *child : bar ? bar->children() : std::vector<AptCharacterInst *>())
+	{
+		const AptSpriteInst *areas = child->asSprite();
+		if (!areas || areas->labelFrame("_" + label) < 0)
+		{
+			continue;
+		}
+		const std::string path = child->targetPath(); // "_level<n>.Toggles.<clip>"
+		if (!windows().invokeASAt(level(), path.substr(path.find('.') + 1), "gotoAndStop", { "_" + label }, nullptr, &err))
+		{
+			windows().note("movie-function-missing", path + ".gotoAndStop(_" + label + "): " + err);
+		}
+		return;
+	}
+	windows().note("movie-function-missing", "Toggles: no clip with the frame _" + label);
 }
 
 void AptOnlineShell::retryNav()
@@ -567,7 +632,7 @@ void AptOnlineShell::unloadPage(const std::string &name)
 	{
 		m_motd = nullptr;
 	}
-	else if (name == "OnlineOpenPlay" || name == "OnlineStrategic")
+	else if (isGamesPage(name))
 	{
 		m_gameList = m_lobbies = m_gameInfo = m_gameName = m_gamePassword = nullptr;
 		if (m_client && m_client->inGame())
@@ -652,8 +717,28 @@ void AptOnlineShell::registerLogin()
 // Service terms, the retail official site and the two tooltips of the hidden rows) are hidden every update while the page is up (the movie may place them again); the
 // e-mail row's label shows the line. Not retail: retail's page is GameSpy's account sign-in (RW 0x97C819). A part the movie does not have is noted
 // once ("online-login"), never skipped silently
-const std::vector<std::string> &AptOnlineShell::loginAccountParts()
+const std::vector<std::string> &AptOnlineShell::loginAccountParts(bool bfme1)
 {
+	// BFME1's page has its labels and frames in one clip, without names: the terms of service (1, 15), remember me (2), the password's label and frame
+	// (4, 12) and the e-mail's frame (6)
+	static const std::vector<std::string> bfme1Parts = {
+		"OnlineLogin.Login.textStuff#1",
+		"OnlineLogin.Login.textStuff#2",
+		"OnlineLogin.Login.textStuff#4",
+		"OnlineLogin.Login.textStuff#6",
+		"OnlineLogin.Login.textStuff#12",
+		"OnlineLogin.Login.textStuff#15",
+		"OnlineLogin.Login.Register",
+		"OnlineLogin.Login.DeleteNickname",
+		"OnlineLogin.Login.ServiceTerms",
+		"OnlineLogin.Login.OfficialSite",
+		"OnlineLogin.tooltipOnlineEAAccountName",
+		"OnlineLogin.tooltipRememberMe",
+	};
+	if (bfme1)
+	{
+		return bfme1Parts;
+	}
 	static const std::vector<std::string> parts = {
 		"OnlineLogin.Login.textAndBorders.InputLabels.Password",
 		"OnlineLogin.Login.textAndBorders.InputFields#2",
@@ -683,13 +768,13 @@ const char *const AptOnlineShell::kNicknameLine = "No account needed: other play
 
 void AptOnlineShell::showNicknameOnly()
 {
-	if (level() < 0 || !windows().hasAptPath(level(), "OnlineLogin.Login.textAndBorders"))
+	if (level() < 0 || !windows().hasAptPath(level(), m_bfme1 ? "OnlineLogin.Login.textStuff" : "OnlineLogin.Login.textAndBorders"))
 	{
 		return; // the page's clips are not placed yet
 	}
 	// the page's timeline places its buttons over its first frames: a part still missing after 60 updates is noted
 	const bool settled = ++m_loginHideUpdates > 60;
-	for (const std::string &part : loginAccountParts())
+	for (const std::string &part : loginAccountParts(m_bfme1))
 	{
 		std::string err;
 		if (!windows().setAptVisible(level(), part, false, &err) && settled && m_loginPartsMissing.insert(part).second)
@@ -701,14 +786,15 @@ void AptOnlineShell::showNicknameOnly()
 	// password row's frame (depth 3, a clip of its own) is moved to the nickname row and widened to the combo's width
 	const std::string frame = "OnlineLogin.Login.textAndBorders.InputFields#3";
 	std::string frameErr;
-	if ((!windows().setAptMember(level(), frame, "_x", AptValue::number(kNicknameFrameX), &frameErr) ||
+	if (!m_bfme1 && // there the nickname's frame is its own
+		(!windows().setAptMember(level(), frame, "_x", AptValue::number(kNicknameFrameX), &frameErr) ||
 			!windows().setAptMember(level(), frame, "_y", AptValue::number(kNicknameFrameY), &frameErr) ||
 			!windows().setAptMember(level(), frame, "_xscale", AptValue::number(kNicknameFrameXScale), &frameErr)) &&
 		settled && m_loginPartsMissing.insert(frame).second)
 	{
 		windows().note("online-login", "the nickname frame was not placed: " + frameErr + " [S-4750]");
 	}
-	const std::string label = "OnlineLogin.Login.textAndBorders.InputLabels.AccountName";
+	const std::string label = m_bfme1 ? "OnlineLogin.Login.textStuff#3" : "OnlineLogin.Login.textAndBorders.InputLabels.AccountName";
 	std::string err;
 	if (!windows().setAptFieldText(level(), label, kNicknameLine, &err) && settled && m_loginPartsMissing.insert(label).second)
 	{
@@ -913,6 +999,10 @@ void AptOnlineShell::registerHome()
 	m_tickerRows.clear();
 	m_tickerClipsDone = 0;
 	fillTicker();
+	if (m_bfme1)
+	{
+		registerBfme1Home();
+	}
 	// lane ONLINEUX-1 (S-5143): the home page's line for the TOURNAMENT button (APT:HomeTournamentDesc) promised a "stat-tracked ladder match against
 	// other ranked Tournament competitors": that button is where Quick Match and OpenBFME's tournaments are; the line says so
 	windows().setAptText("APT:HomeTournamentDesc", "Tournament - Quick Match: the server pairs you with players looking for the same game; and "
@@ -1054,6 +1144,7 @@ void AptOnlineShell::registerOpenPlay(const std::string &page)
 		// BFME2 0x59FC45: state 8 only clears the start flag; else the room is left and the state 0
 		if (m_state == 8)
 		{
+			m_state = 6;
 			return;
 		}
 		if (m_client && m_client->inGame())
@@ -1154,6 +1245,10 @@ void AptOnlineShell::registerOpenPlay(const std::string &page)
 		{
 			candidate(m_gameInfo, w);
 		}
+		else if (m_bfme1 && (name == "Chat" || name == "ChatEntry"))
+		{
+			initChatGadget(name, w); // BFME1's rooms have no chat tab: the page's own list and entry
+		}
 		else if (name == "GameName" || name == "GamePassword")
 		{
 			GameWindow *&slot = name == "GameName" ? m_gameName : m_gamePassword;
@@ -1181,6 +1276,195 @@ void AptOnlineShell::registerOpenPlay(const std::string &page)
 		{
 			m_client->fetchMine(); // lane ONLINE-4: the player's running games are rows too (REJOIN)
 		}
+	}
+}
+
+void AptOnlineShell::registerBfme1CustomMatch(const std::string &page)
+{
+	// OnlineCustomMatch.apt: the columns' buttons and the chat belong to the page (BFME1 1.03 registers them among AptOnline::CustomMatch's)
+	pageCommand(page, "AptOnline::CustomMatch::SortName", [this](const std::string &) { sortBy(0); });
+	pageCommand(page, "AptOnline::CustomMatch::SortNumPlayers", [this](const std::string &) { sortBy(2); });
+	pageCommand(page, "AptOnline::CustomMatch::SortPing", [this](const std::string &) { sortBy(3); });
+	pageCommand(page, "AptOnline::CustomMatch::ChatEnter", [this](const std::string &) { sendChat(); });
+	// the create pop-up has closed after its Accept: the game has its name already. BFME1 1.03 has no handler for it either
+	pageCommand(page, "AptOnline::OnlineCustomMatch::AcceptGameName", [](const std::string &) {});
+	// the movie names the rooms' chat lists with one colon; BFME1 1.03 registers only the right name, which leaves its lists as the movie made them
+	pageScreenRef(page, "AptOnlineCustomMatch:InitGadgets", [this](const std::string &name, GameWindow *w) { initChatGadget(name, w); });
+}
+
+// A player's level with an army, and the other figures BFME1's pages show of it: GameSpy kept them; here they are the online games of BFME1 this
+// installation played (GameClient/GameRecords.h)
+struct AptOnlineShell::Bfme1Standing
+{
+	PlayerStats stats;
+	int losing = 0, worstLosing = 0;     // games lost in a row: now, at most
+	int level = 1, toNext = 0, bar = 100; // 1 .. 10, the points to the next level (0: none is left), the share of the way there in percent
+};
+
+AptOnlineShell::Bfme1Standing AptOnlineShell::bfme1Standing(const std::string &side)
+{
+	std::vector<GameRecord> played;
+	if (const OnlineHubContext *hub = environment().onlineHub; hub && hub->records)
+	{
+		for (const GameRecord &g : *hub->records)
+		{
+			if (g.bfme1 && g.kind == "online" && !g.cheatMode && g.me() && (side.empty() || g.me()->faction == "Faction" + side))
+			{
+				played.push_back(g);
+			}
+		}
+	}
+	Bfme1Standing out;
+	out.stats = GameRecords::summarise(played);
+	for (const GameRecord &g : played)
+	{
+		out.losing = g.winnerTeam >= 0 && !g.won() ? out.losing + 1 : 0;
+		out.worstLosing = std::max(out.worstLosing, out.losing);
+	}
+	// BFME1 1.03: three points for a game won and one for a game lost (0x004DAFA0, 0x004DA980), and the thresholds RotWK kept (0x00628C8F)
+	const int points = 3 * out.stats.wins + out.stats.losses;
+	const int *thresholds = rankPointThresholds(RankPointTable::OnlineRealTime);
+	out.level = rankLevelForPoints(RankPointTable::OnlineRealTime, points);
+	if (out.level < 10)
+	{
+		out.toNext = thresholds[out.level + 1] - points;
+		out.bar = 100 * (points - thresholds[out.level]) / (thresholds[out.level + 1] - thresholds[out.level]);
+	}
+	return out;
+}
+
+std::string AptOnlineShell::numberText(const std::string &label, int number) const
+{
+	return narrow(LocalizedText::format(text(label), { number }));
+}
+
+// BFME1's home page (BFME1 1.03 0x00547730): the army last played, its level, streaks and games, and its film. There is no ladder and nobody counts
+// the community's games: those fields show the game's own sign for a rank that is not available. fillTicker writes the clock and the lobby's counts
+void AptOnlineShell::registerBfme1Home()
+{
+	WindowManager &w = windows();
+	static const char *const sides[4] = { "Rohan", "Gondor", "Mordor", "Isengard" }; // the order of the page's films
+	int current = 1; // BFME1 1.03 0x005478EF: a player without games
+	if (const OnlineHubContext *hub = environment().onlineHub; hub && hub->records)
+	{
+		for (const GameRecord &g : *hub->records)
+		{
+			for (int i = 0; i < 4 && g.bfme1 && g.kind == "online" && g.me(); ++i)
+			{
+				current = g.me()->faction == std::string("Faction") + sides[i] ? i : current;
+			}
+		}
+	}
+	const std::string side = sides[current];
+	const Bfme1Standing own = bfme1Standing(side);
+	auto put = [&](const std::string &name, const std::string &value) { w.setAptText("APT:" + name, value); };
+	const std::string none = narrow(text("TOOLTIP:LadderRankUnavailable"));
+	put("PlayerHistory", narrow(LocalizedText::format(text("APT:PlayerHistory"), { m_client ? m_client->accountName() : std::u16string() })));
+	put("SideType", narrow(text("APT:" + side + "Caps")));
+	put("CurrentLevelNum", numberText("APT:CurrentLevelNumFormat", own.level));
+	put("CurrentWinStreakNum", std::to_string(std::max(0, own.stats.currentStreak)));
+	put("BestWinStreakNum", std::to_string(own.stats.longestWinStreak));
+	put("CareerWinLossNum", std::to_string(own.stats.wins) + "/" + std::to_string(own.stats.losses));
+	for (const char *name : { "RankNum", "RankNum2", "GondorPercentNum", "RohanPercentNum", "IsengardPercentNum", "MordorPercentNum" })
+	{
+		put(name, none);
+	}
+	w.setAptImage("OnlineHome/Gadgets/ImageLevelIconMain", "AptRankIcon" + side + std::to_string(own.level));
+	w.setAptImage("factionImageA", "AptIconGondor"); // their clip has no name of its own
+	w.setAptImage("factionImageB", "AptIconIsengard");
+	w.setAptImage("factionImageC", "AptIconRohan");
+	w.setAptImage("factionImageD", "AptIconMordor");
+	pageProvider("OnlineHome", "ShowOnlineHomeMovies", [current](const std::string &, std::string &value, bool setting) {
+		if (!setting)
+		{
+			value = std::to_string(current);
+		}
+		return true;
+	});
+}
+
+// BFME1's page of the player's statistics (BFME1 1.03 0x00554AA0: the texts; 0x00557C00: the pictures and the bars). The four rows about the ladders,
+// which there are none of, tell the games by size, the share of all games won and the map played most
+void AptOnlineShell::registerBfme1Profile()
+{
+	const std::string page = "OnlineProfile";
+	pageCommand(page, "AptOnline::SkipComponentRender", [](const std::string &) {}); // the movie's first frame; BFME1 1.03 has no handler for it either
+	WindowManager &w = windows();
+	auto put = [&](const std::string &name, const std::string &value) { w.setAptText("APT:" + name, value); };
+	int duels = 0, pairs = 0;
+	std::string since = "-";
+	if (const OnlineHubContext *hub = environment().onlineHub; hub && hub->records)
+	{
+		for (const GameRecord &g : *hub->records)
+		{
+			if (!g.bfme1 || g.kind != "online" || g.cheatMode)
+			{
+				continue;
+			}
+			duels += g.players.size() == 2 ? 1 : 0;
+			pairs += g.players.size() == 4 ? 1 : 0;
+			const std::time_t at = (std::time_t)g.start;
+			char date[32] = "";
+			if (const std::tm *t = since == "-" ? std::localtime(&at) : nullptr) // the UI thread's only use
+			{
+				std::strftime(date, sizeof(date), "%Y-%m-%d", t);
+				since = date;
+			}
+		}
+	}
+	const auto sideName = [&](const std::string &templateName) {
+		for (const SkirmishFaction &f : environment().skirmish ? environment().skirmish->factions() : std::vector<SkirmishFaction>())
+		{
+			if (f.templateName == templateName)
+			{
+				return narrow(text(f.displayLabel));
+			}
+		}
+		return templateName;
+	};
+	const Bfme1Standing all = bfme1Standing("");
+	const int decided = all.stats.wins + all.stats.losses;
+	put("PlayerNameNum", m_client ? narrow(m_client->accountName()) : std::string());
+	put("ProfileCreatedNum", since);
+	put("FavoriteSideNum", all.stats.games ? sideName(all.stats.favouriteFaction) : std::string("-"));
+	put("OverallCareerWinsNum", std::to_string(all.stats.wins));
+	put("OverallCareerLossesNum", std::to_string(all.stats.losses));
+	put("CurrentWinStreakProfileNum", std::to_string(std::max(0, all.stats.currentStreak)));
+	put("BestWinStreakProfileNum", std::to_string(all.stats.longestWinStreak));
+	put("CurrentLossStreakProfileNum", std::to_string(all.losing));
+	put("WorstLossStreakNum", std::to_string(all.worstLosing));
+	put("ProfileCreatedColon", "First Game:");
+	put("CareerLadderGames1vs1Colon", "Games With 2 Players:");
+	put("CareerLadderGames1vs1Num", std::to_string(duels));
+	put("CareerLadderGames2vs2Colon", "Games With 4 Players:");
+	put("CareerLadderGames2vs2Num", std::to_string(pairs));
+	put("HighestRankColon", "Games Won:");
+	put("HighestRankANum", decided ? std::to_string((all.stats.wins * 200 + decided) / (decided * 2)) + "%" : std::string("-"));
+	put("HighestRank2Colon", "Favorite Map:");
+	put("HighestRankBNum", all.stats.favouriteMap.empty() ? std::string("-") : narrow(mapTitle(all.stats.favouriteMap)));
+	// the four armies' panels: A Gondor, B Rohan, C Isengard, D Mordor
+	static const char *const sides[4] = { "Gondor", "Rohan", "Isengard", "Mordor" };
+	for (int i = 0; i < 4; ++i)
+	{
+		const Bfme1Standing own = bfme1Standing(sides[i]);
+		const std::string letter(1, (char)('A' + i));
+		put("CurrentLevel" + letter, numberText("APT:CurrentLevelNumFormat", own.level));
+		put("NextLevel" + letter, own.toNext == 0 ? narrow(text("APT:NoNextLevel"))
+			: numberText(own.toNext == 1 ? "APT:NextLevelNumFormatForOnePoint" : "APT:NextLevelNumFormat", own.toNext));
+		put("Wins" + letter + "Num", std::to_string(own.stats.wins));
+		put("Losses" + letter + "Num", std::to_string(own.stats.losses));
+		put("CurrentStreak" + letter, narrow(text(own.losing ? "APT:CurrentLossStreakColon" : "APT:CurrentWinStreakColon")));
+		put("CurrentStreak" + letter + "Num", std::to_string(own.losing ? own.losing : std::max(0, own.stats.currentStreak)));
+		put("BestWinStreak" + letter + "Num", std::to_string(own.stats.longestWinStreak));
+		w.setAptImage("OnlineProfile/componentImages/Image" + letter, std::string("Apt") + sides[i] + "Image");
+		w.setAptImage("OnlineProfile/componentImages/ImageLevelIcon" + letter, std::string("AptRankIcon") + sides[i] + std::to_string(own.level));
+		pageProvider(page, "LevelBar" + letter, [bar = own.bar](const std::string &, std::string &value, bool setting) {
+			if (!setting)
+			{
+				value = std::to_string(bar);
+			}
+			return true;
+		});
 	}
 }
 
@@ -1270,6 +1554,16 @@ void AptOnlineShell::fillTicker()
 	auto count = [](int n) { return n >= 0 ? std::to_string(n) : std::string("..."); };
 	const std::pair<const char *, std::string> rows[] = { { "APT:Date", date }, { "APT:Time", clock },
 		{ "APT:PlayersOnline", count(m_ctx ? m_ctx->playersOnline : -1) }, { "APT:GamesInProgress", count(m_ctx ? m_ctx->gamesRunning : -1) } };
+	if (m_bfme1)
+	{
+		// BFME1's page has a clip for each of the four (BFME1 1.03 0x00546170, 0x005484E0)
+		static const char *const names[] = { "APT:CurrentDate", "APT:CurrentTime", "APT:PlayersOnlineNum", "APT:GamesInProgressNum" };
+		for (size_t i = 0; i < std::size(rows); ++i)
+		{
+			windows().setAptText(names[i], rows[i].second);
+		}
+		return;
+	}
 	std::vector<std::string> shown;
 	for (size_t i = 0; i < std::size(rows); ++i)
 	{
@@ -1533,7 +1827,17 @@ void AptOnlineShell::fillGamesList()
 		});
 	}
 	GadgetListBoxReset(m_gameList);
-	if (GadgetListBoxGetNumColumns(m_gameList) < 7)
+	// the columns of the lock, the game's name, its map (BFME1 has no such column: the panel beside the list shows the selected game's) and the players
+	const int lockColumn = m_bfme1 ? 0 : 2, nameColumn = m_bfme1 ? 1 : 3, mapColumn = m_bfme1 ? -1 : 4, playersColumn = m_bfme1 ? 2 : 5;
+	if (m_bfme1)
+	{
+		static const int widths[4] = { 7, 73, 11, 13 }; // BFME1 1.03 0x0053F210
+		if (GadgetListBoxGetNumColumns(m_gameList) < 4)
+		{
+			GadgetListBoxSetColumnWidths(m_gameList, 4, widths);
+		}
+	}
+	else if (GadgetListBoxGetNumColumns(m_gameList) < 7)
 	{
 		static const int widths[7] = { 4, 5, 5, 36, 33, 10, 7 }; // BFME2 0x59F496
 		GadgetListBoxSetColumnWidths(m_gameList, 7, widths);
@@ -1563,24 +1867,27 @@ void AptOnlineShell::fillGamesList()
 		{
 			label += u"  - OTHER VERSION";
 		}
-		const int row = GadgetListBoxAddEntryText(m_gameList, label, c, -1, 3);
+		const int row = GadgetListBoxAddEntryText(m_gameList, label, c, -1, nameColumn);
 		if (g.hostPlatform != PlatformKind::None) // lane PLATFORMICON-1: the host's system before the game's name
 		{
 			if (MappedImageCollection *images = m_gameList->manager().mutableImages())
 			{
 				registerPlatformIcons(*images);
 			}
-			GadgetListBoxSetCellBadge(m_gameList, row, 3, platformImageName(g.hostPlatform));
+			GadgetListBoxSetCellBadge(m_gameList, row, nameColumn, platformImageName(g.hostPlatform));
 		}
 		if (g.password)
 		{
-			GadgetListBoxAddEntryImage(m_gameList, "AptLock", row, 2, 20, 20, true); // BFME2 0x59F496: the lock of a locked game
+			GadgetListBoxAddEntryImage(m_gameList, "AptLock", row, lockColumn, 20, 20, true); // BFME2 0x59F496: the lock of a locked game
 		}
 		const std::u16string &map = titles.at(g.gameMode == 1 ? g.scenario : g.map);
 		const std::string players = std::to_string(g.players) + "/" + std::to_string(g.players + g.openSlots);
-		GadgetListBoxAddEntryText(m_gameList, map, c, row, 4);
-		GadgetListBoxAddEntryText(m_gameList, wide(players), c, row, 5);
-		GadgetListBoxAddEntryText(m_gameList, UnicodeString(), c, row, 6);
+		if (mapColumn >= 0)
+		{
+			GadgetListBoxAddEntryText(m_gameList, map, c, row, mapColumn);
+		}
+		GadgetListBoxAddEntryText(m_gameList, wide(players), c, row, playersColumn);
+		GadgetListBoxAddEntryText(m_gameList, UnicodeString(), c, row, playersColumn + 1);
 		m_gameRows.push_back(narrow(g.name) + "|" + narrow(map) + "|" + players + "|" + (g.password ? "lock" : "") + (g.state == "join" ? "" : "|" + g.state) +
 			(g.gameMode == 1 ? "|war" : "") + (g.resume ? "|resume" : "") +
 			(g.mode == SimulationProfile::Uber ? "|uber" : "") + (g.cheatMode ? "|cheat" : "") + (other ? "|other-version" : ""));
@@ -1648,7 +1955,7 @@ void AptOnlineShell::startFailed(const std::string &why)
 		m_client->dropStart(); // no leave: the player keeps the slot (a running game is offered for a rejoin)
 	}
 	const std::u16string body = u"The online game could not start: " + std::u16string(safe.begin(), safe.end());
-	if (m_pages.count("OnlineOpenPlay") || m_pages.count("OnlineStrategic"))
+	if (gamesPageUp())
 	{
 		backToList();
 	}
@@ -1752,11 +2059,10 @@ void AptOnlineShell::startRunning(const std::string &id, bool rejoin)
 		m_client->spectateGame(id);
 	}
 	m_rejoinPending = true;
-	if (m_pages.count("OnlineOpenPlay") || m_pages.count("OnlineStrategic"))
+	if (gamesPageUp())
 	{
 		m_state = 13; // OpenBFME's (S-4077): waiting for the running game's START
-		m_connecting = true;
-		callPage("PopUpConnectingOpen");
+		showConnecting();
 	}
 }
 
@@ -1941,7 +2247,7 @@ bool AptOnlineShell::createChallenge(const std::string &pid, const std::string &
 	m_challengeMode = mode;
 	m_challengePassword = password;
 	if (m_client->inGame()) m_client->leaveGame(); // the caller has explicitly confirmed leaving this room
-	if (m_currentName != "OnlineOpenPlay") loadChildScreen("OnlineOpenPlay");
+	if (m_currentName != gamesPage()) loadChildScreen(gamesPage());
 	else backToList();
 	return true;
 }
@@ -2171,10 +2477,94 @@ void AptOnlineShell::startPressed()
 			return;
 		}
 	}
+	if (m_bfme1)
+	{
+		m_playersDue = NetMilliseconds() + kPlayersWaitMs;
+		m_state = 8;
+		waitForThePlayers();
+		return;
+	}
+	requestStart();
+}
+
+void AptOnlineShell::requestStart()
+{
 	m_startSent = true;
-	m_connecting = true;
-	callPage("PopUpConnectingOpen"); // BFME2 0x59F37C: the connecting pop-up while the game is set up
+	showConnecting(); // BFME2 0x59F37C: the connecting pop-up while the game is set up
 	m_client->start();
+}
+
+void AptOnlineShell::showConnecting()
+{
+	if (m_bfme1)
+	{
+		// BFME1's pop-up has a line for each player (BFME1 1.03 0x00539110). What stood beside the names was the state of GameSpy's connections between
+		// the players: here everybody is connected to the relay
+		const SkirmishGameInfo *game = m_client && m_client->inGame() ? &m_client->gameInfo() : nullptr;
+		for (int i = 0; i < LEGACY_MAX_SLOTS; ++i)
+		{
+			const std::string player = "APT:ConnectingPlayer" + std::to_string(i + 1);
+			windows().setAptText(player + "Name", game && game->slots[i].isHuman() ? narrow(game->slots[i].name) : std::string());
+			windows().setAptText(player + "Status", std::string());
+		}
+	}
+	m_connecting = true;
+	callPage("PopUpConnectingOpen");
+}
+
+// BFME1's rooms have no Ready box: the host may start whenever it likes (BFME1 1.03 0x00527930 asks for the map and the players, not for an accept). The
+// lobby wants a ready from every player who joined, and takes them all back at each change of the room: a player with the room's map gives it at once
+void AptOnlineShell::readyWithoutBox()
+{
+	const SkirmishGameSetup *model = setupModel();
+	if (!m_bfme1 || m_state != 12 || !model || !m_client || !m_client->inGame() || m_client->amIHost() || m_client->localSlot() < 0 ||
+		m_client->slotViews()[(size_t)m_client->localSlot()].ready || !model->findMap(m_client->gameInfo().mapName))
+	{
+		return;
+	}
+	const std::uint64_t now = NetMilliseconds();
+	if (m_client->viewSeq() == m_readySeq && now < m_readyAgain)
+	{
+		return; // asked already; once more if no answer comes
+	}
+	m_readySeq = m_client->viewSeq();
+	m_readyAgain = now + kPlayersWaitMs;
+	m_client->setReady(true);
+}
+
+void AptOnlineShell::waitForThePlayers()
+{
+	if (!m_client || !m_client->inGame())
+	{
+		return;
+	}
+	const SkirmishGameInfo &info = m_client->gameInfo();
+	int missing = 0;
+	while (missing < MAX_SLOTS && (missing == m_client->localSlot() || !info.slots[missing].isHuman() || m_client->slotViews()[(size_t)missing].ready))
+	{
+		++missing;
+	}
+	if (missing == MAX_SLOTS && !m_client->busy()) // a change of the host's own may still be on its way
+	{
+		m_state = 6;
+		requestStart();
+		return;
+	}
+	if (NetMilliseconds() < m_playersDue)
+	{
+		return;
+	}
+	m_state = 6;
+	callPage("EnableButtonPlayGame");
+	if (missing == MAX_SLOTS)
+	{
+		systemChat(u"The online lobby does not answer.");
+		return;
+	}
+	const std::u16string line = playerNoMapLine(info.slots[missing].name, info.mapName);
+	systemChat(line);
+	m_startRefusals.push_back("GUI:PlayerNoMap");
+	windows().note("online-start-refused", narrow(line));
 }
 
 // ---- the lobby client -----------------------------------------------------------------------------------------------------------------------------------
@@ -2247,14 +2637,14 @@ void AptOnlineShell::pumpClient()
 			}
 			break;
 		case OnlineLobbyClient::Event::GameJoined:
-			if (m_state == 11 || m_currentName == "OnlineOpenPlay")
+			if (m_state == 11 || m_currentName == gamesPage())
 			{
 				enterSetup(false);
 			}
 			else
 			{
 				m_socialJoined = true;
-				if (m_currentName != "OnlineOpenPlay") loadChildScreen("OnlineOpenPlay");
+				if (m_currentName != gamesPage()) loadChildScreen(gamesPage());
 			}
 			break;
 		case OnlineLobbyClient::Event::GameUpdated:
@@ -2264,7 +2654,7 @@ void AptOnlineShell::pumpClient()
 				systemChat(u"The lobby answers again.");
 			}
 			// a poll brings the view every second: the gadgets follow it only when the lobby changed it (its seq moved)
-			if ((m_state == 6 || m_state == 12 || m_state == 7) && m_client->viewSeq() != m_syncedSeq)
+			if ((m_state == 6 || m_state == 12 || m_state == 7 || m_state == 8) && m_client->viewSeq() != m_syncedSeq)
 			{
 				syncModel();
 				fitSlotsToTakenMap();
@@ -2374,6 +2764,11 @@ void AptOnlineShell::pumpClient()
 					m_gamePassword->winEnable(true);
 				}
 				m_state = 3;
+				if (m_bfme1)
+				{
+					callPage("EnableButtonCreatePopup"); // the pop-up stays, and its Accept switched its buttons off
+					callPage("EnableButtonCancelPopup");
+				}
 				showBox(kOnlineTitle, wrapLines(playerMessage(e.request, e.code, e.text), kWrap), "GUI:GSErrorTitle|" + narrow(e.text));
 			}
 			else if (e.request == "join")
@@ -2549,11 +2944,12 @@ void AptOnlineShell::update()
 	}
 	updateNetworkPage(); // lane ONLINEMENU-1 (it closes when the screen, the room or the page goes)
 	updateRelayLink();   // lane ONLINEMENU-1
-	if (!m_pages.count("OnlineOpenPlay") && !m_pages.count("OnlineStrategic"))
+	if (!gamesPageUp())
 	{
 		return;
 	}
 	refreshChatPlayers(); // lane ONLINEMENU-1: the Players list's pings follow the links (refilled only when one changed)
+	readyWithoutBox();
 	if (m_connectionsOpen && (m_gridDue == 0 || --m_gridDue == 0))
 	{
 		drawConnectionGrid(); // a cell whose link changed is drawn again (the grid keeps what it shows: nothing is redrawn while it is unchanged)
@@ -2640,7 +3036,13 @@ void AptOnlineShell::update()
 	}
 	case 7:
 		startPressed();
-		m_state = m_client && m_client->amIHost() ? 6 : 12;
+		if (m_state == 7)
+		{
+			m_state = m_client && m_client->amIHost() ? 6 : 12;
+		}
+		break;
+	case 8:
+		waitForThePlayers();
 		break;
 	case 9:
 		joinSelected();
@@ -3367,6 +3769,40 @@ void AptOnlineShell::onKickPlayer(const std::string &argument)
 		return;
 	}
 	m_client->kick(std::atoi(argument.c_str()));
+}
+
+bool AptOnlineShell::callSetupMovie(const std::string &function, const std::vector<std::string> &args)
+{
+	if (m_bfme1 && function == "SetReadyState")
+	{
+		return true; // BFME1's MpGameSetup.apt has no Ready boxes
+	}
+	return AptSkirmish::callSetupMovie(function, args);
+}
+
+bool AptOnlineShell::mayReplacePlayer(int slot) const
+{
+	return m_bfme1 && m_client && m_client->inGame() && m_client->amIHost() && slot != m_client->localSlot() && m_client->gameInfo().slots[slot].isHuman();
+}
+
+void AptOnlineShell::replacePlayer(int slot, SlotState state)
+{
+	SkirmishGameSetup *model = setupModel();
+	if (!model)
+	{
+		return;
+	}
+	m_client->kick(slot); // leaves the slot open
+	if (state == SLOT_OPEN || state == SLOT_PLAYER)
+	{
+		return;
+	}
+	SkirmishGameInfo info = m_client->gameInfo();
+	info.slots[slot] = SkirmishGameSlot();
+	model->replaceInfo(info);
+	model->setSlotState(slot, state, std::u16string());
+	const SkirmishGameSlot &now = model->info().slots[slot];
+	m_client->setOtherSlot(slot, now.state, now.playerTemplate, now.color, now.startPos, now.teamNumber, now.handicap, now.name, now.isPreorder);
 }
 
 void AptOnlineShell::onChatSend(const std::u16string &line)

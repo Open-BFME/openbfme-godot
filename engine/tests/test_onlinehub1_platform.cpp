@@ -1440,6 +1440,17 @@ TEST_CASE("onlinehub1: game records: a record round-trips, and every field outsi
 	CHECK(back.won());
 	CHECK_FALSE(back.vsComputerOnly());
 
+	// a game of BFME1 says so (its pages count only those); a record without the field is another edition's or an older one
+	CHECK_FALSE(back.bfme1);
+	GameRecord first = r;
+	first.bfme1 = true;
+	CHECK(GameRecords::toJson(first) == line.substr(0, line.size() - 1) + ",\"bfme1\":true}");
+	GameRecord firstBack;
+	REQUIRE(GameRecords::parse(GameRecords::toJson(first), firstBack, &err));
+	CHECK(firstBack.bfme1);
+	CHECK_FALSE(GameRecords::parse(line.substr(0, line.size() - 1) + ",\"bfme1\":1}", firstBack, &err));
+	CHECK(err == "bfme1 is not true / false");
+
 	const std::vector<std::pair<std::pair<std::string, std::string>, std::string>> bad = {
 		{ { "\"kind\":\"online\"", "\"kind\":\"campaign\"" }, "kind \"campaign\" is not skirmish / lan / online" },
 		{ { "\"mode\":\"faithful\"", "\"mode\":\"fast\"" }, "mode \"fast\" is not faithful / uber" },

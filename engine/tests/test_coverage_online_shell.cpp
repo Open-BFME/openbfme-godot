@@ -2,8 +2,10 @@
 #include "doctest.h"
 
 #include "AptPlayerTestUtil.h"
+#include "IniTestUtil.h"
 #include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/GUI/AptMessageBox.h"
+#include "GameClient/GUI/AptScreens/AptOnlineHub.h"
 #include "GameClient/GUI/AptScreens/AptOnlineShell.h"
 #include "GameClient/GUI/AptScreens/AptScreenFactories.h"
 #include "GameClient/GUI/Gadgets.h"
@@ -13,8 +15,10 @@
 #include "GameClient/GUI/Skirmish/SkirmishGameSetup.h"
 #include "GameClient/GUI/WindowManager.h"
 #include "GameNetwork/OnlineLobbyClient.h"
+#include "GameNetwork/Transport.h"
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <sstream>
 
@@ -24,9 +28,11 @@ using namespace apttest;
 
 struct SyntheticText : GameTextSource
 {
+	std::map<std::string, std::u16string> own; // a label without one is its own text
 	bool fetch(const std::string &key, std::u16string &out) const override
 	{
-		out = asciiToU16(key);
+		const auto at = own.find(key);
+		out = at == own.end() ? asciiToU16(key) : at->second;
 		return true;
 	}
 };
@@ -70,7 +76,7 @@ struct SyntheticSetup : SkirmishSetupSource
 struct OnlineMovies
 {
 	TestMovie library, shell;
-	OnlineMovies()
+	explicit OnlineMovies(bool bfme1)
 	{
 		library.addCharacter(0);
 		auto symbol = [&](const char *name) {
@@ -96,6 +102,7 @@ struct OnlineMovies
 			{ "Lobbies", "AptOnlineCustomMatch::InitGadgets", 2 },
 			{ "GameName", "AptOnlineCustomMatch::InitGadgets", 3 },
 			{ "GamePassword", "AptOnlineCustomMatch::InitGadgets", 3 },
+			{ "1~Player", bfme1 ? "MpGameSetup::GadgetInit" : "MpGameSetup::InitGadgets", 2 },
 		};
 		std::vector<std::uint32_t> frame;
 		frame.push_back(shell.addActionItem(program(shell, [](Asm &a) {
@@ -143,13 +150,16 @@ struct OnlineMovies
 			{
 				a.defineFunction(name, {}, [name](Asm &b) { b.pushString(std::string("game call ") + name).op(APT_OP_TRACE); });
 			}
+			a.defineFunction("HandleGameCall", { "name", "argument" }, [](Asm &b) { // BFME1's page has this one alone
+				b.pushString("game call ").getStringVar("name").op(APT_OP_ADD2).op(APT_OP_TRACE);
+			});
 		});
 		const auto page = shell.addCharacter(shell.addSprite({ { shell.addActionItem(pageCode) } }));
 		TestMovie::Place pagePlace;
 		pagePlace.characterId = page;
 		pagePlace.depth = 10;
 		pagePlace.flags |= APT_PLACE_HASNAME;
-		pagePlace.name = "OnlineOpenPlay";
+		pagePlace.name = bfme1 ? "OnlineCustomMatch" : "OnlineOpenPlay";
 		frame.push_back(shell.addPlaceItem(pagePlace));
 		const auto loginCode = program(shell, [](Asm &a) {
 			a.defineFunction("HandleGameCall", { "name" }, [](Asm &b) {
@@ -166,11 +176,13 @@ struct OnlineMovies
 };
 
 std::string roomNow(const OnlineLobbyClient &client);
+std::string roomView();
 
 // A deterministic hand-off: the lobby client queues HTTP but never performs I/O; every answer here
 // is a literal or synthesized response, delivered with fixed logical time (never a socket or sleep).
 struct OnlineFx
 {
+	initest::Fixture bfme1Data{ { { "Data\\INI\\Default\\SubsystemLegend.ini", "; BFME1's legend\r\n" } } };
 	MemorySource source;
 	RecordingShellServices services;
 	GadgetSkinData skins;
@@ -187,6 +199,7 @@ struct OnlineFx
 	std::unique_ptr<Shell> shell;
 	AptOnlineShell *screen = nullptr;
 	std::vector<std::u16string> remembered;
+	std::uint64_t ms = NetMilliseconds(); // the lobby client's clock where a test needs more than its first poll (the screen gives it the real one)
 
 	static OnlineLobbyClient::Options options()
 	{
@@ -196,9 +209,9 @@ struct OnlineFx
 		o.profileDigest = "0123456789abcdef0123456789abcdef";
 		return o;
 	}
-	OnlineFx() : client(options())
+	explicit OnlineFx(bool bfme1 = false) : client(options())
 	{
-		OnlineMovies movies;
+		OnlineMovies movies(bfme1);
 		source.add("CoverageGadgets", movies.library);
 		source.add("OnlineShell", movies.shell);
 		TestMovie empty;
@@ -213,6 +226,7 @@ struct OnlineFx
 		environment.profiles = &profiles;
 		environment.services = &services;
 		environment.online = &context;
+		environment.fileSystem = bfme1 ? &bfme1Data.fsys : nullptr;
 		wm = std::make_unique<WindowManager>(source, services);
 		layer = std::make_unique<AptGadgetLayer>(*wm, source, skins);
 		// Only the synthetic movie's three invented exports are registered here. This test-side
@@ -263,7 +277,7 @@ struct OnlineFx
 		REQUIRE(screen);
 		// Register page callbacks before the synthetic movie's first frame creates components.
 		page("OnlineLogin");
-		page("OnlineOpenPlay");
+		page(bfme1 ? "OnlineCustomMatch" : "OnlineOpenPlay");
 		page("OnlineLogin");
 		tick(2);
 		REQUIRE(screen->nicknameWindow());
@@ -313,6 +327,15 @@ struct OnlineFx
 		REQUIRE(client.signedIn());
 	}
 	int gameCalls(const std::string &function) const { return (int)std::count(wm->traces().begin(), wm->traces().end(), "game call " + function); }
+	// a room of this player's own, through the create dialog
+	void createRoom()
+	{
+		command("AptOnline::OnOpenCreateDialog");
+		command("AptOnline::CustomMatch::CreateGame");
+		tick();
+		answer("/v1/games", "{\"v\":1,\"game\":" + roomView() + "}", "POST");
+		REQUIRE(screen->openPlayState() == 6);
+	}
 	bool hasBox(const std::string &piece) const
 	{
 		return std::any_of(screen->boxesShown().begin(), screen->boxesShown().end(), [&](const std::string &s) { return s.find(piece) != std::string::npos; });
@@ -339,6 +362,7 @@ std::string view(int own = 0, int seq = 1)
 	out << "]}";
 	return out.str();
 }
+std::string roomView() { return view(); }
 std::string viewOn(const std::string &map, int seq)
 {
 	std::string out = view(0, seq);
@@ -534,39 +558,43 @@ TEST_CASE("coverage1: browser sorts synthetic games, keeps selection and exclude
 	CHECK(std::find(f.screen->gameIds().begin(), f.screen->gameIds().end(), "0000000000000001") == f.screen->gameIds().end());
 }
 
-TEST_CASE("online: the Join Game button is enabled while the selected game has room")
+TEST_CASE("online: the Join Game button is enabled while the selected game has room, in RotWK's page and in BFME1's")
 {
-	OnlineFx f;
-	f.signIn();
-	f.page("OnlineOpenPlay");
-	f.client.refreshList(true);
-	const std::string full = listing("0000000000000001", "Full", 2, 0, false);
-	const std::string open = listing("0000000000000002", "Open", 1, 1, false);
-	const std::string running = listing("0000000000000003", "Running", 2, 0, false, "started");
-	f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + full + "," + open + "," + running + "]}");
-	f.tick();
-	REQUIRE(f.screen->gameIds() == std::vector<std::string>{ "0000000000000001", "0000000000000002", "0000000000000003" });
-	const int disabled = f.gameCalls("DisableButtonJoinGame"); // the page's own start in the list
-	CHECK(f.gameCalls("EnableButtonJoinGame") == 0);
-	GadgetListBoxSetSelected(f.screen->gameList(), 0);
-	CHECK(f.gameCalls("EnableButtonJoinGame") == 0);
-	GadgetListBoxSetSelected(f.screen->gameList(), 1);
-	CHECK(f.gameCalls("EnableButtonJoinGame") == 1);
-	GadgetListBoxSetSelected(f.screen->gameList(), 2); // a game to watch: the button stays as it is
-	CHECK(f.gameCalls("EnableButtonJoinGame") == 1);
-	CHECK(f.gameCalls("DisableButtonJoinGame") == disabled);
-	GadgetListBoxSetSelected(f.screen->gameList(), 0);
-	CHECK(f.gameCalls("DisableButtonJoinGame") == disabled + 1);
-	GadgetListBoxSetSelected(f.screen->gameList(), 1);
-	CHECK(f.gameCalls("EnableButtonJoinGame") == 2);
-	// the list filled again keeps the selection and the button; once the selected game has gone the button goes too
-	f.command("AptOnline::CustomMatch::Refresh");
-	f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + open + "," + running + "]}");
-	CHECK(f.gameCalls("EnableButtonJoinGame") == 2);
-	CHECK(f.gameCalls("DisableButtonJoinGame") == disabled + 1);
-	f.command("AptOnline::CustomMatch::Refresh");
-	f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + running + "]}");
-	CHECK(f.gameCalls("DisableButtonJoinGame") == disabled + 2);
+	for (const bool bfme1 : { false, true })
+	{
+		INFO("bfme1 ", bfme1);
+		OnlineFx f(bfme1);
+		f.signIn();
+		f.page(bfme1 ? "OnlineCustomMatch" : "OnlineOpenPlay");
+		f.client.refreshList(true);
+		const std::string full = listing("0000000000000001", "Full", 2, 0, false);
+		const std::string open = listing("0000000000000002", "Open", 1, 1, false);
+		const std::string running = listing("0000000000000003", "Running", 2, 0, false, "started");
+		f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + full + "," + open + "," + running + "]}");
+		f.tick();
+		REQUIRE(f.screen->gameIds() == std::vector<std::string>{ "0000000000000001", "0000000000000002", "0000000000000003" });
+		const int disabled = f.gameCalls("DisableButtonJoinGame"); // the page's own start in the list
+		CHECK(f.gameCalls("EnableButtonJoinGame") == 0);
+		GadgetListBoxSetSelected(f.screen->gameList(), 0);
+		CHECK(f.gameCalls("EnableButtonJoinGame") == 0);
+		GadgetListBoxSetSelected(f.screen->gameList(), 1);
+		CHECK(f.gameCalls("EnableButtonJoinGame") == 1);
+		GadgetListBoxSetSelected(f.screen->gameList(), 2); // a game to watch: the button stays as it is
+		CHECK(f.gameCalls("EnableButtonJoinGame") == 1);
+		CHECK(f.gameCalls("DisableButtonJoinGame") == disabled);
+		GadgetListBoxSetSelected(f.screen->gameList(), 0);
+		CHECK(f.gameCalls("DisableButtonJoinGame") == disabled + 1);
+		GadgetListBoxSetSelected(f.screen->gameList(), 1);
+		CHECK(f.gameCalls("EnableButtonJoinGame") == 2);
+		// the list filled again keeps the selection and the button; once the selected game has gone the button goes too
+		f.command("AptOnline::CustomMatch::Refresh");
+		f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + open + "," + running + "]}");
+		CHECK(f.gameCalls("EnableButtonJoinGame") == 2);
+		CHECK(f.gameCalls("DisableButtonJoinGame") == disabled + 1);
+		f.command("AptOnline::CustomMatch::Refresh");
+		f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + running + "]}");
+		CHECK(f.gameCalls("DisableButtonJoinGame") == disabled + 2);
+	}
 }
 
 TEST_CASE("coverage1: browser join rejects missing, full and blank password then queues a locked join")
@@ -771,4 +799,262 @@ TEST_CASE("coverage1: question, unavailable commands and player-facing refusal t
 	f.command("_level" + std::to_string(f.screen->messageBox()->level()) + ".MessageBox_OnButtonNo");
 	CHECK_FALSE(f.screen->asking("invite"));
 	CHECK(f.screen->takeAnswers() == std::vector<std::string>{ "invite|no" });
+}
+
+TEST_CASE("bfme1 multiplayer: the custom match page has BFME1's name, one call for all functions, its own commands and four list columns; the chat page says where to chat")
+{
+	OnlineFx f(true);
+	f.signIn();
+	f.page("OnlineCustomMatch");
+	CHECK(f.context.lastPage == "OnlineCustomMatch");
+	f.tick(2);
+	CHECK(f.gameCalls("OnStartLobby") >= 1); // tolerance: the page tells its movie again at every load
+	for (const char *name : { "CustomMatch::SortName", "CustomMatch::SortNumPlayers", "CustomMatch::SortPing", "CustomMatch::ChatEnter", "OnlineCustomMatch::AcceptGameName" })
+	{
+		CHECK_MESSAGE(f.wm->hasCommand(std::string("AptOnline::") + name), name);
+	}
+	f.client.refreshList(true);
+	f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + listing("0000000000000002", "Zulu", 1, 1, true) + "," + listing("0000000000000003", "Alpha", 2, 0, false) + "]}");
+	f.tick();
+	REQUIRE(f.screen->gameIds().size() == 2);
+	f.command("AptOnline::CustomMatch::SortName");
+	f.tick();
+	CHECK(f.screen->gameIds() == std::vector<std::string>{ "0000000000000003", "0000000000000002" });
+	CHECK(GadgetListBoxGetText(f.screen->gameList(), 0, 1) == u"Alpha");
+	CHECK(GadgetListBoxGetText(f.screen->gameList(), 0, 2) == u"2/2");
+	f.page("OnlineChat");
+	CHECK(f.screen->currentPage() == "OnlineCustomMatch");
+	CHECK(f.hasBox("not available: OnlineChat"));
+	CHECK(AptOnlineShell::unavailablePageText("OnlineChat").find(u"players chat in a game's room") != std::u16string::npos);
+	for (const WindowManagerNote &note : f.wm->notes()) // the in-memory shell has no bar of page buttons (Toggles)
+	{
+		CHECK_MESSAGE((note.kind != "movie-function-missing" || note.detail.rfind("Toggles", 0) == 0), note.detail);
+	}
+}
+
+TEST_CASE("bfme1 multiplayer: a player who joins an online room is ready without a Ready box once it has the map, again after each change of the room")
+{
+	OnlineFx f(true);
+	f.signIn();
+	f.page("OnlineCustomMatch");
+	f.client.refreshList(true);
+	f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + listing("0000000000000001", "Test room", 1, 1, false) + "]}");
+	f.tick();
+	GadgetListBoxSetSelected(f.screen->gameList(), 0);
+	f.command("AptOnline::CustomMatch::JoinGame");
+	f.tick();
+	const auto withMap = [](const std::string &map, int seq) {
+		std::string room = view(1, seq);
+		const std::string known = "maps/known/known.map";
+		return "{\"v\":1,\"game\":" + room.replace(room.find(known), known.size(), map) + "}";
+	};
+	f.answer("/v1/games/0000000000000001/join", withMap("maps/missing/missing.map", 1), "POST");
+	REQUIRE(f.screen->openPlayState() == 12);
+	// the lobby answers everything with `room`; how often this player gave its ready
+	const auto readies = [&f](const std::string &room) {
+		int count = 0;
+		for (int i = 0; i < 24; ++i)
+		{
+			f.client.update(f.ms += 100);
+			for (const auto &r : f.client.takeRequests())
+			{
+				if (r.path == "/v1/games/0000000000000001/ready")
+				{
+					CHECK(r.body.find("true") != std::string::npos);
+					++count;
+				}
+				f.client.deliver(r.id, 200, room, "");
+			}
+			f.tick();
+		}
+		return count;
+	};
+	CHECK(readies(withMap("maps/missing/missing.map", 1)) == 0);
+	CHECK(readies(withMap("maps/known/known.map", 2)) == 1);
+	CHECK(readies(withMap("maps/wide/wide.map", 3)) == 1);
+}
+
+TEST_CASE("bfme1 multiplayer: an online host who presses Play Game waits for the players' ready, then starts or says who lacks the map")
+{
+	OnlineFx f(true);
+	f.signIn();
+	f.page("OnlineCustomMatch");
+	f.createRoom();
+	std::string joined = view(0, 2);
+	const std::string open = "{\"slot\":1,\"state\":\"open\",\"name\":\"\"";
+	joined.replace(joined.find(open), open.size(), "{\"slot\":1,\"state\":\"player\",\"name\":\"Visitor\"");
+	std::string ready = joined;
+	ready.replace(ready.find("\"ready\":false", ready.find("Visitor")), 13, "\"ready\":true");
+	ready.replace(ready.find("\"seq\":2"), 7, "\"seq\":3");
+	// the lobby answers everything with `room`; true when this player asked for the start
+	const auto serve = [&f](const std::string &room, int rounds) {
+		bool start = false;
+		for (int i = 0; i < rounds && !start; ++i)
+		{
+			f.client.update(f.ms += 100);
+			for (const auto &r : f.client.takeRequests())
+			{
+				start = start || r.path == "/v1/games/0000000000000001/start";
+				f.client.deliver(r.id, 200, "{\"v\":1,\"game\":" + room + "}", "");
+			}
+			f.tick();
+		}
+		return start;
+	};
+	CHECK_FALSE(serve(joined, 24));
+	REQUIRE(f.client.gameInfo().slots[1].isHuman());
+	f.command("AptOnline::CustomMatch::PlayGame");
+	CHECK_FALSE(serve(joined, 4));
+	CHECK(f.screen->openPlayState() == 8);
+	f.command("AptOnline::CustomMatch::Cancel"); // takes the start back, not the room
+	CHECK(f.screen->openPlayState() == 6);
+	CHECK(f.client.inGame());
+	f.command("AptOnline::CustomMatch::PlayGame");
+	CHECK(serve(ready, 24));
+	CHECK(f.gameCalls("PopUpConnectingOpen") == 1);
+	REQUIRE(f.wm->aptText("APT:ConnectingPlayer2Name"));
+	CHECK(*f.wm->aptText("APT:ConnectingPlayer2Name") == "Visitor");
+}
+
+TEST_CASE("bfme1 multiplayer: an online host removes a player by giving the slot another state; RotWK's slot box holds the name alone")
+{
+	for (const bool bfme1 : { true, false })
+	{
+		OnlineFx f(bfme1);
+		f.signIn();
+		f.page(bfme1 ? "OnlineCustomMatch" : "OnlineOpenPlay");
+		f.createRoom();
+		std::string joined = view(0, 2);
+		const std::string open = "{\"slot\":1,\"state\":\"open\",\"name\":\"\"";
+		joined.replace(joined.find(open), open.size(), "{\"slot\":1,\"state\":\"player\",\"name\":\"Visitor\"");
+		for (int i = 0; i < 24 && !f.client.gameInfo().slots[1].isHuman(); ++i)
+		{
+			f.client.update(f.ms += 100);
+			for (const auto &r : f.client.takeRequests())
+			{
+				f.client.deliver(r.id, 200, "{\"v\":1,\"game\":" + joined + "}", "");
+			}
+			f.tick();
+		}
+		GameWindow *combo = f.screen->slotGadget(1, "Player");
+		REQUIRE(combo);
+		CHECK(GadgetComboBoxGetText(combo) == u"Visitor");
+		if (!bfme1)
+		{
+			CHECK(GadgetComboBoxGetLength(combo) == 1);
+			continue;
+		}
+		REQUIRE(GadgetComboBoxGetLength(combo) == 6); // Open, Closed and the four computer players
+		GadgetComboBoxSetSelectedPos(combo, 1);
+		const auto kick = f.next("/v1/games/0000000000000001/kick", "POST");
+		REQUIRE(kick.id);
+		CHECK(kick.body.find("1") != std::string::npos);
+		f.client.deliver(kick.id, 200, "{\"v\":1,\"game\":" + view(0, 3) + "}", "");
+		CHECK(slotRequests(f, 1) == "1closed ");
+	}
+}
+
+namespace
+{
+// an online game of two: the local player's army, and whether the local player won it
+GameRecord playedOnline(const std::string &faction, bool won, std::int64_t start, bool bfme1 = true)
+{
+	GameRecord r;
+	r.id = "game-" + std::to_string(start);
+	r.kind = "online";
+	r.mode = "faithful";
+	r.map = "maps/known/known.map";
+	r.start = start;
+	r.end = start + 600;
+	r.players = { { 0, "Guest", faction, 0, true }, { 1, "Gimli", "FactionMordor", 1, true } };
+	r.winnerTeam = won ? 0 : 1;
+	r.bfme1 = bfme1;
+	return r;
+}
+} // namespace
+
+TEST_CASE("bfme1 multiplayer: the home and profile pages show the level, streaks and games of the online games this installation played")
+{
+	OnlineFx f(true);
+	f.text.own = { { "APT:CurrentLevelNumFormat", u"Rang %d" }, { "APT:NextLevelNumFormat", u"noch %d" }, { "APT:NextLevelNumFormatForOnePoint", u"noch einer: %d" },
+		{ "APT:PlayerHistory", u"Spiele: %s" } };
+	const auto shown = [&f](const std::string &name) {
+		const std::string *value = f.wm->aptText("APT:" + name);
+		return value ? *value : std::string("(none)");
+	};
+	const auto image = [&f](const std::string &name) {
+		const std::string *value = f.wm->aptImage(name);
+		return value ? *value : std::string("(none)");
+	};
+	const auto asked = [&f](const std::string &name) {
+		std::string value = "(none)";
+		CHECK(f.wm->getExtern(name, value) == AptExternResult::Value);
+		return value;
+	};
+	OnlineHubContext hub;
+	std::vector<GameRecord> records;
+	hub.records = &records;
+	f.environment.onlineHub = &hub;
+	f.context.playersOnline = 7;
+	f.context.gamesRunning = 2;
+	SUBCASE("no game yet: Gondor at the first level")
+	{
+		f.signIn();
+		f.page("OnlineHome");
+		CHECK(shown("PlayerHistory") == "Spiele: Guest");
+		CHECK(shown("SideType") == "APT:GondorCaps");
+		CHECK(shown("CurrentLevelNum") == "Rang 1");
+		CHECK(shown("CareerWinLossNum") == "0/0");
+		CHECK(shown("RankNum") == "TOOLTIP:LadderRankUnavailable");
+		CHECK(shown("MordorPercentNum") == "TOOLTIP:LadderRankUnavailable");
+		CHECK(shown("PlayersOnlineNum") == "7");
+		CHECK(shown("GamesInProgressNum") == "2");
+		CHECK(shown("CurrentDate").size() == 10);
+		CHECK(shown("CurrentTime").size() == 5);
+		CHECK(image("OnlineHome/Gadgets/ImageLevelIconMain") == "AptRankIconGondor1");
+		CHECK(asked("ShowOnlineHomeMovies") == "1");
+		f.page("OnlineProfile");
+		CHECK(shown("PlayerNameNum") == "Guest");
+		CHECK(shown("OverallCareerWinsNum") == "0");
+		CHECK(shown("ProfileCreatedNum") == "-");
+		CHECK(shown("HighestRankColon") == "Games Won:");
+		CHECK(shown("HighestRankANum") == "-");
+		CHECK(shown("CurrentLevelD") == "Rang 1");
+		CHECK(shown("NextLevelD") == "noch 5");
+		CHECK(asked("LevelBarD") == "0");
+		CHECK(f.wm->hasCommand("AptOnline::SkipComponentRender"));
+	}
+	SUBCASE("three points for a game won and one for a game lost; games against the computer and of other editions do not count")
+	{
+		records = { playedOnline("FactionRohan", true, 1000), playedOnline("FactionRohan", false, 2000), playedOnline("FactionRohan", false, 3000),
+			playedOnline("FactionGondor", true, 4000), playedOnline("FactionGondor", false, 5000), playedOnline("FactionRohan", true, 6000),
+			playedOnline("FactionRohan", true, 7000), playedOnline("FactionMordor", true, 8000, false), playedOnline("FactionMordor", true, 9000) };
+		records.back().kind = "skirmish";
+		f.signIn();
+		f.page("OnlineHome");
+		CHECK(shown("SideType") == "APT:RohanCaps"); // the last one played
+		CHECK(shown("CurrentLevelNum") == "Rang 3"); // 11 points, 10 reach the third level
+		CHECK(shown("CurrentWinStreakNum") == "2");
+		CHECK(shown("BestWinStreakNum") == "2");
+		CHECK(shown("CareerWinLossNum") == "3/2");
+		CHECK(image("OnlineHome/Gadgets/ImageLevelIconMain") == "AptRankIconRohan3");
+		CHECK(asked("ShowOnlineHomeMovies") == "0");
+		f.page("OnlineProfile");
+		CHECK(shown("OverallCareerWinsNum") == "4");
+		CHECK(shown("OverallCareerLossesNum") == "3");
+		CHECK(shown("WorstLossStreakNum") == "2");
+		CHECK(shown("HighestRankANum") == "57%");
+		CHECK(shown("CareerLadderGames1vs1Num") == "7");
+		CHECK(shown("CurrentLevelA") == "Rang 1"); // Gondor: 4 points
+		CHECK(shown("NextLevelA") == "noch einer: 1");
+		CHECK(shown("CurrentStreakA") == "APT:CurrentLossStreakColon");
+		CHECK(shown("CurrentStreakANum") == "1");
+		CHECK(asked("LevelBarA") == "80");
+		CHECK(shown("CurrentLevelB") == "Rang 3");
+		CHECK(shown("NextLevelB") == "noch 19");
+		CHECK(asked("LevelBarB") == "5");
+		CHECK(shown("WinsDNum") == "0");
+		CHECK(image("OnlineProfile/componentImages/ImageLevelIconB") == "AptRankIconRohan3");
+		CHECK(image("OnlineProfile/componentImages/ImageD") == "AptMordorImage");
+	}
 }

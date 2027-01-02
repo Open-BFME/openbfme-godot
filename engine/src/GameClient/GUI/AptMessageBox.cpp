@@ -3,7 +3,10 @@
 
 #include "GameClient/GUI/AptMessageBox.h"
 
+#include "Common/BfmeGame.h"
 #include "GameClient/GUI/AptScreens/AptSimpleScreens.h"
+#include "GameClient/GUI/Shell/Shell.h"
+#include "GameClient/GUI/ShellEnvironment.h"
 #include "GameClient/GUI/WindowManager.h"
 #include "Libraries/Source/Apt/AptValue.h"
 
@@ -66,6 +69,7 @@ AptMessageBox::AptMessageBox(WindowManager &windows, Shell &shell, std::string c
 	// (RW 0x81A3FB on _level13's clip); a second instance could not have its level
 	const bool loaded = windows.findAptMovieIndex("GuiFX.apt") >= 0;
 	m_guiFX = std::make_unique<AptGuiFXScreen>(windows, shell, loaded);
+	m_bfme1 = shell.environment().fileSystem && isBfme1Data(*shell.environment().fileSystem);
 	registerCommands();
 }
 
@@ -87,6 +91,29 @@ std::string AptMessageBox::prefix() const
 	return "_level" + std::to_string(level()) + "." + m_clip; // RW 0x9534DE: "_level%u." + the clip path
 }
 
+std::string AptMessageBox::textRecord(const char *which) const
+{
+	return m_bfme1 ? std::string("APT:MessageBoxGeneric") + which : "APT:" + prefix() + "_" + which; // RW 0xC8171C "APT:_level%u.%s_"
+}
+
+std::string AptMessageBox::buttonCommand(const std::string &button) const
+{
+	return (m_bfme1 ? std::string("AptGuiFX::MessageBox") : prefix() + "_OnButton") + button;
+}
+
+void AptMessageBox::answer(int button)
+{
+	m_type = TYPE_NONE;
+	m_pending = 0;
+	m_calls.push_back(std::string("button ") + std::to_string(button));
+	m_trace.push_back(std::string("button ") + std::to_string(button));
+	if (m_onButton)
+	{
+		ButtonFn fn = m_onButton;
+		fn(button);
+	}
+}
+
 void AptMessageBox::registerCommands()
 {
 	if (level() < 0)
@@ -95,30 +122,20 @@ void AptMessageBox::registerCommands()
 		return;
 	}
 	// RW 0x953141 .. 0x953197: the box is gone (type 5, nothing pending) and the button callback is told
-	const char *buttons[4] = { "_OnButtonOk", "_OnButtonCancel", "_OnButtonYes", "_OnButtonNo" };
+	static const char *const buttons[4] = { "Ok", "Cancel", "Yes", "No" };
 	for (int b = 0; b < 4; ++b)
 	{
-		const std::string name = prefix() + buttons[b];
-		if (m_windows.registerCommand(name, [this, b](const std::string &) {
-			    m_type = TYPE_NONE;
-			    m_pending = 0;
-			    m_calls.push_back(std::string("button ") + std::to_string(b));
-			    m_trace.push_back(std::string("button ") + std::to_string(b));
-			    if (m_onButton)
-			    {
-				    ButtonFn fn = m_onButton;
-				    fn(b);
-			    }
-		    }))
+		const std::string name = buttonCommand(buttons[b]);
+		if (m_windows.registerCommand(name, [this, b](const std::string &) { answer(b); }))
 		{
 			m_commands.push_back(name);
 		}
 	}
 	// RW 0x9531B4 ..: the state commands go to the state callback (_OnHidden: 3, then the callback is dropped)
-	const char *states[4] = { "_OnShowing", "_OnShown", "_OnHiding", "_OnHidden" };
+	const char *states[4] = { "Showing", "Shown", "Hiding", "Hidden" };
 	for (int st = 0; st < 4; ++st)
 	{
-		const std::string name = prefix() + states[st];
+		const std::string name = (m_bfme1 ? std::string("AptGuiFX::MessageBox") : prefix() + "_On") + states[st];
 		if (m_windows.registerCommand(name, [this, st](const std::string &) {
 			    m_trace.push_back(std::string("state ") + std::to_string(st));
 			    state(st);
@@ -131,6 +148,10 @@ void AptMessageBox::registerCommands()
 
 void AptMessageBox::state(int s)
 {
+	if (m_bfme1 && m_pending == 2)
+	{
+		return; // the last words of the box before this one
+	}
 	if (m_onState)
 	{
 		StateFn fn = m_onState;
@@ -154,12 +175,14 @@ void AptMessageBox::show(Type type, const std::u16string &title, const std::u16s
 	m_onState = std::move(onState); // replaced by every show (a notice pre-empted this way never hears its _OnHidden: retail's hazard, spec M 4)
 	m_title = title;
 	m_text = text;
-	const std::string records = "APT:" + prefix() + "_"; // RW 0xC8171C "APT:_level%u.%s_"
-	m_windows.setAptText(records + "Title", utf8(title));
-	m_windows.setAptText(records + "Text", utf8(text));
+	m_windows.setAptText(textRecord("Title"), utf8(title));
+	m_windows.setAptText(textRecord("Text"), utf8(text));
 	m_large = text.size() > 0x100; // RW 0x9539D4: the text's length > 256
 	m_pending = 2;
-	update();
+	if (!m_bfme1)
+	{
+		update();
+	}
 }
 
 void AptMessageBox::hide(bool instant)
@@ -190,17 +213,19 @@ void AptMessageBox::update()
 	std::string error;
 	if (m_pending == 2)
 	{
-		if (!m_windows.invokeASAtValues(level(), m_clip, "Show", { AptValue::string(typeName(m_type)), AptValue::boolean(m_large) }, &error))
+		const char *function = m_bfme1 ? "ShowMessageBox" : "Show";
+		if (!m_windows.invokeASAtValues(level(), m_bfme1 ? std::string() : m_clip, function, { AptValue::string(typeName(m_type)), AptValue::boolean(m_large) }, &error))
 		{
-			m_windows.note("invoke-failed", m_clip + ".Show: " + error);
+			m_windows.note("invoke-failed", m_clip + "." + function + ": " + error);
 		}
 		m_calls.push_back(std::string("Show ") + typeName(m_type) + (m_large ? " true" : " false"));
 	}
 	else if (m_pending == 3)
 	{
-		if (!m_windows.invokeASAtValues(level(), m_clip, "Hide", { AptValue::boolean(m_instant) }, &error))
+		const char *function = m_bfme1 ? "HideMessageBox" : "Hide";
+		if (!m_windows.invokeASAtValues(level(), m_bfme1 ? std::string() : m_clip, function, { AptValue::boolean(m_instant) }, &error))
 		{
-			m_windows.note("invoke-failed", m_clip + ".Hide: " + error);
+			m_windows.note("invoke-failed", m_clip + "." + function + ": " + error);
 		}
 		m_calls.push_back(std::string("Hide ") + (m_instant ? "true" : "false"));
 	}
