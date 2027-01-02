@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "Common/GameEdition.h"
+
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -53,6 +55,9 @@ struct QuitMenuContext
 
 struct ShellEnvironment
 {
+	// the mounted game data's edition (isBfme2Data), as GameLogic::edition() has it in a game: the screens' rules (GUI/AptEditionRules.h,
+	// GameNetwork/NetworkEditionRules.h). BFME1 data: RotWK201 (S-5017)
+	GameEdition edition = GameEdition::RotWK201;
 	GameTextSource *gameText = nullptr;       // labels -> text (GameText.h)
 	SkirmishSetupSource *skirmish = nullptr;  // factions, maps, colours for the skirmish lobby (GUI/Skirmish/SkirmishSetup.h)
 	NewGameSink *newGame = nullptr;           // where StartGame posts the new-game message (GUI/Skirmish/SkirmishSetup.h)

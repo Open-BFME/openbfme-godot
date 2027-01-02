@@ -206,7 +206,7 @@ protected:
 	void replacePlayer(int slot, SlotState state) override;
 	bool applySlotHero(int slot, const CreateAHeroHero *hero) override;
 	void onKickPlayer(const std::string &argument) override;
-	void onChatSend(const std::u16string &text) override;
+	bool onChatSend(const std::u16string &text) override;
 	UnicodeString chatPlayerNote(int slot, Color *color) const override { return pingText(slot, color); } // lane ONLINEMENU-1
 	bool showChat() const override;
 	const SkirmishGameInfo *previewGame() const override;

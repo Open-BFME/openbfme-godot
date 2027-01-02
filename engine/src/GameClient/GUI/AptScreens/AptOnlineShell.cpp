@@ -3805,14 +3805,15 @@ void AptOnlineShell::replacePlayer(int slot, SlotState state)
 	m_client->setOtherSlot(slot, now.state, now.playerTemplate, now.color, now.startPos, now.teamNumber, now.handicap, now.name, now.isPreorder);
 }
 
-void AptOnlineShell::onChatSend(const std::u16string &line)
+bool AptOnlineShell::onChatSend(const std::u16string &line)
 {
 	if (!m_client || !m_client->inGame())
 	{
 		windows().note("command-ignored", "AptMpChat::Send outside an online game");
-		return;
+		return false;
 	}
 	m_client->chat(line);
+	return true;
 }
 
 bool AptOnlineShell::showChat() const

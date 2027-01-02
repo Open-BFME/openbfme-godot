@@ -46,6 +46,7 @@
 #include "GameLogic/Construction.h"
 #include "Common/ScoreKeeper.h"
 #include "GameLogic/Module/InvisibilityModules.h"
+#include "GameLogic/Module/ModuleEditionRules.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectFilter.h"
@@ -1108,11 +1109,11 @@ UpdateSleepTime SpecialAbilityUpdate::update()
 bool SpecialAbilityUpdate::payUnitCost()
 {
 	const SpecialPowerTemplate *power = m_data->m_specialPowerTemplate ? m_data->m_specialPowerTemplate->getFinalOverride() : nullptr; // RW 0x688D3C
-	if (!power || power->m_unitCost == 0)
+	Object *obj = getObject();
+	if (!power || power->m_unitCost == 0 || !ModuleEditionRules::powersCanCostMen(obj->logic().edition()))
 	{
 		return true;
 	}
-	Object *obj = getObject();
 	ContainModuleInterface *c = obj->getContain();
 	HordeContain *horde = c && c->getHordeContainInterface() ? dynamic_cast<HordeContain *>(c) : nullptr;
 	if (!horde)
@@ -1876,9 +1877,9 @@ void SpecialAbilityUpdate::startUnpacking()
 	{
 		obj->getAIUpdateInterface()->aiBusy(CMD_FROM_AI); // RW 0x852E2A(0, 2)
 	}
-	if (m_data->m_triggerModelCondition != -1)
+	if (m_data->m_triggerModelCondition != -1 && ModuleEditionRules::unpackingShowsTriggerCondition(obj->logic().edition()))
 	{
-		// RW 0x8538D9: the special model condition for _ftol(TriggerModelConditionDuration) frames
+		// RW 0x853913 .. 0x853927: the special model condition for _ftol(TriggerModelConditionDuration) frames
 		obj->setSpecialModelConditionState(m_data->m_triggerModelCondition, (UnsignedInt)SimMath::ftol2((double)m_data->m_triggerModelConditionDuration));
 	}
 }
@@ -2026,7 +2027,8 @@ void SpecialAbilityUpdate::finishAbility(bool ownerDying, bool aborted)
 	{
 		obj->removeAttributeModifier(m_data->m_triggerAttributeModifier); // RW 0x68F259
 	}
-	// RW 0x8533C2: a player's object reports the ability's EffectDuration to the player (RW 0x7A1C0D, the special power timer display: S-850's HUD)
+	// Not ported: RW 0x853413 .. 0x853452: RotWK notes the frame and the EffectDuration, in seconds, in the record the object's team (+ 0x31C) keeps of it
+	// (RW 0x7A1C0D: Team + 0x140). BFME2 has no such step (BFME2 0x8502CE)
 }
 
 void SpecialAbilityUpdate::crc(StateHasher &h) const
@@ -2284,7 +2286,8 @@ void toggleMount(Object &obj, AIUpdateInterface &ai, bool cancelDisguiseWhenDism
 // the old body's vslot 0x10), the team (RW 0x69954A) and the synchronised power timers (SynchronizeTimerOnSpecialPower, RW 0x8B12BF / 0x8B2135 ->
 // 0x897368); the old one is removed after its packing (RW 0x8B1E9A). Not ported (S-861): + 0x488 (RW 0x5EA74E), the AI's group (RW 0x68B36F ->
 // 0x6682B1), the script engine's name record (RW 0x60A1D5), the last AI command given again (RW 0x66D7C9 / 0x66B4DF); the selection, the hotkey group and
-// the drawable are the client's. The new object, null when none was made.
+// the drawable are the client's. BFME2 0x8ADD8D: the same, without the team, the group, the script name, the last command and the hotkey group
+// (ModuleEditionRules::mountSwapKeepsTheTeam). The new object, null when none was made.
 Object *replaceWithTemplate(Object &old, const std::string &mountedTemplate, const std::vector<std::string> &synchronize, const char *module)
 {
 	GameLogic &logic = old.logic();
@@ -2319,7 +2322,7 @@ Object *replaceWithTemplate(Object &old, const std::string &mountedTemplate, con
 	{
 		nb->friend_setHealthRaw(old.getBodyModule()->getHealth()); // body vslot 0xAC (vslot 0x10 of the old body)
 	}
-	if (n->getAIUpdateInterface())
+	if (n->getAIUpdateInterface() && ModuleEditionRules::mountSwapKeepsTheTeam(logic.edition()))
 	{
 		n->setTeam(old.getTeam()); // RW 0x8B156D
 	}
@@ -2471,7 +2474,7 @@ void ToggleMountedSpecialAbilityUpdate::replaceWithMounted()
 	{
 		return;
 	}
-	++m_unported; // + 0x488, the AI group, the script name record and the last command (S-861)
+	++m_unported; // + 0x488 (BFME2 + 0x468) and, in RotWK, the AI group, the script name record and the last command (S-861)
 	m_replaceAfterPacking = true; // + 0x8C
 	m_replacement = n->getID();
 	++m_toggles;
@@ -3055,7 +3058,8 @@ bool SpecialAbilityUpdate::isPowerCurrentlyInUse() const
 	{
 		return false; // RW 0x851CC3
 	}
-	if (const SpecialPowerTemplate *t = m_data->m_specialPowerTemplate)
+	const SpecialPowerTemplate *t = m_data->m_specialPowerTemplate;
+	if (t && ModuleEditionRules::captureIsInUseOnTheWay(getObject()->logic().edition()))
 	{
 		const int type = t->m_type;
 		if (type == 0x1D || type == 0x1A) // RW 0x851CF5 / 0x851CFA: the capture types (finishAbility's RW 0x85318F)
@@ -3063,7 +3067,7 @@ bool SpecialAbilityUpdate::isPowerCurrentlyInUse() const
 			return true;
 		}
 	}
-	return m_withinRange; // RW 0x851CFF: + 0x80
+	return m_withinRange; // RW 0x851CFF / BFME2 0x84EF1B: + 0x80
 }
 
 SpecialPowerUpdateInterface *SpecialAbilityModules::findUpdate(const Object &obj, const SpecialPowerTemplate *t)

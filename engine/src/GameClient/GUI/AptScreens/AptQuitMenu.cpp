@@ -2,6 +2,7 @@
 // See GameClient/GUI/AptScreens/AptQuitMenu.h (lane END-2).
 
 #include "GameClient/GUI/AptScreens/AptQuitMenu.h"
+#include "GameClient/GUI/AptEditionRules.h"
 
 #include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/GUI/GameTextSource.h"
@@ -169,7 +170,7 @@ void AptQuitMenu::onInitialized()
 	};
 	if (c && c->inGame && (c->isMultiplayer() || c->replay))
 	{
-		if (c->gameKind == 3 || c->localPlayerDefeated)
+		if (c->gameKind == 3 || (c->localPlayerDefeated && AptEditionRules::quitMenuDisablesRestartForDefeated(m_env.edition)))
 		{
 			disable("Restart");
 		}

@@ -697,6 +697,8 @@ public:
 	// lane CHAT-1: the disconnect screen's chat (Network::sendDisconnectChat; NETCOMMANDTYPE_DISCONNECTCHAT): send a line { ok | error }, take the lines
 	// received [{ slot, name, text }]
 	Dictionary net_disconnect_chat(const String &text);
+	// the chat line the screen's Quit sends first (GameNetwork/NetworkEditionRules.h quitChatLine): `translated` is the game text Network:PlayerLeftGame
+	String net_disconnect_quit_line(const String &translated, const String &player_name) const;
 	Array net_disconnect_chat_take();
 	// lane ONLINE-3: a spectator START (net_online with the lobby's /v1/games/<id>/spectate START: {ok, spectator, delay}) makes net_begin watch the game:
 	// no slot, the ReplayObserver side is the local player (the map revealed, RW 0x62F91A), _process catches up from the relay's log and then follows

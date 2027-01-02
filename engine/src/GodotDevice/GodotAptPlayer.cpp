@@ -31,6 +31,7 @@
 #include <godot_cpp/classes/shader_material.hpp>
 #include "GameClient/FontSubstitution.h"
 #include "GameClient/GdiFontMetrics.h"
+#include "GameClient/GUI/AptEditionRules.h"
 #include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/GUI/AptScreens/AptScreenFactories.h"
 #include "GameClient/GUI/AptScreens/AptSimpleScreens.h"
@@ -1891,6 +1892,7 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 		seed = (std::int64_t)(Time::get_singleton()->get_ticks_msec() & 0x7FFFFFFF); // ZH SkirmishGameInfo::setSeed(GetTickCount()) at lobby entry
 	}
 	sm->sink.seed = (std::uint32_t)seed;
+	sm->environment.edition = isBfme2Data(*fs->archive_fs()) ? GameEdition::BFME2_106 : GameEdition::RotWK201; // as LiveGame sets the battles' (GameLogic::setEdition)
 	sm->environment.gameText = sm->text.get();
 	sm->environment.skirmish = &sm->setup;
 	sm->environment.newGame = &sm->sink;
@@ -1914,6 +1916,10 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 		sm->deviceUnverified.insert(SkirmishPreferences::unverified());
 	}
 	sm->environment.services = &sm->services;
+	for (const std::string &line : AptEditionRules::stopLines())
+	{
+		sm->deviceUnverified.insert(line);
+	}
 	// lane UI-2: Options.ini in the user data folder (OptionPreferences); a missing file is no entries (the first run). The soft particle setting
 	// takes effect at once (FX-3's project setting).
 	sm->environment.optionsFile = toNative(default_options_path());
@@ -7546,7 +7552,7 @@ Dictionary AptMenuPlayer::banner_ui(const Dictionary &request)
 			b.glowObj = toNative(d.get("glow", ""));
 			banners.push_back(b);
 		}
-		sm.banner = std::make_unique<AptBannerUI>(*sm.wm, *sm.shell, std::move(banners));
+		sm.banner = std::make_unique<AptBannerUI>(*sm.wm, *sm.shell, std::move(banners), sm.environment.edition);
 		if (sm.banner->level() < 0)
 		{
 			sm.banner.reset();

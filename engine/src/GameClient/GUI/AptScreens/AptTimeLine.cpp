@@ -2,6 +2,7 @@
 // See GameClient/GUI/AptScreens/AptTimeLine.h (lane END-1).
 
 #include "GameClient/GUI/AptScreens/AptTimeLine.h"
+#include "GameClient/GUI/AptEditionRules.h"
 #include "GameClient/GUI/PlatformIcons.h"
 
 #include "GameClient/GUI/GameTextSource.h"
@@ -503,7 +504,7 @@ void AptTimeLine::fillStats()
 			if (idx >= 0 && (size_t)idx < row.values.size()) // an unsigned compare with the row's 8 values (-1 is skipped)
 			{
 				const ScoreScreenData::StatCell &c = row.values[(size_t)idx];
-				const Color color = c.value == row.best ? white : (Color)0xFF7FAABBu; // RW 0x9F082F
+				const Color color = (Color)AptEditionRules::timeLineValueColor(m_env.edition, c.value == row.best); // RW 0x9F082F, BFME2 0x9DD88A
 				GadgetListBoxAddEntryText(list, utf8ToU16(c.text), color, r, column);
 				GadgetListBoxSetCellJustification(list, r, column, 2); // RW 0x9F0876
 			}

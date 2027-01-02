@@ -21,6 +21,7 @@
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/ConstructionModules.h"
 #include "GameLogic/Module/GiantBirdAIUpdate.h"
+#include "GameLogic/Module/ModuleEditionRules.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "Common/Upgrade.h"
@@ -72,7 +73,7 @@ const SpecialPowerTemplate *powerOf(const CommandButton &b)
 // (HordeContain::payloadCount), as the trigger's payment reads it (RW 0x855273)
 bool unitCostMet(const Object &obj, const SpecialPowerTemplate &t)
 {
-	if (t.m_unitCost == 0)
+	if (t.m_unitCost == 0 || !ModuleEditionRules::powersCanCostMen(obj.logic().edition()))
 	{
 		return true;
 	}

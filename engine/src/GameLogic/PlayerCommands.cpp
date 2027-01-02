@@ -9,6 +9,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameNetwork/NetworkEditionRules.h"
 
 #include <algorithm>
 
@@ -65,6 +66,10 @@ bool createTeam(GameLogic &logic, const GameMessage &m, int n)
 // object leaves every squad (RW 0x6AABE0) and joins squad n (RW 0x8DB030)
 bool addToTeam(GameLogic &logic, const GameMessage &m, int n)
 {
+	if (!NetworkEditionRules::addToTeamMessages(logic.edition()))
+	{
+		return false; // BFME2 has no such message: the dispatcher counts it as not executed
+	}
 	Player *p = issuer(logic, m);
 	if (!p)
 	{

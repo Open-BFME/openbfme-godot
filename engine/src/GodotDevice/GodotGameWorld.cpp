@@ -39,6 +39,7 @@
 #include "GameLogic/GlobalWeatherSystem.h"
 
 #include "GameNetwork/ScriptedPlayer.h"
+#include "GameNetwork/NetworkEditionRules.h"
 #include "GameNetwork/NetworkSettings.h"
 #include "GameNetwork/OnlineStart.h"
 #include "GameNetwork/RelayLog.h"
@@ -418,6 +419,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("net_chat_set_muted", "slot", "muted"), &GameWorld::net_chat_set_muted);
 	ClassDB::bind_method(D_METHOD("net_chat_stats"), &GameWorld::net_chat_stats);
 	ClassDB::bind_method(D_METHOD("net_disconnect_chat", "text"), &GameWorld::net_disconnect_chat);
+	ClassDB::bind_method(D_METHOD("net_disconnect_quit_line", "translated", "player_name"), &GameWorld::net_disconnect_quit_line);
 	ClassDB::bind_method(D_METHOD("net_disconnect_chat_take"), &GameWorld::net_disconnect_chat_take);
 	ClassDB::bind_method(D_METHOD("net_resume"), &GameWorld::net_resume);
 	ClassDB::bind_method(D_METHOD("net_observe_next", "forward"), &GameWorld::net_observe_next, DEFVAL(true));
@@ -6191,15 +6193,10 @@ void GameWorld::net_chat_set_muted(int64_t slot, bool muted)
 	}
 }
 
-Dictionary GameWorld::net_disconnect_chat(const String &text)
+namespace
 {
-	Dictionary r;
-	r["ok"] = false;
-	if (!m_netSession || m_netSpectating || m_netRejoining)
-	{
-		r["error"] = "not in a network game";
-		return r;
-	}
+std::u16string chatUtf16(const String &text)
+{
 	std::u16string u;
 	for (int i = 0; i < text.length(); ++i)
 	{
@@ -6214,6 +6211,20 @@ Dictionary GameWorld::net_disconnect_chat(const String &text)
 			u.push_back((char16_t)c);
 		}
 	}
+	return u;
+}
+} // namespace
+
+Dictionary GameWorld::net_disconnect_chat(const String &text)
+{
+	Dictionary r;
+	r["ok"] = false;
+	if (!m_netSession || m_netSpectating || m_netRejoining)
+	{
+		r["error"] = "not in a network game";
+		return r;
+	}
+	const std::u16string u = chatUtf16(text);
 	std::string error;
 	r["ok"] = m_netSession->network().sendDisconnectChat(u, &error);
 	if (!error.empty())
@@ -6221,6 +6232,11 @@ Dictionary GameWorld::net_disconnect_chat(const String &text)
 		r["error"] = toGodot(error);
 	}
 	return r;
+}
+
+String GameWorld::net_disconnect_quit_line(const String &translated, const String &player_name) const
+{
+	return chatString(NetworkEditionRules::quitChatLine(profileEdition().value_or(GameEdition::RotWK201), chatUtf16(translated), chatUtf16(player_name)));
 }
 
 Array GameWorld::net_disconnect_chat_take()

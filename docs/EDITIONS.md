@@ -115,6 +115,13 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 | combat | a player's orders and the speeds of a group | an attack-move matches them (RW `0x77AAEE`), the next order frees them (RW `0x76FD04`, `0x77A342`) | neither (`0x778584`, `0x778596`, `0x779693`, `0x778608`, `0x777EDB`, `0x777F55`, `0x778A65`) | the same test |
 | combat | a unit near its target and its group's speed (`AIAttackState::leavesGroupSpeedNearTarget`) | a human player's unit leaves it (RW `0x75110F .. 0x7511D7`) | stays at it (`0x74F758`) | `test_attack_approach_move_parity.cpp` |
 | skirmish AI | the attack tactics it draws from (`SkirmishAIEditionRules.h`) | ten, with `FormationAttack`, `PincerAttack` and `FeintAttack` (RW `0x90BE31`) | five, each once (`0x905E5D .. 0x905F6E`); what its siege and base tactics ask is not ported (`S-7940`) | `test_bfme2_combat_weapons_parity.cpp` |
+| modules | a capture ability before its unit is in range (`ModuleEditionRules.h`, as all the module rows without a name) | in use from the start, so a new order or a defection breaks it off (RW `0x851CE3 .. 0x851CFD`) | in use only within range, as any other ability (`0x84EF1B`) | `test_bfme2_modules_special_upgrade_body_edition.cpp` |
+| modules | `AutoHealBehavior`'s `HealOnlyIfNotUnderAttack` on a battalion | stops for a hit on its men (RW `0x855571 .. 0x85559E`) | looks at the battalion object's own body, so hits on the men do not stop it (`0x852519 .. 0x852551`) | the same test |
+| modules | `PlayerHealSpecialPower` used without a target | recharges once more after the heal, also when the power is paused (RW `0x8CC5D2 .. 0x8CC5DC`) | no second recharge (`0x8C81AE .. 0x8C81B4`) | the same test |
+| modules | the object that `ToggleMountedSpecialAbilityUpdate`'s `MountedTemplate` makes | gets the old one's team (RW `0x8B1565 .. 0x8B156D`), target, script name and last order (the last three not ported, `S-861`) | stays in its player's default team (`0x8ADE7D .. 0x8ADEFA`) | the same test |
+| modules | a special power's `UnitCost` | a battalion with too few men is refused, and the men are spent (RW `0x82D622`, `0x82DA19`, `0x82E001`, `0x855042`, `0x85521F`) | no such cost (`0x81CD14`, `0x81D0D1`, `0x81D654`, `0x8521E3`, `0x8522A4`) | the same test |
+| modules | `SpecialAbilityUpdate`'s `TriggerModelCondition` | shown when the unpacking starts (RW `0x853913 .. 0x853927`) | no such step (`0x8508B7`) | the same test |
+| modules | the SNOW or NIGHT look when a modifier list that set it ends on a snowy map or a map at night (`AttributeModifierPool::restoreMapConditions`) | stays (RW `0x8058F9 .. 0x805959`) | goes with the list (`0x803CA8`) | `test_timed_modifiers.cpp` (snow) |
 | client shell | absent GameData `ShellMapOn` | an error (RotWK's data sets it) | GlobalData's constructor default 1 (`0x6369FD`) | `test_bfme2mode0.cpp` |
 | audio | enter-action voice response ids (`AudioEditionRules.h`) | enter `0xB9`, contest `0xBA`, slaughter `0xCB`, deliver ring `0xCC` (RW `0x82CEFB`, picker RW `0x8DEDBB`) | enter `0xAF`, contest `0xB0`, slaughter `0xC1`, deliver ring `0xC2` (`0x81C5F6`, picker `0x8DAAFD`) | `test_bfme2_audio_campaign_edition.cpp`, `test_unit_voice.cpp` |
 | audio | a sound-effect loop refused at its due-time play check | rolls another delay and stays queued (RW `0x461A83`) | drops the request (`0x46236D`) | `test_bfme2_audio_campaign_edition.cpp`, `test_audio3.cpp` |
@@ -135,6 +142,19 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 | engine core | mounting, the Balrog's wings and Gimli's leap to a cell the map closes to players | refused (RW `0x82E1BB`) | allowed; a cliff is refused in both games (`0x81D7A0`, `0x81D7AB`) | the same test |
 | engine core | a death by the instant damage type (`BECOME_UNDEAD`) whose killer is gone | the body is removed (RW `0x889307 .. 0x88932F`) | the body stays and dies as usual (`0x886066 .. 0x8860E2`) | the same test |
 | engine core | the logic random numbers | open: the `game.dat` at hand is a patched one (S-001) with another generator (RW `0x6D315D`, S-080) | the six word carry chain (`0x633EC3`, `0x633F3A`), which every game here uses | the same test, against values run from BFME2's own code |
+| menus | the main menu's Angmar campaign, epilogue and its lock (`AptEditionRules.h`, as all the menu and screen rows) | registered (RW `0x91CB02`, `0x91CB5C`, `0x91D253`) | only the good and the evil campaign (`0x91636A`, `0x9163C4`); the rows themselves follow the campaigns the data holds (`linear campaigns` above) | `test_bfme2_ui_net_terrain_parity.cpp` |
+| menus | Create-a-Hero: the promo page, the hero's price, the "no power" choice | all three (RW `0x91AA84`, `0x9C0527`, `0x9C34D4`) | none of them (`0x9B12C5`, `0x9B414F`, `0x9B3676`) | the same test |
+| menus | Profile Stats' faction colours | seven (RW `0x9EFFB7`, Angmar's at `0x9EFFDE`) | six (`0x9DCFCE`), then white | the same test |
+| menus | a lobby's chat entry after Send | always emptied (RW `0x9BEE1B`) | emptied only when the line went out (`0x9B007F`) | the same test |
+| menus | War of the Ring setup: the hint page and the victory type in the scenario text | both (RW `0x929D18`, `0x97606B`) | neither (`0x922B0E`, `0x97C99E`) | the same test |
+| menus | the score screen's best value and the others | white and a dull blue (RW `0x9F082F`) | green and white (`0x9DD89D`, `0x9DD88A`) | the same test |
+| in-game screens | Restart in the quit menu of a network game, for a defeated player | disabled (RW `0x921DEE`) | left enabled (`0x91B5B5`) | the same test |
+| in-game screens | the spell store's page for Angmar in a campaign game | Angmar's own (RW `0x822E15`) | the evil players' page (`0x83C933`) | the same test |
+| in-game screens | War of the Ring: reinforcement banners in a battle; the income line on the map | four; shown (RW `0x616AF0`, `0x984070`) | two; no such line (`0x616DBC`, `0x979E82`) | the same test |
+| multiplayer | the host's start and a scenario's `MinPlayers` (`NetworkEditionRules.h`, as all the multiplayer rows) | refused with fewer players (RW `0x84326D`, `0x843575`) | not asked (`0x840BDF`) | the same test |
+| multiplayer | the message that adds a selection to a control group (`MSG_ADD_TO_TEAM0 .. 9`) | ten messages and their keys (RW `0x83D252`, `0x77CDDB`) | no such message (`0x83003C`, `0x70FA44`) | the same test and `test_bfme2_add_to_team_parity.cpp` |
+| multiplayer | the LAN list's map column for a War of the Ring game | the scenario's name (RW `0x8485AF`) | empty (`0x845981`) | the same test |
+| multiplayer | the chat line Quit sends from the disconnect screen | the game's own text (RW `0x91962C`) | the name and fixed English words (`0x91330A`) | the same test |
 
 The other functions the economy, hero cost and production code cites were
 compared in both `game.dat` files too, and behave the same: the supply center,
@@ -193,13 +213,44 @@ vtable slots. The functions the census lists as BFME2-only in this code hold no
 rule of their own: RotWK has the same code under another address, or they are
 getters, constructors and the sizes of name lists.
 
-The audit also read two differences that belong to other systems. They still
-run by RotWK's rules in a BFME2 game:
+The audit also read one difference that belongs to another system. It still
+runs by RotWK's rules in a BFME2 game:
 
-- `PlayerHealSpecialPower` starts its own recharge in RotWK only (RW
-  `0x8CC5D2 .. 0x8CC5DC`, BFME2 `0x8C8198`; special powers);
 - BFME2's own group speed has no band for leaders (BFME2 `0x76DF92`, RW
   `0x77005F`; AI).
+
+### Special powers, upgrades, bodies and other modules
+
+The 172 module classes of the special power, special ability, upgrade, body,
+die, create, damage, emotion, modifier and aura families were compared in both
+`game.dat` files: every virtual function, constructor and field default, and
+what they call, three calls deep. Both games register the same classes, but for
+`SummonReplacementSpecialAbilityUpdate` (the INI row above). The real
+differences are the `modules` rows above, plus two that live in
+`CoreEditionRules.h` under `engine core` (`DamageFilteredCreateObjectDie`
+without a killer and the landing cell check). The three functions that decide
+whether a power may be used (`ActionManager::canDoSpecialPower`, `...AtObject`,
+`...AtLocation`) were compared with them, type by type: they differ only in the
+unit cost and the landing rows.
+
+The census still counts many of these functions as divergent or RotWK-only.
+RotWK has 36 words of upgrade bits (BFME2 32) and 33 command slots (BFME2 32),
+so offsets, sizes and vtable slots differ; and the mapped ranges also hold
+small neighbouring functions and line numbers. `RemoveUpgradeUpgrade` only
+formats an error text in RotWK and drops it. The functions the census lists as
+BFME2-only in this code hold no rule of their own: 654 of 665 have a twin of
+the same shape in RotWK under another address, and the other 11 were read and
+match a RotWK function (or are one of the rows above).
+
+Not rows, because a BFME2 game cannot reach them: the 5 frame limit of
+`BECOME_UNDEAD_ONCE` (RW `0x889141`) and the status `SUMMONING_REPLACEMENT` (RW
+`0x854F10`); BFME2 knows neither name. Two more differences were read and
+belong to the AI. They still run by RotWK's rules, or are not ported:
+
+- `AISpecialPowerUpdate` picks its power in another way (RW `0x8B714F`, BFME2
+  `0x8B303F`);
+- RotWK notes the end of an ability in a record of the unit's team (RW
+  `0x853413 .. 0x853452`, `0x7A1C0D`; BFME2 `0x8502CE` has no such step).
 
 ### Engine core
 
@@ -252,6 +303,27 @@ Different in the code, but out of reach in a BFME2 game:
 Not ported in either edition, so without an edition row yet: the recharge of a
 science bought in a game kind the port does not have (RW `0x6AE27D`, BFME2
 `0x6AD745`, `S-525`).
+
+### Menus, multiplayer, map and math
+
+Every function these four census groups count as different was compared in both
+`game.dat` files. The real differences are the `menus`, `in-game screens` and
+`multiplayer` rows above, and two in code that is not ported in either edition:
+the faction and team a start region brings in RotWK's War of the Ring setup
+(`S-7950`), and the places of the reinforcement banners beside a long spell
+book (`S-7951`).
+
+**Map, terrain and math have no rule of their own.** The RotWK-only and
+BFME2-only functions there are constructors, getters and small thunks of moved
+or longer structures (`PolygonTrigger`, RW `0x6E5275`, BFME2 `0x6E3EB8`), and
+the math functions compute the same (`atan2`, RW `0x441BD2`, BFME2 `0x4422A0`).
+So there is no header for them.
+
+Some differences need data BFME2 cannot have: a 33rd command button, the
+`UnitCost` line, historical scenarios and disabled factions. The INI reader
+already refuses those rows in a BFME2 game (`IniEditionRules.h`), so the code
+behind them has no second test. The same goes for RotWK's limit of 8 players on
+a map: neither game has a map for more.
 
 ### The oracle check (deliverable d)
 
@@ -307,7 +379,9 @@ check, and no game file goes to a hosted runner.
    (`engine/src/Common/IniEditionRules.h`). BFME2's own data uses none of them.
 3. **Real divergences: 573 functions**, ported per subsystem:
    - AI 148
-   - objects / modules 124
+   - objects / modules 124 (**part done**: the special power, upgrade, body, die,
+     create, damage, emotion and aura modules, see the `modules` variants above;
+     the other module families are open)
    - engine core 107 (**done** but the team pool and a lobby rule, `S-7960` and
      `S-7961`; see "Engine core" above)
    - combat 45 (**done** but BFME2's siege and base tactics, `S-7940`; see the
@@ -318,6 +392,8 @@ check, and no game file goes to a hosted runner.
    - castles 15 (**done** but the wall between two hubs, `S-7910`; see the
      `structures` variants above)
    - economy 8 (**done**, see the variants above)
+   - menus and screens 26, multiplayer 2, map 1, math, support and other 5
+     (**done** but `S-7950` and `S-7951`, see the variants above)
    - ...
 
    They break down into 319 edited (branches), 90 constants, 67 calls and 86

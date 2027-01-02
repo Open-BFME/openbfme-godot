@@ -10,6 +10,7 @@
 #include "Common/ModEngineFeatures.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/SnapshotXfer.h"
+#include "GameLogic/Module/ModuleEditionRules.h"
 #include "GameLogic/Module/WeaponChangeSpecialPower.h"
 #include "GameLogic/Module/SpecialAbilityModules.h"
 #include "GameLogic/Module/ExtraUpdateModules.h"
@@ -341,6 +342,16 @@ int PlayerHealSpecialPower::healAt(const Coord3D &pos)
 		}
 	}
 	return healed;
+}
+
+// RW 0x8CC5B7: the base with the heal at the object's own position; RotWK then recharges the power once more (ModuleEditionRules)
+void PlayerHealSpecialPower::doSpecialPower(unsigned options)
+{
+	SpecialPowerModule::doSpecialPower(options);
+	if (ModuleEditionRules::healWithoutTargetRechargesAgain(getObject()->logic().edition()))
+	{
+		startPowerRecharge(1.0f); // RW 0x8CC5DC
+	}
 }
 
 // ---- SpecialPowerModule ---------------------------------------------------------------------------------------------------------------

@@ -103,8 +103,8 @@ public:
 
 	// RW 0x9C392E: the matrix of the hero's class (every button whose CreateAHeroUIAllowableUpgrades names the class's upgrade, RW 0x80BD66), then the
 	// hero's chosen powers selected again in order
-	void build(CreateAHeroHero &hero, const CreateAHeroSystem &system);
-	// RW 0x9C293D: choose `cell` (the no-power cell when null) as the next power; false when refused
+	void build(CreateAHeroHero &hero, const CreateAHeroSystem &system, GameEdition edition = GameEdition::RotWK201);
+	// RW 0x9C293D: choose `cell` (the no-power cell when null; BFME2 has none: refused) as the next power; false when refused
 	bool select(Cell *cell, CreateAHeroHero &hero);
 	// OnMyPowerSelect / OnResetBttn: keep only the first `count` choices
 	void truncate(int count, CreateAHeroHero &hero);
@@ -121,7 +121,8 @@ private:
 	std::vector<std::unique_ptr<Cell>> m_cells;
 	std::vector<std::array<Cell *, NUM_COLUMNS>> m_rows;
 	std::vector<Cell *> m_chosen; ///< + 0x2C .. (10 entries)
-	Cell m_noPower;               ///< + 0x24
+	Cell m_noPower;               ///< + 0x24 (RotWK only)
+	bool m_hasNoPower = true;     ///< AptEditionRules::createAHeroHasNoPowerChoice of the edition it was built for
 	int m_nextSlot = 0;           ///< + 0x58
 	int m_templateButtons = 0;    ///< RW 0x61900A
 };
@@ -174,7 +175,7 @@ public:
 	bool deleteSelectedHero();                 ///< Manager::OnDeleteHero: asks GUI:AreYouSureDelete (RW 0x9C5D6F); true when asked
 	bool removeSelectedHero();                 ///< the question's Yes (RW 0x9C5D16): the hero and its file go
 	bool choosePower(int row, int column);     ///< OnPowerSelect (0-based) + the update's select
-	void chooseNoPower();
+	void chooseNoPower(); ///< RotWK only
 	// automation (the device's scripted runs): the name entry's text as typed (false: no live entry); the first available matrix cell, 1-based "row,col" ("" none)
 	bool typeName(const std::u16string &name); ///< lane CAH-2 r2: typed through the entry's insert (RW 0x72260B, the 22 limit, RW 0x75E4DF); false if a character was refused
 	std::string firstAvailablePower();
@@ -216,6 +217,7 @@ private:
 	void selectAward(int index);
 	void refreshClassPage();
 	void refreshPowersPage();
+	void updateBuildCost(); ///< the movie's UpdateHeroBuildCost (AptEditionRules::createAHeroShowsBuildCost)
 	void setImage(const std::string &name, const std::string &image);
 	void message(const std::string &titleLabel, const std::string &textLabel);
 	void notAvailable(const std::u16string &text);                                          // lane MENUWORK-1 (S-4755)
