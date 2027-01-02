@@ -926,10 +926,12 @@ func _game_world(fs: RefCounted) -> void:
 	# lane PLAY-4: each of those 4 pre-built pieces goes through the plot construction RW 0x858701, whose Player::onStructureCreated (RW 0x858A50 -> 0x6AAF3B)
 	# has the GettingBuiltBehavior spawn its worker (slot 1 RW 0x857A19, a PlayableSide owner): 4 more objects (one model draw each); they fade away later
 	# objectUpgradesList on map hordes (RW 0x693A9A) spawns 43 banner carriers (18 MordorBannerOrc, 20 MordorCorsairBanner, 5 DwarvenBanner): 18 + 43 = 61 extra objects
-	_check(l.objects == o.created + o.contained + 61 and l.objects == 1461, "%d live objects" % l.objects)
+	# accuracy/construction-dozer-action (#968): a castle's members are made by the plot construction too (RW 0x858701 / BFME2 0x85569D), so the citadel in the
+	# middle of MordorFortress_Celduin_1 has its worker as well: one more MordorWorkerNoSelect, 62 extra objects
+	_check(l.objects == o.created + o.contained + 62 and l.objects == 1462, "%d live objects" % l.objects)
 	# the 436 lost men of weakened map hordes were created before being removed on frame 1 (test_logic_retail.cpp checks rep.drawables.created == objects + kCelduinLostMen)
 	_check(d.live == l.objects and d.created == l.objects + 436, "every live object has a drawable (%d live, %d created)" % [d.live, d.created])
-	_check(d.model_draws == 2601 and d.animated_model_draws == 1162, "%d model draws, %d animated" % [d.model_draws, d.animated_model_draws])
+	_check(d.model_draws == 2602 and d.animated_model_draws == 1163, "%d model draws, %d animated" % [d.model_draws, d.animated_model_draws])
 	_check(rep.errors.is_empty(), "no error in the load report %s" % [rep.errors])
 	_check(world.get_frame() == 1 and world.get_object_count() == l.objects, "the first logic frame ran at load (frame %d, %d objects)" % [world.get_frame(), world.get_object_count()])
 	var ids := {}
@@ -953,7 +955,7 @@ func _game_world(fs: RefCounted) -> void:
 		func(n): return n.name != "Streaks" and String(n.get_parent().name) != "TerrainDecals")
 	_check(mesh_nodes.is_empty(), "no per-object mesh node (the streak layer and the terrain decal layer are batched)")
 	var live_inst: Node3D = world.get_node("LiveObjects")
-	_check(live_inst.get_stats().instances == d.models_shown and d.models_shown == 1365, "the live instancer holds an instance per model shown (%d of %d model draws)" % [live_inst.get_stats().instances, d.model_draws])
+	_check(live_inst.get_stats().instances == d.models_shown and d.models_shown == 1366, "the live instancer holds an instance per model shown (%d of %d model draws)" % [live_inst.get_stats().instances, d.model_draws])
 	# the objects: a horde and its members
 	var horde_id: int = -1
 	for id in world.get_object_ids():
