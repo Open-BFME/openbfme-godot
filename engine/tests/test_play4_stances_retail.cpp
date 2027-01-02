@@ -367,7 +367,7 @@ TEST_CASE("play4 stances retail: an idle unit guards its spot in Battle and Hold
 	CHECK(toggle->image == "UCCommon_BattleStance");
 }
 
-TEST_CASE("play4 stances retail: a fleeing enemy is chased out of the guarded spot in Battle; in HoldGround the struck horde's FACE_OBJECT mood scan "
+TEST_CASE("play4 stances retail: a fleeing enemy is chased up to the guard's range in Battle; in HoldGround the struck horde's FACE_OBJECT mood scan "
 		  "finds its attacker within a tenth of the vision and follows it; Aggressive follows it without a leash")
 {
 	OPENBFME_REQUIRE_START(st);
@@ -378,11 +378,15 @@ TEST_CASE("play4 stances retail: a fleeing enemy is chased out of the guarded sp
 						  << battle.maxFromSpot << " (outer " << battle.sawOuter << "), hold " << hold.maxFromSpot << " (outer " << hold.sawOuter << ", return " << hold.sawReturn
 						  << ", face object " << hold.sawFaceObject << ", attack after it " << hold.attackedAfterFaceObject << ", last state " << hold.lastState << ", enemy at " << hold.foeDistAtAttack << " of range " << hold.rangeAtAttack << "), aggressive " << aggressive.maxFromSpot);
 	// the bounds from the retail rules (AIGuard.h) and data: HoldGround (GUARDMODE_GUARD_WITHOUT_PURSUIT) skips the outer state; the locomotor brakes from full
-	// speed in 1 s (NormalMeleeHordeLocomotor Braking 500); Battle's outer state chases (GuardChaseUnitsDuration 15000 ms) while the enemy stays inside the
-	// vision range around the spot (RW 0x6FF412)
+	// speed in 1 s (NormalMeleeHordeLocomotor Braking 500). Battle's inner state fights until the enemy leaves the guard's range. The outer state (RW 0x94A29F)
+	// has the same range here (RW 0x6FF412), and the attack it starts asks the exit conditions before anything else (RW 0x74CF10 .. 0x74CF23): with the enemy
+	// outside, it ends as it starts and the horde goes back to its spot. This fight's enemy is outside when the inner state ends, so no frame ends in the outer
+	// state. Before #969 and #968 came together the fight ran a little differently and the outer state showed for one single frame
 	const float brakingFrames = 1.0f * (float)LOGICFRAMES_PER_SECOND;
 	REQUIRE(hold.speed > 0.0f);
-	CHECK(battle.sawOuter);
+	CHECK(battle.outerRange == battle.guardRange);
+	CHECK_FALSE(battle.sawOuter);
+	CHECK(battle.sawReturn);
 	CHECK_FALSE(hold.sawOuter);
 	// HoldGround (S-5149, closed by the review of #73): RotWK's scans reach RW 0x6FF412's range, the vision range with the stance's VISION -90% plus the
 	// bounding circle, measured centre to centre (RW 0x7006D7, distance type 1). At contact the struck horde's FACE_OBJECT state (59) runs the mood scan; the
@@ -402,7 +406,7 @@ TEST_CASE("play4 stances retail: a fleeing enemy is chased out of the guarded sp
 	CHECK(hold.lastState == (unsigned)AI_ATTACK_OBJECT);
 	// the idle state's stance countdown (RW 0x7553AB / 0x7537E0) guards a Battle / HoldGround / Porcupine unit again and leaves an Aggressive one on its
 	// plain mood scan: Aggressive's horde still idles and scans
-	CHECK(battle.maxFromSpot <= battle.outerRange + battle.speed * brakingFrames);  // the outer state's leash: the vision range around the spot
+	CHECK(battle.maxFromSpot <= battle.outerRange + battle.speed * brakingFrames);  // tolerance: the guard's leash, its range around the spot and the braking way
 	CHECK(aggressive.maxFromSpot > battle.outerRange);                             // Aggressive: no guard, the plain attack follows the enemy without a leash
 	// stop S-3802 (only the LOCATION guard of the stances is ported) is reported by every game whose units guard; Aggressive does not guard
 	CHECK(battle.noted3802);
