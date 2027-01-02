@@ -954,6 +954,19 @@ static func _sha256_of(path: String) -> String:
 	return hc.finish().hex_encode()
 
 
+func _start_game(exe: String, args: PackedStringArray) -> int:
+	OS.set_environment(STARTED_BY_LAUNCHER, "1")
+	# Let Godot's pipeline workers compile only the Metal libraries they need.
+	const STRATEGY := "GODOT_MTL_SHADER_LOAD_STRATEGY"
+	var use_lazy := OS.get_name() == "macOS" and not OS.has_environment(STRATEGY)
+	if use_lazy:
+		OS.set_environment(STRATEGY, "lazy")
+	var pid := OS.create_process(exe, args)
+	if use_lazy:
+		OS.unset_environment(STRATEGY)
+	return pid
+
+
 func _play_bundled(b: Dictionary, args: PackedStringArray, before_start := Callable()) -> Dictionary:
 	if macos_updates_enabled() and (macos_transaction or MacOSUpdate.transaction_locked(self)):
 		return {"ok": false, "pid": -1, "modified": false, "error": L10n.t("launcher.updater.whole_update_running")}
@@ -967,8 +980,7 @@ func _play_bundled(b: Dictionary, args: PackedStringArray, before_start := Calla
 			return {"ok": false, "error": L10n.t("launcher.updater.cannot_start", {"version": b.version, "why": glibc}), "pid": -1}
 	if before_start.is_valid() and not before_start.call():
 		return {"ok": false, "error": L10n.t("launcher.updater.launch_canceled"), "pid": -1, "stopped": true}
-	OS.set_environment(STARTED_BY_LAUNCHER, "1")
-	var pid := OS.create_process(exe, args)
+	var pid := _start_game(exe, args)
 	if pid <= 0:
 		return {"ok": false, "error": L10n.t("launcher.updater.exe_cannot_start", {"exe": exe}), "pid": -1}
 	Log.line("LAUNCHER started %s, the game beside the launcher (pid %d)" % [b.version, pid])
@@ -1288,8 +1300,7 @@ func play(version: String, args: PackedStringArray = PackedStringArray(), before
 	if before_start.is_valid() and not before_start.call():
 		unlock_versions()
 		return {"ok": false, "error": L10n.t("launcher.updater.not_started_went_on", {"version": version}), "pid": -1, "stopped": true}
-	OS.set_environment(STARTED_BY_LAUNCHER, "1")
-	var pid := OS.create_process(exe, args)
+	var pid := _start_game(exe, args)
 	if pid <= 0:
 		unlock_versions()
 		return {"ok": false, "error": L10n.t("launcher.updater.exe_cannot_start", {"exe": exe}), "pid": -1}
