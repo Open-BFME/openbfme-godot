@@ -9,7 +9,7 @@
 //   (the selection messages, 1001 .. 1005, are GameLogicDispatch's: the selection lives in Player::selection(), hashed with the player)
 //   MSG_DO_MOVETO (1071, RW 0x77BAAA): arg0 location; MSG_DO_FORCEMOVETO (1073, RW 0x77AAF8) and MSG_DO_ATTACKMOVETO (1072, RW 0x77AA7A): arg0 location;
 //   MSG_ADD_WAYPOINT (1074, RW 0x77BDD1): arg0 location, appended to the units' path;
-//   MSG_DO_STOP (1077, RW 0x77ABF7): the group manager's stop, then groupIdle;
+//   MSG_DO_STOP (1077, RW 0x77ABF7): the group manager's stop (not ported), the temporary weapon locks' release, then groupIdle;
 //   MSG_DO_MOVETO_FORMATION (1124, RW 0x77BB58): arg0 location, arg1 float, arg2 int, arg3 bool;
 //   MSG_DO_MOVE_AND_ORIENTATE_OBJECTTO (1125, RW 0x77BD65): arg0 object id, arg1 location, arg2 float (the facing): the one object moves to the location and turns.
 //   lane PLAY-2: MSG_DO_FORCE_ATTACK_OBJECT (1062, RW 0x77AED3): arg0 object id, arg1 location (read, used only by the reserved-id branch, S-2480); a victim
