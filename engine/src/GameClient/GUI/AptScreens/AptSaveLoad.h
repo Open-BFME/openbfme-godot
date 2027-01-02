@@ -126,6 +126,8 @@ private:
 	std::string mapName(const SaveLoadInfo::Save &save) const;
 	// the selected row's index into SaveLoadInfo::saves, on the replay page ::replays (-1: none or the new file's row)
 	int selectedSave();
+	// RW 0x8162E5 on the replay page: the GameList's selected file, else the AutoSaveList's; "" for none
+	std::string selectedReplay();
 
 	ShellEnvironment &m_env;
 	GameWindow *m_gameList = nullptr;     // + 0x288

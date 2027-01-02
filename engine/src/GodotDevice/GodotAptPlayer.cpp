@@ -596,6 +596,7 @@ const char *shellActionName(ShellAction a)
 		case ShellAction::ScoreScreenContinue: return "ScoreScreenContinue";
 		case ShellAction::ScoreScreenSaveReplay: return "ScoreScreenSaveReplay";
 		case ShellAction::LoadReplayFile: return "LoadReplayFile"; // lane MP-2
+		case ShellAction::DeleteReplayFile: return "DeleteReplayFile";
 		case ShellAction::LanGameStart: return "LanGameStart";
 		case ShellAction::QuitMenuReturn: return "QuitMenuReturn";
 		case ShellAction::QuitMenuExit: return "QuitMenuExit";

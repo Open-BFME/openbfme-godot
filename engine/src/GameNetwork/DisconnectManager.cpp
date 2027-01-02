@@ -1078,8 +1078,8 @@ std::vector<std::string> DisconnectManager::stopLines()
 		"from Load Replay with every frame's hash compared; the score screen's Save Replay copies the last "
 		"replay under a name (RW 0x924C83, 0x77FDF0); saving the recording of a running game (RW 0x77FB6D) and the replay camera (MSG_SET_REPLAY_CAMERA, "
 		"UseCameraInReplays) are not ported",
-		"[S-1126] load screen: SaveLoad.apt's replay page is ported (AptSaveLoad, RW 0x81874E / 0x818D41: the providers, the two lists' columns, Load); "
-		"the saved-game pages, Save, Delete and the confirmation box are lane SAVE-2's (S-4003); the list's date and time are the files' (OpenBFME replays carry none), "
+		"[S-1126] load screen: SaveLoad.apt's replay page is ported (AptSaveLoad, RW 0x81874E / 0x818D41: the providers, the two lists' columns, Load, Delete); "
+		"the saved-game pages, Save and the confirmation box are lane SAVE-2's (S-4003); the list's date and time are the files' (OpenBFME replays carry none), "
 		"the gadget names are compared after their '~' prefix (inferred)",
 		"[S-4810] repeated disconnect frame: OpenBFME counts a player's announcement of the frame it announced before once that announcement was closed (its "
 		"DISCONNECTSCREENOFF, this peer's release or screen-off; RW 0x8D836B ignores any announcement at or below the known frame): here a screen goes off "

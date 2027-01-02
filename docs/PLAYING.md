@@ -794,10 +794,10 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   terrain, shader detail, shadows and health bars, but the model, animation
   and water detail rows are greyed out (S-3402). A texture quality, terrain
   or shader detail change shows from the next game.
-- Replays can be watched from *Load Replay*, with caster playback controls
-  (pause, speed and seeking). After a LAN or online game the score screen's
-  *Save Replay* keeps the last replay under a name of its own. The score
-  screen's graphs are simplified (S-1063).
+- Replays can be watched and deleted from *Load Replay*, with caster playback
+  controls (pause, speed and seeking). After a LAN or online game the score
+  screen's *Save Replay* keeps the last replay under a name of its own. The
+  score screen's graphs are simplified (S-1063).
 - Online: when a player's game crashes, the others drop that player when the
   disconnect screen's bar runs out, but only if the game's first player still
   in it (the packet router) runs this version or later: everyone in an online

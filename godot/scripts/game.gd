@@ -1733,6 +1733,8 @@ func _on_shell_request(action: String, argument: String) -> void:
 		load("res://scripts/game_replay.gd").new().save_replay(self, argument)
 	elif action == "LoadReplayFile":
 		_begin_replay(argument)
+	elif action == "DeleteReplayFile":
+		load("res://scripts/game_replay.gd").new().delete_replay(self, argument)
 	elif action == "Lan":
 		_open_lan_lobby()
 	elif action == "LanLoadWar":

@@ -809,26 +809,14 @@ void AptSaveLoad::load()
 		doLoad(); // state 3
 		return;
 	}
-	// RW 0x8162E5: the GameList's selection, else the AutoSaveList's; the Replay type loads it at once (RW 0x816981)
-	const std::vector<std::string> *paths = nullptr;
-	int row = -1;
-	if (m_gameList)
-	{
-		GadgetListBoxGetSelected(m_gameList, &row);
-		paths = &m_gameListPaths;
-	}
-	if (row < 0 && m_autoSaveList)
-	{
-		GadgetListBoxGetSelected(m_autoSaveList, &row);
-		paths = &m_autoSavePaths;
-	}
-	if (!paths || row < 0 || row >= (int)paths->size())
+	// the Replay type loads the selection at once (RW 0x816981)
+	const std::string path = selectedReplay();
+	if (path.empty())
 	{
 		windows().note("command-ignored", "AptSaveLoad::Load: no replay is selected");
 		return;
 	}
-	m_selectedRow = row;
-	m_loaded = (*paths)[(size_t)m_selectedRow];
+	m_loaded = path;
 	if (m_env.services)
 	{
 		m_env.services->request(ShellRequest{ ShellAction::LoadReplayFile, m_loaded });
@@ -946,13 +934,46 @@ void AptSaveLoad::saveFinished(bool ok, const std::string &errorUtf8)
 	showBox(text("APT:SaveGameProgress"), ok ? text("GUI:GameSaved") : toU16(errorUtf8), ok, "Save");
 }
 
+std::string AptSaveLoad::selectedReplay()
+{
+	int row = -1;
+	if (m_gameList)
+	{
+		GadgetListBoxGetSelected(m_gameList, &row);
+		if (row >= 0 && row < (int)m_gameListPaths.size())
+		{
+			return m_gameListPaths[(size_t)row];
+		}
+	}
+	if (m_autoSaveList)
+	{
+		GadgetListBoxGetSelected(m_autoSaveList, &row);
+		if (row >= 0 && row < (int)m_autoSavePaths.size())
+		{
+			return m_autoSavePaths[(size_t)row];
+		}
+	}
+	return std::string();
+}
+
 void AptSaveLoad::remove()
 {
 	// RW 0x81680D: a selection -> state 16 -> showMessageBox("Delete") -> state 20
 	prune();
-	if (m_state != 0 || m_gameType == 4)
+	if (m_state != 0)
 	{
-		windows().note("command-ignored", m_gameType == 4 ? "AptSaveLoad::Delete of a replay [S-1126]" : "AptSaveLoad::Delete in state " + std::to_string(m_state));
+		windows().note("command-ignored", "AptSaveLoad::Delete in state " + std::to_string(m_state));
+		return;
+	}
+	if (m_gameType == 4)
+	{
+		m_pendingPath = selectedReplay();
+		if (m_pendingPath.empty())
+		{
+			windows().note("command-ignored", "AptSaveLoad::Delete: no replay is selected");
+			return;
+		}
+		askConfirmation("Delete", 20);
 		return;
 	}
 	const int index = selectedSave();
@@ -967,14 +988,14 @@ void AptSaveLoad::remove()
 
 void AptSaveLoad::doDelete()
 {
-	// RW 0x81707F: the file goes, the lists are filled again (the host deletes it and raises SaveLoadInfo::generation)
+	// RW 0x81707F (a saved game by its name in the Save folder, a replay, type 4 at + 0x2A0, by its path): the file goes, the lists are filled again (the host deletes it and raises SaveLoadInfo::generation)
 	const std::string path = m_pendingPath;
 	m_pendingPath.clear();
 	enableLists(true);
 	m_state = 0;
 	if (m_env.services)
 	{
-		m_env.services->request(ShellRequest{ ShellAction::DeleteGameFile, path });
+		m_env.services->request(ShellRequest{ m_gameType == 4 ? ShellAction::DeleteReplayFile : ShellAction::DeleteGameFile, path });
 	}
 	else
 	{

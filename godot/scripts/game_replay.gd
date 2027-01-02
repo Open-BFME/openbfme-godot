@@ -20,19 +20,46 @@ func last_replay_path(game: Node) -> String:
 	return replay_dir().path_join(last_replay_name(game) + ".replay")
 
 
-## The main menu's Load Replay (RW 0x91C36C -> RW 0x816655(mode 2, Replay)): SaveLoad.apt's replay page with the folder's files. The score screen's Save
-## Replay (RW 0x924C83) opens the same page with mode 3
-func open_replay_menu(game: Node, mode := 2) -> void:
+static var page_mode := 2 ## the open replay page: 2 lists the replays to load, 3 the names to save under
+
+
+## SaveLoad.apt's replay page: the folder's files
+func replay_page(game: Node) -> Dictionary:
 	var rows: Array = []
 	for f in game._world.list_replays(replay_dir()):
 		var dt: Dictionary = Time.get_datetime_dict_from_unix_time(int(f.get("modified", 0)) + int(Time.get_time_zone_from_system().get("bias", 0)) * 60) # local time
 		var map_key: String = str(f.get("map", ""))
 		rows.append({"path": f.path, "name": str(f.file).get_basename(), "map": map_key.get_file().get_basename(),
 			"date": "%02d/%02d/%04d" % [dt.month, dt.day, dt.year], "time": "%02d:%02d" % [dt.hour, dt.minute], "compatible": f.get("profile_ok", false)})
-	game._shell.set_save_load({"mode": mode, "flags": 4, "last_replay": last_replay_name(game), "replays": rows})
-	print("GAME replay menu: %d replays in %s" % [rows.size(), replay_dir()])
+	return {"mode": page_mode, "flags": 4, "last_replay": last_replay_name(game), "replays": rows}
+
+
+## The main menu's Load Replay (RW 0x91C36C -> RW 0x816655(mode 2, Replay)). The score screen's Save Replay (RW 0x924C83) opens the same page with mode 3
+func open_replay_menu(game: Node, mode := 2) -> void:
+	page_mode = mode
+	var page := replay_page(game)
+	game._shell.set_save_load(page)
+	print("GAME replay menu: %d replays in %s" % [page.replays.size(), replay_dir()])
 	if not game._shell.shell_push("SaveLoad.apt"):
 		printerr("GAME the shell refused SaveLoad.apt: ", game._shell.get_shell_report().errors)
+
+
+## The page's Delete, confirmed (RW 0x81707F): the file goes and the page lists again. Only a file the page lists: nothing else is ever deleted here
+func delete_replay(game: Node, path: String) -> void:
+	if not replay_page(game).replays.any(func(r: Dictionary) -> bool: return r.path == path):
+		printerr("GAME replay not deleted, the page does not list it: ", path)
+		game._shell.save_load_refused(path.get_file().get_basename(), "the replay is not in the list")
+		return
+	var err := remove_file(path)
+	print("GAME replay deleted '%s': %s" % [path.get_file(), error_string(err)])
+	if err != OK: # the page keeps its list: a new one would enable it behind the refusal's box
+		game._shell.save_load_refused(path.get_file().get_basename(), "the file could not be deleted: " + error_string(err))
+		return
+	game._shell.set_save_load(replay_page(game))
+
+
+func remove_file(path: String) -> Error:
+	return DirAccess.remove_absolute(path)
 
 
 ## SaveLoad.apt's Save on the replay page (RW 0x817D0E): the last replay is copied under the typed name (RW 0x77FDF0); the page shows how it went
