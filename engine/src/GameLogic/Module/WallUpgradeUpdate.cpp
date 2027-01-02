@@ -153,7 +153,7 @@ UpdateSleepTime WallUpgradeUpdate::update()
 						obj->friend_setEffectivelyDead(false);
 					}
 				}
-				obj->setModelConditionState(62, false); // bit 62: POST_COLLAPSE
+				obj->setModelConditionState(62, false); // bit 62: DYING
 				obj->setStatus(0x13, false);
 				obj->setStatus(3, false);
 				obj->setStatus(0x56, false);

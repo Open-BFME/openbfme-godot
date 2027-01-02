@@ -229,6 +229,40 @@ TEST_CASE("combat damage: SlowDeathBehavior sinks the corpse after SinkDelay and
 	CHECK(w.byId(id) == nullptr); // destroyed
 }
 
+// RW 0x699027 .. 0x699039 (BFME2 0x698642): Object::onDie sets DYING itself, so a wall hub, which has no AI and a SlowDeathBehavior without DeathFlags, collapses
+TEST_CASE("combat damage: a structure without an AI is DYING from its death until SlowDeathBehavior destroys it")
+{
+	CombatWorld w("Object DyingHub\n"
+				  "  KindOf = STRUCTURE IMMOBILE\n"
+				  "  Geometry = BOX\n"
+				  "  GeometryMajorRadius = 10\n"
+				  "  GeometryMinorRadius = 10\n"
+				  "  GeometryHeight = 10\n"
+				  "  Body = StructureBody ModuleTag_Body\n"
+				  "    MaxHealth = 100\n"
+				  "  End\n"
+				  "  Behavior = SlowDeathBehavior ModuleTag_SlowDeath\n"
+				  "    DeathTypes = ALL\n"
+				  "    DestructionDelay = 2000\n"
+				  "  End\n"
+				  "End\n");
+	Object *hub = w.unit("DyingHub", 'B', 400, 300);
+	const ObjectID id = hub->getID();
+	const int dying = CombatNames::modelCondition("DYING");
+	REQUIRE(hub->getAIUpdateInterface() == nullptr);
+	w.frames(2);
+	CHECK_FALSE(hub->testModelCondition(dying));
+	DamageInfo big = hit(nullptr, 1000.0f, DAMAGE_UNRESISTABLE);
+	hub->attemptDamage(big);
+	CHECK(hub->isEffectivelyDead());
+	CHECK(hub->testModelCondition(dying));
+	w.frames(5); // DestructionDelay 2000 ms = 10 frames
+	REQUIRE(w.byId(id) != nullptr);
+	CHECK(w.byId(id)->testModelCondition(dying));
+	w.frames(10);
+	CHECK(w.byId(id) == nullptr);
+}
+
 // RW 0x6955BC scoreTheKill: IGNORED_IN_GUI (0x695661..0x69566B) excludes the victim; enemy / other owner (0x6956E8..0x6956F7); the bounty call 0x695743 -> 0x6AC06F comes BEFORE
 // the victim's playable-side test at 0x69574F (which only gates the later skill-point handling). Review probes of Sol (combat1-review-r1).
 TEST_CASE("combat damage: the bounty of an enemy whose side is not playable is paid (RW 0x695743 precedes the playable-side test 0x69574F)")
