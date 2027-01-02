@@ -58,20 +58,26 @@ void main() {
 	}
 	vec4 c = imageLoad(color_image, uv);
 	vec3 lin = c.rgb;
-	if (params.fused > 0.5) {
+	int flags = int(params.fused + 0.5);
+	bool is_fused = (flags & 1) != 0;
+	bool preserve_hdr = (flags & 2) != 0;
+	if (is_fused) {
 		// the decode the gamma composite left to this pass, rounded to the half float its own pass would have stored: the separate passes' value
 		// stored and read back: the colour buffer's own rounding to half floats (the GPU's, which differs between vendors)
 		imageStore(color_image, uv, vec4(to_linear(c.rgb), c.a));
 		memoryBarrierImage();
 		lin = imageLoad(color_image, uv).rgb;
 	}
+	vec3 hdr_excess = preserve_hdr ? max(lin - vec3(1.0), vec3(0.0)) : vec3(0.0);
 	vec3 g = clamp(to_gamma(lin), 0.0, 1.0);
 	vec3 graded = texture(lookup, g).rgb;
-	c.rgb = to_linear(mix(g, graded, params.blend));
+	c.rgb = to_linear(mix(g, graded, params.blend)) + hdr_excess;
 	imageStore(color_image, uv, c);
 }
 )GLSL";
 } // namespace
+
+std::atomic<bool> LookupTablePostEffect::s_enhanced{ false };
 
 LookupTablePostEffect::LookupTablePostEffect()
 {
@@ -217,7 +223,8 @@ void LookupTablePostEffect::_render_callback(int32_t p_effect_callback_type, Ren
 		push.push_back((float)size.x);
 		push.push_back((float)size.y);
 		push.push_back(m_blend);
-		push.push_back(fused ? 1.0f : 0.0f);
+		const int flags = (fused ? 1 : 0) + (s_enhanced.load() ? 2 : 0);
+		push.push_back((float)flags);
 		const PackedByteArray bytes = push.to_byte_array();
 		const int64_t list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, m_pipeline);

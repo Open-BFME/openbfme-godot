@@ -625,6 +625,8 @@ void W3DInstancer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("add_instance", "model", "transform", "clip", "start_time", "speed"), &W3DInstancer::add_instance, DEFVAL(String()), DEFVAL(0.0), DEFVAL(1.0));
 	ClassDB::bind_method(D_METHOD("set_instance_cast_shadow", "instance", "enabled"), &W3DInstancer::set_instance_cast_shadow);
 	ClassDB::bind_method(D_METHOD("set_shadow_receiving", "enabled"), &W3DInstancer::set_shadow_receiving);
+	ClassDB::bind_method(D_METHOD("set_enhanced_pbr", "enabled"), &W3DInstancer::set_enhanced_pbr);
+	ClassDB::bind_method(D_METHOD("get_enhanced_pbr"), &W3DInstancer::get_enhanced_pbr);
 	ClassDB::bind_method(D_METHOD("set_object_shroud_texels", "texels", "rect"), &W3DInstancer::set_object_shroud_texels);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_maps_enabled", "enabled"), &W3DInstancer::set_shadow_maps_enabled);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_pose_margin", "margin"), &W3DInstancer::set_shadow_pose_margin);
@@ -1301,6 +1303,153 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 	}
 	// vertices are in bone space for rigid meshes and skins: the pose decides where they land, so no useful bounds here
 	gpu->Mesh->set_custom_aabb(AABB(Vector3(-400, -400, -400), Vector3(800, 800, 800)));
+
+	// Enhanced-mode data-driven emissive light hint extraction (runs once per unique mesh; zero hardcoded names).
+	// Locates glowing additive/emissive surfaces and saturated ice-blue / warm-fire / emerald-rune texel clusters
+	// directly in model space so Forward+ clustered OmniLight3D pools light up fortresses, braziers, spires & runes.
+	{
+		struct Accum
+		{
+			Vector3 posSum;
+			Vector3 colSum;
+			int count = 0;
+			Vector3 minP = Vector3(1e9f, 1e9f, 1e9f);
+			Vector3 maxP = Vector3(-1e9f, -1e9f, -1e9f);
+			void add(const Vector3 &p, float r, float g, float b)
+			{
+				posSum += p;
+				colSum += Vector3(r, g, b);
+				minP = minP.min(p);
+				maxP = maxP.max(p);
+				++count;
+			}
+		};
+		Accum iceAcc, fireAcc, runeAcc, addAcc;
+		const size_t nSurf = std::min(d.Surfaces.size(), gpu->Materials.size());
+		for (size_t si = 0; si < nSurf; ++si)
+		{
+			const MeshDrawSurface &surf = d.Surfaces[si];
+			const W3DShaderKey &sk = gpu->Keys[si];
+			if (sk.Vegetation || sk.OcclusionPass || surf.Indices.empty())
+			{
+				continue;
+			}
+			const bool isAdd = (sk.Blend == W3D_GODOT_BLEND_ADD || sk.Blend == W3D_GODOT_BLEND_ADD_ALPHA || sk.Blend == W3D_GODOT_BLEND_APPROX_ADD);
+			Ref<Image> texImg;
+			if (sk.Tex[0] && gpu->Materials[si].is_valid())
+			{
+				Variant tv = gpu->Materials[si]->get_shader_parameter("w3d_tex0");
+				Ref<Texture2D> tex = tv;
+				if (tex.is_valid())
+				{
+					texImg = tex->get_image();
+					if (texImg.is_valid() && !texImg->is_empty() && texImg->get_width() <= 1024 && texImg->get_height() <= 1024)
+					{
+						if (texImg->is_compressed())
+						{
+							texImg = texImg->duplicate();
+							if (texImg->decompress() != OK)
+							{
+								texImg.unref();
+							}
+						}
+					}
+					else
+					{
+						texImg.unref();
+					}
+				}
+			}
+			const int uvStream = surf.StageUVStream[0];
+			const bool hasUV = uvStream >= 0 && (size_t)uvStream < d.PassUV.size() && !d.PassUV[(size_t)uvStream].UV.empty() && texImg.is_valid();
+			const int tw = hasUV ? texImg->get_width() : 0;
+			const int th = hasUV ? texImg->get_height() : 0;
+			const size_t step = std::max<size_t>(1, surf.Indices.size() / 384);
+			for (size_t k = 0; k < surf.Indices.size(); k += step)
+			{
+				const std::uint32_t vi = surf.Indices[k];
+				if ((size_t)vi * 3 + 2 >= d.Position.size())
+				{
+					continue;
+				}
+				const Vector3 gp(d.Position[(size_t)vi * 3], d.Position[(size_t)vi * 3 + 2], -d.Position[(size_t)vi * 3 + 1]);
+				float r = 1.0f, g = 1.0f, b = 1.0f;
+				if (hasUV && (size_t)vi * 2 + 1 < d.PassUV[(size_t)uvStream].UV.size())
+				{
+					const float u = d.PassUV[(size_t)uvStream].UV[(size_t)vi * 2];
+					const float v = d.PassUV[(size_t)uvStream].UV[(size_t)vi * 2 + 1];
+					const float fu = u - std::floor(u);
+					const float fv = v - std::floor(v);
+					const int px = std::clamp((int)(fu * (float)tw), 0, tw - 1);
+					const int py = std::clamp((int)(fv * (float)th), 0, th - 1);
+					const Color c = texImg->get_pixel(px, py);
+					r = c.r;
+					g = c.g;
+					b = c.b;
+				}
+				const float cmax = std::max(r, std::max(g, b));
+				const float cmin = std::min(r, std::min(g, b));
+				const float sat = cmax > 0.01f ? (cmax - cmin) / cmax : 0.0f;
+				const Variant emVar = gpu->Materials[si].is_valid() ? gpu->Materials[si]->get_shader_parameter("w3d_emissive") : Variant();
+				const Vector3 emVec = emVar.get_type() == Variant::VECTOR3 ? (Vector3)emVar : Vector3();
+				const float emPeak = std::max(emVec.x, std::max(emVec.y, emVec.z));
+				if ((isAdd && cmax > 0.30f) || emPeak > 0.30f)
+				{
+					addAcc.add(gp, isAdd ? r : std::max(r * emVec.x, emVec.x), isAdd ? g : std::max(g * emVec.y, emVec.y), isAdd ? b : std::max(b * emVec.z, emVec.z));
+				}
+				else if (!d.Skin && hasUV && sat > 0.22f)
+				{
+					// Rigid structures/props only (never skinned units/horses): detect truly saturated glowing ice
+					// crystals/walls, molten forge doorways/windows, and neon magic runes (never white snow trim!).
+					if (b > 0.56f && (b - r) > 0.18f && g > 0.42f)
+					{
+						iceAcc.add(gp, r, g, b);
+					}
+					else if (sat > 0.36f && r > 0.72f && (r - b) > 0.44f && g > 0.26f && g < r * 0.92f && b < 0.32f)
+					{
+						fireAcc.add(gp, r, g, b);
+					}
+					else if (sat > 0.30f && g > 0.54f && (g - std::max(r, b)) > 0.20f)
+					{
+						runeAcc.add(gp, r, g, b);
+					}
+				}
+			}
+		}
+		auto emitHint = [&](const Accum &acc, int minSamples, float baseRadius, float baseEnergy, bool flicker, const Color &tintBias) {
+			if (acc.count < minSamples)
+			{
+				return;
+			}
+			MeshGpu::EmissiveLightHint h;
+			h.localPos = acc.posSum / (float)acc.count;
+			if (h.localPos.y < 16.0f)
+			{
+				h.localPos.y += 12.0f;
+			}
+			const float span = (acc.maxP - acc.minP).length();
+			Vector3 avg = acc.colSum / (float)acc.count;
+			const float peak = std::max(avg.x, std::max(avg.y, avg.z));
+			if (peak > 0.01f)
+			{
+				avg /= peak;
+			}
+			h.color = Color(
+				std::clamp(avg.x * 0.65f + tintBias.r * 0.35f, 0.0f, 1.0f),
+				std::clamp(avg.y * 0.65f + tintBias.g * 0.35f, 0.0f, 1.0f),
+				std::clamp(avg.z * 0.65f + tintBias.b * 0.35f, 0.0f, 1.0f),
+				1.0f);
+			h.radius = std::clamp(baseRadius + span * 0.78f, 65.0f, 240.0f);
+			h.energy = baseEnergy * std::clamp(0.80f + span * 0.008f, 0.85f, 1.95f);
+			h.flicker = flicker;
+			gpu->EmissiveHints.push_back(h);
+		};
+		emitHint(addAcc, 2, 130.0f, 2.9f, true, Color(1.0f, 0.85f, 0.65f));
+		emitHint(iceAcc, 2, 165.0f, 3.4f, false, Color(0.20f, 0.70f, 1.0f));
+		emitHint(fireAcc, 2, 135.0f, 2.8f, true, Color(1.0f, 0.52f, 0.14f));
+		emitHint(runeAcc, 2, 115.0f, 2.4f, true, Color(0.22f, 1.0f, 0.38f));
+	}
+
 	MeshCache[key] = gpu;
 	for (const Ref<ShaderMaterial> &m : gpu->Materials)
 	{
@@ -4520,6 +4669,70 @@ float W3DInstancer::get_instance_max_fade_native(int64_t instance) const
 	return best;
 }
 
+void W3DInstancer::collect_emissive_lights(const Vector3 &camPos, float maxDist, std::vector<WorldEmissiveLight> &out) const
+{
+	if (!is_visible_in_tree())
+	{
+		return;
+	}
+	const float maxDistSq = maxDist * maxDist;
+	const Transform3D nodeXf = get_global_transform();
+	for (const Instance &inst : Instances)
+	{
+		if (inst.Removed || inst.Opacity <= 0.05f || inst.Model < 0 || (size_t)inst.Model >= Models.size())
+		{
+			continue;
+		}
+		const Model &m = *Models[(size_t)inst.Model];
+		if (m.Draws.empty())
+		{
+			continue;
+		}
+		bool anyHints = false;
+		for (const DrawItem &d : m.Draws)
+		{
+			if (d.Mesh && !d.Mesh->EmissiveHints.empty())
+			{
+				anyHints = true;
+				break;
+			}
+		}
+		if (!anyHints)
+		{
+			continue;
+		}
+		const Transform3D worldXf = nodeXf * inst.Xf;
+		if (worldXf.origin.distance_squared_to(camPos) > maxDistSq)
+		{
+			continue;
+		}
+		const float scale = std::clamp(worldXf.basis.get_column(0).length(), 0.25f, 4.0f);
+		for (const DrawItem &d : m.Draws)
+		{
+			if (!d.Mesh || d.Mesh->EmissiveHints.empty())
+			{
+				continue;
+			}
+			if (d.SubIndex >= 0 && (size_t)d.SubIndex < inst.HiddenSubs.size() && inst.HiddenSubs[(size_t)d.SubIndex])
+			{
+				continue;
+			}
+			for (const MeshGpu::EmissiveLightHint &h : d.Mesh->EmissiveHints)
+			{
+				WorldEmissiveLight wl;
+				wl.worldPos = worldXf.xform(h.localPos);
+				// Lift slightly off ground so low doorway / spire emitters illuminate surrounding flagstones cleanly.
+				wl.worldPos.y += 10.0f * scale;
+				wl.color = h.color;
+				wl.radius = h.radius * scale;
+				wl.energy = h.energy * inst.Opacity;
+				wl.flicker = h.flicker;
+				out.push_back(wl);
+			}
+		}
+	}
+}
+
 Dictionary W3DInstancer::get_stats() const
 {
 	Dictionary s;
@@ -4718,6 +4931,44 @@ void W3DInstancer::warm_built_shaders(ShaderWarmup &out)
 			material.instantiate();
 			material->set_shader(Materials->Get_Shader(key));
 			out.add(material, layout, ShaderWarmup::MULTI_CUSTOM, key.Blend == W3D_GODOT_BLEND_OPAQUE);
+		}
+	}
+}
+
+void W3DInstancer::set_enhanced_pbr(bool enabled)
+{
+	if (EnhancedPbrEnabled == enabled)
+	{
+		return;
+	}
+	EnhancedPbrEnabled = enabled;
+	if (!Materials)
+	{
+		return;
+	}
+	Materials->Set_Enhanced_Pbr(enabled);
+	for (auto &kv : MeshCache)
+	{
+		if (!kv.second)
+		{
+			continue;
+		}
+		MeshGpu &gpu = *kv.second;
+		const size_t n = std::min(gpu.Materials.size(), gpu.Keys.size());
+		for (size_t i = 0; i < n; ++i)
+		{
+			W3DShaderKey &key = gpu.Keys[i];
+			const bool eligible = (key.Blend == W3D_GODOT_BLEND_OPAQUE && !key.AlphaOverride && !key.OpaqueFade && !key.OcclusionPass);
+			if (!eligible || key.EnhancedPbr == enabled)
+			{
+				continue;
+			}
+			key.EnhancedPbr = enabled;
+			if (gpu.Materials[i].is_valid())
+			{
+				gpu.Materials[i]->set_shader(Materials->Get_Shader(key));
+				Materials->Apply_Enhanced_Pbr_Maps(gpu.Materials[i], key, enabled);
+			}
 		}
 	}
 }

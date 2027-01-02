@@ -11,6 +11,7 @@
 
 #include "Common/ArchiveFileSystem.h"
 #include "Common/AsciiString.h"
+#include "GameClient/EnhancedMaterialSynth.h"
 #include "GameEngineDevice/W3DDevice/GameClient/W3DObjectLighting.h"
 #include "GameEngineDevice/W3DDevice/GameClient/W3DHardwareFog.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
@@ -18,7 +19,9 @@
 #include "Libraries/WWVegas/WW3D2/w3dfxconvert.h"
 #include "Libraries/WWVegas/WW3D2/textureloader.h"
 
+#include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/core/object.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/variant/basis.hpp>
@@ -520,6 +523,18 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 			}
 			Reduce_Image(image, reduction);
 			Ref<ImageTexture> tex = ImageTexture::create_from_image(image);
+			if (tex.is_valid())
+			{
+				uint64_t sh = 14695981039346656037ull;
+				for (char ch : cacheKey)
+				{
+					sh ^= (uint8_t)ch;
+					sh *= 1099511628211ull;
+				}
+				sh ^= (uint64_t)image->get_width() * 2654435761ull;
+				sh ^= (uint64_t)image->get_height() * 2246822519ull;
+				LocalSourceHashes[(uint64_t)tex->get_instance_id()] = sh;
+			}
 			Textures[cacheKey] = tex;
 			found = true;
 			return tex;
@@ -613,6 +628,32 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 	LoadTimer textureTime(&LoadProfile::texture);
 	Ref<ImageTexture> tex = ImageTexture::create_from_image(image);
 	textureTime.finish();
+	if (tex.is_valid())
+	{
+		// Fast FNV-1a hash over compressed archive bytes (computed before GPU upload) so Enhanced PBR
+		// warm-cache lookups skip GPU-to-CPU ImageTexture::get_image() readbacks and DXT decompression!
+		uint64_t sh = 14695981039346656037ull;
+		const uint64_t meta = ((uint64_t)(uint32_t)image->get_width() << 32) | (uint64_t)(uint32_t)image->get_height();
+		sh ^= meta;
+		sh *= 1099511628211ull;
+		sh ^= (uint64_t)reduction;
+		sh *= 1099511628211ull;
+		const size_t nBytes = bytes.size();
+		const size_t stride = nBytes > 65536u ? (nBytes / 16384u) : 1u;
+		for (size_t bi = 0; bi < nBytes; bi += stride)
+		{
+			sh ^= (uint64_t)bytes[bi];
+			sh *= 1099511628211ull;
+		}
+		sh ^= (uint64_t)nBytes;
+		sh *= 1099511628211ull;
+		const uint64_t tid = (uint64_t)tex->get_instance_id();
+		LocalSourceHashes[tid] = sh;
+		if (SharedTextures)
+		{
+			SharedTextures->SourceHashes[tid] = sh;
+		}
+	}
 	Textures[cacheKey] = tex;
 	Export_Texture(cacheKey, PackedTextureNotes);
 	found = true;
@@ -1110,6 +1151,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	key.AlphaOverride = AlphaOverride; // lane BUILD-5 r3
 	key.ObjectShroud = ObjectShroud;
 	key.SelectionDecals = SelectionDecals && key.Blend == W3D_GODOT_BLEND_OPAQUE && !AlphaOverride; // lane SELWALL-1: the generator's opaque surfaces only
+	key.EnhancedPbr = EnhancedPbr && key.Blend == W3D_GODOT_BLEND_OPAQUE && !AlphaOverride && !key.OcclusionPass;
 	if (KeyOnly)
 	{
 		out.Key = key;
@@ -1142,6 +1184,10 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	}
 	if (key.NormalMap) mat->set_shader_parameter("w3d_normal", normalTex);
 	if (key.HouseColor) mat->set_shader_parameter("w3d_hc_tex", hcTex);
+	if (key.EnhancedPbr && loadTextures)
+	{
+		Apply_Enhanced_Pbr_Maps(mat, key, true);
+	}
 	const int priority = Floor ? W3D_FLOOR_PRIORITY : std::clamp(surf.Pass - std::min(surf.SortLevel, 31) * 4, -128, 127);
 	mat->set_render_priority(priority);
 
@@ -1166,6 +1212,208 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	out.Material = mat;
 	out.Key = key;
 	return out;
+}
+
+void W3DMaterialFactory::Apply_Enhanced_Pbr_Maps(const Ref<ShaderMaterial> &mat, const W3DShaderKey &key, bool enabled)
+{
+	if (mat.is_null() || !key.Tex[0] || key.Vegetation)
+	{
+		return;
+	}
+	const StringName origKey("_orig_w3d_tex0");
+	if (!enabled)
+	{
+		if (mat->has_meta(origKey))
+		{
+			Ref<Texture2D> origTex = mat->get_meta(origKey);
+			if (origTex.is_valid())
+			{
+				mat->set_shader_parameter("w3d_tex0", origTex);
+			}
+		}
+		mat->set_shader_parameter("w3d_epbr_has_maps", 0.0f);
+		return;
+	}
+
+	Ref<Texture2D> baseTex;
+	if (mat->has_meta(origKey))
+	{
+		baseTex = mat->get_meta(origKey);
+	}
+	else
+	{
+		baseTex = mat->get_shader_parameter("w3d_tex0");
+		if (baseTex.is_valid())
+		{
+			mat->set_meta(origKey, baseTex);
+		}
+	}
+	if (baseTex.is_null())
+	{
+		return;
+	}
+
+	EnhancedMaterialSynth::SynthOptions opt;
+	opt.isSkinned = key.Skin;
+	opt.isVegetation = key.Vegetation;
+	opt.hasAlphaTest = key.AlphaTest;
+	// Preserve the crisp native retail diffuse texture (with 16x anisotropy) instead of softening it via 2x interpolation.
+	opt.enableUpscale2x = false;
+
+	const uint64_t optFlags = (opt.isSkinned ? 1ull : 0ull)
+		| (opt.isVegetation ? 2ull : 0ull)
+		| (opt.hasAlphaTest ? 4ull : 0ull)
+		| (opt.enableUpscale2x ? 8ull : 0ull);
+	const uint64_t texId = (uint64_t)baseTex->get_instance_id();
+	const uint64_t texCacheKey = (texId << 4) | optFlags;
+
+	auto bindEntry = [&](const EnhancedPbrTextures &entry) {
+		if (entry.NrmHeightAo.is_valid() && entry.OrmClass.is_valid())
+		{
+			mat->set_shader_parameter("w3d_epbr_nrmh", entry.NrmHeightAo);
+			mat->set_shader_parameter("w3d_epbr_orm", entry.OrmClass);
+			mat->set_shader_parameter("w3d_epbr_has_maps", 1.0f);
+		}
+		if (entry.UpscaledAlbedo.is_valid())
+		{
+			mat->set_shader_parameter("w3d_tex0", entry.UpscaledAlbedo);
+		}
+	};
+
+	// Level 1 (0.0001 ms): O(1) in-memory hit by (Texture2D instance id, optFlags) — zero GPU readback!
+	if (auto fastIt = EnhancedPbrByTexKey.find(texCacheKey); fastIt != EnhancedPbrByTexKey.end())
+	{
+		bindEntry(fastIt->second);
+		return;
+	}
+
+	auto makeMipTex = [](const std::vector<uint8_t> &rgba, uint32_t tw, uint32_t th) -> Ref<Texture2D> {
+		PackedByteArray pb;
+		pb.resize((int64_t)rgba.size());
+		std::memcpy(pb.ptrw(), rgba.data(), rgba.size());
+		Ref<Image> im = Image::create_from_data((int32_t)tw, (int32_t)th, false, Image::FORMAT_RGBA8, pb);
+		im->generate_mipmaps();
+		return ImageTexture::create_from_image(im);
+	};
+
+	auto buildCachePath = [](uint64_t h) -> std::string {
+		static bool s_cacheDirReady = false;
+		static String s_cacheDir;
+		if (!s_cacheDirReady)
+		{
+			if (OS *os = OS::get_singleton())
+			{
+				s_cacheDir = os->get_user_data_dir() + String("/enhanced_pbr_cache/v3");
+				DirAccess::make_dir_recursive_absolute(s_cacheDir);
+				s_cacheDirReady = true;
+			}
+		}
+		if (!s_cacheDirReady || s_cacheDir.is_empty())
+		{
+			return std::string();
+		}
+		const CharString utf8 = (s_cacheDir + String("/") + String(EnhancedMaterialSynth::cacheFileName(h).c_str())).utf8();
+		return std::string(utf8.get_data(), (size_t)utf8.length());
+	};
+
+	// Level 2 (zero GPU readback on warm disk cache!): look up precomputed archive-byte hash first.
+	uint64_t fastHash = 0;
+	if (auto sit = LocalSourceHashes.find(texId); sit != LocalSourceHashes.end())
+	{
+		fastHash = sit->second;
+	}
+	else if (SharedTextures)
+	{
+		if (auto git = SharedTextures->SourceHashes.find(texId); git != SharedTextures->SourceHashes.end())
+		{
+			fastHash = git->second;
+		}
+	}
+
+	uint64_t diskHash = 0;
+	if (fastHash != 0)
+	{
+		diskHash = fastHash ^ (optFlags * 0x9E3779B97F4A7C15ull) ^ 0x4F42504D00000003ull;
+		if (auto ramIt = EnhancedPbrCache.find(diskHash); ramIt != EnhancedPbrCache.end())
+		{
+			EnhancedPbrByTexKey[texCacheKey] = ramIt->second;
+			bindEntry(ramIt->second);
+			return;
+		}
+		const std::string cachePath = buildCachePath(diskHash);
+		EnhancedMaterialSynth::SynthesizedPbrMaps maps;
+		if (!cachePath.empty() && EnhancedMaterialSynth::loadCacheFile(cachePath, diskHash, maps) &&
+			maps.width > 0 && maps.height > 0)
+		{
+			EnhancedPbrTextures entry;
+			entry.NrmHeightAo = makeMipTex(maps.nrmHeightAoRgba, maps.width, maps.height);
+			entry.OrmClass = makeMipTex(maps.ormClassRgba, maps.width, maps.height);
+			if (maps.albedoWidth > 0 && maps.albedoHeight > 0 && !maps.albedoRgba.empty())
+			{
+				entry.UpscaledAlbedo = makeMipTex(maps.albedoRgba, maps.albedoWidth, maps.albedoHeight);
+			}
+			auto inserted = EnhancedPbrCache.emplace(diskHash, std::move(entry)).first;
+			EnhancedPbrByTexKey[texCacheKey] = inserted->second;
+			bindEntry(inserted->second);
+			return;
+		}
+	}
+
+	// Level 3 (cold cache miss only): read back image, decompress once, synthesize, and save to v3 cache.
+	Ref<Image> img = baseTex->get_image();
+	if (img.is_null() || img->is_empty() || img->get_width() < 8 || img->get_height() < 8)
+	{
+		return;
+	}
+	if (img->is_compressed())
+	{
+		if (img->decompress() != OK)
+		{
+			return;
+		}
+	}
+	if (img->get_format() != Image::FORMAT_RGBA8)
+	{
+		img->convert(Image::FORMAT_RGBA8);
+	}
+	const PackedByteArray srcBytes = img->get_data();
+	const uint32_t w = (uint32_t)img->get_width();
+	const uint32_t h = (uint32_t)img->get_height();
+	if ((size_t)srcBytes.size() < (size_t)w * (size_t)h * 4u)
+	{
+		return;
+	}
+
+	const uint64_t hash = diskHash != 0 ? diskHash : EnhancedMaterialSynth::computeContentHash(srcBytes.ptr(), w, h, opt);
+	auto it = EnhancedPbrCache.find(hash);
+	if (it == EnhancedPbrCache.end())
+	{
+		EnhancedMaterialSynth::SynthesizedPbrMaps maps;
+		const std::string cachePath = buildCachePath(hash);
+		if (cachePath.empty() || !EnhancedMaterialSynth::loadCacheFile(cachePath, hash, maps))
+		{
+			maps = EnhancedMaterialSynth::synthesizeMaterialMaps(srcBytes.ptr(), w, h, opt);
+			if (!cachePath.empty() && maps.width > 0 && maps.height > 0)
+			{
+				EnhancedMaterialSynth::saveCacheFile(cachePath, hash, maps);
+			}
+		}
+		if (maps.width == 0 || maps.height == 0)
+		{
+			return;
+		}
+		EnhancedPbrTextures entry;
+		entry.NrmHeightAo = makeMipTex(maps.nrmHeightAoRgba, maps.width, maps.height);
+		entry.OrmClass = makeMipTex(maps.ormClassRgba, maps.width, maps.height);
+		if (maps.albedoWidth > 0 && maps.albedoHeight > 0 && !maps.albedoRgba.empty())
+		{
+			entry.UpscaledAlbedo = makeMipTex(maps.albedoRgba, maps.albedoWidth, maps.albedoHeight);
+		}
+		it = EnhancedPbrCache.emplace(hash, std::move(entry)).first;
+	}
+
+	EnhancedPbrByTexKey[texCacheKey] = it->second;
+	bindEntry(it->second);
 }
 
 std::string W3D_Material_Difference(const W3DShaderKey &a, const Ref<ShaderMaterial> &materialA, const W3DShaderKey &b, const Ref<ShaderMaterial> &materialB)
