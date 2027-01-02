@@ -859,6 +859,13 @@ void AptMainMenu::registerAll()
 	if (m_env && m_env->fileSystem && isBfme1Data(*m_env->fileSystem))
 	{
 		requests.push_back({ "AptMainMenu::Tutorial", ShellAction::Tutorial }); // community PR #36: BFME1 MainMenu.apt's name (BFME1 data only)
+		// BFME1 1.03 0x0051DB30: in the game the movie leaves the Multiplayer page (Online, Network, Load Replay) to the engine, which opens it with the
+		// movie's StartMultiplayerNav(). Not ported: the hint about the Windows firewall that retail shows once before it (FirewallMessageOpen)
+		registerCommand("AptMainMenu::MultiplayerButtonPressed", [this](const std::string &) {
+			std::string err;
+			if (level() < 0 || !windows().invokeAS(level(), "StartMultiplayerNav", {}, nullptr, &err))
+				windows().note("bfme1-main-menu", "StartMultiplayerNav() could not be called: " + err);
+		});
 	}
 	for (const CommandRow &row : requests)
 	{

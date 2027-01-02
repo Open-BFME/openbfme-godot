@@ -51,7 +51,7 @@ class AptOnlineHub
 public:
 	// lane ONLINEMENU-1: the shell's decorator draws the TOURNAMENT panel through these (the shell owns the layer's decorator)
 	void drawPanel(GadgetDrawList &out) const { decorate(out); }
-	bool decorating() const { return m_qmUp; } ///< the TOURNAMENT page's panel is up
+	bool decorating() const { return m_panelUp; } ///< the TOURNAMENT page's panel is up
 	static constexpr std::uint64_t kRoomTimeoutMs = 90 * 1000; ///< a matched room must start within this long
 	static constexpr std::uint64_t kJoinRetryMs = 2000;        ///< a joiner asks for the room again while the host has not made it
 	// the tournaments panel on the page's 1024 x 768 stage (the empty right half of OnlineQuickMatch.swf: its left frame ends at x 528)
@@ -152,6 +152,7 @@ private:
 	AptOnlineShell &m_shell;
 	std::vector<std::string> m_commands, m_screenRefs;
 	bool m_qmUp = false;
+	bool m_panelUp = false; ///< the tournaments panel: not on BFME1's Quick Match page, which has no half for it
 	std::unique_ptr<AptStats> m_stats;
 	// the Quick Match page's gadgets (InitGadgets)
 	GameWindow *m_color = nullptr, *m_numPlayers = nullptr, *m_side = nullptr, *m_speed = nullptr, *m_ladder = nullptr;

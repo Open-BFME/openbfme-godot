@@ -39,6 +39,7 @@ struct GameRecord
 	int meSlot = 0;              ///< the local player's slot (one of players)
 	int winnerTeam = -1;         ///< the team that won; -1: none (a draw, an abandoned game, the player left before the end)
 	std::string replayHash;      ///< optional (64 hex digits)
+	bool bfme1 = false;          ///< a game of BFME1's data ("bfme1": true; absent false): two of its armies have names RotWK's have too
 	bool cheatMode = false;      ///< lane CHEAT-1: a Cheat Mode game ("cheat_mode": true; absent false): kept in the file, never counted in the statistics nor reported
 
 	const Player *me() const;
@@ -67,6 +68,7 @@ struct PlayerStats
 	std::string favouriteMap;        ///< most games (ties: the name)
 	int favouriteMapGames = 0;
 	int longestWinStreak = 0;
+	int longestLossStreak = 0;
 	int currentStreak = 0;           ///< > 0 wins in a row up to the last game, < 0 losses, 0 none
 	std::vector<Recent> last;        ///< the last 20 games, newest first
 	double winRate() const; ///< 0 .. 1 (display only; GameRecords.cpp)
@@ -88,6 +90,8 @@ std::string toJson(const GameRecord &r);
 // The file's text: the records in it, in order; a line that is not a record is skipped and named in *rejected ("line <n>: <why>"). A text larger than
 // kMaxFileBytes is read up to that bound (the rest is named); more than kMaxRecords records keep the newest. Duplicate ids: the first is kept.
 std::vector<GameRecord> load(const std::string &text, std::vector<std::string> *rejected);
+// The file is one for all editions. Of its records those of BFME1's games, or the others: each game's pages count their own
+std::vector<GameRecord> ofGame(std::vector<GameRecord> records, bool bfme1);
 // players without a team (team < 0 in the game's setup) each get a team of their own: the lowest team numbers 0 .. 7 no other player uses (at most 8
 // players, so there are always enough), so "the winning team" names them alone
 void normaliseTeams(std::vector<GameRecord::Player> &players);

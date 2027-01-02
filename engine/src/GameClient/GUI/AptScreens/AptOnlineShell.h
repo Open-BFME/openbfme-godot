@@ -136,7 +136,7 @@ public:
 	GameWindow *lobbiesWindow(); ///< lane ONLINEUX-1 (tests): the Lobby Room drop-down
 	bool connectingShown() const { return m_connecting; }
 	// lane MENUWORK-1 (S-4750): the login page's account parts the engine hides (Apt paths in OnlineShell.apt) and the line shown in the e-mail row's place
-	static const std::vector<std::string> &loginAccountParts();
+	static const std::vector<std::string> &loginAccountParts(bool bfme1 = false);
 	static const char *const kNicknameLine;
 	// lane MENUWORK-1: the box text of an online page OpenBFME does not have (empty: none of those)
 	static std::u16string unavailablePageText(const std::string &page);
@@ -200,7 +200,10 @@ protected:
 	void onReadyPress(const std::string &argument) override;
 	// lane ONLINEMENU-1: the lobby carries each player's Create-a-Hero record (was locked: ONLINE-5, S-4076), so the Hero combo works as the LAN one does
 	// lane ONLINEMENU-1: the lobby carries each slot's handicap into the START (was locked: OWNERFIX-2, S-4552), so the combo works as the LAN one does
-	int setupFlags() const override { return 0x200001F0; } // lane ONLINE-5: RW 0x9AF464 (BFME2 0x5A5BC7's 0x200001F0)
+	int setupFlags() const override { return m_bfme1 ? 0x200001D0 : 0x200001F0; } // lane ONLINE-5: RW 0x9AF464 (BFME2 0x5A5BC7's 0x200001F0; 0x20: the Ready column, which BFME1's movie lacks)
+	bool callSetupMovie(const std::string &function, const std::vector<std::string> &args) override;
+	bool mayReplacePlayer(int slot) const override;
+	void replacePlayer(int slot, SlotState state) override;
 	bool applySlotHero(int slot, const CreateAHeroHero *hero) override;
 	void onKickPlayer(const std::string &argument) override;
 	bool onChatSend(const std::u16string &text) override;
@@ -234,6 +237,21 @@ private:
 	void showNicknameOnly();
 	void registerHome();
 	void registerOpenPlay(const std::string &page);
+	// BFME1's movies (BFME1 1.03): the games list and the rooms are OnlineCustomMatch's, and the player's statistics stand on OnlineProfile
+	void registerBfme1CustomMatch(const std::string &page);
+	void registerBfme1Home();
+	void registerBfme1Profile();
+	struct Bfme1Standing;
+	Bfme1Standing bfme1Standing(const std::string &side); ///< "": over all armies
+	std::string numberText(const std::string &label, int number) const;
+	void navToBfme1(const std::string &label);
+	std::string gamesPage() const { return m_bfme1 ? "OnlineCustomMatch" : "OnlineOpenPlay"; }
+	bool isGamesPage(const std::string &name) const { return name == gamesPage() || (!m_bfme1 && name == "OnlineStrategic"); }
+	bool gamesPageUp() const;
+	void readyWithoutBox();    ///< a joined player with the room's map is ready without a Ready box
+	void waitForThePlayers();  ///< state 8: Play Game was pressed while a player's ready was still missing
+	void showConnecting();     ///< the connecting pop-up (BFME1's names the players)
+	void requestStart();
 	void notAvailable(const std::string &what, const std::string &stop, const std::u16string &playerText = std::u16string());
 	// lane ONLINEUX-1
 	void applyLoginButton(bool force);         ///< RW 0x97A668 (BFME2 0x5706D4): Login enabled while the nickname has a printable character
@@ -252,7 +270,7 @@ private:
 	void update();
 	void pumpClient();
 	void callChild(const std::string &function, const std::vector<std::string> &args = {}); ///< the shell's CallChild (the login page's calls)
-	void callPage(const std::string &function, const std::vector<std::string> &args = {});  ///< a function of the OnlineOpenPlay page
+	void callPage(const std::string &function, const std::vector<std::string> &args = {});  ///< a function of the games page
 	void loadChildScreen(const std::string &name) { m_pendingScreen = name; } ///< AptOnlineShell::LoadChildScreen (BFME2 0x517027)
 	AptMessageBox &box();
 	std::u16string text(const std::string &label) const;
@@ -288,6 +306,7 @@ private:
 	bool startUsable(const std::string &kind, std::string *why) const; ///< Sol r1: the START OnlineStart would read (checked before it is handed on)
 	std::u16string mapTitle(const std::string &key);                  ///< BFME2 0x59F496: the map's display name in the game list
 
+	const bool m_bfme1;
 	OnlineShellContext *m_ctx = nullptr;
 	OnlineLobbyClient *m_client = nullptr;
 	std::unique_ptr<AptOnlineHub> m_hub; // lane ONLINEHUB-1
@@ -367,6 +386,9 @@ private:
 	std::vector<std::string> m_chat;
 	bool m_ready = false;
 	std::uint32_t m_syncedSeq = 0xFFFFFFFFu; ///< the lobby view the staging room's gadgets show
+	std::uint32_t m_readySeq = 0xFFFFFFFFu;  ///< the lobby view readyWithoutBox answered last, and when it may ask again
+	std::uint64_t m_readyAgain = 0;
+	std::uint64_t m_playersDue = 0;          ///< state 8: when the missing players are named
 	bool m_connecting = false;
 	bool m_startSent = false;
 	bool m_left = false;

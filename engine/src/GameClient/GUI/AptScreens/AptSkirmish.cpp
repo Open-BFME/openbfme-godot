@@ -1221,7 +1221,8 @@ bool AptSkirmish::slotGadgetsEnabled(int slot) const
 		return false;
 	}
 	// RW 0x843F6E (BFME2 0x441B15 UpdateSlot): the local slot, accepted, and the local player is not the host: every gadget off
-	if (m_setup && m_setup->network() && slot == m_setup->localSlot() && !amIHost() && slotAccepted(slot))
+	// (a setup without the Ready column, BFME1's, accepts on its own: nothing to take back first)
+	if ((setupFlags() & 0x20) && m_setup && m_setup->network() && slot == m_setup->localSlot() && !amIHost() && slotAccepted(slot))
 	{
 		return false;
 	}
@@ -1482,6 +1483,23 @@ void AptSkirmish::sendChat()
 	{
 		GadgetTextEntrySetText(m_chatEntry, std::u16string()); // BFME2 0x9B007F: only a line that went out
 	}
+}
+
+std::u16string AptSkirmish::playerNoMapLine(const std::u16string &player, const std::string &mapName) const
+{
+	const MapCacheEntry *map = m_setup ? m_setup->findMap(mapName) : nullptr;
+	std::u16string line = fetchOrMissing(m_env.gameText, "GUI:PlayerNoMap"); // "%ls does not have the map %ls."
+	std::size_t from = 0; // behind what was put in: a player may be called "%ls"
+	for (const std::u16string &value : { player, map ? m_setup->mapBaseDisplayName(*map) : std::u16string(mapName.begin(), mapName.end()) })
+	{
+		const std::size_t at = line.find(u"%ls", from);
+		if (at != std::u16string::npos)
+		{
+			line.replace(at, 3, value);
+			from = at + value.size();
+		}
+	}
+	return line;
 }
 
 void AptSkirmish::addChatLine(const std::u16string &line, Color color)
@@ -2080,6 +2098,11 @@ bool AptSkirmish::selectScenario(const std::string &name, bool notify)
 
 // ---- lobby ----------------------------------------------------------------------------------------------------------------------------------------
 
+std::vector<SkirmishComboEntry> AptSkirmish::playerComboEntries(int slot) const
+{
+	return mayReplacePlayer(slot) ? m_setup->slotStateEntries() : m_setup->playerEntries(slot);
+}
+
 void AptSkirmish::populateSlotGadget(int slot, Leaf leaf, GameWindow *combo)
 {
 	if (leaf == Leaf::Color)
@@ -2098,7 +2121,7 @@ void AptSkirmish::populateSlotGadget(int slot, Leaf leaf, GameWindow *combo)
 	switch (leaf)
 	{
 		case Leaf::Player:
-			fillCombo(combo, m_setup->playerEntries(slot));
+			fillCombo(combo, playerComboEntries(slot));
 			break;
 		case Leaf::PlayerTemplate:
 			fillCombo(combo, m_setup->templateEntries());
@@ -2381,13 +2404,14 @@ void AptSkirmish::refreshSlot(int slot)
 	updateReadyIcon(slot); // lane ONLINE-5: RW 0x843F6E (BFME2 0x441B15 UpdateSlot) begins with the slot's Ready box
 	if (GameWindow *combo = m_slots[slot][(int)Leaf::Player])
 	{
-		const int kind = m_setup->slotShowsName(slot) ? 1 : 0;
+		const bool named = m_setup->slotShowsName(slot);
+		const int kind = !named ? 0 : mayReplacePlayer(slot) ? 2 : 1;
 		if (m_setup->network() && m_playerComboKind[(size_t)slot] != kind)
 		{
 			// lane MP-2: a player joined or left the slot: its entries change (the name, or the slot states)
 			m_playerComboKind[(size_t)slot] = kind;
 			GadgetComboBoxReset(combo);
-			fillCombo(combo, m_setup->playerEntries(slot));
+			fillCombo(combo, playerComboEntries(slot));
 		}
 		if (m_setup->network())
 		{
@@ -2395,12 +2419,12 @@ void AptSkirmish::refreshSlot(int slot)
 			{
 				if (w)
 				{
-					w->winEnable(slotGadgetsEnabled(slot));
+					w->winEnable(slotGadgetsEnabled(slot) || (w == combo && kind == 2));
 				}
 			}
 		}
 		updatePlatformBadge(slot, combo);
-		if (kind == 1)
+		if (named)
 		{
 			// the local player: one blank entry, the player's name as the text (BFME1 refreshGameSlot: GadgetComboBoxSetText for a human slot)
 			GadgetComboBoxSetText(combo, s.name);
@@ -3153,6 +3177,12 @@ void AptSkirmish::onComboSelected(GameWindow *combo)
 	}
 	const int value = itemValue(image ? GadgetImageComboBoxGetItemData(combo, selected) : GadgetComboBoxGetItemData(combo, selected));
 	const int slot = it->second.slot;
+	if (it->second.leaf == Leaf::Player && mayReplacePlayer(slot))
+	{
+		replacePlayer(slot, (SlotState)value);
+		refreshAll();
+		return;
+	}
 	if (!lobbyEditable(slot))
 	{
 		refreshAll(); // lane MP-2: a slot the local player may not change shows the model again

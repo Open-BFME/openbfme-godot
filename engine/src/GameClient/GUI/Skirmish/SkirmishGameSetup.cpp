@@ -319,6 +319,12 @@ std::vector<SkirmishComboEntry> SkirmishGameSetup::playerEntries(int slot) const
 		out.push_back({ std::u16string(), 0xFFFFFFFFu, 0 }); // the local slot (lane MP-2: and a network game's human): one blank entry (BFME1 0x00527220)
 		return out;
 	}
+	return slotStateEntries();
+}
+
+std::vector<SkirmishComboEntry> SkirmishGameSetup::slotStateEntries() const
+{
+	std::vector<SkirmishComboEntry> out;
 	out.push_back({ label("GUI:Open"), 0xFFFFFFFFu, SLOT_OPEN });
 	out.push_back({ label("GUI:Closed"), 0xFFFFFFFFu, SLOT_CLOSED });
 	out.push_back({ label("GUI:EasyAI"), 0xFFFFFFFFu, SLOT_EASY_AI });

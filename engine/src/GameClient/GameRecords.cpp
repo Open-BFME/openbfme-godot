@@ -305,6 +305,14 @@ bool parse(const JsonValue &root, GameRecord &out, std::string *error)
 		}
 	}
 	r.winnerTeam = (int)winner;
+	if (const JsonValue *bfme1 = root.get("bfme1"); bfme1 && bfme1->type != JsonValue::NUL)
+	{
+		if (bfme1->type != JsonValue::BOOL)
+		{
+			return fail(error, "bfme1 is not true / false");
+		}
+		r.bfme1 = bfme1->boolean;
+	}
 	// lane CHEAT-1: "cheat_mode" (optional, absent: false; anything but true / false is refused)
 	if (const JsonValue *cheat = root.get("cheat_mode"); cheat && cheat->type != JsonValue::NUL)
 	{
@@ -335,6 +343,10 @@ std::string toJson(const GameRecord &r)
 	if (!r.replayHash.empty())
 	{
 		out += ",\"replay_hash\":" + q(r.replayHash);
+	}
+	if (r.bfme1)
+	{
+		out += ",\"bfme1\":true";
 	}
 	if (r.cheatMode)
 	{
@@ -399,6 +411,12 @@ std::vector<GameRecord> load(const std::string &text, std::vector<std::string> *
 	return out;
 }
 
+std::vector<GameRecord> ofGame(std::vector<GameRecord> records, bool bfme1)
+{
+	records.erase(std::remove_if(records.begin(), records.end(), [&](const GameRecord &r) { return r.bfme1 != bfme1; }), records.end());
+	return records;
+}
+
 PlayerStats summarise(const std::vector<GameRecord> &records, const std::string &kind)
 {
 	PlayerStats s;
@@ -440,6 +458,7 @@ PlayerStats summarise(const std::vector<GameRecord> &records, const std::string 
 			streak = streak < 0 ? streak - 1 : -1;
 		}
 		s.longestWinStreak = std::max(s.longestWinStreak, streak);
+		s.longestLossStreak = std::max(s.longestLossStreak, -streak);
 	}
 	s.currentStreak = streak;
 	for (const auto &kv : factions)

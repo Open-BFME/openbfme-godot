@@ -1440,6 +1440,17 @@ TEST_CASE("onlinehub1: game records: a record round-trips, and every field outsi
 	CHECK(back.won());
 	CHECK_FALSE(back.vsComputerOnly());
 
+	// a game of BFME1 says so (its pages count only those); a record without the field is another edition's or an older one
+	CHECK_FALSE(back.bfme1);
+	GameRecord first = r;
+	first.bfme1 = true;
+	CHECK(GameRecords::toJson(first) == line.substr(0, line.size() - 1) + ",\"bfme1\":true}");
+	GameRecord firstBack;
+	REQUIRE(GameRecords::parse(GameRecords::toJson(first), firstBack, &err));
+	CHECK(firstBack.bfme1);
+	CHECK_FALSE(GameRecords::parse(line.substr(0, line.size() - 1) + ",\"bfme1\":1}", firstBack, &err));
+	CHECK(err == "bfme1 is not true / false");
+
 	const std::vector<std::pair<std::pair<std::string, std::string>, std::string>> bad = {
 		{ { "\"kind\":\"online\"", "\"kind\":\"campaign\"" }, "kind \"campaign\" is not skirmish / lan / online" },
 		{ { "\"mode\":\"faithful\"", "\"mode\":\"fast\"" }, "mode \"fast\" is not faithful / uber" },
@@ -1529,6 +1540,7 @@ TEST_CASE("onlinehub1: game records: the file's bad lines and duplicates are nam
 	CHECK(s.favouriteMapGames == 3);
 	// by end: g1 W, g2 W, g3 L, g4 W, g5 -, g6 W, g7 L
 	CHECK(s.longestWinStreak == 2);
+	CHECK(s.longestLossStreak == 1);
 	CHECK(s.currentStreak == -1);
 	REQUIRE(s.last.size() == 7);
 	CHECK(s.last[0].id == "g7");
@@ -1536,6 +1548,17 @@ TEST_CASE("onlinehub1: game records: the file's bad lines and duplicates are nam
 	CHECK(s.last[1].id == "g6");
 	CHECK(s.last[2].result == -1);
 	CHECK(s.last[6].id == "g1");
+
+	// one file for all editions: BFME1's games, and who won them with an army whose name RotWK has too, are not the others'
+	std::vector<GameRecord> mixed = records;
+	mixed.push_back(sampleRecord("first", "online", "FactionRohan", 0, 8000, "maps/a"));
+	mixed.back().bfme1 = true;
+	REQUIRE(GameRecords::ofGame(mixed, true).size() == 1);
+	CHECK(GameRecords::ofGame(mixed, true)[0].id == "first");
+	const PlayerStats others = GameRecords::summarise(GameRecords::ofGame(mixed, false));
+	CHECK(others.games == 7);
+	CHECK(others.faction("FactionRohan") == nullptr);
+	CHECK(others.currentStreak == -1);
 
 	const PlayerStats online = GameRecords::summarise(records, "online");
 	CHECK(online.games == 5);

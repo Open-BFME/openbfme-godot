@@ -73,7 +73,10 @@ protected:
 	void lobbyChanged() override;
 	bool lobbyEditable(int slot) const override;
 	void onReadyPress(const std::string &argument) override;
-	int setupFlags() const override { return 0x400001A0; } // lane ONLINE-5: RW 0x848C6B (0x20: the Ready column)
+	int setupFlags() const override { return m_bfme1 ? 0x40000180 : 0x400001A0; } // lane ONLINE-5: RW 0x848C6B (0x20: the Ready column, which BFME1's movie lacks)
+	bool callSetupMovie(const std::string &function, const std::vector<std::string> &args) override;
+	bool mayReplacePlayer(int slot) const override;
+	void replacePlayer(int slot, SlotState state) override;
 	bool slotAccepted(int slot) const override;
 	bool applySlotHero(int slot, const CreateAHeroHero *hero) override; // lane CAH-1: the local slot's hero goes to the host (LANAPI)
 	void onKickPlayer(const std::string &argument) override;
@@ -95,6 +98,14 @@ private:
 	void pruneLan();
 	void requestJoinSelected();
 	void restoreMode(); // lane UBERJOIN-1
+	void registerBfme1Commands();
+	void registerLobbyCommand(const char *rotwk, const char *bfme1, std::function<void(const std::string &)> fn);
+	void commitName();
+	void acceptWithoutReadyBox();
+	bool accepted(int slot) const; // the slot holds up no start: not another player's, or its player accepted
+	int firstWithoutAccept() const; // MAX_SLOTS: nobody holds up the start
+	bool refusedForMissingMap();    // BFME1: an accept is missing for a second already, and the chat says whose
+	bool bfme1PlayersReady();
 	void refreshJoinButton();
 	void refreshSelectedGame();
 	void refreshReadyControls();
@@ -107,6 +118,7 @@ private:
 	int countdownTick();
 
 	LANAPI *m_lan = nullptr;
+	const bool m_bfme1; // BFME1's LanLobby.apt (docs/BFME1.md): its own command names, no Ready column, no Kick button, no list headers
 	int m_state = 0;            // + 0x6A4
 	bool m_initialized = false; // AptLanLobby::OnInitialized came
 	GameWindow *m_gamesList = nullptr;   // + 0x6A8
@@ -130,4 +142,5 @@ private:
 	std::uint64_t m_deadline = 0; // + 0x2C8 (timeGetTime)
 	int m_lastSeconds = 0;        // + 0x2CC
 	int m_minPlayers = 0;         // + 0x3A8
+	std::uint64_t m_acceptMissing = 0; // BFME1: since when a start or its countdown waits for an accept
 };
