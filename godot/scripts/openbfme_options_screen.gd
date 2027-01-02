@@ -857,16 +857,17 @@ func _input(event: InputEvent) -> void:
 	var kev := event as InputEventKey
 	if not kev.pressed or kev.echo:
 		return
-	if kev.keycode in [KEY_CTRL, KEY_SHIFT, KEY_ALT, KEY_META]:
+	var code: int = kev.physical_keycode if kev.physical_keycode != KEY_NONE else kev.keycode
+	if code in [KEY_CTRL, KEY_SHIFT, KEY_ALT, KEY_META]:
 		return
 	get_viewport().set_input_as_handled()
-	if kev.keycode == KEY_ESCAPE:
+	if code == KEY_ESCAPE:
 		_capturing_action = ""
 		_keys_error = ""
 		_hotkeys.clear()
 		_show_tab("Controls")
 		return
-	if kev.keycode == KEY_BACKSPACE:
+	if code == KEY_BACKSPACE:
 		_apply_key_capture("NONE")
 		return
 	var key_text := _godot_key_to_binding_text(kev)
@@ -911,7 +912,8 @@ func _apply_key_capture(key_text: String) -> void:
 
 
 static func _godot_key_to_binding_text(kev: InputEventKey) -> String:
-	var name := _godot_keycode_name(kev.keycode)
+	var code: int = kev.physical_keycode if kev.physical_keycode != KEY_NONE else kev.keycode
+	var name := _godot_keycode_name(code)
 	if name.is_empty():
 		return ""
 	var prefix := ""
