@@ -160,7 +160,7 @@ DENYLIST = {
     "map_fog_cleared_test.gd": "manual: requires private retail assets (the fog of a retail map)",
     "map_water_ini_error_test.gd": "manual: requires private retail assets (a synthetic mod water.ini over a retail map)",
     "map_weather_ini_error_test.gd": "manual: requires private retail assets (a synthetic mod weather.ini over a retail map)",
-    **dict.fromkeys(scripts("bfme1_hud bfme1_map_memory bfme1_plot bfme1_quit bfme1_castle_path bfme1_skirmish_ui bfme1_menu_backdrop bfme1"),
+    **dict.fromkeys(scripts("bfme1_hud bfme1_map_memory bfme1_plot bfme1_quit bfme1_castle_path bfme1_skirmish_ui bfme1_menu_backdrop bfme1_texture_bytes bfme1"),
                     "manual: needs a private BFME1 installation"),
     **dict.fromkeys(scripts("""
         asset_pack_house_color audio_stress backlog3_focus bfme2camp1 buildperf cah_awards_display camp2 campsave1 floating_money_text fx_batch_capacity

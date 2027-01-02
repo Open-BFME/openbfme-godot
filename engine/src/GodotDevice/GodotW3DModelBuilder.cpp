@@ -155,8 +155,7 @@ Ref<Texture2D> W3DModelBuilder::loadTexture(RetailFileSystem &fs, const std::str
 		image.instantiate();
 		std::string ext = path.substr(path.size() - 4);
 		Error err = ERR_FILE_UNRECOGNIZED;
-		if (ext == ".dds") err = image->load_dds_from_buffer(buffer);
-		else if (ext == ".png") err = image->load_png_from_buffer(buffer);
+		if (ext == ".png") err = image->load_png_from_buffer(buffer);
 		else if (ext == ".jpg" && fs.archive_fs())
 		{
 			AptArchiveFileSource source(*fs.archive_fs());
@@ -165,7 +164,7 @@ Ref<Texture2D> W3DModelBuilder::loadTexture(RetailFileSystem &fs, const std::str
 			err = image.is_valid() ? OK : ERR_FILE_CORRUPT;
 			if (paired) meshInfo["packed_texture_stop"] = "[S-1482] packed PNG colour multiplication and alpha replacement are inferred; the loader merge was not read";
 		}
-		else err = image->load_tga_from_buffer(buffer);
+		else err = decodeRetailTexture(image, buffer, ext == ".dds");
 		if (err != OK || image.is_null() || image->is_empty())
 		{
 			((Array)m_report["errors"]).push_back(toGodot("could not decode texture " + path));

@@ -211,6 +211,9 @@ These are the places where BFME1's data or menus differ from RotWK's. Each one i
   Faction presentation uses the loaded `PlayerTemplate` index and `Side` (`APT:<Side>Caps`), not a retail-faction table. Rank artwork follows
   BFME1 `Rva0046F910RankDisplay.cpp`: use the mounted `AptRankIcon<Side><Rank>` image when present, otherwise the native generic `AptRankIcon<Rank>`.
 - **Texture replacements:** PNG/JPEG files are accepted by BFME1 texture lookup (including `GBCampFloor`), and image signatures are recognized even when replacements retain `.dds` filenames.
+- **Texture bytes:** model and shadow textures are decoded by their bytes, as in BFME1's own loader (Open-BFME-1 `Rva0090C2F0InnerLoad.cpp`, `0x0090CD00`: D3DX gets the
+  file's bytes, not its name). `Textures.big` has 15 TGAs under `.dds` names, among them the Palantir's globe, two blob shadows and Barad-dur's light maps
+  (`godot/tests/bfme1_texture_bytes_test.gd`).
 - **Palantir commands:** BFME1 uses six fixed `CommandButtons.Command1` … `Command6` slots and `SetCommandButtonState`, rather than BFME2's dynamic content frames. Slot state updates only run when content changes, so show animations can finish.
 - **Command tooltips:** BFME1's legacy cursor blocks are skipped to their `End` when loading help fonts. A native help panel displays the existing command-help text because BFME1 has no BFME2 `OnHelpBoxLoaded` content-frame callback.
 - **Pause menu:** BFME1 uses type-8 `PushData` constants to reference the active constant pool. Resolving these initializes each button's own text and callback, including the Restart/Exit confirmations.
