@@ -235,6 +235,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/install_paths_test.gd` | `tools/release/test_install_paths.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
 | `godot/tests/instance_tint_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/language_warning_test.gd` | `tools/release/test_language_warning.py` | The unchecked-language warning box (#77): text, Copy details, the per-install dismissal and hostile `%` sequences; headless. |
+| `godot/tests/match_ring_handoff_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted for the Skirmish backdrop handoff with a synthetic mount and shell. Headless, 20 s timeout. |
 | `godot/tests/menu_backdrop_resize_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and GPU/window/render readback; run both `BACKDROP_TEST_STYLE=rotwk` and `BACKDROP_TEST_STYLE=bfme2` explicitly. |
 | `godot/tests/menu_backdrop_return_test.gd` | Manual only, with RotWK and BFME2 installed | Checks that returning to the main menu keeps the backdrop through skipped renders and plays its fade. |
 | `godot/tests/menufix2_test.gd` | Existing CI Godot gate | Denied here: already scheduled by CI; use its existing asset/window setup. |
@@ -282,6 +283,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/model_levels_battle_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets, a display and a GPU; two worlds fight the same battle, with and without the lighter model versions. |
 | `godot/tests/model_levels_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets, a display and a GPU (the version is chosen at `frame_pre_draw`). |
 | `godot/tests/packed_model_texture_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
+| `godot/tests/parallel_loading_test.gd` | Manual only | Requires RotWK/BFME2 assets. Run headless with one and three client threads to compare serial and parallel Skirmish loads, progress and state hashes. |
 | `godot/tests/pathperf1_render_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/perf3_cull_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/perfclient_views_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup; `godot --headless --path godot --script res://tests/perfclient_views_test.gd` (the parallel and the serial view refresh leave identical instancers). |
@@ -347,6 +349,8 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/water_normal_test.gd` | Manual only; no generic pytest runner | GPU rendering; synthetic textures, no retail assets. |
 | `godot/tests/w3d_fade_test.gd` | Manual only | Rendered RotWK with retail assets. Checks intermediate opacity against both endpoints, AA settings, sorting bounds and return to solid rendering. |
 | `godot/tests/w3d_shader_reuse_test.gd` | `godot/tests/w3d_shader_reuse_test.py` | Dedicated scratch native extension; real material factories, resource identity, sampler/permutation isolation, independent uniforms and owner lifetimes. Headless; no retail assets or GPU required. |
+| `godot/tests/darkness_front_test.gd` | Manual only; no generic pytest runner | GPU readback of Darkness, Cloud Break and light shafts at two camera heights. |
+| `godot/tests/rain_front_test.gd` | Manual only; no generic pytest runner | GPU readback of precipitation overlap as the weather front passes. |
 | `godot/tests/draw_cull_test.gd` | Manual only; no generic pytest runner | GPU rendering and a frame_pre_draw; retail soldier models. |
 | `godot/tests/moving_texture_cull_test.gd` | Manual only; no generic pytest runner | A display (frame_pre_draw); a retail well with running water. Out of view its materials are left alone, in view again they hold what an instancer without culling holds. |
 | `godot/tests/shadow_caster_cull_test.gd` | Manual only; no generic pytest runner | GPU rendering; retail soldier models. The picture is byte for byte the same with and without the shadow casters `W3DInstancer.set_shadow_light_direction` leaves out. |

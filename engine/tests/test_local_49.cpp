@@ -99,12 +99,15 @@ TEST_CASE("LOCAL-49 shader: W3DShaderKey::Vegetation uses abs(N.L) for the direc
 	CHECK(hasSubstr(vegDcgCode, "vec4 vc = COLOR;"));
 	CHECK(hasSubstr(vegDcgCode, "v_lit0 = clamp(vec4((dsum + amb) * vc.rgb * 0.5, vc.a), 0.0, 1.0);"));
 
-	// 3. The varying budget does not change
+	// 3. Tree snow packs height, orientation and patchiness into one extra location.
 	const ShaderVaryings::Result varyings = countW3DVaryings(veg);
 	const ShaderVaryings::Result propVaryings = countW3DVaryings(prop);
 	REQUIRE(varyings.ok);
 	REQUIRE(propVaryings.ok);
-	CHECK(varyings.used == propVaryings.used);
+	CHECK(hasSubstr(vegCode, "varying vec4 v_tree_exposure;"));
+	CHECK(varyings.used == propVaryings.used + 1);
+	// tolerance: the shader must fit the smallest supported GPU varying budget.
+	CHECK(varyings.used <= ShaderVaryings::kMaxVaryings);
 }
 
 TEST_CASE("LOCAL-49 lighting parity: back-facing foliage matches front-facing foliage under a directional light")

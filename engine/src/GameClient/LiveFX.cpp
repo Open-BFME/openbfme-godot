@@ -1232,6 +1232,13 @@ void LiveFX::createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleB
 		}
 		for (const ParticleSysBoneInfo &info : *list)
 		{
+			// Enhanced-only: the weather pass draws continuous shafts instead
+			// of this one attachment. Other uses of the particle stay intact.
+			if (!m_weatherSystem.empty() && AsciiStringUtil::compareNoCase(info.systemName, m_weatherSystem) == 0 &&
+				d.getTemplate() && AsciiStringUtil::compareNoCase(d.getTemplate()->getName(), m_weatherOwner) == 0)
+			{
+				continue;
+			}
 			if (info.onlyIfOnWater)
 			{
 				continue; // S-682: no water query

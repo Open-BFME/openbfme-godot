@@ -139,6 +139,7 @@ public:
 	// GodotShaderWarmup.h: the shader of every surface the models have, in each form a match draws it in, added to `out`. Reads the model files only: no
 	// texture is loaded and no model is built. A model that does not load is skipped here; add_model reports it when it is used
 	void warm_shaders(const std::vector<ShaderWarmupModel> &models, ShaderWarmup &out);
+	void prepare_occlusion(int64_t model, bool mark, bool color);
 	// the same for the models this instancer has built already (the map's client-only layer: whatever a match shows of it is placed by the load)
 	void warm_built_shaders(ShaderWarmup &out);
 	std::vector<std::shared_ptr<const Ref<Shader>>> shader_owners() const { return Materials ? Materials->Shader_Owners() : std::vector<std::shared_ptr<const Ref<Shader>>>(); }
@@ -149,7 +150,8 @@ public:
 	// stop S-5015 (C++ only): the next add_model / add_model_colored builds the model with a ModelConditionState's `Texture = A B` swaps (a building's SNOW
 	// state: KBHall.tga -> KBHall_snow.tga): its meshes are built again, under a name that carries Texture_Swap_Suffix, with every texture A loaded as B.
 	// The add clears them.
-	void Set_Build_Texture_Swaps(const std::vector<TextureSwap> &swaps) { PendingSwaps = swaps; }
+	void Set_Build_Texture_Swaps(const std::vector<TextureSwap> &swaps, bool blend = false) { PendingSwaps = swaps; PendingBlend = blend; }
+	void Set_Build_Lighting(const std::string &model) { PendingLighting = model; }
 	// lane SELWALL-1 (C++ only): the next add_model / add_model_colored builds a wall top or bridge model (KINDOF_WALK_ON_TOP_OF_WALL): its meshes are built
 	// again under a name with "#sel", their opaque surfaces draw the selection decals (W3DShaderKey::SelectionDecals: the merge decals and, lane HERORING-1,
 	// the alpha decals). The add clears it
@@ -258,6 +260,7 @@ public:
 	// lane PROJ-2: the drawable's opacity (RW Drawable +0xB0, the fade of DrawableFade): multiplies every pivot's fade of the instance; 0 draws nothing
 	void set_instance_opacity(int64_t instance, double opacity);
 	// lane TINT-1: the drawable's tint (GameClient/TintEnvelope.h), added to every light and the ambient of the instance; black: none
+	void set_source_weight(int64_t instance, float weight);
 	void set_instance_tint(int64_t instance, const Vector3 &tint);
 	Vector3 get_instance_tint(int64_t instance) const;
 	// A scene that needs no per-frame work (every instance static) turns the automatic update off and calls update_now() itself after
@@ -465,6 +468,7 @@ private:
 		bool Removed = false;                 // remove_instance: skipped by the pose and buffer passes
 		float Opacity = 1.0f;                 // set_instance_opacity (lane PROJ-2)
 		Vector3 Tint;                         // lane TINT-1: set_instance_tint
+		float SourceWeight = 0.0f;
 		int TintSlot = 0;                     // lane TINT-1: its texel in the palette's first row (INSTANCE_CUSTOM.y += 2 * TintSlot), 0 = none
 		bool PoseStale = true;                // SMOOTH-1: the pose inputs changed since the last evaluation (clip-driven instances follow GlobalTime)
 		bool GpuPosed = false;                // #622: latest pose matrices live in GPU PaletteRD rather than CPU PaletteImage
@@ -499,7 +503,7 @@ private:
 	void warn(const std::string &message);
 	void ensure_occlusion_passes(MeshGpu &gpu, bool mark, bool color); // lane OCCLUDE-1
 	const HAnimClass *resolve_clip(const Model &m, const std::string &name); // nullptr (and an error recorded) when the clip is not registered
-	std::shared_ptr<MeshGpu> build_mesh(const MeshModelClass &mesh, std::vector<std::string> &errors);
+	std::shared_ptr<MeshGpu> build_mesh(const MeshModelClass &mesh, std::vector<std::string> &errors, const MeshModelClass *lighting = nullptr);
 	int64_t build_model(const String &model_name); // add_model without the pending texture swaps' set-up
 	void rebuild_layout();
 	void evaluate_pose(Instance &inst) const;
@@ -602,6 +606,8 @@ private:
 	int64_t MeshConversionHits = 0;
 	std::map<std::string, std::shared_ptr<MeshGpu>> MeshCache;
 	std::string BuildSuffix; // lane CAH-2: the colour set of the model being built (add_model_colored), part of the mesh cache key
+	std::string PendingLighting;
+	bool PendingBlend = false;
 	std::vector<TextureSwap> PendingSwaps; // stop S-5015: Set_Build_Texture_Swaps, taken by the next add_model
 	bool PendingSelectionDecals = false; // lane SELWALL-1: Set_Build_Selection_Decals, taken by the next add_model
 	bool PendingVegetation = false; // Set_Build_Vegetation, taken by the next add_model

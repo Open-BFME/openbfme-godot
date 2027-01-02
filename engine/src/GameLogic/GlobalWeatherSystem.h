@@ -80,8 +80,9 @@ public:
 	void xfer(class Xfer &x);
 	static std::vector<std::string> stopLines();
 
+	const Player *maskPlayer() const; ///< RW 0x6A85B6, also read by the client snapshot
+
 private:
-	const Player *maskPlayer() const; ///< RW 0x6A85B6
 	GameLogic &m_logic;
 	int m_weather = WEATHER_NONE;                 ///< + 0x10
 	int m_kind = AFFECT_NONE;                     ///< + 0x18

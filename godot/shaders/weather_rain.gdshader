@@ -12,6 +12,9 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, world_vertex_coords, fog_disabled;
 
+#include "res://shaders/storm_front.gdshaderinc"
+#include "res://shaders/blizzard_eddy.gdshaderinc"
+
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform bool snow = false;
 uniform vec3 box_min = vec3(0.0);   // Godot frame
@@ -29,6 +32,10 @@ uniform vec3 light = vec3(1.0);
 uniform float flash = 0.0;
 uniform float gust = 0.0;           // snow: the gusts' strength
 uniform float time = 0.0;
+uniform float storm_age = -1.0; // negative for ordinary map snow and seasonal effects
+uniform float population = 1.0;
+uniform vec4 snow_frame = vec4(0.0, 0.0, 0.0, 1.0);
+uniform vec2 snow_pan = vec2(0.0);
 
 varying float v_alpha;
 varying vec2 v_uv;
@@ -56,6 +63,8 @@ void vertex() {
 		vec2 w = wind;
 		vec2 carried = drift;
 		vec3 p;
+		float flutter = 1.0;
+		bool rain_visible = true;
 		if (snow) {
 			// gusts: a slow wave over space and time pushes the flakes along the wind, plus each flake's own flutter. These are the
 			// places those speeds lead to (their integrals), never a changing speed times the running time: that grows without end.
@@ -67,10 +76,58 @@ void vertex() {
 		float t = time;
 		p.x = wrap_axis(r.x * 4096.0 + carried.x, box_min.x, box_size.x);
 		p.z = wrap_axis(r.z * 4096.0 + carried.y, box_min.z, box_size.z);
-		p.y = wrap_axis(r.y * 4096.0 - t * speed, box_min.y, box_size.y);
+		if (storm_age >= 0.0) {
+			// Birth positions are sampled on the top viewport edge at emission.
+			// Prefix order supplies a continuous emission time even at low FPS.
+			float rank = (id + 0.5) / max(population, 1.0);
+			float birth = rank < 0.01 ? rank * 100.0 : 1.0 + (rank - 0.01) * (6.0 / 0.99);
+			float age = max(0.0, storm_age - (snow ? INSTANCE_CUSTOM.w : birth));
+			vec2 origin = INSTANCE_CUSTOM.xz;
+			// Bring in lateral flutter gradually so the first sample is on the
+			// edge even if the storm begins in the middle of a strong gust.
+			flutter = smoothstep(0.0, 3.0, age);
+			vec2 travel = mix(drift, carried, flutter);
+			if (snow) {
+				p.x = wrap_axis(origin.x + travel.x, snow_pan.x - 300.0, 600.0);
+				p.z = wrap_axis(origin.y + travel.y, snow_pan.y - 300.0, 600.0);
+				p.y = INSTANCE_CUSTOM.y - age * speed;
+				// Local, short-lived eddies. Rotate nearby flakes together and
+				// leave the cell boundaries still to avoid seams or density jumps.
+				vec3 eddy = blizzard_eddy(p.xz, time);
+				vec2 radial = eddy.xy;
+				float angle = eddy.z * flutter;
+				vec2 tangent = vec2(-radial.y, radial.x);
+				vec2 offset = radial * (cos(angle) - 1.0) + tangent * sin(angle);
+				p.x += offset.x;
+				p.z += offset.y;
+				// A small updraft makes the eddy readable from a tilted camera.
+				p.y += 0.85 * offset.y;
+				p.xz -= snow_pan;
+				p = snow_frame.xyz + p * snow_frame.w;
+			} else {
+				p.x = wrap_axis(origin.x + travel.x, box_min.x, box_size.x);
+				p.z = wrap_axis(origin.y + travel.y, box_min.z, box_size.z);
+				p.y = ceiling - mod(ceiling - INSTANCE_CUSTOM.y + age * speed, max(1.0, ceiling - box_min.y));
+				if (storm_clock.z == 1.0) {
+					// Admit a whole streak when its fall begins. Testing a random
+					// fraction of already falling drops reveals them in mid-air as
+					// the front advances. The first fall starts at the viewport
+					// edge, subsequent ones at the ceiling of the wrapping box.
+					float flight = min(age, (ceiling - p.y) / speed);
+					vec2 launch = p.xz - w * flight;
+					float delay = storm_delay(vec2(launch.x, -launch.y));
+					rain_visible = (delay <= 0.0 || storm_clock.x - flight >= delay + birth);
+					if (storm_clock.y > delay) {
+						rain_visible = rain_visible && rank <= storm_density(delay);
+					}
+				}
+			}
+		} else {
+			p.y = wrap_axis(r.y * 4096.0 - t * speed, box_min.y, box_size.y);
+		}
 		if (snow) {
-			p.x += sin(time * (0.7 + r2.y) + id) * 4.0;
-			p.z += cos(time * (0.6 + r2.x) + id * 1.3) * 4.0;
+			p.x += sin(time * (0.7 + r2.y) + id) * 4.0 * flutter;
+			p.z += cos(time * (0.6 + r2.x) + id * 1.3) * 4.0 * flutter;
 		}
 		float under = clamp((ceiling - p.y) / 25.0, 0.0, 1.0); // eased in below the ceiling
 		vec3 to_cam = CAMERA_POSITION_WORLD - p;
@@ -80,8 +137,19 @@ void vertex() {
 		if (snow) {
 			// small flakes, at least a pixel and dimmer far away; the flakes near the camera fade out entirely (readability: no big blurry
 			// flakes over the units, the owner 2026-10-29)
-			float size = mix(0.9, 1.8, r2.y);
-			float drawn = max(size, min_w * 1.4);
+			if (storm_age >= 0.0) {
+				// Push foreground blizzard flakes along their sightline. Preserve
+				// projected paths and taper to zero before the ground layer.
+				float depth = dist / snow_frame.w;
+				float shift = 0.22 * dist * (1.0 - smoothstep(180.0, 390.0, depth));
+				p -= view * shift;
+				min_w = (dist + shift) * px_world * 0.9;
+			}
+			// Authored map snow keeps its own scale. Blizzard diameters are
+			// normalized to the reference camera, including the subpixel floor.
+			bool spell_flake = storm_age >= 0.0;
+			float size = spell_flake ? mix(0.63, 1.0, r2.y) * snow_frame.w : mix(0.9, 1.8, r2.y);
+			float drawn = max(size, spell_flake ? min(min_w * 0.98, snow_frame.w) : min_w * 1.4);
 			v_alpha = opacity * (size / drawn) * smoothstep(160.0, 320.0, dist) * under;
 			vec3 side = normalize(cross(view, vec3(0.0, 1.0, 0.0)));
 			vec3 upv = cross(side, view);
@@ -96,7 +164,27 @@ void vertex() {
 			v_alpha = opacity * (drop_width / width) * smoothstep(40.0, 160.0, dist) * under;
 			VERTEX = p + side * (UV.x - 0.5) * width - axis * UV.y * len;
 		}
-		if (v_alpha <= 0.0) {
+		if (storm_age >= 0.0 && storm_previous.w > 0.0) {
+			vec2 xy = vec2(p.x, -p.z);
+			float delay = storm_delay(xy);
+			float prior = previous_age(storm_previous, xy);
+			float rank = snow ? drop_hash(id + 824.5).y * storm_ramp(storm_age) : (id + 0.5) / max(population, 1.0);
+			float cutoff = drop_hash(id + 317.2).x;
+			if (storm_clock.z != (snow ? 2.0 : 1.0)) {
+				rain_visible = rank < storm_ramp(prior) && cutoff < storm_remaining(storm_clock.x - delay);
+			} else {
+				// A quick reversal can revive this emitter before its old tail ends.
+				bool tail = storm_older.w > 0.0 && rank < storm_ramp(previous_age(storm_older, xy)) && cutoff < storm_remaining(prior);
+				rain_visible = tail || (rain_visible && rank < storm_density(delay));
+			}
+		} else if (snow && storm_age >= 0.0 && storm_clock.z == 2.0) {
+			float delay = storm_delay(vec2(p.x, -p.z));
+			float submitted = storm_density(clamp(storm_clock.y, 0.0, 12.0));
+			if (drop_hash(id + 824.5).y * max(submitted, 0.0001) >= storm_density(delay)) {
+				v_alpha = 0.0;
+			}
+		}
+		if (!rain_visible || v_alpha <= 0.0) {
 			VERTEX = vec3(0.0); // nothing to see: no fill cost either
 		}
 	}

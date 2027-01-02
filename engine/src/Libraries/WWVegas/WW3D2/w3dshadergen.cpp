@@ -144,6 +144,8 @@ std::string W3DShaderKey::Id() const
 		NormalMap, Tex[0], Tex[1], Uv2, TexGen[0], TexGen[1], ViewDependent[0], ViewDependent[1], Projection[0], Projection[1], ClampU[0], ClampV[0],
 		ClampU[1], ClampV[1], NoLod[0], NoLod[1], Tangents);
 	std::string id = buf;
+	if (BlendSource[0]) id += "_source0";
+	if (BlendSource[1]) id += "_source1";
 	if (HouseColor) id += "_hc1"; // appended only when set: every existing id stays what it was
 	if (HouseColorBaked) id += "_hcb"; // lane CAH-2
 	if (SimpleFx) id += "_sfx1";
@@ -242,6 +244,18 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	if (shadowReceiver) line("varying vec3 v_shadow_over;"); // lane HERORING-1: the alpha decals over the shadowed surface (light())
 
 	// ---- uniforms ----
+	const bool sourceBlend = k.BlendSource[0] || k.BlendSource[1];
+	if (sourceBlend) line("varying float v_source_weight;");
+	const bool frost = k.Vegetation && k.Tex[0] && k.Texturing;
+	if (frost)
+	{
+		line("#include \"res://shaders/blizzard_eddy.gdshaderinc\"");
+		line("global uniform float wfx_time;");
+		line("#include \"res://shaders/storm_front.gdshaderinc\"");
+		line("global uniform vec4 wfx_tree_gust;");
+		line("global uniform float wfx_tree_snow;");
+		line("varying vec4 v_tree_exposure;");
+	}
 	line("uniform sampler2D w3d_palette : filter_nearest, repeat_disable;");
 	// material colours: classic = the vertex material (defaultw3d.fxo ColorDiffuse + Opacity, ColorAmbient, ColorEmissive,
 	// ColorSpecular, Shininess); FX = normalmapped.fxo DiffuseColor, AmbientColor, SpecularColor, SpecularExponent, BumpScale
@@ -309,6 +323,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 			std::string hint = k.NoLod[s] ? "filter_linear" : (clamp ? "filter_linear_mipmap_anisotropic" : repeatMipFilter);
 			hint += clamp ? ", repeat_disable" : ", repeat_enable";
 			line("uniform sampler2D w3d_tex" + std::to_string(s) + " : " + hint + ";");
+			if (k.BlendSource[s]) line("uniform sampler2D w3d_source" + std::to_string(s) + " : " + hint + ";");
 		}
 		line("uniform vec4 w3d_m" + std::to_string(s) + "r0 = vec4(1.0, 0.0, 0.0, 0.0);");
 		line("uniform vec4 w3d_m" + std::to_string(s) + "r1 = vec4(0.0, 1.0, 0.0, 0.0);");
@@ -480,6 +495,29 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\t}");
 	}
 	line("\tNORMAL = normalize(w3d_to_godot(n));");
+	if (frost)
+	{
+		// Height above the root and upward exposure stay attached to the
+		// mesh through wind motion. Keep vertical bark darker than the crown.
+		line("\tfloat delay = storm_clock.z == 2.0 ? storm_delay(vec2(MODEL_MATRIX[3].x, -MODEL_MATRIX[3].z)) : 0.0;");
+		line("\tv_tree_exposure = vec4(0.0);");
+		line("\tif (wfx_tree_snow > 0.0) {");
+		// Anchor irregular patches to the unswayed branch, seeded by the tree's base.
+		line("\t\tfloat seed = dot(MODEL_MATRIX[3].xz, vec2(0.17, 0.31));");
+		line("\t\tfloat patchiness = sin(dot(p, vec3(0.23, 0.14, 0.35)) + seed) * cos(dot(p, vec3(0.11, -0.29, 0.12)) - seed);");
+		line("\t\tv_tree_exposure = vec4((mat3(MODEL_MATRIX) * VERTEX).y, abs((MODEL_NORMAL_MATRIX * NORMAL).y), patchiness, storm_clock.z == 2.0 ? storm_build(delay, 6.0, 18.0, 15.0) : 1.0);");
+		line("\t}");
+		// Enhanced-only: sample the same moving vortex at the root for every
+		// vertex. A slight lag and a flexible crown keep the trunk grounded.
+		line("\tif (wfx_tree_gust.w > 0.0) {");
+		line("\t\tvec2 point = MODEL_MATRIX[3].xz * wfx_tree_gust.z + wfx_tree_gust.xy;");
+		line("\t\tvec3 eddy = blizzard_eddy(point, wfx_time - 0.22);");
+		line("\t\tvec2 bend = vec2(-eddy.y, eddy.x) * (eddy.z * 0.00050);");
+		line("\t\tfloat height = max(0.0, (mat3(MODEL_MATRIX) * VERTEX).y);");
+		line("\t\tbend *= height * smoothstep(0.0, 16.0, height) * (storm_clock.z == 2.0 ? storm_density(delay) : wfx_tree_gust.w);");
+		line("\t\tVERTEX += inverse(mat3(MODEL_MATRIX)) * vec3(bend.x, 0.0, bend.y);");
+		line("\t}");
+	}
 	if (k.Tangents)
 	{
 		line("\tTANGENT = normalize(w3d_to_godot(tg));");
@@ -490,6 +528,13 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	line("\tint tint_slot = int(INSTANCE_CUSTOM.y * 0.5);");
 	line("\tv_fade = INSTANCE_CUSTOM.y - 2.0 * float(tint_slot);");
 	line("\tvec3 tint = w3d_tint;");
+	if (sourceBlend)
+	{
+		line("\tv_source_weight = tint_slot > 0 ? texelFetch(w3d_palette, ivec2(tint_slot, 0), 0).a : 0.0;");
+		line("\tif (v_fade > 1.0) { v_source_weight = 2.0 * (v_fade - 1.0); }");
+	}
+	// Unswapped surfaces share the MultiMesh instance data.
+	line("\tv_fade = min(v_fade, 1.0);");
 	line("\tif (tint_slot > 0) { tint += texelFetch(w3d_palette, ivec2(tint_slot, 0), 0).rgb; }");
 	line("\tv_instance.w = 0.0;");
 	if (k.Fx)
@@ -681,6 +726,23 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	line("\tvec4 t0 = vec4(1.0);");
 	line("\tvec4 t1 = vec4(1.0);");
 	if (k.Tex[0]) line("\tt0 = texture(w3d_tex0, uvs0);");
+	if (k.BlendSource[0]) line("\tt0 = mix(t0, texture(w3d_source0, uvs0), v_source_weight);");
+	if (frost)
+	{
+		// Enhanced-only: W3DTreeDraw names a single texture. Derive the winter
+		// albedo from its detail, leaving leaf cutouts, lighting and fog intact.
+		line("\tif (wfx_tree_snow > 0.0) {");
+		line("\t\tfloat crown = smoothstep(1.0, 14.0, v_tree_exposure.x);");
+		line("\t\tfloat up = clamp(v_tree_exposure.y, 0.0, 1.0);");
+		line("\t\tfloat tone = dot(t0.rgb, vec3(0.299, 0.587, 0.114));");
+		// The spatial mask is independent of time. A linear ramp keeps the
+		// first half visible and even the most exposed branches retain colour.
+		line("\t\tfloat exposure = 0.48 * crown + 0.27 * up + 0.36 * v_tree_exposure.z + 0.55 * (tone - 0.32);");
+		line("\t\tfloat cover = min(wfx_tree_snow, v_tree_exposure.w) * mix(0.055, 0.72, smoothstep(0.10, 0.86, exposure));");
+		line("\t\tvec3 winter = vec3(0.89, 0.94, 1.0) * (0.52 + 0.48 * tone);");
+		line("\t\tt0.rgb = mix(t0.rgb, max(t0.rgb, winter), cover);");
+		line("\t}");
+	}
 	// House colour (stops S-022 / S-119): `hc` is the recoloured house colour texel of the stage 0 texture (housecolor.ini), its alpha the team region. Retail
 	// combines it AFTER the diffuse light, not into the base texel (the override below the secondary texture code), so only its value is derived here.
 	// Classic surfaces only: normalmapped.fxo and simple.fxo have no house colour parameter.
@@ -705,6 +767,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\t}");
 	}
 	if (k.Tex[1]) line("\tt1 = texture(w3d_tex1, uvs1);");
+	if (k.BlendSource[1]) line("\tt1 = mix(t1, texture(w3d_source1, uvs1), v_source_weight);");
 	line("\tvec4 cur;");
 	if (k.Fx)
 	{

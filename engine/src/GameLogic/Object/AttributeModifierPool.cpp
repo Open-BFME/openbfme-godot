@@ -25,6 +25,26 @@ AttributeModifierPool::AttributeModifierPool(Thing *thing, const ModuleData *dat
 	setWakeFrame(getObject(), UPDATE_SLEEP_FOREVER); // RW 0x805826
 }
 
+bool AttributeModifierPool::hasActiveModelCondition(int category, int bit) const
+{
+	const auto *lists = store();
+	if (!lists || bit < 0 || bit >= 19 * 32)
+	{
+		return false;
+	}
+	const unsigned frame = getObject()->logic().getFrame();
+	for (const Entry &e : m_entries)
+	{
+		const auto *list = lists->get(e.index);
+		if (list && list->m_category == category && frame < e.expire &&
+			((list->m_modelCondition[(size_t)bit / 32u] >> (bit & 31)) & 1u) && !suppressed(frame, *list, true))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 const AttributeModifierStore *AttributeModifierPool::store() const
 {
 	return m_store ? m_store : TheAttributeModifierStore;

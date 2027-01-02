@@ -59,7 +59,7 @@ public:
 
 	// One render frame: `seconds` of game time (already scaled; 0 while paused), the logic's weather of the presented frame. Runs the client frames
 	// that are due (30 per second) and returns what to draw.
-	WeatherClientFrame advance(double seconds, int globalWeather, W3DDrawRandom &clientRandom);
+	WeatherClientFrame advance(double seconds, int globalWeather, W3DDrawRandom &clientRandom, const std::string *soundOverride = nullptr);
 
 	// the end of the game: GlobalWeatherSystem::reset's sound removal and SnowManager::reset
 	void shutdown();
@@ -75,7 +75,8 @@ public:
 	static std::vector<std::string> stopLines();
 
 private:
-	void followSound(int globalWeather);
+	void followSound(int globalWeather, const std::string *soundOverride);
+	std::string m_playingEvent;
 
 	WeatherSettingStore m_store;
 	SnowManager m_snow;

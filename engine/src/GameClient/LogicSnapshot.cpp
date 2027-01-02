@@ -13,7 +13,9 @@
 #include "Common/ModelState.h"
 #include "Common/Player.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/GlobalWeatherSystem.h"
+#include "GameClient/WeatherSetting.h"
 #include "GameClient/HudObjects.h"
 #include "GameClient/Radar.h"
 #include "GameClient/RTS3DSceneOcclusion.h"
@@ -21,6 +23,8 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Object/AttributeModifierPool.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/System/InvisibilityManager.h"
 
 #include "Common/PlayerList.h"
@@ -133,6 +137,39 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 	snap->occludedColorLuminanceScale = logic.settings().occludedColorLuminanceScale;
 	const UnsignedInt occlusionFrame = RTS3DSceneOcclusion::occlusionFrame(snap->frame, logic.settings().defaultOcclusionDelay); // RW 0x470C15 .. 0x470C38
 	snap->nextObjectId = logic.getNextObjectID();
+	if (logic.uber() && logic.weather().weather() != 0)
+	{
+		if (const Player *caster = logic.weather().maskPlayer())
+		{
+			snap->weatherCasterSide = caster->getSide();
+			const auto *terrain = logic.terrain();
+			const int slot = caster->getMultiplayerStartIndex();
+			const Waypoint *start = terrain && slot >= 0 ? terrain->findWaypointByName("Player_" + std::to_string(slot + 1) + "_Start") : nullptr;
+			float width, height;
+			if (start && terrain->getExtent(0, width, height) && width > 0 && height > 0)
+			{
+				const auto &p = start->location;
+				if (std::min(p.x, width - p.x) <= std::min(p.y, height - p.y))
+				{
+					snap->weatherDelayX = (p.x <= width / 2 ? 12.f : -12.f) / width;
+					snap->weatherDelayBase = p.x <= width / 2 ? 0.f : 12.f;
+				}
+				else
+				{
+					snap->weatherDelayY = (p.y <= height / 2 ? 12.f : -12.f) / height;
+					snap->weatherDelayBase = p.y <= height / 2 ? 0.f : 12.f;
+				}
+			}
+		}
+		// Enhanced presentation: SUNNY clears the modifier owner. Give a
+		// standalone clearing a map-relative sweep even without a caster.
+		if (logic.weather().weather() == WEATHER_TYPE_SUNNY && logic.terrain())
+		{
+			float width, height;
+			if (logic.terrain()->getExtent(0, width, height) && width > 0)
+				snap->weatherDelayX = 12.f / width;
+		}
+	}
 	snap->globalWeather = logic.weather().weather(); // lane WEATHER-1: TheGlobalWeatherSystem + 0x10, what the client weather reads (WeatherClient)
 	snap->hashed = hashed;
 	snap->stateHash = stateHash;
@@ -288,6 +325,8 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 		}
 	}
 	snap->objects.resize(list.size());
+	const bool checkPowerSnow = logic.uber() && !logic.settings().snowy;
+	static const int snow = CombatNames::modelCondition("SNOW");
 	const auto fill = [&](size_t index) {
 		Object *o = list[index];
 		ObjectSnapshot &s = snap->objects[index];
@@ -373,6 +412,12 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 		if (s.phantomStructure && o->getControllingPlayer() != logic.players().getLocalPlayer())
 		{
 			s.drawableHidden = true; // RW 0x88D3B2 .. 0x88D3DB: not the local player's phantom (RW 0x6AA7B2; the owner's + 0x35A byte, RW 0x6AAC44, is not ported)
+		}
+		if (checkPowerSnow && o->testModelCondition(snow))
+		{
+			constexpr int spell = 3; // TheAntiCategoryNames (RW 0xD9FA40)
+			const auto *pool = static_cast<const AttributeModifierPool *>(o->attributeModifierPoolModule());
+			s.powerSnow = pool && pool->hasActiveModelCondition(spell, snow);
 		}
 		s.effectivelyDead = o->isEffectivelyDead(); // lane VISUAL-2
 		s.burned = kBurned >= 0 && o->testStatus((unsigned)kBurned); // Wave 2 (#642): SwayClientUpdate

@@ -69,6 +69,7 @@
 
 #include "Common/ArchiveFileSystem.h"
 #include "Common/AsciiString.h"
+#include "GameClient/ConstructionLighting.h"
 #include "Common/Player.h"
 #include "Common/Team.h"
 #include "GameClient/DrawableManager.h"
@@ -363,6 +364,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("build2_damage", "id", "amount"), &GameWorld::build2_damage);
 	ClassDB::bind_method(D_METHOD("build2_repair", "dozers", "target"), &GameWorld::build2_repair);
 	ClassDB::bind_method(D_METHOD("get_stats"), &GameWorld::get_stats);
+	ClassDB::bind_method(D_METHOD("rules_reset_progress"), &GameWorld::rules_reset_progress);
 	ClassDB::bind_method(D_METHOD("get_frame_timings"), &GameWorld::get_frame_timings);
 	ClassDB::bind_method(D_METHOD("set_parallel_views", "enabled"), &GameWorld::set_parallel_views); // lane PERF-CLIENT: the A/B switch (tests)
 	ClassDB::bind_method(D_METHOD("get_logic_wait_sites"), &GameWorld::get_logic_wait_sites);
@@ -446,6 +448,9 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_fx_report"), &GameWorld::get_fx_report);
 	ClassDB::bind_method(D_METHOD("get_weather_report"), &GameWorld::get_weather_report); // lane WEATHER-1
 	ClassDB::bind_method(D_METHOD("get_weather_fx_state"), &GameWorld::get_weather_fx_state); // lane WEATHERFX-1
+	ClassDB::bind_method(D_METHOD("set_storm_front", "axis", "clock", "shade", "sound"), &GameWorld::set_storm_front, DEFVAL(-1.0));
+	ClassDB::bind_method(D_METHOD("set_weather_replacement", "owner", "system"), &GameWorld::set_weather_replacement);
+	ClassDB::bind_method(D_METHOD("set_weather_fx_cover", "amount"), &GameWorld::set_weather_fx_cover);
 	ClassDB::bind_method(D_METHOD("set_weather_fx_sway", "scale"), &GameWorld::set_weather_fx_sway);
 	ClassDB::bind_method(D_METHOD("get_weather_fx_ground", "x", "y"), &GameWorld::get_weather_fx_ground);
 	ClassDB::bind_method(D_METHOD("get_fx_player"), &GameWorld::get_fx_player);
@@ -832,6 +837,11 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 	return result;
 }
 
+int GameWorld::rules_reset_progress() const
+{
+	return m_world ? m_world->resetProgress() : 100;
+}
+
 void GameWorld::clear_scene(const Callable &restartFrame)
 {
 	// A local restart or exit can repaint the shell between teardown phases. Keep all
@@ -954,13 +964,9 @@ static std::vector<TextureSwap> floorWeatherSwaps(const ModuleData *data, int we
 	return swaps;
 }
 
-void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work)
+void GameWorld::build_static_layer(W3DInstancer *staticInst, const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work)
 {
-	W3DInstancer *staticInst = memnew(W3DInstancer);
 	staticInst->set_shadow_receiving(true);
-	staticInst->set_name("StaticObjects");
-	add_child(staticInst);
-	m_staticId = staticInst->get_instance_id();
 	const Dictionary s = staticInst->setup(fs);
 	if (!(bool)s["ok"])
 	{
@@ -1081,7 +1087,6 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 			}
 		}
 	}
-	staticInst->update_now();
 	Dictionary d;
 	d["instances"] = (int64_t)instances;
 	d["models"] = (int64_t)m_staticModels.size();
@@ -1364,6 +1369,8 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	lo.heroStatsMessage = [](const std::string &message) { UtilityFunctions::print(toGodot(message)); };
 	// Counts for later phases only exist after earlier ones finish. Reserve an estimated
 	// weight per phase, then advance by completed items. Keep retail milestones in the report.
+	// The local skirmish shell draws the actual camera and HUD before revealing them.
+	const bool warmView = !m_netStarted && !m_warBattle && optBool(options, "warm_match_view", false);
 	const bool weighted = progress.is_valid() && (bool)options.get("weighted_progress", false);
 	int lastPercent = -1;
 	auto present = [&](int percent, const char *stage, bool drawRequired = false) {
@@ -1375,13 +1382,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	};
 	if (progress.is_valid())
 	{
-		lo.progress = [progress, weighted, previous = -1](int percent) mutable {
+		lo.progress = [progress, weighted, warmView, previous = -1](int percent) mutable {
 			if (!weighted)
 			{
 				progress.call(percent);
 				return;
 			}
-			const int value = percent * 20 / 95;
+			const int value = percent * (warmView ? 13 : 20) / 95;
 			if (value > previous)
 			{
 				previous = value;
@@ -1471,7 +1478,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		}
 		// lane PERF-1 r2: every particle texture decoded during the load (280 retail textures, about 30-70 ms), not at its first use in a battle
 		const double tp = nowMs();
+		if (warmView && weighted)
+		{
+			present(14, "Loading effects");
+			profile.work = [&](size_t done, size_t total) { present(14 + int(4 * done / total), "Loading effects"); };
+		}
 		m_fxPlayer->preload_textures(0.0);
+		profile.work = {};
 		timings["fx_texture_preload_ms"] = timing::elapsedMs(tp);
 	}
 	auto emit = [&](int percent) {
@@ -1480,10 +1493,21 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 			progress.call(percent);
 		}
 	};
+	// Keep the scenery off-tree until Terrain, weather and GlowPass are in their
+	// normal places. In particular, a failed terrain load must not leak a node.
+	auto discard = [](W3DInstancer *node) { memdelete(node); };
+	std::unique_ptr<W3DInstancer, decltype(discard)> staged(nullptr, discard);
+	double sceneryMs = 0;
+	int sceneryProgress = 0;
 	if (withTerrain)
 	{
 		// the client terrain of the map (heightmap, water, rivers, roads) under this node: retail's TerrainVisual load (RW progress 96)
-		if (weighted) present(21, "Building terrain");
+		if (warmView && weighted)
+		{
+			present(19, "Building terrain");
+			profile.work = [&](size_t done, size_t total) { present(19 + int(19 * done / total) + sceneryProgress, "Building terrain"); };
+		}
+		else if (weighted) present(21, "Building terrain");
 		else emit(96);
 		t0 = nowMs();
 		Ref<MapTerrainBuilder> terrainBuilder;
@@ -1506,7 +1530,24 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 			terrainOptions["fog"] = true; // lane WEATHER-1: the map's hardware fog as retail draws it (the free camera's extra distance is w3d_fog_shift, PLAY-1); {"fog": false} turns it off
 		}
 		terrainOptions["maps_folder"] = toGodot(m_game->report().mapsFolder); // a user map's folder (issue #627)
-		Node3D *terrain = terrainBuilder->build_map(m_fs, map_name, terrainOptions);
+		MapTerrainBuilder::SceneryWork prepareScenery;
+		if (warmView && optBool(options, "parallel_loading", true) && JobSystem::client().threadCount() > 1)
+		{
+			prepareScenery = [&](const std::atomic<int> &step) {
+				const double start = nowMs();
+				staged.reset(memnew(W3DInstancer));
+				auto advance = [&](size_t done, size_t total) {
+					sceneryProgress = int(8 * done / total);
+					const int terrainStep = step.load(std::memory_order_relaxed);
+					present(19 + terrainStep + sceneryProgress, "Building terrain and scenery");
+				};
+				build_static_layer(staged.get(), m_fs, report, errors, stops, advance);
+				sceneryProgress = 8;
+				sceneryMs = timing::elapsedMs(start);
+			};
+		}
+		Node3D *terrain = terrainBuilder->build_match_map(m_fs, map_name, terrainOptions, prepareScenery);
+		profile.work = {};
 		const Dictionary trep = terrainBuilder->get_report();
 		report["terrain_timings_ms"] = trep.get("timings_ms", Dictionary());
 		// the terrain builder's own report (the map viewer prints the same "texture not found: SkyEnv.tga": no such file in the archives, RENDER-1's): kept in the
@@ -1519,9 +1560,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		terrain->set_name("Terrain");
 		add_child(terrain);
 		report["terrain"] = trep;
-		timings["terrain_ms"] = timing::elapsedMs(t0);
+		// The scenery preparation interval is nested in the builder's wall time.
+		timings["terrain_ms"] = timing::spanMs(timing::elapsedMs(t0), sceneryMs);
 	}
-	if (weighted) present(35, "Placing scenery");
+	const int sceneryStart = warmView ? 39 : 35;
+	const int modelStart = warmView ? 48 : 55;
+	const int unitStart = warmView ? 70 : 90;
+	if (weighted) present(sceneryStart + sceneryProgress, staged ? "Finishing terrain" : "Placing scenery");
 	else emit(97);
 	loadWeather(map_name, report); // lane WEATHER-1
 
@@ -1546,9 +1591,18 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	}
 
 	t0 = nowMs();
-	LoadWork scenery;
-	if (weighted) scenery = [&](size_t done, size_t total) { present(35 + int(20 * done / total), "Placing scenery"); };
-	build_static_layer(m_fs, report, errors, stops, scenery);
+	const bool sceneryPrepared = bool(staged);
+	W3DInstancer *staticInst = sceneryPrepared ? staged.release() : memnew(W3DInstancer);
+	staticInst->set_name("StaticObjects");
+	add_child(staticInst);
+	m_staticId = staticInst->get_instance_id();
+	if (!sceneryPrepared)
+	{
+		LoadWork scenery;
+		if (weighted) scenery = [&](size_t done, size_t total) { present(sceneryStart + int((modelStart - sceneryStart - 1) * done / total), "Placing scenery"); };
+		build_static_layer(staticInst, m_fs, report, errors, stops, scenery);
+	}
+	staticInst->update_now();
 	W3DInstancer *dyn = memnew(W3DInstancer);
 	dyn->set_shadow_receiving(true);
 	dyn->set_name("LiveObjects");
@@ -1585,39 +1639,82 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	{
 		dyn->Set_Level_Models(levelModels()); // before the first model is built (the preload below)
 	}
-	timings["static_layer_ms"] = timing::elapsedMs(t0);
+	timings["static_layer_ms"] = timing::sumMs(sceneryMs, timing::elapsedMs(t0));
 	// lane PERF-4 (owner report 2026-11-10): build the local faction's unit / building / placement-flag / move-hint models now, while the
 	// loading screen covers the map; their meshes, textures and materials are then cached for the first spawn or first placement. Its own
 	// timing is outside static_layer_ms, so the load report's total does not count it twice.
 	LoadWork models;
 	if (weighted)
 	{
-		present(55, "Loading models");
-		models = [&](size_t done, size_t total) { present(55 + int(35 * done / total), "Loading models"); };
+		present(modelStart, "Loading models");
+		models = [&](size_t done, size_t total) { present(modelStart + int((unitStart - modelStart - 1) * done / total), "Loading models"); };
 	}
-	prewarm_match_models(*dyn, timings, models);
-	present(90, "Preparing units");
+	prewarm_match_models(*dyn, timings, models, warmView);
+	present(unitStart, "Preparing units");
+	if (warmView && weighted)
+	{
+		profile.work = [&](size_t done, size_t total) { present(unitStart + int(26 * done / total), "Preparing units"); };
+	}
 
 	t0 = nowMs();
 	refresh_shroud(true);
 	refresh_views(0.0);
+	// The initial frustum omits distant structures and units. Prepare the
+	// eligible passes while covered, leaving visibility and budget decisions
+	// to the ordinary per-frame admission path.
+	const double passStart = nowMs();
+	for (const auto &view : m_views)
+	{
+		if (!view.valid || !view.occlusionEligible) continue;
+		for (const auto index : view.occlusionCalls)
+		{
+			const auto &entry = view.entries[index];
+			if (entry.instance < 0 || entry.occlusion != 0) continue;
+			const auto model = m_dynamicModels.find(entry.model);
+			if (model == m_dynamicModels.end() || model->second < 0) continue;
+			dyn->prepare_occlusion(model->second,
+				(view.occlusionEligible & RTS3DSceneOcclusion::ROLE_OCCLUDER) != 0,
+				(view.occlusionEligible & RTS3DSceneOcclusion::ROLE_OCCLUDEE) != 0);
+		}
+	}
+	timings["offscreen_passes_ms"] = timing::elapsedMs(passStart);
+	profile.work = {};
 	dyn->update_now();
 	timings["live_layer_ms"] = timing::elapsedMs(t0);
-	present(94, "Preparing shaders");
-	const Dictionary warmed = warm_shaders(*dyn, [&](size_t submitted, size_t total) {
-		if (progress.is_valid())
-		{
-			// Each shader batch must render, including batches at the same percentage.
-			if (weighted) present(94 + int(4 * submitted / total), "Preparing shaders", true);
-			else emit(97);
-		}
-		else
-		{
-			RenderingServer::get_singleton()->force_draw(true, 0.0);
-		}
-	}, loadStartMs);
+	if (!warmView) present(94, "Preparing shaders");
+	Dictionary warmed;
+	if (warmView)
+	{
+		// The first covered draw uses the actual visible materials and vertex layouts.
+		// Preserve shader owners across restarts without building speculative dummy draws.
+		for (const auto &owner : dyn->shader_owners()) m_sessionShaders.insert(owner);
+		// Draw prepared FX and local summon activations behind the cover. The shell
+		// submits the actual opening view after this report returns.
+		warmed = warm_shaders(*dyn, [&](size_t, size_t) {
+			// The loading UI exempts this stage from its 50 ms redraw throttle.
+			if (weighted) present(97, "Preparing shaders", true);
+			else RenderingServer::get_singleton()->force_draw(true, 0.0);
+		}, loadStartMs, true);
+		warmed["deferred"] = "remaining non-opening pipelines on first use";
+		warmed["opening_view"] = true;
+	}
+	else
+	{
+		warmed = warm_shaders(*dyn, [&](size_t submitted, size_t total) {
+			if (progress.is_valid())
+			{
+				// Each shader batch must render, including batches at the same percentage.
+				if (weighted) present(94 + int(4 * submitted / total), "Preparing shaders", true);
+				else emit(97);
+			}
+			else
+			{
+				RenderingServer::get_singleton()->force_draw(true, 0.0);
+			}
+		}, loadStartMs);
+	}
 	report["shader_warmup"] = warmed;
-	timings["shader_warmup_ms"] = warmed["ms"];
+	if (!warmView) timings["shader_warmup_ms"] = warmed["ms"];
 	if (weighted) present(99, "Starting match");
 	else emit(98);
 
@@ -1970,6 +2067,13 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	{
 		return false; // S-561: the picture is taken or let go
 	}
+	// A spell can change the material variant on the first and last frame.
+	if (v.powerSnow || v.snowAmount > 0.0f) return false;
+	if (presented && !m_streakWeather)
+	{
+		const auto *rec = presented->find(d->getObjectID());
+		if (rec && (rec->powerSnow || (rec->structure && m_weather && m_weather->blizzardCover() > 0.0f))) return false;
+	}
 	const bool fogHidden = d->isPlacementPhantom() || d->presentedLook(presented, m_shroudDrawn).hidden;
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogHidden != v.fogHidden;
 	const std::vector<DrawEntry> &entries = d->entries();
@@ -2224,11 +2328,26 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	const bool fogChanged = fogHidden != v.fogHidden;
 	v.fogHidden = fogHidden;
 	v.fogLook = fogLook; // lane BLOBSHADOW-1
-	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged;
+	// The terrain, trees and buildings share the presentation clock, including
+	// thaw. Snowbind can add coverage at its own rate above the weather layer.
+	const float cover = stealthRec && stealthRec->structure && !m_streakWeather && m_weather &&
+		!ghost && !d->isPlacementPhantom() ? m_weather->localCover(shownAt.x, shownAt.y) : 0.0f;
+	const bool blizzard = cover > 0.0f;
+	const bool snowbind = stealthRec && stealthRec->powerSnow && !ghost;
+	const bool snow = snowbind || blizzard;
+	const float previousSnow = v.snowAmount;
+	v.snowAmount = std::clamp(previousSnow + float(snowbind ? m_snowStep : -m_snowStep), cover, 1.0f);
+	// At full cover the source weight reaches zero. Keep the same mesh,
+	// texture bindings and occlusion passes through the thaw.
+	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged ||
+		snow != v.powerSnow ||
+		(previousSnow > 0.0f && v.snowAmount == 0.0f);
+	v.powerSnow = snow;
 	// lane TINT-1: RW 0x46F75A: the drawable's tint shifts the lights of everything it draws
 	const RGBColor tintNow = d->tintColor(presented ? (unsigned)presented->frame : 0u);
 	const Vector3 tint(tintNow.red, tintNow.green, tintNow.blue);
 	auto applyTint = [&](EntryView &ev) {
+		if (ev.spellSwaps) dyn->set_source_weight(ev.instance, 1.0f - v.snowAmount);
 		if (ev.instance < 0 || (ev.tint == tint && (ev.tintInstance == ev.instance || tint == Vector3())))
 		{
 			return;
@@ -2321,6 +2440,32 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				continue;
 			}
 			e.draw->poseView(f);
+			// Retain the swapped material during thaw, but never carry it to a
+			// different mesh (damage, construction) or override another skin.
+			if (flagsChanged)
+			{
+				const auto *state = e.draw->currentModelState();
+				static const int snowBit = ModelCondition::indexOf("SNOW");
+				// A blizzard borrows only the texture list. Do not change the actual
+				// draw state, pose, model, FX, or gameplay modifiers. Snowbind wins
+				// on overlap, and either source can keep the existing blend alive.
+				const auto *swaps = snow && state && state->conditions.test(snowBit) ? f.textureSwaps : nullptr;
+				if (snow && blizzard && !swaps && f.model && f.textureSwaps->empty() && snowBit >= 0)
+				{
+					if (const auto *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data))
+					{
+						auto flags = d->getModelConditionFlags();
+						flags.set(snowBit, true);
+						const auto *winter = data->findBestInfo(flags);
+						if (winter && winter->conditions.test(snowBit)) swaps = &winter->textures;
+					}
+				}
+				if (swaps && !swaps->empty())
+					ev.spellSwaps = std::make_shared<std::vector<TextureSwap>>(*swaps);
+				else if (snow || v.snowAmount == 0.0f || !f.textureSwaps->empty() || !f.model || ev.rawModel != *f.modelName)
+					ev.spellSwaps.reset();
+			}
+			if (ev.spellSwaps) f.textureSwaps = ev.spellSwaps.get();
 			const bool shown = f.model && !e.moduleHidden && !fogHidden;
 			// Donor W3DModelDrawRva000B8FA1.cpp (BFME2 0x4B8FA1): ordinary
 			// owners use kind 1; hero custom palettes keep precedence. Bake before
@@ -2354,6 +2499,9 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					ev.swapSuffix = W3DInstancer::Texture_Swap_Suffix(*f.textureSwaps); // once per state change (Sol review r1: not every frame)
 				}
 				swappedModel = (!coloredModel.empty() ? coloredModel : ev.rawLowered) + ev.swapSuffix;
+				// Once fully covered, use the same single-texture material as
+				// a winter map. Retain the swap list for the reverse transition.
+				if (ev.spellSwaps) swappedModel += "|spell-snow";
 			}
 			const std::string &plainModel = !swappedModel.empty() ? swappedModel : !coloredModel.empty() ? coloredModel : shown ? ev.rawLowered : kNoModel;
 			// lane GLOW-1 (S-5231): a draw module with GlowEnabled gets a model of its own (the glow layer is a property of the model's draws), so another
@@ -2369,7 +2517,17 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			{
 				selModel = (glowModel.empty() ? plainModel : glowModel) + "|sel";
 			}
-			const std::string &model = !selModel.empty() ? selModel : glowModel.empty() ? plainModel : glowModel;
+			const std::string &ordinary = !selModel.empty() ? selModel : glowModel.empty() ? plainModel : glowModel;
+			std::string lighting, construction;
+			if (shown && current_profile() == SimulationProfile::Uber)
+			{
+				if (const auto *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data))
+				{
+					lighting = ConstructionLighting::settledModel(*data, e.draw->currentModelState(), d->getModelConditionFlags());
+					if (!lighting.empty()) construction = ordinary + ConstructionLighting::suffix(lighting);
+				}
+			}
+			const std::string &model = construction.empty() ? ordinary : construction;
 			if (model != ev.model)
 			{
 				if (ev.instance >= 0)
@@ -2389,9 +2547,10 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					if (it == m_dynamicModels.end())
 					{
 						const double tm = nowMs();
+						if (!lighting.empty()) dyn->Set_Build_Lighting(lighting);
 						if (!swappedModel.empty())
 						{
-							dyn->Set_Build_Texture_Swaps(*f.textureSwaps); // taken by the add below (and add_model_colored's)
+							dyn->Set_Build_Texture_Swaps(*f.textureSwaps, bool(ev.spellSwaps)); // taken by the add below (and add_model_colored's)
 						}
 						if (!selModel.empty())
 						{
@@ -2521,17 +2680,21 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 		else if (!e.staticModel.empty() && !e.moduleHidden)
 		{
 			ev.animKeyValid = false; // lane PERF-HD: this branch sets `model` itself
+			// A floor uses WeatherTexture rather than the model's SNOW state.
+			// Only this drawable sees the temporary weather, including thaw.
+			const bool spellFloor = e.kind == W3D_DRAWKIND_FLOOR && !m_streakWeather && v.snowAmount > 0.0f;
+			const int weather = spellFloor ? 1 : m_streakWeather;
 			// lane HCKEY-1: the key and its palette / swaps are made again only when an input changed (not every frame)
 			const std::uint32_t owner = d->getHouseColor();
 			const int customKind = d->customColorKind();
 			const std::uint32_t *custom = d->customColors();
 			if (!ev.staticKeyValid || ev.staticKeySource != e.staticModel || ev.staticKeyData != e.data || ev.staticKeyKind != (int)e.kind ||
-				ev.staticKeyWeather != m_streakWeather || ev.staticKeyHouse != m_houseColors || ev.staticKeyOwner != owner ||
+				ev.staticKeyWeather != weather || ev.staticKeyHouse != m_houseColors || ev.staticKeyOwner != owner ||
 				ev.staticKeyCustomKind != customKind || std::memcmp(ev.staticKeyCustom, custom, sizeof(ev.staticKeyCustom)) != 0)
 			{
 				ev.staticKeyPalette = Render_House_Color_Params(owner, customKind, custom);
 				ev.staticKeyColored = m_houseColors && ev.staticKeyPalette.kind > 0;
-				ev.staticKeySwaps = e.kind == W3D_DRAWKIND_FLOOR ? floorWeatherSwaps(e.data, m_streakWeather) : std::vector<TextureSwap>();
+				ev.staticKeySwaps = e.kind == W3D_DRAWKIND_FLOOR ? floorWeatherSwaps(e.data, weather) : std::vector<TextureSwap>();
 				ev.staticKey = AsciiStringUtil::lowered(e.staticModel) + W3DInstancer::Texture_Swap_Suffix(ev.staticKeySwaps) + (e.kind == W3D_DRAWKIND_FLOOR ? "#floor" : "");
 				ev.staticGlow = staticGlowOf(e.data); // lane GLOW-1 (S-5231): a glowing module's model is a copy of its own, as on the animated path
 				if (ev.staticGlow != 0)
@@ -2547,10 +2710,11 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					const HouseColorParams &pp = ev.staticKeyPalette;
 					ev.staticKey += "#palette&" + std::to_string(pp.kind) + "&" + std::to_string(pp.colors[0]) + "&" + std::to_string(pp.colors[1]) + "&" + std::to_string(pp.colors[2]);
 				}
+				if (spellFloor && !ev.staticKeySwaps.empty()) ev.staticKey += "|spell-snow";
 				ev.staticKeySource = e.staticModel;
 				ev.staticKeyData = e.data;
 				ev.staticKeyKind = (int)e.kind;
-				ev.staticKeyWeather = m_streakWeather;
+				ev.staticKeyWeather = weather;
 				ev.staticKeyHouse = m_houseColors;
 				ev.staticKeyOwner = owner;
 				ev.staticKeyCustomKind = customKind;
@@ -2570,7 +2734,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				if (it == m_dynamicModels.end())
 				{
 					const double tm = nowMs();
-					dyn->Set_Build_Texture_Swaps(swaps);
+					dyn->Set_Build_Texture_Swaps(swaps, spellFloor && !swaps.empty());
 					dyn->Set_Build_Selection_Decals(selectionDecalReceiver(d)); // lane SELWALL-1
 					dyn->Set_Build_Floor(e.kind == W3D_DRAWKIND_FLOOR);
 					if(colored) {
@@ -2611,6 +2775,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			if (ev.instance >= 0) // lane STEALTH-1: a friend's invisible object pulses, a revealed one returns to full opacity (GameClient/StealthLook)
 			{
 				applyTint(ev);
+				if (spellFloor && !swaps.empty()) dyn->set_source_weight(ev.instance, 1.0f - v.snowAmount);
 				const float opacity = d->stealthOpacity(); // lane STEALTHLOOK-1: the drawable's stepped stealth opacity (+0xB4)
 				if (opacity != ev.opacity)
 				{
@@ -2670,6 +2835,7 @@ bool GameWorld::note_occlusion(DrawableView &v, const W3DInstancer &dyn, const s
 
 void GameWorld::refresh_views(double deltaMs, bool paused)
 {
+	m_snowStep = paused ? 0.0 : std::max(0.0, deltaMs) / 3000.0;
 	// lane STEALTHLOOK-1: the stealth pulse steps per client frame inside DrawableManager::advance (RW 0x673114), no clock needed here
 	W3DInstancer *dyn = instancerOf(m_dynamicId);
 	if (!m_game || !dyn)
@@ -2767,6 +2933,7 @@ void GameWorld::refresh_views(double deltaMs, bool paused)
 			refresh_view(id, dyn, presentedRaw, m_viewPose, animated);
 			m_viewSerial[id] = note_occlusion(m_views[id], *dyn, occlusionFrustum, instancerXf) ? VIEW_ORDERED : 0;
 		}
+		if (deltaMs == 0.0) LoadProfile::completed(id, viewSlots - 1);
 	}
 	// Only the main thread creates and retires placement nodes. A cancelled
 	// order or a builder reaching the site ends the preview on this frame.
@@ -2880,6 +3047,9 @@ void GameWorld::advance(double delta)
 		return;
 	}
 	const auto worldContext = m_world ? m_world->enterContext() : nullptr;
+	// Count both heldClientWork's glow builds and refresh_views' drawable builds.
+	m_lastNewModels = m_lastNewStreakMaterials = 0;
+	m_lastNewModelMs = 0.0;
 	prewarm_wave_tick(); // Only a settled local pause can run a speculative build.
 	if (m_paused)
 	{
@@ -3011,8 +3181,6 @@ void GameWorld::advance(double delta)
 		heldClientWork(dt);
 	}
 	const double t1 = nowMs();
-	m_lastNewModels = m_lastNewStreakMaterials = 0;
-	m_lastNewModelMs = 0.0;
 	// lane FOGFX-1: the shroud fades on the wall clock (RW 0x472CF2 reads timeGetTime), the render frame's unscaled delta (fixed under Movie Maker)
 	refresh_shroud(false, timing::secondsToMs(delta));
 	const double tv = nowMs();
@@ -3022,7 +3190,11 @@ void GameWorld::advance(double delta)
 	{
 		// lane WEATHER-1: the weather follows the presented frame's TheGlobalWeatherSystem (never the live logic)
 		const std::shared_ptr<const LogicSnapshot> shown = m_game->presentedSnapshot();
-		m_weather->advance(dt, shown ? shown->globalWeather : 0);
+		if (shown && (shown->weatherDelayX || shown->weatherDelayY))
+			m_weather->front = Vector3(shown->weatherDelayX, shown->weatherDelayY, shown->weatherDelayBase);
+		else
+			m_weather->front = Vector3();
+		m_weather->advance(dt, shown ? shown->globalWeather : 0, shown ? &shown->weatherCasterSide : nullptr);
 	}
 	const double tf = nowMs();
 	m_lastViewsMs = timing::spanMs(tf, tv);
@@ -3128,8 +3300,11 @@ void GameWorld::syncBuffs(double dt)
 			int64_t mid = it == m_dynamicModels.end() ? -1 : it->second;
 			if (it == m_dynamicModels.end())
 			{
+				const double tm = nowMs();
 				mid = dyn->add_model(toGodot(b.model)); // a model that does not build is in the instancer's report
 				m_dynamicModels[b.model] = mid;
+				m_lastNewModelMs = timing::sumMs(m_lastNewModelMs, timing::elapsedMs(tm));
+				++m_lastNewModels;
 			}
 			const int64_t id = mid >= 0 ? dyn->add_instance(mid, toTransform(kIdentity, *d->getPosition(), d->getInstanceScale()), String(), 0.0, 1.0) : -1;
 			inst = m_buffInstances.emplace(b.serial, id).first;
@@ -7504,7 +7679,36 @@ Dictionary GameWorld::get_weather_report() const
 
 Dictionary GameWorld::get_weather_fx_state() const
 {
-	return m_weather ? m_weather->fxState() : Dictionary();
+	if (!m_weather) return {};
+	Dictionary state = m_weather->fxState();
+	state["front"] = m_weather->front;
+	state["winter_terrain"] = m_streakWeather != 0;
+	return state;
+}
+
+void GameWorld::set_storm_front(Vector3 axis, Vector3 clock, double shade, double sound)
+{
+	if (m_weather)
+	{
+		m_weather->frontShade = static_cast<float>(shade);
+		if (sound >= 0 && current_profile() == SimulationProfile::Uber)
+			m_weather->mixSound(static_cast<float>(sound));
+		else
+			m_weather->clearSound();
+		m_weather->snowAxis = axis;
+		m_weather->snowClock = clock;
+	}
+}
+
+void GameWorld::set_weather_replacement(String owner, String system)
+{
+	if (m_liveFX && current_profile() == SimulationProfile::Uber)
+		m_liveFX->setWeatherReplacement(owner.utf8().get_data(), system.utf8().get_data());
+}
+
+void GameWorld::set_weather_fx_cover(double amount)
+{
+	if (m_weather) m_weather->setBlizzardCover(static_cast<float>(std::clamp(amount, 0.0, 1.0)));
 }
 
 void GameWorld::set_weather_fx_sway(double scale)
@@ -8119,21 +8323,18 @@ Dictionary GameWorld::clear_game_data(bool show_score_screen, const Callable &re
 		out["score_screen"] = sd;
 		out["record"] = gameRecordBase(logic, slotPlayers); // lane ONLINEHUB-1
 		out["state_hash"] = (int64_t)logic.computeStateHash();
-		// Only local Skirmish has independent setup data and a stable mount.
-		// Decide before net_finish releases any network session state.
-		if (m_scoreScreen.type == 2 && !m_netStarted && !m_netSession && !m_warBattle && !m_replayPlayback)
-		{
-			m_world->resetAfterGameInBackground();
-		}
 	}
 	m_recordLocalSlot = -1; // lane ONLINEHUB-1: a game's start message records that game only (a replay's start does not set it)
 	// the teardown: the network session (the local player leaves first), the audio side, the effects, the HUD's game objects and the live game (its worker
 	// joined in ~LiveGame)
 	net_finish();
-	// Scores are complete before the old world's rules are rebuilt. Let the
-	// local results screen draw immediately and keep presenting during reset.
+	// A local restart and local results can both use detached presentation data.
+	// The shell pumps frames while the worker loads clean rules on the same mount.
+	const bool backgroundReset = restartFrame.is_valid() && (!show_score_screen || m_scoreScreen.type == 2)
+		&& !m_netStarted && !m_netSession && !m_warBattle && !m_replayPlayback;
 	if (show_score_screen && restartFrame.is_valid()) restartFrame.call();
-	clear_scene(restartFrame);
+	if (backgroundReset) m_world->resetAfterGameInBackground();
+	clear_scene(backgroundReset ? Callable() : restartFrame);
 	// the map's hardware fog goes with the map: the globals reach every W3D model, so the War of the Ring map drew in the last battle's fog colour
 	// (weather.ini sets no HardwareFogEnable: no fog without a map). Not in clear_scene: a load starts with that, after the map viewer built its terrain
 	static const float noFogColor[3] = { 0.5f, 0.5f, 0.5f };

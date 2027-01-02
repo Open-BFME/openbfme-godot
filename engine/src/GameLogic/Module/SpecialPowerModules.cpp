@@ -21,6 +21,7 @@
 #include "Common/Thing/ThingFactory.h"
 #include "GameLogic/BitFlags.h"
 #include "Common/AsciiString.h"
+#include "Common/Audio/WeatherAudio.h"
 #include "Common/NumericState.h"
 #include "Common/GameCommon.h"
 #include "Common/PlayerTemplate.h"
@@ -692,7 +693,10 @@ void SpecialPowerModule::triggerSpecialPower(const Coord3D *loc, const Object *)
 		const int playerIndex = owner ? owner->getPlayerIndex() : -1;
 		if (t && !t->m_initiateSound.empty())
 		{
-			AudioApi::playSoundForObject(t->m_initiateSound, obj->getID(), playerIndex);
+			// Enhanced-only: the blizzard replaces the rain cast's thunder with the weather wind loop.
+			const bool muted = logic.uber() && owner && d->m_attributeModifierWeatherBased && d->m_changeWeather == 2 &&
+				WeatherAudio::replacesThunder(owner->getSide(), t->m_initiateSound);
+			if (!muted) AudioApi::playSoundForObject(t->m_initiateSound, obj->getID(), playerIndex);
 		}
 		if (loc && t && !t->m_initiateAtLocationSound.empty())
 		{

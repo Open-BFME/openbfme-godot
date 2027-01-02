@@ -196,6 +196,8 @@ public:
 	// AUDIO-2 (review r2 fix 2): moves a positional event that is pending or playing (a sound placed at a position, not one owned by an object / drawable);
 	// false when no such event exists
 	bool setEventPosition(AudioHandle handle, const Coord3D &position);
+	// Client-only gain on one event, including any pending loop iteration.
+	bool setEventGain(AudioHandle handle, float gain);
 	// ZH killAudioEventImmediately
 	void killAudioEventImmediately(AudioHandle handle);
 	bool isCurrentlyPlaying(AudioHandle handle) const;
