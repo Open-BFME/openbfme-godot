@@ -139,6 +139,10 @@ struct OnlineMovies
 			a.defineFunction("EnterPassword", {}, [](Asm &) {});
 			a.defineFunction("PopUpConnectingOpen", {}, [](Asm &) {});
 			a.defineFunction("PopUpConnectingClose", {}, [](Asm &) {});
+			for (const char *name : { "EnableButtonJoinGame", "DisableButtonJoinGame" })
+			{
+				a.defineFunction(name, {}, [name](Asm &b) { b.pushString(std::string("game call ") + name).op(APT_OP_TRACE); });
+			}
 		});
 		const auto page = shell.addCharacter(shell.addSprite({ { shell.addActionItem(pageCode) } }));
 		TestMovie::Place pagePlace;
@@ -308,6 +312,7 @@ struct OnlineFx
 		answer("/v1/auth/guest", R"({"v":1,"token":"synthetic.token","account":{"id":"guest:1","name":"Guest","kind":"guest"}})", "POST");
 		REQUIRE(client.signedIn());
 	}
+	int gameCalls(const std::string &function) const { return (int)std::count(wm->traces().begin(), wm->traces().end(), "game call " + function); }
 	bool hasBox(const std::string &piece) const
 	{
 		return std::any_of(screen->boxesShown().begin(), screen->boxesShown().end(), [&](const std::string &s) { return s.find(piece) != std::string::npos; });
@@ -527,6 +532,41 @@ TEST_CASE("coverage1: browser sorts synthetic games, keeps selection and exclude
 	f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + a + "," + b + "," + c + "]}");
 	CHECK(f.screen->gameIds().size() == 2);
 	CHECK(std::find(f.screen->gameIds().begin(), f.screen->gameIds().end(), "0000000000000001") == f.screen->gameIds().end());
+}
+
+TEST_CASE("online: the Join Game button is enabled while the selected game has room")
+{
+	OnlineFx f;
+	f.signIn();
+	f.page("OnlineOpenPlay");
+	f.client.refreshList(true);
+	const std::string full = listing("0000000000000001", "Full", 2, 0, false);
+	const std::string open = listing("0000000000000002", "Open", 1, 1, false);
+	const std::string running = listing("0000000000000003", "Running", 2, 0, false, "started");
+	f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + full + "," + open + "," + running + "]}");
+	f.tick();
+	REQUIRE(f.screen->gameIds() == std::vector<std::string>{ "0000000000000001", "0000000000000002", "0000000000000003" });
+	const int disabled = f.gameCalls("DisableButtonJoinGame"); // the page's own start in the list
+	CHECK(f.gameCalls("EnableButtonJoinGame") == 0);
+	GadgetListBoxSetSelected(f.screen->gameList(), 0);
+	CHECK(f.gameCalls("EnableButtonJoinGame") == 0);
+	GadgetListBoxSetSelected(f.screen->gameList(), 1);
+	CHECK(f.gameCalls("EnableButtonJoinGame") == 1);
+	GadgetListBoxSetSelected(f.screen->gameList(), 2); // a game to watch: the button stays as it is
+	CHECK(f.gameCalls("EnableButtonJoinGame") == 1);
+	CHECK(f.gameCalls("DisableButtonJoinGame") == disabled);
+	GadgetListBoxSetSelected(f.screen->gameList(), 0);
+	CHECK(f.gameCalls("DisableButtonJoinGame") == disabled + 1);
+	GadgetListBoxSetSelected(f.screen->gameList(), 1);
+	CHECK(f.gameCalls("EnableButtonJoinGame") == 2);
+	// the list filled again keeps the selection and the button; once the selected game has gone the button goes too
+	f.command("AptOnline::CustomMatch::Refresh");
+	f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + open + "," + running + "]}");
+	CHECK(f.gameCalls("EnableButtonJoinGame") == 2);
+	CHECK(f.gameCalls("DisableButtonJoinGame") == disabled + 1);
+	f.command("AptOnline::CustomMatch::Refresh");
+	f.answer("/v1/games?running=1", "{\"v\":1,\"games\":[" + running + "]}");
+	CHECK(f.gameCalls("DisableButtonJoinGame") == disabled + 2);
 }
 
 TEST_CASE("coverage1: browser join rejects missing, full and blank password then queues a locked join")

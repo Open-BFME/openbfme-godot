@@ -20,6 +20,7 @@
 #include "GameClient/GUI/WindowManager.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
@@ -880,6 +881,38 @@ TEST_CASE("fb7 ComboBox: the open list's highlight starts on the chosen entry an
 	fx.click(lx + 10, ly + 2 * rowH + 2);
 	CHECK(list->winIsHidden());
 	CHECK(narrow(GadgetComboBoxGetText(cb)) == "Easy AI");
+}
+
+TEST_CASE("ImageComboBox: another user window is not one, whatever its user data holds (the map preview's is the map)")
+{
+	GadgetFx fx;
+	WinInstanceData inst;
+	inst.m_style = GWS_USER_WINDOW;
+	std::array<std::uint8_t, 64> map{}; // not the combo box's data: its bytes say nothing about a list
+	map.fill(0xFF);
+	GameWindow *preview = fx.gwm.winCreate(nullptr, WIN_STATUS_ENABLED, 0, 0, 100, 100, PassSelectedButtonsToParentSystem, &inst);
+	REQUIRE(preview);
+	preview->winSetUserData(map.data());
+	CHECK_FALSE(GadgetImageComboBoxIsOpen(preview));
+	fx.gwm.winSetLoneWindow(preview);
+	CHECK(fx.gwm.winGetOpenDropDown() == nullptr);
+	fx.gwm.winSetLoneWindow(nullptr);
+	preview->winSetUserData(nullptr);
+
+	GameWindow *combo = fx.gwm.winCreate(nullptr, WIN_STATUS_ENABLED, 0, 0, 120, 30, GadgetImageComboBoxSystem, &inst);
+	REQUIRE(combo);
+	CHECK_FALSE(GadgetImageComboBoxIsOpen(combo));
+	WinInstanceData listInst;
+	listInst.m_style = GWS_SCROLL_LISTBOX;
+	ListboxData data;
+	data.listLength = 4;
+	data.columns = 1;
+	GameWindow *list = fx.gwm.gogoGadgetListBox(combo, WIN_STATUS_ENABLED, 0, 30, 120, 80, &listInst, &data, nullptr, false);
+	REQUIRE(list);
+	CHECK(GadgetImageComboBoxGetListBox(combo) == list);
+	CHECK_FALSE(GadgetImageComboBoxIsOpen(combo));
+	list->winHide(false);
+	CHECK(GadgetImageComboBoxIsOpen(combo));
 }
 
 TEST_CASE("ComboBox: a click outside an open box closes it (the lone window); few entries hide the scroll controls")

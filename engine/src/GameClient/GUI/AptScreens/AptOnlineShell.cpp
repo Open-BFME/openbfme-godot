@@ -1451,6 +1451,20 @@ void AptOnlineShell::sortBy(int column)
 	m_listDirty = true;
 }
 
+void AptOnlineShell::offerJoinGame()
+{
+	// RotWK 0x005AECF2 (the list's selection) and 0x005A9FCB (the list filled again), BFME1 1.03 0x0053FF10 and 0x0053FC00: the movie starts with Join Game
+	// disabled; a selected game that is not full enables it, any other selection disables it, each only on a change. A REJOIN / WATCH row (S-4077) is never full
+	int selected = -1;
+	GadgetListBoxGetSelected(m_gameList, &selected);
+	const bool offered = selected >= 0 && selected < (int)m_rowFull.size() && !m_rowFull[(size_t)selected];
+	if (offered != m_joinOffered)
+	{
+		m_joinOffered = offered;
+		callPage(offered ? "EnableButtonJoinGame" : "DisableButtonJoinGame");
+	}
+}
+
 void AptOnlineShell::fillGamesList()
 {
 	prune();
@@ -1528,6 +1542,7 @@ void AptOnlineShell::fillGamesList()
 	m_rowIds.clear();
 	m_rowKinds.clear();
 	m_rowModes.clear();
+	m_rowFull.clear();
 	m_rowOtherBuild.clear();
 	for (const OnlineLobbyClient::Listing &g : games)
 	{
@@ -1569,6 +1584,7 @@ void AptOnlineShell::fillGamesList()
 		m_gameRows.push_back(narrow(g.name) + "|" + narrow(map) + "|" + players + "|" + (g.password ? "lock" : "") + (g.state == "join" ? "" : "|" + g.state) +
 			(g.gameMode == 1 ? "|war" : "") + (g.resume ? "|resume" : "") +
 			(g.mode == SimulationProfile::Uber ? "|uber" : "") + (g.cheatMode ? "|cheat" : "") + (other ? "|other-version" : ""));
+		m_rowFull.push_back(g.state == "join" && g.openSlots == 0);
 		m_rowOtherBuild.push_back(other);
 		m_rowIds.push_back(g.id);
 		m_rowKinds.push_back(g.state);
@@ -1582,6 +1598,7 @@ void AptOnlineShell::fillGamesList()
 	{
 		showSelectedGameMap(); // The listing may have changed maps or disappeared.
 	}
+	offerJoinGame();
 }
 
 std::u16string AptOnlineShell::mapTitle(const std::string &key)
@@ -1973,6 +1990,7 @@ void AptOnlineShell::backToList()
 	callPage("GotoAndPlay", { "_lobby" });
 	callPage("EnableButtonCreateGame");
 	callPage("DisableButtonJoinGame");
+	m_joinOffered = false;
 	m_state = 1;
 	m_ready = false;
 	m_startSent = false;
@@ -2647,6 +2665,7 @@ WindowMsgHandledType AptOnlineShell::gadgetMessage(GameWindow *from, std::uint32
 		if (msg == GLM_SELECTED || msg == GLM_DOUBLE_CLICKED)
 		{
 			showSelectedGameMap(); // lane ONLINEUX-1
+			offerJoinGame();
 		}
 		if (msg == GLM_DOUBLE_CLICKED && m_state == 2)
 		{
