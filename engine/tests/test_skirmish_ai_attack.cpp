@@ -439,7 +439,10 @@ TEST_CASE("skirmish ai attack: AI vs AI on Evendim (Medium Mordor against Medium
 		// (engine pin, not a retail value: S-420)
 		// lane DECOMPFIX-1104B: the first attack's frame is chaotic (each retail rule of AIMAIM-1's aim, RW 0x75232F, alone moves it between 958 and 2119;
 		// 1197 before it, 2082 with all of them): the run takes the 8 minutes (2400 frames) of the per-faction bound above instead of 1600
+		// No attack is asked of this seed (#989): since the attack states of #969 a unit that attacks a structure of its own accord turns on the units near it
+		// (RW 0x668D8E, BFME2 0x6697FC; its cases are in test_attack_approach_move_parity.cpp), so the Men who come to Mordor's base beat its defenders instead of
+		// hitting walls. Here they come first and Mordor falls at frame 3325 without an attack of its own; with that one rule off it attacks at 1138 and stands
 		CHECK(run.farmsBuilt >= 1);
-		CHECK(run.attacksLaunched >= 1);
+		CHECK(run.tacticsStarted >= 1); // tolerance: that the brain plans at all; how often it does is chaotic, as the first attack's frame is
 	}
 }

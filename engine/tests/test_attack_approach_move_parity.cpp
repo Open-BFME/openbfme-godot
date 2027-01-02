@@ -335,6 +335,57 @@ TEST_CASE("attack move: one state 0x21 marches, fights with a machine of its own
 	CHECK(movetest::dist2d(*a->getPosition(), goal) < 15.0f); // tolerance: the walker's arrival distance (test_combat_ai.cpp)
 }
 
+TEST_CASE("attack: a unit that attacks a structure of its own accord turns on a unit near it (RW 0x668D8E, BFME2 0x6697FC); one ordered by its player does not")
+{
+	for (const CommandSourceType source : { CMD_FROM_AI, CMD_FROM_SCRIPT, CMD_FROM_PLAYER })
+	{
+		CAPTURE((int)source);
+		ParityWorld w;
+		w.combat().setAutoAcquireEnabled(true);
+		w.playerOf('A')->setPlayerType(PLAYER_COMPUTER, false);
+		Object *a = w.unit("ParityArcher", 'A', 105, 305);
+		Object *hall = w.unit("ParityHall", 'B', 255, 305);
+		w.frames(2);
+		AIUpdateInterface *ai = a->getAIUpdateInterface();
+		REQUIRE(ai->aiAttackObject(hall, source));
+		w.frames(30);
+		REQUIRE(ai->stateMachine().goalObjectID() == hall->getID()); // no unit near: it stays at the structure
+		const Object *post = w.unit("ParityPost", 'B', 145, 355); // nearer than the hall
+		// it looks when the frame and its id agree modulo two seconds, then the mood check's own clock must be due
+		w.runUntil([&] { return ai->stateMachine().goalObjectID() == post->getID(); }, 100);
+		const bool turned = ai->stateMachine().goalObjectID() == post->getID();
+		CHECK(turned == (source == CMD_FROM_AI));
+		CHECK(ai->isAttacking());
+		if (turned)
+		{
+			w.runUntil([&] { return post->getBodyModule()->getHealth() < 100000.0f; }, 60);
+			CHECK(post->getBodyModule()->getHealth() == 99992.0f); // the first arrow: 8 of PIERCE 80%
+		}
+	}
+}
+
+TEST_CASE("attack move: a march that fights a structure turns on a unit near it, whoever gave the order (RW 0x668DFB: state 0x21)")
+{
+	ParityWorld w;
+	w.combat().setAutoAcquireEnabled(true);
+	w.playerOf('A')->setPlayerType(PLAYER_COMPUTER, false);
+	Object *a = w.unit("ParityArcher", 'A', 105, 305);
+	Object *hall = w.unit("ParityHall", 'B', 255, 305);
+	w.frames(2);
+	AIUpdateInterface *ai = a->getAIUpdateInterface();
+	REQUIRE(ai->aiAttackMoveToPosition(Coord3D{ 805.0f, 305.0f, 0.0f }, CMD_FROM_PLAYER));
+	const auto fights = [&](const Object *o) {
+		const AIAttackMoveToState *march = ai->attackMoveState();
+		return march && march->attackMachine() && ai->isAttacking() && march->attackMachine()->goalObjectID() == o->getID();
+	};
+	w.runUntil([&] { return fights(hall); }, 100);
+	REQUIRE(fights(hall));
+	const Object *post = w.unit("ParityPost", 'B', 145, 355); // nearer than the hall
+	w.runUntil([&] { return fights(post); }, 100);
+	CHECK(fights(post));
+	CHECK(ai->currentStateId() == AI_ATTACK_MOVE_TO);
+}
+
 TEST_CASE("attack move: a goal moved more than 5 away is put back (RW 0x7558E4 .. 0x755969); a nearer one stays")
 {
 	for (const float moved : { 4.0f, 40.0f })
