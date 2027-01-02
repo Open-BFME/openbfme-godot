@@ -103,6 +103,8 @@ private:
 	void commitName();
 	void acceptWithoutReadyBox();
 	bool accepted(int slot) const; // the slot holds up no start: not another player's, or its player accepted
+	int firstWithoutAccept() const; // MAX_SLOTS: nobody holds up the start
+	bool refusedForMissingMap();    // BFME1: an accept is missing for a second already, and the chat says whose
 	bool bfme1PlayersReady();
 	void refreshJoinButton();
 	void refreshSelectedGame();
@@ -140,5 +142,5 @@ private:
 	std::uint64_t m_deadline = 0; // + 0x2C8 (timeGetTime)
 	int m_lastSeconds = 0;        // + 0x2CC
 	int m_minPlayers = 0;         // + 0x3A8
-	std::uint64_t m_startAsked = 0; // BFME1: the host pressed Play Game while an accept was still missing
+	std::uint64_t m_acceptMissing = 0; // BFME1: since when a start or its countdown waits for an accept
 };

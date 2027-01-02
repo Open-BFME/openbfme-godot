@@ -227,14 +227,18 @@ int AptLanLobby::countdownTick()
 		m_counting = false;
 		m_deadline = 0;
 	}
-	else if (accepted < m_minPlayers && !m_bfme1) // BFME1: the accept comes again on its own (acceptWithoutReadyBox)
+	else if (m_bfme1 ? refusedForMissingMap() : accepted < m_minPlayers) // BFME1: an accept comes again on its own after a change (acceptWithoutReadyBox)
 	{
-		systemChat(text("LAN:CountdownStoppedGeneric"));
+		if (!m_bfme1)
+		{
+			systemChat(text("LAN:CountdownStoppedGeneric"));
+		}
 		m_counting = false;
 		m_deadline = 0;
 	}
 	if (!m_counting)
 	{
+		m_acceptMissing = 0;
 		if (m_deadline != 0)
 		{
 			systemChat(text("LAN:HostCanceledGame"));
@@ -251,9 +255,9 @@ int AptLanLobby::countdownTick()
 	const std::int64_t remaining = (std::int64_t)m_deadline - (std::int64_t)NetMilliseconds();
 	if (remaining < 1)
 	{
-		if (m_startShown && m_bfme1 && accepted < m_minPlayers)
+		if (m_startShown && m_bfme1 && firstWithoutAccept() != MAX_SLOTS)
 		{
-			return 1; // a choice made in the last moment: its accept is under way
+			return 1; // a choice made in the last moment: its accept is under way, or refusedForMissingMap ends the countdown
 		}
 		if (m_startShown)
 		{
@@ -507,33 +511,48 @@ bool AptLanLobby::accepted(int slot) const
 	return !g || slot == m_lan->localSlot() || !g->info.slots[(std::size_t)slot].isHuman() || g->accepted[(std::size_t)slot];
 }
 
-bool AptLanLobby::bfme1PlayersReady()
+int AptLanLobby::firstWithoutAccept() const
 {
-	int missing = 0;
-	while (missing < MAX_SLOTS && accepted(missing))
+	int slot = 0;
+	while (slot < MAX_SLOTS && accepted(slot))
 	{
-		++missing;
+		++slot;
 	}
+	return slot;
+}
+
+bool AptLanLobby::refusedForMissingMap()
+{
+	const int missing = firstWithoutAccept();
 	if (missing == MAX_SLOTS)
 	{
-		m_startAsked = 0;
-		return true;
+		m_acceptMissing = 0;
+		return false;
 	}
 	// an accept under way (acceptWithoutReadyBox) has a second to arrive; after that its player has no such map (BFME1 1.03 0x00527930: GUI:PlayerNoMap)
 	const std::uint64_t now = NetMilliseconds();
-	m_startAsked = m_startAsked == 0 ? now : m_startAsked;
-	if (now - m_startAsked < 1000)
+	m_acceptMissing = m_acceptMissing == 0 ? now : m_acceptMissing;
+	if (now - m_acceptMissing < 1000)
 	{
 		return false;
 	}
-	m_startAsked = 0;
+	m_acceptMissing = 0;
 	const SkirmishGameInfo &info = m_lan->currentGame()->info;
 	const std::u16string line = playerNoMapLine(info.slots[missing].name, info.mapName);
 	systemChat(line);
 	windows().note("lan-start-refused", narrow(line));
-	invokeRoot("EnablePlayGame");
-	m_state = 4;
-	return false;
+	return true;
+}
+
+bool AptLanLobby::bfme1PlayersReady()
+{
+	if (refusedForMissingMap())
+	{
+		invokeRoot("EnablePlayGame");
+		m_state = 4;
+		return false;
+	}
+	return firstWithoutAccept() == MAX_SLOTS;
 }
 
 bool AptLanLobby::mayReplacePlayer(int slot) const

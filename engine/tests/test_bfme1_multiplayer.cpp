@@ -431,6 +431,35 @@ TEST_CASE("bfme1 multiplayer: a LAN host who presses Play Game hears which playe
 	CHECK(f.noted("lan-start-refused", "Gimli does not have the map"));
 }
 
+TEST_CASE("bfme1 multiplayer: a LAN countdown goes on over an accept that comes again, and stops when it stays away")
+{
+	LanFx f;
+	f.hostWithTheOther();
+	f.other->requestAccept(true);
+	REQUIRE(f.until([&] { return f.own->currentGame()->accepted[1]; }));
+	f.press("AptLanLobby::StartGame");
+	REQUIRE(f.until([&] { return f.screen->state() == 6; }));
+	const int enabled = f.called("EnablePlayGame");
+	SkirmishGameInfo changed = f.own->currentGame()->info;
+	changed.startingCash = 2000;
+	REQUIRE(f.own->hostSetOptions(changed));
+	REQUIRE_FALSE(f.own->currentGame()->accepted[1]);
+	f.other->requestAccept(true);
+	CHECK_FALSE(f.until([&] { return f.screen->state() != 6; }, 1500));
+	CHECK(f.own->currentGame()->accepted[1]);
+	// a change the other player gives no accept for: as one without the new map
+	changed.startingCash = 3000;
+	REQUIRE(f.own->hostSetOptions(changed));
+	REQUIRE(f.until([&] { return f.screen->state() == 4; }, 3000));
+	CHECK(f.called("EnablePlayGame") == enabled + 1);
+	CHECK(f.until([&] { return f.heard("Gimli does not have the map Known Valley."); }));
+	CHECK_FALSE(f.own->started());
+	// the next start waits its own second for the accept
+	f.press("AptLanLobby::StartGame");
+	f.other->requestAccept(true);
+	CHECK(f.until([&] { return f.screen->state() == 6; }));
+}
+
 TEST_CASE("bfme1 multiplayer: a LAN host removes a player by giving the slot another state")
 {
 	LanFx f;
