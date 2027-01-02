@@ -43,6 +43,9 @@ public:
 	// lane GLOW-1: retail runs the grade only above a low effects LOD (W3DViewDrawPostPass.h; GlowPostEffectHost decides each frame): a suppressed grade draws nothing
 	void setSuppressed(bool suppressed) { m_suppressed.store(suppressed); }
 	bool suppressed() const { return m_suppressed.load(); }
+	// Enhanced-only presentation switch: preserve HDR highlights (> 1.0) across the 3D LUT so selective HDR bloom survives.
+	static void setEnhanced(bool enabled) { s_enhanced.store(enabled); }
+	static bool enhanced() { return s_enhanced.load(); }
 	// Render-time failures (a shader that does not compile, an unsupported colour buffer): reported, never silent
 	std::string problem() const;
 	int64_t passes() const { return m_passes.load(); }
@@ -65,6 +68,7 @@ private:
 	std::atomic<int64_t> m_passes{ 0 };
 	std::atomic<int64_t> m_fusedPasses{ 0 };
 	std::atomic<bool> m_suppressed{ false };
+	static std::atomic<bool> s_enhanced;
 };
 
 class MapPostEffectsHost : public Node3D

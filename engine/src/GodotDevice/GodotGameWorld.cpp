@@ -954,7 +954,7 @@ static std::vector<TextureSwap> floorWeatherSwaps(const ModuleData *data, int we
 	return swaps;
 }
 
-void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work)
+void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work, bool enhancedPbr)
 {
 	W3DInstancer *staticInst = memnew(W3DInstancer);
 	staticInst->set_shadow_receiving(true);
@@ -969,6 +969,10 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 		{
 			errors.push_back(e[i]);
 		}
+	}
+	if (enhancedPbr)
+	{
+		staticInst->set_enhanced_pbr(true);
 	}
 	staticInst->set_house_colors_enabled(false); // client-only trees and props have no owner
 	staticInst->Set_Object_Shroud(true); // vegetation.fxo's ShroudSampler; RW 0x4EE041 (the prop buffer's shroud pass)
@@ -1545,10 +1549,11 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		}
 	}
 
+	const bool enhancedPbr = optBool(options, "enhanced_pbr", false);
 	t0 = nowMs();
 	LoadWork scenery;
 	if (weighted) scenery = [&](size_t done, size_t total) { present(35 + int(20 * done / total), "Placing scenery"); };
-	build_static_layer(m_fs, report, errors, stops, scenery);
+	build_static_layer(m_fs, report, errors, stops, scenery, enhancedPbr);
 	W3DInstancer *dyn = memnew(W3DInstancer);
 	dyn->set_shadow_receiving(true);
 	dyn->set_name("LiveObjects");
@@ -1564,6 +1569,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 				errors.push_back(e[i]);
 			}
 		}
+	}
+	if (enhancedPbr)
+	{
+		// Enable Enhanced PBR before prewarm_match_models & warm_shaders so Enhanced matches compile
+		// their _epbr Vulkan pipelines directly on the loading screen (zero wasted Original shader build
+		// and zero mid-match _epbr shader compilation stutters!).
+		dyn->set_enhanced_pbr(true);
 	}
 	dyn->set_house_colors_enabled(m_houseColors);
 	dyn->reserve_live_palette();
@@ -2066,6 +2078,71 @@ Dictionary GameWorld::get_object_tint(int64_t object) const
 		}
 	}
 	return out;
+}
+
+W3DInstancer *GameWorld::dynamic_instancer() const
+{
+	return instancerOf(m_dynamicId);
+}
+
+W3DInstancer *GameWorld::static_instancer() const
+{
+	return instancerOf(m_staticId);
+}
+
+void GameWorld::collect_enhanced_trail_actors(std::vector<EnhancedTrailActor> &out) const
+{
+	out.clear();
+	if (!m_game)
+	{
+		return;
+	}
+	const std::shared_ptr<const LogicSnapshot> presented = m_game->presentedSnapshot();
+	if (!presented)
+	{
+		return;
+	}
+	const float alpha = (float)std::clamp(m_game->presentedAlpha(), 0.0, 1.0);
+	out.reserve(std::min<size_t>(presented->objects.size(), 1024));
+	for (const ObjectSnapshot &os : presented->objects)
+	{
+		// Note: horde soldiers have containedBy == hordeId while visibly marching on foot
+		// (garrisoned/transported units have drawableHidden == true), so filter by drawableHidden.
+		if (os.structure || os.effectivelyDead || os.drawableHidden || os.shroudedForLocal ||
+			os.projectile || os.aboveTerrain || !os.tmpl)
+		{
+			continue;
+		}
+		bool isHorde = false;
+		bool isSkip = false;
+		bool isHeavy = false;
+		for (const RawTokens &row : os.tmpl->kindOfRows())
+		{
+			for (const std::string &tok : row.tokens)
+			{
+				if (tok.empty()) continue;
+				const bool neg = tok[0] == '-';
+				const std::string name = (tok[0] == '+' || tok[0] == '-') ? tok.substr(1) : tok;
+				if (name == "HORDE") isHorde = !neg;
+				else if (name == "AIRCRAFT" || name == "IMMOBILE" || name == "SHRUBBERY" || name == "PROP" || name == "INERT") isSkip = !neg;
+				else if (name == "CAVALRY" || name == "VEHICLE" || name == "MONSTER" || name == "MACHINE" || name == "SIEGEENGINE") isHeavy = !neg;
+			}
+		}
+		if (isHorde || isSkip)
+		{
+			continue;
+		}
+		EnhancedTrailActor a;
+		a.id = (std::uint32_t)os.id;
+		const bool interp = os.hasRecorded && !os.teleported;
+		a.sageX = interp ? (os.recordedPos.x + (os.position.x - os.recordedPos.x) * alpha) : os.position.x;
+		a.sageY = interp ? (os.recordedPos.y + (os.position.y - os.recordedPos.y) * alpha) : os.position.y;
+		a.sageZ = interp ? (os.recordedPos.z + (os.position.z - os.recordedPos.z) * alpha) : os.position.z;
+		a.angle = os.angle;
+		a.radius = std::clamp(os.radar.boundingRadius > 0.5f ? os.radar.boundingRadius : (isHeavy ? 13.0f : 5.5f), 3.0f, 24.0f);
+		a.heavy = isHeavy;
+		out.push_back(a);
+	}
 }
 
 // S-096: the current camera's position on the map (Godot x = x, z = -y), for camera_opacity

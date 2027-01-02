@@ -26,6 +26,7 @@ extends Node
 
 const DisplaySettings := preload("res://scripts/display_settings.gd") # lane OWNERFIX-1: TAA through its scaler
 const WeatherFX := preload("res://scripts/weather_fx.gd") # lane WEATHERFX-1
+const EnhancedGraphics := preload("res://scripts/enhanced_graphics.gd")
 # A virtual row shared with the launcher. It is never saved in Options.ini.
 const CHRISTMAS_KEY := "OpenBFMEChristmasMod"
 const PREFIX := "OpenBFME"
@@ -321,22 +322,16 @@ func look_in_effect(values: Dictionary) -> String:
 	return values.OpenBFMEMode
 
 
-## "original": the renderer's look as it was (linear tone mapping, no glow); "enhanced": AgX tone mapping and glow on what is brighter than white (the
-## additive effects' overbright)
+## "original": the renderer's look as it was (linear tone mapping, no glow); "enhanced": AgX tone mapping, selective HDR glow, PBR lighting,
+## GTAO/SSIL/contact micro-shadows, clustered dynamic lights, GPU trails, and instanced grass.
 func apply_look(look: String) -> void:
-	WeatherFX.look_enhanced = look == "enhanced" # lane WEATHERFX-1: the Enhanced look's weather (scripts/weather_fx.gd), from its next frame
+	var is_enh := look == "enhanced"
+	WeatherFX.look_enhanced = is_enh # lane WEATHERFX-1: the Enhanced look's weather (scripts/weather_fx.gd), from its next frame
+	EnhancedGraphics.look_enhanced = is_enh
 	var env: Environment = _environment()
-	if env == null:
-		return
-	if look == "enhanced":
-		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.glow_enabled = true
-		env.glow_hdr_threshold = 1.0
-		env.glow_intensity = 0.6
-		env.glow_bloom = 0.05
-	else:
-		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-		env.glow_enabled = false
+	EnhancedGraphics.apply_environment(env, is_enh, weather_fx_detail(), 0.0, _in_game)
+	if not is_enh:
+		EnhancedGraphics.set_globals_off()
 
 
 ## lane WEATHERFX-1: the Enhanced weather's share of the static detail level: VeryLow / Low none, Medium half, High / UltraHigh / Custom all
@@ -450,6 +445,9 @@ func apply_detail() -> Dictionary:
 	var wfx = game.get("_weather_fx") if game != null else null
 	if wfx != null and is_instance_valid(wfx):
 		wfx.detail = weather_fx_detail() # lane WEATHERFX-1
+	var egfx = game.get("_enhanced_gfx") if game != null else null
+	if egfx != null and is_instance_valid(egfx):
+		egfx.detail = weather_fx_detail()
 	var gmods = game.get("_godot_mods") if game != null else null
 	if gmods != null and is_instance_valid(gmods) and gmods.has_method("set_detail"):
 		gmods.set_detail(weather_fx_detail())

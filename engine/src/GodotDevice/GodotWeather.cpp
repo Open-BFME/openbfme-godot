@@ -94,7 +94,7 @@ bool isTerrainShader(const Ref<ShaderMaterial> &m)
 		return false;
 	}
 	const String path = m->get_shader()->get_path();
-	return path.ends_with("/terrain.gdshader") || path.ends_with("/terrain_low.gdshader");
+	return path.ends_with("/terrain.gdshader") || path.ends_with("/terrain_low.gdshader") || path.ends_with("/terrain_enhanced.gdshader");
 }
 } // namespace
 

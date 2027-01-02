@@ -205,6 +205,7 @@ include(cmake/Upgrade.cmake)
 include(cmake/Render2.cmake)
 include(cmake/Render3.cmake)
 include(cmake/Render4.cmake)
+include(cmake/EnhancedGraphics.cmake)
 include(cmake/Glow1.cmake)
 include(cmake/Path2.cmake)
 include(cmake/Net.cmake)
@@ -677,7 +678,8 @@ add_library(openbfme SHARED
     ${OPENBFME_HUD4_GODOT_SOURCES}
     ${OPENBFME_HUD6_GODOT_SOURCES}
     ${OPENBFME_CAH1_GODOT_SOURCES}
-    ${OPENBFME_WEATHER1_GODOT_SOURCES})
+    ${OPENBFME_WEATHER1_GODOT_SOURCES}
+    ${OPENBFME_ENHANCED_GFX_GODOT_SOURCES})
 target_sources(openbfme PRIVATE ${OPENBFME_SIM_SOURCES_GODOT}) # the simulation sources of the extension (listed in the manifest)
 target_link_libraries(openbfme PRIVATE openbfme_core godot-cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
