@@ -586,7 +586,9 @@ TEST_CASE("skirmish ai base: an AI past the Rush phase rebuilds its lost fortres
 		// (RW 0x9B51E9's "MenFortress" whatever the side: Mordor's request never passes canMakeUnit). Engine pins: Evendim, seed 1234
 		// merge queue q29 (AIEXPAND-1 after nine simulation items, measured on the merged tree, a CI host): no expansion fortress of the Men stands within this
 		// run (it ends 400 frames after the Rush phase) any more; the expansion itself is test_aiexpand1_expansion.cpp's
-		CHECK(control.elsewhere.size() == 0u);
+		// pin: accuracy/attack-approach-move-ability (#969, merged with #968): the Men's expansion is asked for earlier (request 2126 -> 1674 in test_aiexpand1_expansion.cpp), so its
+		// fortress site lies within this run (1750 frames) again; Mordor still builds none
+		CHECK(control.elsewhere.size() == (std::string(faction) == "FactionMen" ? 1u : 0u));
 		// the fortress falls 300 frames before the Rush phase ends (killing its DOZER_FACTORY, the citadel, takes the whole castle)
 		const FortressRun lost = runFortressGame(*s, faction, true);
 		CHECK_FALSE(lost.defeated);            // the AI still has structures: it plays on
