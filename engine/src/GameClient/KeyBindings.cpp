@@ -461,9 +461,28 @@ std::string KeyBindings::serialize() const
 {
 	std::ostringstream out;
 	out << "; OpenBFMEKeys.ini: one \"Action = Key\" line per binding\n";
+	// If any changed action claims the default key of another changed action (e.g. a swap or cycle),
+	// free those default keys with NONE first so sequential parse() reloads the file without spurious conflicts.
+	bool freed[ActionCount] = {};
 	for (int a = 0; a < ActionCount; ++a)
 	{
-		if (m_bindings[a] != kActions[a].binding)
+		if (m_bindings[a] == kActions[a].binding || m_bindings[a].key == KEY_NONE)
+		{
+			continue;
+		}
+		for (int other = 0; other < ActionCount; ++other)
+		{
+			if (other != a && m_bindings[other] != kActions[other].binding && !freed[other] &&
+				overlap((Action)a, m_bindings[a], (Action)other, kActions[other].binding))
+			{
+				freed[other] = true;
+				out << kActions[other].name << " = NONE\n";
+			}
+		}
+	}
+	for (int a = 0; a < ActionCount; ++a)
+	{
+		if (m_bindings[a] != kActions[a].binding && !(freed[a] && m_bindings[a].key == KEY_NONE))
 		{
 			out << kActions[a].name << " = " << bindingText(m_bindings[a]) << "\n";
 		}

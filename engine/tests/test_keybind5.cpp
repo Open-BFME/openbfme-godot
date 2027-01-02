@@ -167,6 +167,25 @@ TEST_CASE("keybind5: saveForGame and validateForGame are order-independent and r
 	CHECK(rows[KeyBindings::CameraScrollUp].key == "KEY_DOWN");
 	CHECK(rows[KeyBindings::CameraScrollDown].key == "NONE");
 
+	// Reloading the saved swap file via loadForGame must succeed with zero refusals
+	KeyBindings reloadedSwap;
+	REQUIRE(KeyBindings::loadForGame(fs, tmpPath.string(), reloadedSwap, &err));
+	CHECK(reloadedSwap.refusedCount() == 0);
+	CHECK(KeyBindings::bindingText(reloadedSwap.binding(KeyBindings::CameraScrollUp)) == "KEY_DOWN");
+	CHECK(KeyBindings::bindingText(reloadedSwap.binding(KeyBindings::CameraScrollDown)) == "NONE");
+
+	// Full 2-way swap (cycle): CameraScrollUp <-> CameraScrollDown also saves and reloads cleanly
+	const std::vector<std::pair<std::string, std::string>> fullSwap = {
+		{ "CameraScrollUp", "KEY_DOWN" },
+		{ "CameraScrollDown", "KEY_UP" },
+	};
+	REQUIRE(KeyBindings::saveForGame(fs, tmpPath.string(), fullSwap, rows, &err));
+	KeyBindings reloadedFullSwap;
+	REQUIRE(KeyBindings::loadForGame(fs, tmpPath.string(), reloadedFullSwap, &err));
+	CHECK(reloadedFullSwap.refusedCount() == 0);
+	CHECK(KeyBindings::bindingText(reloadedFullSwap.binding(KeyBindings::CameraScrollUp)) == "KEY_DOWN");
+	CHECK(KeyBindings::bindingText(reloadedFullSwap.binding(KeyBindings::CameraScrollDown)) == "KEY_UP");
+
 	// validateForGame: invalid pending override is reported, never silently ignored
 	KeyBindings::Row outRow;
 	const std::vector<std::pair<std::string, std::string>> badPending = {
