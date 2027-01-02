@@ -95,9 +95,9 @@ public:
 	static const char *planningStopLine();
 	// RW 0x771F49 / BFME2 0x76FC23 (decomp AIGroup.cpp, tier A): AIGroup::groupIdle
 	void groupIdle(CommandSourceType source) { idleObjects(m_logic, m_members, source); }
-	// the same over any member list: retail's groups also hold what RW 0x771317 / BFME2 0x76E5F1 (AIGroup::add) lets in without an AI, which m_members leaves out
+	// the same over any member list: retail's groups also hold what RW 0x770917 / BFME2 0x76E5F1 (AIGroup::add) lets in without an AI, which m_members leaves out
 	static void idleObjects(GameLogic &logic, const std::vector<Object *> &members, CommandSourceType source);
-	// RW 0x771317 / BFME2 0x76E5F1 (AIGroup::add): an object with an AI, or a STRUCTURE, SPELL_BOOK or ALWAYS_SELECTABLE one
+	// RW 0x770917 / BFME2 0x76E5F1 (AIGroup::add): an object with an AI, or a STRUCTURE, SPELL_BOOK or ALWAYS_SELECTABLE one
 	static bool canJoin(const Object &obj);
 	void groupScatter(CommandSourceType source);
 	// RW 0x7726F5 / BFME2 0x007703CF (RVA 0x003703CF, tier A): AIGroup::groupGuardPosition
