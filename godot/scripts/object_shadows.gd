@@ -15,8 +15,10 @@ static func configure(sun: DirectionalLight3D, lighting: Dictionary, lod: int = 
 		RenderingServer.directional_shadow_atlas_set_size(4096 if lod >= 4 else 2048, false)
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_blend_splits = true
-	# SAGE world units: the tactical camera is hundreds of units above the ground.
-	sun.directional_shadow_max_distance = 4000.0
+	# Keep shadow span strictly below retail camera.far (1800) so TacticalCamera::fogShift() zoom-out
+	# and terrain-height far-plane changes never resize the 4 cascades and break texel snapping.
+	sun.directional_shadow_max_distance = 1750.0
+	sun.directional_shadow_fade_start = 0.875
 	sun.directional_shadow_pancake_size = 0.0
 	sun.shadow_bias = 0.05
 	sun.shadow_normal_bias = 0.5

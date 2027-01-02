@@ -71,7 +71,10 @@ uniform float reflection_perturbation = 0.005;
 vec4 pca_coefficient(int row) {
 	int count = textureSize(pca_coefficients, 0).x;
 	float scaled = TIME * pca_frame_rate;
-	int frame = int(mod(floor(scaled), float(count)));
+	// Exact integer modulo avoids GPU float mod(floor(scaled), float(count)) returning count at exact
+	// multiples due to reciprocal rounding, which caused out-of-bounds texelFetch (0,0,0,0) blinks.
+	int raw_frame = int(floor(scaled)) % count;
+	int frame = raw_frame < 0 ? raw_frame + count : raw_frame;
 	float fraction = fract(scaled);
 	return texelFetch(pca_coefficients, ivec2(frame, row), 0) * (1.0 - fraction)
 		+ texelFetch(pca_coefficients, ivec2((frame + 1) % count, row), 0) * fraction;

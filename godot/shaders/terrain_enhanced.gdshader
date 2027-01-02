@@ -136,7 +136,7 @@ float terrain_micro_height(vec2 p) {
 // Sample unlit gamma albedo, authentic retail normal map + optional close-up high-pass relief on flat classes.
 // Skipping the 4 neighbor fetches on normal-mapped tiles, distant terrain, and blend layers cuts terrain fetches 2.5-3x!
 void sample_layer_pbr(
-	vec2 uv_unwrapped, vec4 rect, vec2 gx, vec2 gy, bool do_highpass,
+	vec2 uv_unwrapped, vec4 rect, vec2 gx, vec2 gy, float hp_weight,
 	out vec3 out_albedo, out vec3 out_nt, out float out_spec, out float out_cavity)
 {
 	vec2 uv = wrap_into_class(rect, uv_unwrapped);
@@ -147,8 +147,9 @@ void sample_layer_pbr(
 	vec3 N = normalize(vec3(nxy, nz));
 	out_spec = nm.b;
 
+	float base_cavity = mix(0.84, 1.0, smoothstep(0.08, 0.42, gfx_luma(out_albedo)));
 	float flat_class = 1.0 - smoothstep(0.02, 0.14, length(nxy));
-	if (do_highpass && flat_class > 0.08) {
+	if (hp_weight > 0.005 && flat_class > 0.08) {
 		vec2 du = vec2(1.0 / atlas_size.x, 0.0);
 		vec2 dv = vec2(0.0, 1.0 / atlas_size.y);
 		float hC = gfx_luma(out_albedo);
@@ -156,15 +157,15 @@ void sample_layer_pbr(
 		float hL = gfx_luma(textureGrad(base_atlas, wrap_into_class(rect, uv_unwrapped - du), gx, gy).rgb);
 		float hU = gfx_luma(textureGrad(base_atlas, wrap_into_class(rect, uv_unwrapped + dv), gx, gy).rgb);
 		float hD = gfx_luma(textureGrad(base_atlas, wrap_into_class(rect, uv_unwrapped - dv), gx, gy).rgb);
-		float bump_str = mix(0.26, 0.62, flat_class) * gfx_enhanced_detail;
+		float bump_str = mix(0.26, 0.62, flat_class) * gfx_enhanced_detail * hp_weight;
 		vec3 syn = normalize(vec3((hL - hR) * 0.5 * bump_str, (hD - hU) * 0.5 * bump_str, 1.0));
 		out_nt = normalize(vec3(N.xy + syn.xy, max(N.z * syn.z, 0.35)));
 		float avg_h = (hL + hR + hU + hD) * 0.25;
 		float rel_dip = clamp((avg_h - hC) * 2.4, 0.0, 1.0);
-		out_cavity = clamp(1.0 - rel_dip * 0.35, 0.65, 1.0);
+		out_cavity = mix(base_cavity, clamp(1.0 - rel_dip * 0.35, 0.65, 1.0), hp_weight);
 	} else {
 		out_nt = N;
-		out_cavity = mix(0.84, 1.0, smoothstep(0.08, 0.42, gfx_luma(out_albedo)));
+		out_cavity = base_cavity;
 	}
 }
 
@@ -200,7 +201,7 @@ void fragment() {
 	vec3 nt_comp;
 	float spec_comp;
 	float cav_comp;
-	sample_layer_pbr(UV, v_wrap, g0x, g0y, cam_dist < 540.0, alb, nt_comp, spec_comp, cav_comp);
+	sample_layer_pbr(UV, v_wrap, g0x, g0y, smoothstep(540.0, 380.0, cam_dist), alb, nt_comp, spec_comp, cav_comp);
 
 	if (v_rec > -0.5) {
 		int rec = int(v_rec + 0.5);
@@ -213,7 +214,7 @@ void fragment() {
 			vec2 g1x, g1y;
 			atlas_gradients(uv1, g1x, g1y);
 			vec3 alb1; vec3 nt1; float sm1; float cv1;
-			sample_layer_pbr(uv1, record_texel(rec, 3), g1x, g1y, false, alb1, nt1, sm1, cv1);
+			sample_layer_pbr(uv1, record_texel(rec, 3), g1x, g1y, 0.0, alb1, nt1, sm1, cv1);
 			alb = mix(alb, alb1, alpha1);
 			nt_comp = normalize(mix(nt_comp, nt1, alpha1));
 			spec_comp = mix(spec_comp, sm1, alpha1);
@@ -227,7 +228,7 @@ void fragment() {
 			vec2 g2x, g2y;
 			atlas_gradients(uv2, g2x, g2y);
 			vec3 alb2; vec3 nt2; float sm2; float cv2;
-			sample_layer_pbr(uv2, record_texel(rec, 7), g2x, g2y, false, alb2, nt2, sm2, cv2);
+			sample_layer_pbr(uv2, record_texel(rec, 7), g2x, g2y, 0.0, alb2, nt2, sm2, cv2);
 			alb = mix(alb, alb2, alpha2);
 			nt_comp = normalize(mix(nt_comp, nt2, alpha2));
 			spec_comp = mix(spec_comp, sm2, alpha2);
@@ -277,12 +278,14 @@ void fragment() {
 		float grain_amp = mix(mix(0.06, 0.09, is_stone), 0.03, is_snow) * det_weight;
 		alb = clamp(alb * (1.0 + (h0 - 0.5) * grain_amp), vec3(0.0), vec3(1.0));
 	}
-	// Single-pass wind-carved snowdrift waves using hardware screen-space derivatives (3x less snow ALU!).
-	float drift_h = gfx_fbm2(v_sage_pos.xy * 0.042);
-	vec2 drift_grad = vec2(dFdx(drift_h), dFdy(drift_h));
+	// World-locked wind-carved snowdrift waves (true world-space finite differences; zero camera-zoom/rotation drift!).
 	if (is_snow > 0.10) {
-		float scale_g = clamp(cam_dist * 0.008, 0.4, 2.4);
-		wn_sage = normalize(wn_sage + vec3(-drift_grad.x * 9.0 * scale_g * is_snow, drift_grad.y * 9.0 * scale_g * is_snow, 0.0));
+		vec2 sp_d = v_sage_pos.xy * 0.042;
+		float d_c = gfx_fbm2(sp_d);
+		float d_x = gfx_fbm2(sp_d + vec2(0.042, 0.0));
+		float d_y = gfx_fbm2(sp_d + vec2(0.0, 0.042));
+		vec2 drift_g = vec2(d_x - d_c, d_y - d_c);
+		wn_sage = normalize(wn_sage + vec3(-drift_g.x * 3.6 * is_snow, -drift_g.y * 3.6 * is_snow, 0.0));
 	}
 
 	// Real-time GPU footprints / hoofprints / siege wheel tracks / battle craters!
