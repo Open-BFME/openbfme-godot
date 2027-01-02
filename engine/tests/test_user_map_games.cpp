@@ -170,6 +170,28 @@ TEST_CASE("user map games: a map's CRC counts the files of its folder that a gam
 	writeFile(dir / "more.inc", bytesOf("b"));
 	CHECK(changed());
 
+	// a file the map.ini includes from elsewhere in the user maps folder counts, at any depth; the map's portable name gives the same CRC as its disk path
+	writeFile(tmp.path / "Shared" / "deep.inc", bytesOf("; one"));
+	writeFile(tmp.path / "Shared" / "units.inc", bytesOf("#include \"deep.inc\"\n"));
+	CHECK_FALSE(changed()); // nobody includes them
+	writeFile(dir / "map.ini", bytesOf("#include \"rules\\own.inc\"\n#include \"..\\Shared\\units.inc\"\n#include \"more.inc\"\n"));
+	writeFile(dir / "rules" / "own.inc", bytesOf("; one\n"));
+	CHECK(changed());
+	const std::uint32_t whole = seen.back();
+	std::uint32_t byName = 0;
+	std::string nameError;
+	REQUIRE_MESSAGE(UserMapCache::contentCRC(fs, "userdata/maps/my map/my map.map", map, byName, &nameError), nameError);
+	CHECK(byName == whole);
+	writeFile(dir / "rules" / "own.inc", bytesOf("; two\n"));
+	CHECK(changed());
+	writeFile(tmp.path / "Shared" / "deep.inc", bytesOf("; two"));
+	CHECK(changed());
+	stdfs::remove(tmp.path / "Shared" / "deep.inc");
+	CHECK(changed());
+	writeFile(dir / "rules" / "own.inc", bytesOf("; one\n"));
+	writeFile(tmp.path / "Shared" / "deep.inc", bytesOf("; one"));
+	CHECK(contentCRC(fs) == whole);
+
 	// a file that is there and cannot be read (this file system has no local folder) is an error with its name, not a CRC without it
 	Win32BIGFileSystem closed;
 	std::uint32_t crc = 7;
@@ -181,7 +203,7 @@ TEST_CASE("user map games: a map's CRC counts the files of its folder that a gam
 	CHECK(error.rfind("cannot list the map's folder: ", 0) == 0);
 }
 
-TEST_CASE("user map games: a skirmish on a user map is prepared; one made with other files, or of several players, is refused by name")
+TEST_CASE("user map games: a skirmish on a user map is prepared; one made with other files, or with a player who does not have it, is refused by name")
 {
 	Store st;
 	GameLogicSettings settings;
@@ -236,11 +258,14 @@ TEST_CASE("user map games: a skirmish on a user map is prepared; one made with o
 
 	other = message;
 	other.game.slots[1].state = SLOT_PLAYER;
+	CHECK_MESSAGE(prepare(other, start, error), error); // a second player who has the map (the lobby's answer)
+	CHECK(start.mapsFolder == "userdata\\maps");
+	other.game.slots[1].hasMap = false;
 	CHECK_FALSE(prepare(other, start, error));
-	CHECK(error == "a game of several players on the user map 'userdata/maps/my map/my map.map' is not ported (stop S-5160)");
+	CHECK(error == "not every player has the user map 'userdata/maps/my map/my map.map'");
 }
 
-TEST_CASE("user map games: in a network lobby the other players count as not having a user map, so the host cannot start")
+TEST_CASE("user map games: the start check goes by each player's answer for the map, and names the player without it")
 {
 	OneMapSource source;
 	SkirmishFaction men;
@@ -266,9 +291,13 @@ TEST_CASE("user map games: in a network lobby the other players count as not hav
 		info.slots[1].state = SLOT_PLAYER;
 		info.slots[1].name = u"Guest";
 		info.slots[1].accepted = true;
-		info.slots[1].hasMap = true;
-		setup.replaceInfo(info);
-		CHECK(setup.checkStart().ok == !user);
+		for (bool has : { false, true })
+		{
+			CAPTURE(has);
+			info.slots[1].hasMap = has;
+			setup.replaceInfo(info);
+			CHECK(setup.checkStart().ok == has);
+		}
 	}
 }
 
@@ -365,6 +394,15 @@ TEST_CASE("user map games retail: a skirmish on a retail map copied into the use
 		game.live = std::make_unique<LiveGame>(*s->world, archives, *game.assets, s->options);
 		LiveGame::Options o;
 		o.start = &game.start;
+		if (i == 2)
+		{
+			// edited after the setup was made: no game of other files than the setup's
+			writeFile(tmp.path / retailName / "map.ini", bytesOf("NoSuchBlock\nEnd\n; edited\n"));
+			LiveGame other(*s->world, archives, *game.assets, s->options);
+			CHECK_FALSE(other.load(o, &error));
+			CHECK(error == "the files of the user map '" + map.name + "' on this disk are not the ones this game was made with");
+			writeFile(tmp.path / retailName / "map.ini", bytesOf("NoSuchBlock\nEnd\n"));
+		}
 		REQUIRE_MESSAGE(game.live->load(o, &error), error);
 		CHECK(game.live->report().mapsFolder == (i == 0 ? "maps" : "userdata\\maps"));
 		objects[i] = game.live->report().mapObjects;
